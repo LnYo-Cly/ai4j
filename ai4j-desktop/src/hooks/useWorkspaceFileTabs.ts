@@ -4,282 +4,122 @@ import type { DesktopDaemonClient } from "@/api/client"
 import { extractTurnChangedFiles } from "@/components/ai/TurnChangedFilesCard"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import { parseFileRef } from "@/components/ui/file-icon"
-import {
-  buildSyntheticDeliverable,
-  downloadFileUrl,
-  findMatchingDeliverable,
-  isBinaryDeliverablePath,
-} from "@/lib/externalLinks"
-import type {
-  ChatTurn,
-  DeliverableItem,
-  ExternalAppTarget,
-  FileReadResult,
-  RightDockTab,
-} from "@/types"
+import { toErrMsg, useLatestRef } from "@/hooks/hookUtils"
+import { buildSyntheticDeliverable, downloadFileUrl, findMatchingDeliverable, isBinaryDeliverablePath } from "@/lib/externalLinks"
+import type { ChatTurn, DeliverableItem, ExternalAppTarget, FileReadResult, RightDockTab } from "@/types"
 
 export interface OpenWorkspaceFileOptions {
-  startLine?: number
-  endLine?: number
-  diffPatch?: string
-  preferDiff?: boolean
-  preferDownload?: boolean
+  startLine?: number, endLine?: number, diffPatch?: string, preferDiff?: boolean, preferDownload?: boolean
 }
-
 export interface UseWorkspaceFileTabsParams {
-  client: DesktopDaemonClient
-  t: TFunction
-  connected: boolean
-  activeWorkspacePath: string | null
-  turns: ChatTurn[]
-  deliverables: DeliverableItem[]
-  rightDockTab: RightDockTab
-  maxRightDockWidth: number
-  setRightDockOpen: Dispatch<SetStateAction<boolean>>
-  setRightDockTab: Dispatch<SetStateAction<RightDockTab>>
-  setRightDockWidth: Dispatch<SetStateAction<number>>
-  setSelectedDeliverable: Dispatch<SetStateAction<DeliverableItem | null>>
-  showToast: (msg: string) => void
-  onWorkspaceReset?: () => void
+  client: DesktopDaemonClient, t: TFunction, connected: boolean, activeWorkspacePath: string | null
+  turns: ChatTurn[], deliverables: DeliverableItem[], rightDockTab: RightDockTab, maxRightDockWidth: number
+  setRightDockOpen: Dispatch<SetStateAction<boolean>>, setRightDockTab: Dispatch<SetStateAction<RightDockTab>>
+  setRightDockWidth: Dispatch<SetStateAction<number>>, setSelectedDeliverable: Dispatch<SetStateAction<DeliverableItem | null>>
+  showToast: (msg: string) => void, onWorkspaceReset?: () => void
 }
 
-const EXTERNAL_APP_LABELS: Record<ExternalAppTarget, string> = {
-  idea: "IntelliJ IDEA",
-  vscode: "VS Code",
-  cursor: "Cursor",
-  explorer: "Explorer",
-}
+const EXTERNAL_APP_LABELS: Record<ExternalAppTarget, string> = { idea: "IntelliJ IDEA", vscode: "VS Code", cursor: "Cursor", explorer: "Explorer" }
+const normPath = (fp: string) => fp.replace(/\\/g, "/")
 
 export function useWorkspaceFileTabs(p: UseWorkspaceFileTabsParams) {
-  const {
-    client, t, connected, activeWorkspacePath, turns, deliverables,
-    rightDockTab, maxRightDockWidth, setRightDockOpen, setRightDockTab,
-    setRightDockWidth, setSelectedDeliverable, showToast, onWorkspaceReset,
-  } = p
-
+  const latest = useLatestRef(p)
   const [previewFile, setPreviewFile] = useState<FileReadResult | null>(null)
   const [openFileTabs, setOpenFileTabs] = useState<OpenFileTabItem[]>([])
-
   const sessionFileDiffs = useMemo(() => {
     const map: Record<string, string> = {}
-    for (const turn of turns) {
+    for (const turn of p.turns) {
       if (turn.role !== "assistant") continue
       for (const item of extractTurnChangedFiles(turn)) {
-        const key = item.path.replace(/\\/g, "/")
+        const key = normPath(item.path)
         map[key] = map[key] ? `${map[key].trimEnd()}\n${item.patch}` : item.patch
       }
     }
     return map
-  }, [turns])
-
+  }, [p.turns])
   useEffect(() => {
     setOpenFileTabs([])
-    onWorkspaceReset?.()
-    setRightDockTab((cur) => (cur.startsWith("file:") ? "overview" : cur))
-  }, [activeWorkspacePath])
+    latest.current.onWorkspaceReset?.()
+    latest.current.setRightDockTab((cur) => (cur.startsWith("file:") ? "overview" : cur))
+  }, [p.activeWorkspacePath, latest])
 
-  const handleOpenInApp = useCallback(
-    async (filePath: string, app: ExternalAppTarget, line?: number) => {
-      if (!connected) {
-        showToast(t("appWave3.daemonDisconnectedExternal"))
-        return
+  const patchTab = useCallback((norm: string, fn: (tab: OpenFileTabItem) => OpenFileTabItem) =>
+    setOpenFileTabs((prev) => prev.map((tab) => (normPath(tab.path) === norm ? fn(tab) : tab))), [])
+  const loadFileIntoTab = useCallback(async (rawPath: string, norm: string, opts?: { matchedDiff?: string, preferDiff?: boolean, toastOnError?: boolean }) => {
+    try {
+      const [res, gitDiff] = await Promise.all([
+        latest.current.client.readWorkspaceFile(rawPath),
+        opts?.matchedDiff ? Promise.resolve(null) : latest.current.client.readWorkspaceFileDiff(rawPath).catch(() => null),
+      ])
+      const diff = opts?.matchedDiff || (gitDiff?.hasDiff ? gitDiff.patch : undefined)
+      setPreviewFile(res)
+      patchTab(norm, (tab) => ({ ...tab, content: res.content, size: res.size, truncated: res.truncated, diffPatch: diff ?? tab.diffPatch, viewMode: opts?.preferDiff && diff ? "diff" : tab.viewMode, loading: false, error: null }))
+    } catch (err) {
+      const msg = toErrMsg(err)
+      patchTab(norm, (tab) => ({ ...tab, loading: false, error: msg }))
+      if (opts?.toastOnError && !opts.matchedDiff) latest.current.showToast(msg)
+    }
+  }, [latest, patchTab])
+  const handleOpenInApp = useCallback(async (filePath: string, app: ExternalAppTarget, line?: number) => {
+    const cur = latest.current
+    if (!cur.connected) return cur.showToast(cur.t("appWave3.daemonDisconnectedExternal"))
+    const res = await cur.client.openInApp(filePath, app, line)
+    const label = EXTERNAL_APP_LABELS[app]
+    cur.showToast(res.opened ? cur.t("appWave3.openedInApp", { app: label, path: filePath }) : res.error || cur.t("appWave3.openInAppFailed", { app: label, path: filePath }))
+  }, [latest])
+  const handleOpenWorkspaceFile = useCallback(async (filePath: string, opts?: OpenWorkspaceFileOptions) => {
+    const cur = latest.current
+    const parsed = parseFileRef(filePath)
+    const matched = findMatchingDeliverable(parsed.path, cur.deliverables)
+    if (matched || isBinaryDeliverablePath(parsed.path) || opts?.preferDownload) {
+      const target = matched ?? buildSyntheticDeliverable(parsed.path, parsed.basename)
+      cur.setSelectedDeliverable(target)
+      cur.setRightDockTab("deliverables")
+      cur.setRightDockOpen(true)
+      if (opts?.preferDownload && target.path) {
+        const outcome = await downloadFileUrl(cur.client.resolveRawFileUrl(target.path, true), target.path || target.title)
+        if (outcome === "saved" || outcome === "failed") cur.showToast(cur.t(outcome === "saved" ? "appWave3.savedDeliverable" : "appWave3.downloadDeliverableFailed", { title: target.title }))
       }
-      const res = await client.openInApp(filePath, app, line)
-      const label = EXTERNAL_APP_LABELS[app]
-      showToast(
-        res.opened
-          ? t("appWave3.openedInApp", { app: label, path: filePath })
-          : res.error || t("appWave3.openInAppFailed", { app: label, path: filePath }),
-      )
-    },
-    [client, connected, showToast, t],
-  )
+      return
+    }
+    const norm = normPath(parsed.path)
+    const matchedDiff = opts?.diffPatch || sessionFileDiffs[norm]
+    const initialViewMode: "code" | "diff" = opts?.preferDiff && matchedDiff ? "diff" : "code"
+    cur.setSelectedDeliverable(null)
+    cur.setRightDockOpen(true)
+    cur.setRightDockTab(`file:${norm}`)
+    cur.setRightDockWidth((w) => Math.max(Math.min(w, cur.maxRightDockWidth), Math.min(540, cur.maxRightDockWidth)))
+    setOpenFileTabs((prev) => {
+      const idx = prev.findIndex((tab) => normPath(tab.path) === norm)
+      const base = { startLine: opts?.startLine ?? parsed.startLine, endLine: opts?.endLine ?? parsed.endLine, diffPatch: matchedDiff, error: null }
+      if (idx >= 0) return prev.map((tab, i) => (i !== idx ? tab : { ...tab, startLine: base.startLine ?? tab.startLine, endLine: base.endLine ?? tab.endLine, diffPatch: matchedDiff ?? tab.diffPatch, viewMode: opts?.preferDiff !== undefined ? initialViewMode : tab.viewMode, loading: !tab.content, error: null }))
+      return [...prev, { path: parsed.path, basename: parsed.basename, content: "", size: 0, loading: true, viewMode: initialViewMode, ...base }]
+    })
+    await loadFileIntoTab(parsed.path, norm, { matchedDiff, preferDiff: opts?.preferDiff, toastOnError: true })
+  }, [latest, loadFileIntoTab, sessionFileDiffs])
 
-  const handleOpenInAppCb = useCallback(
-    (filePath: string, app: ExternalAppTarget, line?: number) => {
-      void handleOpenInApp(filePath, app, line)
-    },
-    [handleOpenInApp],
-  )
-
-  const handleOpenWorkspaceFile = useCallback(
-    async (filePath: string, opts?: OpenWorkspaceFileOptions) => {
-      const parsed = parseFileRef(filePath)
-      const matchedDeliverable = findMatchingDeliverable(parsed.path, deliverables)
-      if (matchedDeliverable || isBinaryDeliverablePath(parsed.path) || opts?.preferDownload) {
-        const target = matchedDeliverable ?? buildSyntheticDeliverable(parsed.path, parsed.basename)
-        setSelectedDeliverable(target)
-        setRightDockTab("deliverables")
-        setRightDockOpen(true)
-        if (opts?.preferDownload && target.path) {
-          const outcome = await downloadFileUrl(client.resolveRawFileUrl(target.path, true), target.path || target.title)
-          if (outcome === "saved") showToast(t("appWave3.savedDeliverable", { title: target.title }))
-          else if (outcome === "failed") showToast(t("appWave3.downloadDeliverableFailed", { title: target.title }))
-        }
-        return
-      }
-
-      const normPath = parsed.path.replace(/\\/g, "/")
-      const matchedDiff = opts?.diffPatch || sessionFileDiffs[normPath]
-      const initialViewMode: "code" | "diff" = opts?.preferDiff && matchedDiff ? "diff" : "code"
-
-      setSelectedDeliverable(null)
-      setRightDockOpen(true)
-      setRightDockTab(`file:${normPath}`)
-      setRightDockWidth((w) => {
-        const preferred = Math.min(540, maxRightDockWidth)
-        return w < preferred ? preferred : Math.min(w, maxRightDockWidth)
-      })
-
+  const tabActions = useMemo(() => ({
+    handleOpenWorkspaceFileCb: (filePath: string, opts?: OpenWorkspaceFileOptions) => void handleOpenWorkspaceFile(filePath, opts),
+    handleOpenInAppCb: (filePath: string, app: ExternalAppTarget, line?: number) => void handleOpenInApp(filePath, app, line),
+    handleCloseFileTab: (targetPath: string) => {
+      const norm = normPath(targetPath)
       setOpenFileTabs((prev) => {
-        const idx = prev.findIndex((tab) => tab.path.replace(/\\/g, "/") === normPath)
-        if (idx >= 0) {
-          const next = [...prev]
-          next[idx] = {
-            ...next[idx],
-            startLine: opts?.startLine ?? parsed.startLine ?? next[idx].startLine,
-            endLine: opts?.endLine ?? parsed.endLine ?? next[idx].endLine,
-            diffPatch: matchedDiff ?? next[idx].diffPatch,
-            viewMode: opts?.preferDiff !== undefined ? initialViewMode : next[idx].viewMode,
-            loading: !next[idx].content,
-            error: null,
-          }
-          return next
-        }
-        return [
-          ...prev,
-          {
-            path: parsed.path,
-            basename: parsed.basename,
-            content: "",
-            size: 0,
-            loading: true,
-            error: null,
-            startLine: opts?.startLine ?? parsed.startLine,
-            endLine: opts?.endLine ?? parsed.endLine,
-            diffPatch: matchedDiff,
-            viewMode: initialViewMode,
-          },
-        ]
-      })
-
-      try {
-        const [res, gitDiff] = await Promise.all([
-          client.readWorkspaceFile(parsed.path),
-          matchedDiff ? Promise.resolve(null) : client.readWorkspaceFileDiff(parsed.path).catch(() => null),
-        ])
-        const resolvedDiff = matchedDiff || (gitDiff?.hasDiff ? gitDiff.patch : undefined)
-        setPreviewFile(res)
-        setOpenFileTabs((prev) =>
-          prev.map((tab) =>
-            tab.path.replace(/\\/g, "/") === normPath
-              ? {
-                  ...tab,
-                  content: res.content,
-                  size: res.size,
-                  truncated: res.truncated,
-                  diffPatch: resolvedDiff ?? tab.diffPatch,
-                  viewMode: opts?.preferDiff && resolvedDiff ? "diff" : tab.viewMode,
-                  loading: false,
-                  error: null,
-                }
-              : tab,
-          ),
-        )
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        setOpenFileTabs((prev) =>
-          prev.map((tab) => (tab.path.replace(/\\/g, "/") === normPath ? { ...tab, loading: false, error: msg } : tab)),
-        )
-        if (!matchedDiff) showToast(msg)
-      }
-    },
-    [client, deliverables, maxRightDockWidth, sessionFileDiffs, setRightDockOpen, setRightDockTab, setRightDockWidth, setSelectedDeliverable, showToast, t],
-  )
-
-  const handleOpenWorkspaceFileCb = useCallback(
-    (filePath: string, opts?: OpenWorkspaceFileOptions) => {
-      void handleOpenWorkspaceFile(filePath, opts)
-    },
-    [handleOpenWorkspaceFile],
-  )
-
-  const handleCloseFileTab = useCallback(
-    (targetPath: string) => {
-      const norm = targetPath.replace(/\\/g, "/")
-      const closingKey = `file:${norm}`
-      setOpenFileTabs((prev) => {
-        const idx = prev.findIndex((tab) => tab.path.replace(/\\/g, "/") === norm)
-        const next = prev.filter((tab) => tab.path.replace(/\\/g, "/") !== norm)
-        if (rightDockTab === closingKey) {
-          const fallback = next[Math.max(0, idx - 1)]
-          setRightDockTab(fallback ? `file:${fallback.path.replace(/\\/g, "/")}` : "overview")
+        const idx = prev.findIndex((tab) => normPath(tab.path) === norm)
+        const next = prev.filter((tab) => normPath(tab.path) !== norm)
+        if (latest.current.rightDockTab === `file:${norm}`) {
+          const fb = next[Math.max(0, idx - 1)]
+          latest.current.setRightDockTab(fb ? `file:${normPath(fb.path)}` : "overview")
         }
         return next
       })
     },
-    [rightDockTab, setRightDockTab],
-  )
-
-  const handleToggleFileTabMode = useCallback((targetPath: string, nextMode: "code" | "diff") => {
-    const norm = targetPath.replace(/\\/g, "/")
-    setOpenFileTabs((prev) =>
-      prev.map((tab) => (tab.path.replace(/\\/g, "/") === norm ? { ...tab, viewMode: nextMode } : tab)),
-    )
-  }, [])
-
-  const handleRefreshFileTab = useCallback(
-    (targetPath: string) => {
-      const norm = targetPath.replace(/\\/g, "/")
-      setOpenFileTabs((prev) =>
-        prev.map((tab) => (tab.path.replace(/\\/g, "/") === norm ? { ...tab, loading: true, error: null } : tab)),
-      )
-      void Promise.all([
-        client.readWorkspaceFile(targetPath),
-        client.readWorkspaceFileDiff(targetPath).catch(() => null),
-      ])
-        .then(([res, gitDiff]) => {
-          setPreviewFile(res)
-          setOpenFileTabs((prev) =>
-            prev.map((tab) =>
-              tab.path.replace(/\\/g, "/") === norm
-                ? {
-                    ...tab,
-                    content: res.content,
-                    size: res.size,
-                    truncated: res.truncated,
-                    diffPatch: gitDiff?.hasDiff ? gitDiff.patch : tab.diffPatch,
-                    loading: false,
-                    error: null,
-                  }
-                : tab,
-            ),
-          )
-        })
-        .catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err)
-          setOpenFileTabs((prev) =>
-            prev.map((tab) => (tab.path.replace(/\\/g, "/") === norm ? { ...tab, loading: false, error: msg } : tab)),
-          )
-        })
+    handleToggleFileTabMode: (targetPath: string, viewMode: "code" | "diff") => patchTab(normPath(targetPath), (tab) => ({ ...tab, viewMode })),
+    handleRefreshFileTab: (targetPath: string) => {
+      const norm = normPath(targetPath)
+      patchTab(norm, (tab) => ({ ...tab, loading: true, error: null }))
+      void loadFileIntoTab(targetPath, norm)
     },
-    [client],
-  )
-
-  const resolveRawFileUrl = useCallback((filePath: string, dl?: boolean) => client.resolveRawFileUrl(filePath, dl), [client])
-
-  return {
-    previewFile,
-    setPreviewFile,
-    openFileTabs,
-    sessionFileDiffs,
-    handleOpenWorkspaceFile,
-    handleOpenWorkspaceFileCb,
-    handleCloseFileTab,
-    handleToggleFileTabMode,
-    handleRefreshFileTab,
-    handleOpenInApp,
-    handleOpenInAppCb,
-    resolveRawFileUrl,
-  }
+    resolveRawFileUrl: (filePath: string, dl?: boolean) => latest.current.client.resolveRawFileUrl(filePath, dl),
+  }), [handleOpenInApp, handleOpenWorkspaceFile, latest, loadFileIntoTab, patchTab])
+  return { previewFile, setPreviewFile, openFileTabs, sessionFileDiffs, handleOpenWorkspaceFile, handleOpenInApp, ...tabActions }
 }

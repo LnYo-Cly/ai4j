@@ -1,345 +1,187 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useReducer, useRef, type Dispatch, type SetStateAction } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { SlashCmdItem } from "@/components/ai/ComposerParts"
+import { readStorage, useLatestRef, writeStorage } from "@/hooks/hookUtils"
 import { EMPTY_STATS } from "@/lib/demoData"
 import { filterDeliverablesForSession } from "@/lib/deliverableScope"
-import { createPromptHistoryState, type PromptHistoryState } from "@/lib/promptHistory"
+import { createPromptHistoryState } from "@/lib/promptHistory"
 import { resolveSnapshotSessionId } from "@/lib/sessionSync"
-import {
-  applyDrainedOverlaysToTurns,
-  createStreamingDeltaStore,
-  type StreamingDeltaStore,
-} from "@/lib/streamingDeltaBuffer"
+import { applyDrainedOverlaysToTurns, createStreamingDeltaStore, type StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { getActiveModelMeta } from "@/lib/studioGuards"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
 import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type {
-  ActiveGoal,
-  AgentMode,
-  AgentsSnapshot,
-  ApprovalMode,
-  ChatTurn,
-  DeliverableItem,
-  HarnessOverview,
-  InterruptedTurnInfo,
-  JobsSnapshot,
-  MarketplaceItem,
-  McpGatewaySnapshot,
-  ModelDescriptor,
-  ModifiedFileItem,
-  PendingApproval,
-  PendingQuestion,
-  PluginCatalogItem,
-  PluginItem,
-  PluginRegistrySource,
-  PluginsPayload,
-  ProviderConfigSnapshot,
-  QueuedPromptItem,
-  SessionListItem,
-  SessionSnapshot,
-  SessionStats,
-  SettingsSnapshot,
-  SkillItem,
-  TeamBoardSnapshot,
-  TodoItem,
-  TrajectoryEntry,
-  WebConfigSnapshot,
-  WorkspaceFolderItem,
+  ActiveGoal, AgentMode, AgentsSnapshot, ApprovalMode, ChatTurn, DeliverableItem, HarnessOverview,
+  InterruptedTurnInfo, JobsSnapshot, MarketplaceItem, McpGatewaySnapshot, ModelDescriptor, ModifiedFileItem,
+  PendingApproval, PendingQuestion, PluginCatalogItem, PluginItem, PluginRegistrySource, PluginsPayload,
+  ProviderConfigSnapshot, QueuedPromptItem, SessionListItem, SessionSnapshot, SessionStats, SettingsSnapshot,
+  SkillItem, TeamBoardSnapshot, TodoItem, TrajectoryEntry, WebConfigSnapshot, WorkspaceFolderItem,
 } from "@/types"
 
-export interface TurnRetryState {
-  turnId: string
-  attempt: number
-  maxRetries: number
-  delayMs: number
-  reason: string
-  resetPartial: boolean
-}
+export interface TurnRetryState { turnId: string, attempt: number, maxRetries: number, delayMs: number, reason: string, resetPartial: boolean }
+export interface TurnStartStats { totalTokens: number, inputTokens: number, uncachedInputTokens: number, cacheReadTokens: number, outputTokens: number, startedAtMs: number }
 
-export interface TurnStartStats {
-  totalTokens: number
-  inputTokens: number
-  uncachedInputTokens: number
-  cacheReadTokens: number
-  outputTokens: number
-  startedAtMs: number
+const normalizeEffort = (raw?: string | null): string | null => {
+  const clean = (raw || "").trim().toLowerCase()
+  return clean && clean !== "default" && clean !== "auto" ? clean : null
+}
+const normalizeApproval = (raw: string): ApprovalMode =>
+  raw === "manual" || raw === "read_only" || raw === "readonly" ? "manual"
+    : raw === "auto" || raw === "full" || raw === "full_access" ? "auto" : "safe"
+
+const createInitialFields = (workspace: string | null) => ({
+  activeWorkspacePath: workspace as string | null, rawWorkspaceName: "",
+  activeWorkspaceAdditionalFolders: [] as WorkspaceFolderItem[], workspaces: [] as SessionSnapshot[],
+  sessions: [] as SessionListItem[], sessionsLoading: false, activeSessionId: null as string | null,
+  mode: "standard" as AgentMode, approvalMode: "safe" as ApprovalMode, planMode: false,
+  busy: false, busyElapsedSec: 0, compacting: false, compactElapsedSec: 0, taskTrayOpen: false,
+  turnRetry: null as TurnRetryState | null, model: readStorage("ai4j-studio-last-model") || "claude-sonnet-5-5",
+  protocol: "chat", reasoningEffort: (normalizeEffort(readStorage("ai4j-studio-last-effort")) ?? "medium") as string | null,
+  modelCatalog: [] as ModelDescriptor[], activeModelMeta: null as ModelDescriptor | null,
+  autoCompactEnabled: undefined as boolean | undefined, autoCompactThresholdPercent: undefined as number | undefined,
+  teamCollaborationEnabled: false, teamBoard: null as TeamBoardSnapshot | null,
+  interruptedTurn: null as InterruptedTurnInfo | null, canRedo: false,
+  config: null as ProviderConfigSnapshot | null, settings: null as SettingsSnapshot | null,
+  webConfig: null as WebConfigSnapshot | null, jobs: { jobs: [], runningCount: 0, totalCount: 0 } as JobsSnapshot,
+  deliverables: [] as DeliverableItem[], selectedDeliverable: null as DeliverableItem | null,
+  queuedPrompts: [] as QueuedPromptItem[], registrySources: [] as PluginRegistrySource[],
+  registryCatalog: [] as PluginCatalogItem[], turns: [] as ChatTurn[], trajectory: [] as TrajectoryEntry[],
+  stats: EMPTY_STATS as SessionStats, todos: [] as TodoItem[], files: [] as ModifiedFileItem[],
+  approvals: [] as PendingApproval[], questions: [] as PendingQuestion[], plugins: [] as PluginItem[],
+  marketplace: [] as MarketplaceItem[], pluginCommands: [] as SlashCmdItem[], skills: [] as SkillItem[],
+  pluginsDir: "", mcpGateway: null as McpGatewaySnapshot | null, harnessOverview: null as HarnessOverview | null,
+  harnessLoading: false, activeNodeId: "local", activeGoal: null as ActiveGoal | null, agentsSnapshot: null as AgentsSnapshot | null,
+})
+
+type SessionFields = ReturnType<typeof createInitialFields>
+type SetterKey<K extends string> = K extends "rawWorkspaceName" ? "setWorkspaceName" : `set${Capitalize<K>}`
+type SessionSetters = { [K in Exclude<keyof SessionFields, "busyElapsedSec"> as SetterKey<K & string>]: Dispatch<SetStateAction<SessionFields[K]>> }
+type SessionAction = { kind: "patch", patch: Partial<SessionFields> } | { kind: "field", key: keyof SessionFields, value: SetStateAction<unknown> }
+
+const TRUTHY_SNAP_KEYS: ReadonlyArray<readonly [keyof SessionSnapshot, keyof SessionFields]> = [
+  ["workspace", "activeWorkspacePath"], ["workspaceName", "rawWorkspaceName"], ["model", "model"],
+  ["protocol", "protocol"], ["stats", "stats"], ["agents", "agentsSnapshot"], ["jobs", "jobs"], ["webConfig", "webConfig"],
+]
+const BOOL_SNAP_KEYS: ReadonlyArray<readonly [keyof SessionSnapshot, keyof SessionFields]> = [
+  ["planMode", "planMode"], ["teamCollaborationEnabled", "teamCollaborationEnabled"], ["autoCompactEnabled", "autoCompactEnabled"], ["canRedo", "canRedo"],
+]
+const ARRAY_SNAP_KEYS: ReadonlyArray<readonly [keyof SessionSnapshot, keyof SessionFields]> = [
+  ["modifiedFiles", "files"], ["pendingApprovals", "approvals"], ["pendingQuestions", "questions"], ["queuedPrompts", "queuedPrompts"],
+]
+const SESSION_FIELD_KEYS = Object.keys(createInitialFields(null)) as Array<keyof SessionFields>
+
+function sessionReducer(state: SessionFields, action: SessionAction): SessionFields {
+  if (action.kind === "patch") {
+    return (Object.keys(action.patch) as Array<keyof SessionFields>).some((k) => !Object.is(state[k], action.patch[k])) ? { ...state, ...action.patch } : state
+  }
+  const prev = state[action.key]
+  const next = typeof action.value === "function" ? (action.value as (p: unknown) => unknown)(prev) : action.value
+  return Object.is(prev, next) ? state : { ...state, [action.key]: next }
+}
+function useElapsedTimer(active: boolean, onTick: (sec: number) => void) {
+  const tickRef = useLatestRef(onTick)
+  useEffect(() => {
+    if (!active) return tickRef.current(0)
+    const startedAt = Date.now()
+    const id = window.setInterval(() => tickRef.current(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))), 1000)
+    return () => window.clearInterval(id)
+  }, [active, tickRef])
 }
 
 export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: UiSlotRegistry) {
   const streamingStoreRef = useRef<StreamingDeltaStore | null>(null)
-  if (!streamingStoreRef.current) streamingStoreRef.current = createStreamingDeltaStore()
-  const streamingStore = streamingStoreRef.current
-
-  const promptHistoryStateRef = useRef<PromptHistoryState>(createPromptHistoryState())
-  const todoTrayUserToggledRef = useRef(false)
-  const connectEpochRef = useRef(0)
-  const sessionDataEpochRef = useRef(0)
-  const liveStatusSeqRef = useRef(0)
-  const pendingOptRef = useRef<{ userId: string; assistantId: string } | null>(null)
-  const explicitNewSessionRef = useRef(false)
-  const turnStartStatsRef = useRef<TurnStartStats | null>(null)
-
-  const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(() => client.getWorkspace())
-  const [rawWorkspaceName, setWorkspaceName] = useState("")
-  const [activeWorkspaceAdditionalFolders, setActiveWorkspaceAdditionalFolders] = useState<WorkspaceFolderItem[]>([])
-  const [workspaces, setWorkspaces] = useState<SessionSnapshot[]>([])
-  const [sessions, setSessions] = useState<SessionListItem[]>([])
-  const [sessionsLoading, setSessionsLoading] = useState(false)
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
-  const activeSessionIdRef = useRef<string | null>(null)
-  activeSessionIdRef.current = activeSessionId
-
-  const [mode, setMode] = useState<AgentMode>("standard")
-  const [approvalMode, setApprovalMode] = useState<ApprovalMode>("safe")
-  const [planMode, setPlanMode] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [busyStartedAt, setBusyStartedAt] = useState<number | null>(null)
-  const [busyElapsedSec, setBusyElapsedSec] = useState(0)
-  const [compacting, setCompacting] = useState(false)
-  const [compactElapsedSec, setCompactElapsedSec] = useState(0)
-  const [taskTrayOpen, setTaskTrayOpen] = useState(false)
-  const [turnRetry, setTurnRetry] = useState<TurnRetryState | null>(null)
-  const turnRetryRef = useRef(turnRetry)
-  turnRetryRef.current = turnRetry
-
-  const [model, setModel] = useState(() => {
-    try { return localStorage.getItem("ai4j-studio-last-model") || "claude-sonnet-5-5" } catch { return "claude-sonnet-5-5" }
-  })
-  const [protocol, setProtocol] = useState("chat")
-  const [reasoningEffort, setReasoningEffort] = useState<string | null>(() => {
-    try {
-      const saved = (localStorage.getItem("ai4j-studio-last-effort") || "").trim().toLowerCase()
-      if (saved && saved !== "default" && saved !== "auto") return saved
-    } catch { /* ignore */ }
-    return "medium"
-  })
-  const [modelCatalog, setModelCatalog] = useState<ModelDescriptor[]>([])
-  const [activeModelMeta, setActiveModelMeta] = useState<ModelDescriptor | null>(null)
-  const [autoCompactEnabled, setAutoCompactEnabled] = useState<boolean | undefined>(undefined)
-  const [autoCompactThresholdPercent, setAutoCompactThresholdPercent] = useState<number | undefined>(undefined)
-  const [teamCollaborationEnabled, setTeamCollaborationEnabled] = useState(false)
-  const [teamBoard, setTeamBoard] = useState<TeamBoardSnapshot | null>(null)
-  const [interruptedTurn, setInterruptedTurn] = useState<InterruptedTurnInfo | null>(null)
-  const [canRedo, setCanRedo] = useState(false)
-  const [config, setConfig] = useState<ProviderConfigSnapshot | null>(null)
-  const [settings, setSettings] = useState<SettingsSnapshot | null>(null)
-  const [webConfig, setWebConfig] = useState<WebConfigSnapshot | null>(null)
-  const [jobs, setJobs] = useState<JobsSnapshot>({ jobs: [], runningCount: 0, totalCount: 0 })
-  const [deliverables, setDeliverables] = useState<DeliverableItem[]>([])
-  const [selectedDeliverable, setSelectedDeliverable] = useState<DeliverableItem | null>(null)
-  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPromptItem[]>([])
-  const [registrySources, setRegistrySources] = useState<PluginRegistrySource[]>([])
-  const [registryCatalog, setRegistryCatalog] = useState<PluginCatalogItem[]>([])
-  const [turns, setTurns] = useState<ChatTurn[]>([])
-  const [trajectory, setTrajectory] = useState<TrajectoryEntry[]>([])
-  const [stats, setStats] = useState<SessionStats>(EMPTY_STATS)
-  const [todos, setTodos] = useState<TodoItem[]>([])
-  const [files, setFiles] = useState<ModifiedFileItem[]>([])
-  const [approvals, setApprovals] = useState<PendingApproval[]>([])
-  const [questions, setQuestions] = useState<PendingQuestion[]>([])
-  const [plugins, setPlugins] = useState<PluginItem[]>([])
-  const [marketplace, setMarketplace] = useState<MarketplaceItem[]>([])
-  const [pluginCommands, setPluginCommands] = useState<SlashCmdItem[]>([])
-  const [skills, setSkills] = useState<SkillItem[]>([])
-  const [pluginsDir, setPluginsDir] = useState("")
-  const [mcpGateway, setMcpGateway] = useState<McpGatewaySnapshot | null>(null)
-  const [harnessOverview, setHarnessOverview] = useState<HarnessOverview | null>(null)
-  const [harnessLoading, setHarnessLoading] = useState(false)
-  const [activeNodeId, setActiveNodeId] = useState("local")
-  const [activeGoal, setActiveGoal] = useState<ActiveGoal | null>(null)
-  const [agentsSnapshot, setAgentsSnapshot] = useState<AgentsSnapshot | null>(null)
-
-  useEffect(() => {
-    if (!compacting) { setCompactElapsedSec(0); return }
-    const started = Date.now()
-    const timer = window.setInterval(() => setCompactElapsedSec(Math.floor((Date.now() - started) / 1000)), 1000)
-    return () => window.clearInterval(timer)
-  }, [compacting])
-
-  useEffect(() => {
-    if (!busy) { setBusyStartedAt(null); setBusyElapsedSec(0); return }
-    const start = busyStartedAt ?? Date.now()
-    if (!busyStartedAt) setBusyStartedAt(start)
-    const id = window.setInterval(() => setBusyElapsedSec(Math.max(0, Math.floor((Date.now() - start) / 1000))), 1000)
-    return () => window.clearInterval(id)
-  }, [busy, busyStartedAt])
-
-  useEffect(() => {
-    if (!model || modelCatalog.length === 0) return
-    const matched = findModelDescriptor(modelCatalog, model)
-    if (matched) {
-      setActiveModelMeta((prev) =>
-        prev && prev.id === matched.id && prev.contextWindow === matched.contextWindow && prev.reasoningLevels.length === matched.reasoningLevels.length
-          ? prev
-          : matched,
-      )
+  const streamingStore = (streamingStoreRef.current ??= createStreamingDeltaStore())
+  const [state, dispatch] = useReducer(sessionReducer, undefined, () => createInitialFields(client.getWorkspace()))
+  const patchState = useCallback((patch: Partial<SessionFields>) => dispatch({ kind: "patch", patch }), [])
+  const activeSessionIdRef = useLatestRef(state.activeSessionId)
+  const turnRetryRef = useLatestRef(state.turnRetry)
+  const refs = useMemo(() => ({
+    activeSessionIdRef, connectEpochRef: { current: 0 }, sessionDataEpochRef: { current: 0 }, liveStatusSeqRef: { current: 0 },
+    pendingOptRef: { current: null as { userId: string, assistantId: string } | null }, explicitNewSessionRef: { current: false },
+    todoTrayUserToggledRef: { current: false }, promptHistoryStateRef: { current: createPromptHistoryState() },
+    turnStartStatsRef: { current: null as TurnStartStats | null },
+  }), [activeSessionIdRef])
+  const set = useMemo(() => {
+    const out: Record<string, unknown> = {}
+    for (const key of SESSION_FIELD_KEYS) {
+      if (key === "busyElapsedSec") continue
+      const name = key === "rawWorkspaceName" ? "setWorkspaceName" : `set${key[0].toUpperCase()}${key.slice(1)}`
+      out[name] = (value: SetStateAction<unknown>) => dispatch({ kind: "field", key, value })
     }
-  }, [model, modelCatalog])
+    return out as SessionSetters
+  }, [])
+
+  useElapsedTimer(state.compacting, (sec) => patchState({ compactElapsedSec: sec }))
+  useElapsedTimer(state.busy, (sec) => patchState({ busyElapsedSec: sec }))
+  useEffect(() => {
+    if (!state.model || !state.modelCatalog.length) return
+    const m = findModelDescriptor(state.modelCatalog, state.model)
+    if (m) set.setActiveModelMeta((prev) => (prev && prev.id === m.id && prev.contextWindow === m.contextWindow && prev.reasoningLevels.length === m.reasoningLevels.length ? prev : m))
+  }, [state.model, state.modelCatalog, set])
 
   const clearTurnRetryIfActive = useCallback(() => {
-    if (turnRetryRef.current !== null) {
-      turnRetryRef.current = null
-      setTurnRetry(null)
-    }
-  }, [])
-
+    if (turnRetryRef.current === null) return
+    turnRetryRef.current = null
+    patchState({ turnRetry: null })
+  }, [patchState, turnRetryRef])
   const flushAllStreamingToTurns = useCallback(() => {
     const drained = streamingStore.drainAll()
-    if (drained.size > 0) setTurns((prev) => applyDrainedOverlaysToTurns(prev, drained))
-  }, [streamingStore])
-
-  const applyPlugins = useCallback(
-    (payload: PluginsPayload) => {
-      if (Array.isArray(payload.plugins)) setPlugins(payload.plugins)
-      if (Array.isArray(payload.marketplace)) setMarketplace(payload.marketplace)
-      if (Array.isArray(payload.commands)) {
-        setPluginCommands(
-          payload.commands.map((c) => ({
-            cmd: c.command.startsWith("/") ? c.command : `/${c.command}`,
-            desc: `${c.description || "插件指令"} (${c.pluginId})`,
-            source: "plugin",
-          })),
-        )
-      }
-      if (payload.pluginsDir) setPluginsDir(payload.pluginsDir)
-      if (Array.isArray(payload.guiBundles)) {
-        void slotRegistry.syncPluginBundles(payload.guiBundles, (u) => client.resolvePluginAssetUrl(u))
-      }
-    },
-    [client, slotRegistry],
-  )
-
+    if (drained.size > 0) set.setTurns((prev) => applyDrainedOverlaysToTurns(prev, drained))
+  }, [set, streamingStore])
+  const applyPlugins = useCallback((payload: PluginsPayload) => {
+    patchState({
+      ...(Array.isArray(payload.plugins) ? { plugins: payload.plugins } : {}),
+      ...(Array.isArray(payload.marketplace) ? { marketplace: payload.marketplace } : {}),
+      ...(Array.isArray(payload.commands) ? {
+        pluginCommands: payload.commands.map((c) => ({ cmd: c.command.startsWith("/") ? c.command : `/${c.command}`, desc: `${c.description || "插件指令"} (${c.pluginId})`, source: "plugin" as const })),
+      } : {}),
+      ...(payload.pluginsDir ? { pluginsDir: payload.pluginsDir } : {}),
+    })
+    if (Array.isArray(payload.guiBundles)) void slotRegistry.syncPluginBundles(payload.guiBundles, (u) => client.resolvePluginAssetUrl(u))
+  }, [client, patchState, slotRegistry])
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
-    if (snap.workspace) setActiveWorkspacePath(snap.workspace)
-    if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
-    setActiveWorkspaceAdditionalFolders(snap.additionalFolders ?? [])
     const nextSid = resolveSnapshotSessionId(snap, activeSessionIdRef.current)
-    if (nextSid !== activeSessionIdRef.current) todoTrayUserToggledRef.current = false
+    if (nextSid !== activeSessionIdRef.current) refs.todoTrayUserToggledRef.current = false
     activeSessionIdRef.current = nextSid
-    setActiveSessionId(nextSid)
-    if (snap.mode) setMode(snap.mode === "build" ? "standard" : snap.mode)
-    if (snap.approvalMode) {
-      const raw = String(snap.approvalMode).toLowerCase()
-      setApprovalMode(
-        raw === "manual" || raw === "read_only" || raw === "readonly"
-          ? "manual"
-          : raw === "auto" || raw === "full" || raw === "full_access"
-            ? "auto"
-            : "safe",
-      )
-    }
-    if (snap.planMode !== undefined) setPlanMode(Boolean(snap.planMode))
-    if (snap.teamCollaborationEnabled !== undefined) setTeamCollaborationEnabled(Boolean(snap.teamCollaborationEnabled))
-    if (snap.teamBoard) {
-      setTeamBoard(snap.teamBoard)
-      setTeamCollaborationEnabled(Boolean(snap.teamBoard.enabled))
-    }
-    if (options?.syncBusy !== false) setBusy(Boolean(snap.busy))
-    if (snap.model) {
-      setModel(snap.model)
-      try { localStorage.setItem("ai4j-studio-last-model", snap.model) } catch { /* ignore */ }
-    }
-    if (snap.protocol) setProtocol(snap.protocol)
-    setActiveModelMeta(getActiveModelMeta(snap))
-    if (snap.autoCompactEnabled !== undefined) setAutoCompactEnabled(Boolean(snap.autoCompactEnabled))
-    if (snap.autoCompactThresholdPercent !== undefined) setAutoCompactThresholdPercent(snap.autoCompactThresholdPercent)
-    const rawEffort = (snap.reasoningEffort || "").trim().toLowerCase()
-    if (rawEffort && rawEffort !== "default" && rawEffort !== "auto") {
-      setReasoningEffort(rawEffort)
-      try { localStorage.setItem("ai4j-studio-last-effort", rawEffort) } catch { /* ignore */ }
-    } else {
-      setReasoningEffort((prev) => {
-        const cleanPrev = (prev || "").trim().toLowerCase()
-        return cleanPrev && cleanPrev !== "default" && cleanPrev !== "auto" ? cleanPrev : "medium"
-      })
-    }
+    const rawEffort = normalizeEffort(snap.reasoningEffort)
+    if (snap.model) writeStorage("ai4j-studio-last-model", snap.model)
+    if (rawEffort) writeStorage("ai4j-studio-last-effort", rawEffort)
+    else set.setReasoningEffort((prev) => normalizeEffort(prev) ?? "medium")
+    const patch: Record<string, unknown> = { activeWorkspaceAdditionalFolders: snap.additionalFolders ?? [], activeSessionId: nextSid, activeModelMeta: getActiveModelMeta(snap) }
+    for (const [sk, tk] of TRUTHY_SNAP_KEYS) if (snap[sk]) patch[tk] = snap[sk]
+    for (const [sk, tk] of BOOL_SNAP_KEYS) if (snap[sk] !== undefined) patch[tk] = Boolean(snap[sk])
+    for (const [sk, tk] of ARRAY_SNAP_KEYS) if (Array.isArray(snap[sk])) patch[tk] = snap[sk]
+    if (snap.mode) patch.mode = snap.mode === "build" ? "standard" : snap.mode
+    if (snap.approvalMode) patch.approvalMode = normalizeApproval(String(snap.approvalMode).toLowerCase())
+    if (snap.teamBoard) Object.assign(patch, { teamBoard: snap.teamBoard, teamCollaborationEnabled: Boolean(snap.teamBoard.enabled) })
+    if (options?.syncBusy !== false) patch.busy = Boolean(snap.busy)
+    if (snap.autoCompactThresholdPercent !== undefined) patch.autoCompactThresholdPercent = snap.autoCompactThresholdPercent
+    if (rawEffort) patch.reasoningEffort = rawEffort
+    if (snap.activeGoal !== undefined) patch.activeGoal = snap.activeGoal ?? null
+    if (snap.interruptedTurn !== undefined) patch.interruptedTurn = snap.interruptedTurn ?? null
     if (Array.isArray(snap.todos)) {
-      setTodos(snap.todos)
-      if (snap.todos.length === 0) {
-        todoTrayUserToggledRef.current = false
-        setTaskTrayOpen(false)
-      } else if (!todoTrayUserToggledRef.current) {
-        setTaskTrayOpen(true)
-      }
+      patch.todos = snap.todos
+      if (!snap.todos.length) {
+        refs.todoTrayUserToggledRef.current = false
+        patch.taskTrayOpen = false
+      } else if (!refs.todoTrayUserToggledRef.current) patch.taskTrayOpen = true
     }
-    if (Array.isArray(snap.modifiedFiles)) setFiles(snap.modifiedFiles)
-    if (Array.isArray(snap.pendingApprovals)) setApprovals(snap.pendingApprovals)
-    if (Array.isArray(snap.pendingQuestions)) setQuestions(snap.pendingQuestions)
-    if (snap.stats) setStats(snap.stats)
-    else if (snap.contextLimit > 0 || snap.contextTokens > 0) {
-      setStats((prev) => ({ ...prev, contextTokens: snap.contextTokens ?? prev.contextTokens, contextLimit: snap.contextLimit || prev.contextLimit }))
+    if (!snap.stats && (snap.contextLimit > 0 || snap.contextTokens > 0)) {
+      set.setStats((prev) => ({ ...prev, contextTokens: snap.contextTokens ?? prev.contextTokens, contextLimit: snap.contextLimit || prev.contextLimit }))
     }
-    if (snap.activeGoal !== undefined) setActiveGoal(snap.activeGoal ?? null)
-    if (snap.agents) setAgentsSnapshot(snap.agents)
-    if (snap.jobs) setJobs(snap.jobs)
     if (Array.isArray(snap.deliverables)) {
       const scoped = filterDeliverablesForSession(snap.deliverables, nextSid)
-      setDeliverables(scoped)
-      setSelectedDeliverable((cur) => (cur && scoped.some((d) => d.id === cur.id) ? cur : null))
+      patch.deliverables = scoped
+      set.setSelectedDeliverable((cur) => (cur && scoped.some((d) => d.id === cur.id) ? cur : null))
     }
-    if (Array.isArray(snap.queuedPrompts)) setQueuedPrompts(snap.queuedPrompts)
-    if (snap.webConfig) setWebConfig(snap.webConfig)
-    if (snap.interruptedTurn !== undefined) setInterruptedTurn(snap.interruptedTurn ?? null)
-    if (snap.canRedo !== undefined) setCanRedo(Boolean(snap.canRedo))
-  }, [])
-
+    patchState(patch as Partial<SessionFields>)
+  }, [activeSessionIdRef, patchState, refs, set])
   const upsertTrajectoryEntry = useCallback((entry: TrajectoryEntry) => {
-    setTrajectory((prev) => {
+    set.setTrajectory((prev) => {
       const idx = prev.findIndex((e) => e.id === entry.id)
-      if (idx >= 0) {
-        const copy = [...prev]
-        copy[idx] = entry
-        return copy
-      }
-      return [...prev, entry]
+      return idx >= 0 ? prev.map((e, i) => (i === idx ? entry : e)) : [...prev, entry]
     })
-  }, [])
-
-  const refs = useMemo(
-    () => ({
-      activeSessionIdRef,
-      connectEpochRef,
-      sessionDataEpochRef,
-      liveStatusSeqRef,
-      pendingOptRef,
-      explicitNewSessionRef,
-      todoTrayUserToggledRef,
-      promptHistoryStateRef,
-      turnStartStatsRef,
-    }),
-    [],
-  )
-
-  const set = useMemo(
-    () => ({
-      setActiveWorkspacePath, setWorkspaceName, setActiveWorkspaceAdditionalFolders,
-      setWorkspaces, setSessions, setSessionsLoading, setActiveSessionId,
-      setMode, setApprovalMode, setPlanMode, setBusy, setCompacting, setCompactElapsedSec,
-      setTaskTrayOpen, setTurnRetry, setModel, setProtocol, setReasoningEffort,
-      setModelCatalog, setActiveModelMeta, setAutoCompactEnabled, setAutoCompactThresholdPercent,
-      setTeamCollaborationEnabled, setTeamBoard, setInterruptedTurn, setCanRedo,
-      setConfig, setSettings, setWebConfig, setJobs, setDeliverables, setSelectedDeliverable,
-      setQueuedPrompts, setRegistrySources, setRegistryCatalog, setTurns, setTrajectory,
-      setStats, setTodos, setFiles, setApprovals, setQuestions, setPlugins, setMarketplace,
-      setPluginCommands, setSkills, setPluginsDir, setMcpGateway, setHarnessOverview,
-      setHarnessLoading, setActiveNodeId, setActiveGoal, setAgentsSnapshot,
-    }),
-    [],
-  )
-
-  return {
-    streamingStore, refs, set,
-    activeWorkspacePath, rawWorkspaceName, activeWorkspaceAdditionalFolders,
-    workspaces, sessions, sessionsLoading, activeSessionId,
-    mode, approvalMode, planMode, busy, busyElapsedSec, compacting, compactElapsedSec,
-    taskTrayOpen, turnRetry, model, protocol, reasoningEffort, modelCatalog, activeModelMeta,
-    autoCompactEnabled, autoCompactThresholdPercent, teamCollaborationEnabled, teamBoard,
-    interruptedTurn, canRedo, config, settings, webConfig, jobs, deliverables, selectedDeliverable,
-    queuedPrompts, registrySources, registryCatalog, turns, trajectory, stats, todos, files,
-    approvals, questions, plugins, marketplace, pluginCommands, skills, pluginsDir, mcpGateway,
-    harnessOverview, harnessLoading, activeNodeId, activeGoal, agentsSnapshot,
-    clearTurnRetryIfActive, flushAllStreamingToTurns, applyPlugins, applySnapshot, upsertTrajectoryEntry,
-  }
+  }, [set])
+  return { ...state, streamingStore, refs, set, patchState, clearTurnRetryIfActive, flushAllStreamingToTurns, applyPlugins, applySnapshot, upsertTrajectoryEntry }
 }
-
 export type AppSessionState = ReturnType<typeof useAppSessionState>
