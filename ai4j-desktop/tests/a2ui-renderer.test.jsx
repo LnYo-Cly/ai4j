@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { A2uiSurfaceRenderer } from "../src/components/a2ui/A2uiSurfaceRenderer"
-import { AssistantTimelineBlocks } from "../src/components/ai/AssistantTimelineBlocks"
+import { ChatTurnItem } from "../src/components/workbench/ChatTurnItem"
 import {
   abortStreamingA2uiSurface,
   applyA2uiEnvelope,
@@ -232,18 +232,39 @@ test("Inline A2UI surfaces interleave chronologically inside AssistantTimelineBl
   expect(partition.unplaced).toHaveLength(0)
 
   const html = renderToStaticMarkup(
-    <AssistantTimelineBlocks
-      orderedTimeline={liveTurn.timeline}
-      turnStreaming
-      turnSources={[]}
-      chatProcessMode="compact"
+    <ChatTurnItem
+      turn={turns[0]}
+      turnSpacingClass=""
+      streamingStore={streamingStore}
+      hasFollowingAssistant={false}
+      precedingUserPrompt=""
+      inheritedContexts={[]}
+      isLatestAssistant={true}
+      turnDeliverables={[]}
+      expandedCompact={false}
+      copied={false}
+      usageOpen={false}
+      busy={true}
+      chatProcessMode="concise"
+      skillsByName={new Map()}
       slotRegistry={new UiSlotRegistry()}
       sharedSlotProps={{}}
+      onToggleCompact={() => {}}
+      onCopyTurnText={() => {}}
+      onRequestRewind={() => {}}
+      onRequestFork={() => {}}
+      onEditResend={() => {}}
+      onRegenerate={() => {}}
+      onContinueErrorTurn={() => {}}
+      onToggleFeedback={() => {}}
+      onToggleUsage={() => {}}
       onDisablePlugin={() => {}}
-      onOpenFile={() => {}}
+      onOpenWorkspaceFile={() => {}}
+      onOpenInApp={() => {}}
       resolveRawFileUrl={(p) => p}
       onZoomImage={() => {}}
-      a2uiSurfacesById={partition.byId}
+      onPreviewDeliverable={() => {}}
+      a2uiSurfaces={surfaces}
       a2uiCallbacks={{
         onUpdatePath: () => {},
         onAction: () => {},

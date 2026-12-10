@@ -7,7 +7,7 @@ import { LeftSidebar } from "../src/components/LeftSidebar"
 import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
 import { isLikelyFileHref, parseFileRef } from "../src/components/ui/file-icon"
 import { TooltipProvider } from "../src/components/ui/tooltip"
-import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
+import { UserTurnRow } from "../src/components/workbench/ChatTurnItem"
 import { resolveSnapshotSessionId } from "../src/lib/sessionSync"
 import {
   filterDeliverablesForSession,

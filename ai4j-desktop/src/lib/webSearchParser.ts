@@ -1,4 +1,4 @@
-import type { ChatTimelineItem, ChatToolCall } from "@/types"
+import type { ChatToolCall } from "@/types"
 
 export interface WebSearchResultItem {
   title: string
@@ -22,25 +22,6 @@ export interface ParsedWebToolPayload {
   fetchExcerpt?: string
   status?: number
 }
-
-export type ProcessTimelineItem = Extract<ChatTimelineItem, { kind: "thinking" | "tool" }>
-
-export type TimelineSegment =
-  | {
-      kind: "thought-chain"
-      id: string
-      items: ProcessTimelineItem[]
-      hasThinking: boolean
-      searchCount: number
-      toolCount: number
-      totalDurationMs: number
-      hasError: boolean
-    }
-  | {
-      kind: "single"
-      id: string
-      item: ChatTimelineItem
-    }
 
 const WEB_SEARCH_VERBS = new Set([
   "websearch",
@@ -233,66 +214,4 @@ export function parseWebToolPayload(tool: ChatToolCall): ParsedWebToolPayload {
     count: declaredCount,
     results,
   }
-}
-
-/**
- * Groups contiguous process blocks (`thinking` and `tool`) into a collapsible `thought-chain`
- * segment when there is at least one thinking block or 2+ consecutive tool calls, while leaving
- * isolated single tool calls unnested so single-action turns stay crisp without double headers.
- */
-export function groupTimelineSegments(items: ChatTimelineItem[]): TimelineSegment[] {
-  const segments: TimelineSegment[] = []
-  let buffer: ProcessTimelineItem[] = []
-
-  const flushBuffer = () => {
-    if (buffer.length === 0) return
-    const hasThinking = buffer.some((item) => item.kind === "thinking" && item.text.trim().length > 0)
-    if (buffer.length === 1 && !hasThinking) {
-      const only = buffer[0]
-      segments.push({ kind: "single", id: only.id, item: only })
-      buffer = []
-      return
-    }
-    let searchCount = 0
-    let toolCount = 0
-    let totalDurationMs = 0
-    let hasError = false
-    for (const step of buffer) {
-      if (step.kind === "tool") {
-        toolCount += 1
-        if (isWebToolVerb(step.tool.verb)) searchCount += 1
-        if (step.tool.durationMs > 0) totalDurationMs += step.tool.durationMs
-        if (step.tool.status === "error") hasError = true
-      }
-    }
-    segments.push({
-      kind: "thought-chain",
-      id: `chain-${buffer[0].id}`,
-      items: buffer,
-      hasThinking,
-      searchCount,
-      toolCount,
-      totalDurationMs,
-      hasError,
-    })
-    buffer = []
-  }
-
-  for (const item of items) {
-    if (item.kind === "thinking") {
-      if (item.text.trim().length > 0) {
-        buffer.push(item)
-      }
-      continue
-    }
-    if (item.kind === "tool") {
-      buffer.push(item)
-      continue
-    }
-    flushBuffer()
-    segments.push({ kind: "single", id: item.id, item })
-  }
-
-  flushBuffer()
-  return segments
 }

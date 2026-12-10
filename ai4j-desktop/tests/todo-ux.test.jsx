@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test"
+import { existsSync } from "node:fs"
+import { resolve } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
 import { TodoToolCard } from "../src/components/ai/TodoToolCard"
-import { FloatingTaskGoalTray } from "../src/components/workbench/FloatingTaskGoalTray"
 import { computeTodoProgress, isTodoToolVerb, parseTodoToolItems } from "../src/lib/todoHelpers"
 
 test("todoHelpers identifies verbs, parses normalized items, and computes progress", () => {
@@ -35,32 +36,29 @@ test("todoHelpers identifies verbs, parses normalized items, and computes progre
   expect(prog.focusText).toBe("Fixing auth filter")
 })
 
-test("FloatingTaskGoalTray surfaces activeForm focus text, progress counter, and checklist rows", () => {
+test("FloatingTaskGoalTray is deleted and TodoToolCard surfaces activeForm focus text, honest counter, and checklist rows without % bars", () => {
+  expect(existsSync(resolve(import.meta.dir, "../src/components/workbench/FloatingTaskGoalTray.tsx"))).toBe(false)
   const todos = [
     { id: "1", label: "Parse schema", status: "done" },
     { id: "2", label: "Update tray UI", activeForm: "Updating tray UI", status: "active" },
     { id: "3", label: "Run E2E", status: "pending" },
   ]
   const html = renderToStaticMarkup(
-    <FloatingTaskGoalTray
-      todos={todos}
-      taskTrayOpen={true}
-      onToggleTaskTray={() => {}}
-      mode="standard"
-      activeGoal={null}
-      goalEditing={false}
-      goalDraft=""
-      onChangeGoalDraft={() => {}}
-      onStartEditGoal={() => {}}
-      onCancelEditGoal={() => {}}
-      onSaveGoal={() => {}}
-      onDeleteGoal={() => {}}
-      onToggleGoalPause={() => {}}
-      onToggleGoalAutoContinue={() => {}}
+    <TodoToolCard
+      tool={{
+        id: "todo-check-1",
+        verb: "todo_write",
+        target: "",
+        status: "success",
+        durationMs: 10,
+        arguments: JSON.stringify({ todos }),
+      }}
+      processMode="expanded"
     />,
   )
-  expect(html).toContain('data-testid="floating-todo-tray"')
+  expect(html).toContain('data-testid="todo-tool-card"')
   expect(html).toContain("1/3")
+  expect(html).not.toContain("33%")
   expect(html).toContain("Updating tray UI")
   expect(html).toContain("Parse schema")
   expect(html).toContain("Run E2E")

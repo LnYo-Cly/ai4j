@@ -9,7 +9,6 @@ import type { ChatProcessMode } from "@/components/ai/AgentBlocks"
 import { normalizeModeKey } from "@/components/ai/ComposerParts"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
-import { InlineHarnessMicroCards } from "@/components/iceberg/InlineHarnessMicroCards"
 import { LeftSidebar } from "@/components/LeftSidebar"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 import { SETTINGS_COMPUTE_POOL_ID } from "@/components/settings/SettingsSidebar"
@@ -22,7 +21,6 @@ import { ComposerInteractionCards } from "@/components/workbench/ComposerInterac
 import { ComposerMetadataBar } from "@/components/workbench/ComposerMetadataBar"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
-import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
 import { BrandMark, modeDisplay } from "@/components/workbench/studioMeta"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
@@ -427,6 +425,20 @@ export default function App() {
     return Array.from(merged.values()).sort((a, b) => a.order - b.order)
   }, [slotRegistry, slotRevision])
 
+  const sessionHasGoalInteraction = useMemo(() => {
+    if (goalEditing) return true
+    return session.turns.some((turn) => {
+      if (turn.role === "user" && /^\s*\/goal\b/i.test(turn.text)) return true
+      if (turn.role !== "assistant") return false
+      const tools = [...(turn.tools || []), ...(turn.timeline || []).filter((i) => i.kind === "tool").map((i) => i.tool)]
+      return tools.some((tl) => {
+        const v = (tl.verb || "").toLowerCase()
+        const r = (tl.rawName || "").toLowerCase()
+        return v === "goal" || v === "harnessgoal" || r === "goal_manage" || r === "harness_goal_manage"
+      })
+    })
+  }, [goalEditing, session.turns])
+
   const composerCardElement = (
     <FloatingComposerCard
       client={client}
@@ -441,6 +453,22 @@ export default function App() {
       setEffortMenuOpen={setEffortMenuOpen}
       slotRegistry={slotRegistry}
       sharedSlotProps={sharedSlotProps}
+      sessionActiveGoal={sessionHasGoalInteraction ? session.activeGoal : null}
+      goalEditing={goalEditing}
+      goalDraft={goalDraft}
+      onChangeGoalDraft={setGoalDraft}
+      onStartEditGoal={(initial) => { setGoalDraft(initial); setGoalEditing(true) }}
+      onCancelEditGoal={() => setGoalEditing(false)}
+      onSaveGoal={() => void actions.handleSaveGoal()}
+      onDeleteGoal={() => void actions.handleDeleteGoal()}
+      onToggleGoalPause={() => void actions.handleToggleGoalPause()}
+      onToggleGoalAutoContinue={() => {
+        if (!session.activeGoal) return
+        void client.manageActiveGoal({ operation: "configure", autoContinue: !session.activeGoal.autoContinue }).then((res) => {
+          session.set.setActiveGoal(res.goal)
+          showToast(res.goal?.autoContinue ? "已开启 Goal 自动续跑（idle 时自动推进下一轮）" : "已关闭 Goal 自动续跑")
+        })
+      }}
       onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb}
       onOpenSideQuestion={conv.handleOpenSideQuestion}
       onPreviewImage={setLightboxImage}
@@ -778,12 +806,7 @@ export default function App() {
                       redoing={actions.redoing}
                       busy={session.busy}
                       isMac={isMac}
-                      composerCard={
-                        <>
-                          <InlineHarnessMicroCards items={iceberg.localMicroCards} workspacePath={session.activeWorkspacePath} showSecretEntry={iceberg.showSecretEntryCard} onCloseSecretEntry={() => iceberg.setShowSecretEntryCard(false)} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSaveSecretLocally={iceberg.handleSaveSecretLocally} onInspectTask={iceberg.handleInspectTask} />
-                          {composerCardElement}
-                        </>
-                      }
+                      composerCard={composerCardElement}
                       branchSlot={
                         <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={session.activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onBranchChanged={() => void daemon.connectDaemon()} onToast={showToast} />
                       }
@@ -865,34 +888,6 @@ export default function App() {
 
                       <div className="shrink-0 px-3 pt-1 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
                         <div style={{ maxWidth: `${readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
-                          <FloatingTaskGoalTray
-                            todos={session.todos}
-                            taskTrayOpen={session.taskTrayOpen}
-                            onToggleTaskTray={() => {
-                              session.refs.todoTrayUserToggledRef.current = true
-                              session.set.setTaskTrayOpen((v) => !v)
-                            }}
-                            mode={session.mode}
-                            activeGoal={session.activeGoal}
-                            goalEditing={goalEditing}
-                            goalDraft={goalDraft}
-                            onChangeGoalDraft={setGoalDraft}
-                            onStartEditGoal={(initial) => { setGoalDraft(initial); setGoalEditing(true) }}
-                            onCancelEditGoal={() => setGoalEditing(false)}
-                            onSaveGoal={() => void actions.handleSaveGoal()}
-                            onDeleteGoal={() => void actions.handleDeleteGoal()}
-                            onToggleGoalPause={() => void actions.handleToggleGoalPause()}
-                            onToggleGoalAutoContinue={() => {
-                              if (!session.activeGoal) return
-                              void client.manageActiveGoal({ operation: "configure", autoContinue: !session.activeGoal.autoContinue }).then((res) => {
-                                session.set.setActiveGoal(res.goal)
-                                showToast(res.goal?.autoContinue ? "已开启 Goal 自动续跑（idle 时自动推进下一轮）" : "已关闭 Goal 自动续跑")
-                              })
-                            }}
-                          />
-
-                          <InlineHarnessMicroCards items={iceberg.localMicroCards} workspacePath={session.activeWorkspacePath} showSecretEntry={iceberg.showSecretEntryCard} onCloseSecretEntry={() => iceberg.setShowSecretEntryCard(false)} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSaveSecretLocally={iceberg.handleSaveSecretLocally} onInspectTask={iceberg.handleInspectTask} />
-
                           <ComposerInteractionCards
                             queuedPrompts={session.queuedPrompts}
                             queuedTrayExpanded={composer.queuedTrayExpanded}
@@ -1077,6 +1072,9 @@ export default function App() {
             setEditingWorkspace={setEditingWorkspace}
             teamDisableConfirmOpen={teamDisableConfirmOpen}
             setTeamDisableConfirmOpen={setTeamDisableConfirmOpen}
+            secretVaultOpen={iceberg.showSecretEntryCard}
+            onCloseSecretVault={() => iceberg.setShowSecretEntryCard(false)}
+            onSaveSecretLocally={iceberg.handleSaveSecretLocally}
             onExportMarkdown={() => void conv.exportConversationMarkdown()}
             onOpenSecretVault={() => { setNavPage("workbench"); setWorkbenchTab("chat"); iceberg.setShowSecretEntryCard(true) }}
             onToggleTheme={chrome.handleToggleTheme}

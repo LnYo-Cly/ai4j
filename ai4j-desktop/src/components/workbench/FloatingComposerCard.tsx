@@ -1,4 +1,4 @@
-import { ArrowUp, Compass, Square, X } from "lucide-react"
+import { ArrowUp, Compass, Edit3, PauseCircle, PlayCircle, Square, Target, Trash2, X } from "lucide-react"
 import { useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -14,16 +14,20 @@ import {
   type InlineTokenComposerHandle,
 } from "@/components/ai/InlineTokenComposer"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
+import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
 import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
 import type { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
+import { useImeGuard } from "@/hooks/useImeGuard"
 import type { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { navigatePromptHistory } from "@/lib/promptHistory"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
 import { cn } from "@/lib/utils"
 import { SlotListView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
+import type { ActiveGoal } from "@/types"
 
 export interface FloatingComposerCardProps {
   client: DesktopDaemonClient
@@ -38,6 +42,16 @@ export interface FloatingComposerCardProps {
   setEffortMenuOpen: Dispatch<SetStateAction<boolean>>
   slotRegistry: UiSlotRegistry
   sharedSlotProps: Record<string, unknown>
+  sessionActiveGoal?: ActiveGoal | null
+  goalEditing?: boolean
+  goalDraft?: string
+  onChangeGoalDraft?: (val: string) => void
+  onStartEditGoal?: (initial: string) => void
+  onCancelEditGoal?: () => void
+  onSaveGoal?: () => void
+  onDeleteGoal?: () => void
+  onToggleGoalPause?: () => void
+  onToggleGoalAutoContinue?: () => void
   onOpenWorkspaceFile: (filePath: string) => void
   onOpenSideQuestion: (text?: string) => void
   onPreviewImage: (img: { src: string; name: string; path?: string }) => void
@@ -55,9 +69,12 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   const { t } = useTranslation()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const navigatingHistoryRef = useRef(false)
+  const goalIme = useImeGuard()
   const {
     client, connected, session, composer, composerDrop, knowledge, isEmptyLanding,
     composerRef, effortMenuOpen, setEffortMenuOpen, slotRegistry, sharedSlotProps,
+    sessionActiveGoal = null, goalEditing = false, goalDraft = "", onChangeGoalDraft,
+    onStartEditGoal, onCancelEditGoal, onSaveGoal, onDeleteGoal, onToggleGoalPause, onToggleGoalAutoContinue,
     onOpenWorkspaceFile, onOpenSideQuestion, onPreviewImage, onTogglePlanMode,
     onOpenSecretVault, onOpenRightDockFiles, onOpenKnowledgeWorkspace,
     onDisablePlugin, onSetReasoning, onOpenModelsPage, showToast,
@@ -262,6 +279,90 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
               <X className="hidden h-3 w-3 group-hover:inline" />
               <span>{t("composer.planActiveChip")}</span>
             </button>
+          )}
+
+          {(sessionActiveGoal || goalEditing) && (
+            <Popover open={goalEditing ? true : undefined} onOpenChange={(o) => { if (!o && goalEditing) onCancelEditGoal?.() }}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="session-goal-pill"
+                  className={cn(
+                    "inline-flex h-6 max-w-[180px] shrink-0 items-center gap-1 rounded-full border px-2 text-[11.5px] font-medium transition-colors cursor-pointer",
+                    sessionActiveGoal?.status === "paused"
+                      ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                      : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]",
+                  )}
+                >
+                  <Target className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{sessionActiveGoal?.title || t("taskGoalTray.setGoalBtn")}</span>
+                  {sessionActiveGoal?.maxGoalRounds ? (
+                    <span className="shrink-0 font-mono text-[10px] opacity-75">
+                      R{sessionActiveGoal.roundsStarted ?? 0}/{sessionActiveGoal.maxGoalRounds}
+                    </span>
+                  ) : null}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="start" sideOffset={8} className="w-80 rounded-2xl p-3 text-[12px]">
+                {goalEditing ? (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={goalDraft}
+                      onChange={(e) => onChangeGoalDraft?.(e.target.value)}
+                      {...goalIme.compositionProps}
+                      onKeyDown={(e) => {
+                        if (goalIme.shouldIgnoreKeyDown(e)) return
+                        if (e.key === "Enter") onSaveGoal?.()
+                        if (e.key === "Escape") onCancelEditGoal?.()
+                      }}
+                      placeholder={t("taskGoalTray.goalPlaceholder")}
+                      className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <Button size="sm" variant="ghost" onClick={onCancelEditGoal}>{t("common.cancel")}</Button>
+                      <Button size="sm" variant="primary" onClick={onSaveGoal}>{t("common.save")}</Button>
+                    </div>
+                  </div>
+                ) : sessionActiveGoal ? (
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+                          {sessionActiveGoal.status === "paused" ? t("taskGoalTray.goalPaused")
+                            : sessionActiveGoal.status === "completed" ? t("taskGoalTray.goalCompleted")
+                            : sessionActiveGoal.status === "blocked" ? t("taskGoalTray.goalBlocked")
+                            : t("taskGoalTray.goalActive")}
+                        </div>
+                        <div className="mt-0.5 break-words text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">{sessionActiveGoal.title}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button type="button" onClick={() => onStartEditGoal?.(sessionActiveGoal.title)} title={t("taskGoalTray.editGoalTip")} className="rounded-md p-1 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><Edit3 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={onToggleGoalPause} title={sessionActiveGoal.status === "paused" ? t("taskGoalTray.resumeGoalTip") : t("taskGoalTray.pauseGoalTip")} className="rounded-md p-1 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">{sessionActiveGoal.status === "paused" ? <PlayCircle className="h-3.5 w-3.5" /> : <PauseCircle className="h-3.5 w-3.5" />}</button>
+                        <button type="button" onClick={onDeleteGoal} title={t("taskGoalTray.deleteGoalTip")} className="rounded-md p-1 text-[var(--ai4j-text-dim)] hover:bg-rose-500/15 hover:text-rose-600 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] pt-2">
+                      <button
+                        type="button"
+                        onClick={onToggleGoalAutoContinue}
+                        title={t("taskGoalTray.autoContinueTip")}
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-[11px] font-medium cursor-pointer",
+                          sessionActiveGoal.autoContinue ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]",
+                        )}
+                      >
+                        {sessionActiveGoal.autoContinue ? t("taskGoalTray.autoContinueOn") : t("taskGoalTray.autoContinueOff")}
+                      </button>
+                      {sessionActiveGoal.maxGoalRounds && (
+                        <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">R{sessionActiveGoal.roundsStarted ?? 0}/{sessionActiveGoal.maxGoalRounds}</span>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </PopoverContent>
+            </Popover>
           )}
 
           <SlotListView

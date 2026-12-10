@@ -10,8 +10,7 @@ import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
 import { MermaidDiagramBlock } from "../src/components/ai/MermaidDiagramBlock"
 import { SideQuestionPanel } from "../src/components/ai/SideQuestionPanel"
 import { TelemetryPopovers } from "../src/components/ai/TelemetryPopovers"
-import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
-import { FloatingTaskGoalTray } from "../src/components/workbench/FloatingTaskGoalTray"
+import { AgentLoopFoldBlock } from "../src/components/workbench/AgentLoopFoldBlock"
 import { getBuiltinSlashCmds } from "../src/components/workbench/studioMeta"
 import { MemoryView } from "../src/components/MemoryView"
 import { ModelsView } from "../src/components/ModelsView"
@@ -21,7 +20,7 @@ import { RightDockAgentsTab } from "../src/components/dock/RightDockAgentsTab"
 import { TrajectoryInspectorPane } from "../src/components/trajectory/TrajectoryInspectorPane"
 import { trajectoryEntryToToolCall } from "../src/components/trajectory/trajectoryHelpers"
 import { TooltipProvider } from "../src/components/ui/tooltip"
-import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
+import { UserTurnRow } from "../src/components/workbench/ChatTurnItem"
 import { EmptyLandingHero } from "../src/components/workbench/EmptyLandingHero"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import { modernUiEn, modernUiZh } from "../src/i18n/locales/viewsModernUi"
@@ -114,25 +113,26 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
     expect(folded.visibleText.startsWith("line 13")).toBe(true)
   })
 
-  test("ThoughtChainGroup preserves both search and non-search tool counts and groups exploration calls", () => {
-    const items = [
+  test("AgentLoopFoldBlock preserves both search and non-search tool counts and groups exploration calls", () => {
+    const steps = [
+      { id: "s1", kind: "tool", tool: { id: "s1", verb: "web_search", target: "ai4j docs", status: "success", summary: "", durationMs: 20 } },
+      { id: "s2", kind: "tool", tool: { id: "s2", verb: "web_fetch", target: "https://example.com", status: "success", summary: "", durationMs: 30 } },
       { id: "t1", kind: "tool", tool: { id: "t1", verb: "read", target: "a.ts", status: "success", summary: "", durationMs: 10 } },
       { id: "t2", kind: "tool", tool: { id: "t2", verb: "grep", target: "foo", status: "success", summary: "", durationMs: 12 } },
       { id: "t3", kind: "tool", tool: { id: "t3", verb: "bash", target: "mvn test", status: "success", summary: "", durationMs: 100 } },
     ]
     const html = renderToStaticMarkup(
-      <ThoughtChainGroup
-        items={items}
-        hasThinking={false}
-        searchCount={2}
-        toolCount={5}
+      <AgentLoopFoldBlock
+        steps={steps}
+        running={false}
+        defaultExpanded={true}
         totalDurationMs={1200}
-        hasError={false}
         processMode="expanded"
       />,
     )
     expect(html).toContain("2")
     expect(html).toContain("3")
+    expect(html).toContain('data-testid="exploration-group-toggle"')
     expect(html).toContain("mvn test")
   })
 
@@ -339,7 +339,7 @@ describe("Desktop UI Modernization (Wave 2)", () => {
       "src/components/modals/WorkspaceCloudUploadForm.tsx",
       "src/components/modals/WorkspaceSshForm.tsx",
       "src/components/ai/SideQuestionPanel.tsx",
-      "src/components/workbench/ChatTurnAuxiliary.tsx",
+      "src/components/workbench/AgentLoopFoldBlock.tsx",
       "src/components/workbench/ChatTurnItem.tsx",
       "src/components/workbench/LivePreviewPane.tsx",
       "src/components/trajectory/TrajectoryInspectorPane.tsx",
@@ -698,7 +698,7 @@ describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Ove
       "src/components/modals/EditWorkspaceModal.tsx",
       "src/components/modals/SessionActionModals.tsx",
       "src/components/modals/UpdateAvailableModal.tsx",
-      "src/components/workbench/FloatingTaskGoalTray.tsx",
+      "src/components/workbench/AgentLoopFoldBlock.tsx",
       "src/components/ai/ConversationMinimap.tsx",
       "src/components/ai/MermaidDiagramBlock.tsx",
       "src/components/workbench/studioMeta.tsx",
@@ -803,21 +803,14 @@ describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Ove
             patch={"--- a/src/App.tsx\n+++ b/src/App.tsx\n@@ -1 +1 @@\n-old\n+new"}
             onOpenInDock={() => {}}
           />
-          <FloatingTaskGoalTray
-            todos={[{ id: "1", label: "Check build", status: "active", activeForm: "Checking build" }]}
-            taskTrayOpen
-            onToggleTaskTray={() => {}}
-            mode="harness"
-            activeGoal={{ title: "Ship Wave 3B", status: "active", autoContinue: true }}
-            goalEditing={false}
-            goalDraft=""
-            onChangeGoalDraft={() => {}}
-            onStartEditGoal={() => {}}
-            onCancelEditGoal={() => {}}
-            onSaveGoal={() => {}}
-            onDeleteGoal={() => {}}
-            onToggleGoalPause={() => {}}
-            onToggleGoalAutoContinue={() => {}}
+          <AgentLoopFoldBlock
+            steps={[
+              { id: "w3b-1", kind: "thinking", text: "Checking build steps" },
+              { id: "w3b-2", kind: "action", label: "Check build", detail: "Checking build", status: "running" },
+            ]}
+            running={true}
+            elapsedSec={12}
+            defaultExpanded={true}
           />
           <ConversationMinimap
             activeTurnId="t1"
@@ -836,7 +829,8 @@ describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Ove
       )
       expect(blocksHtml).toContain("Context injection")
       expect(blocksHtml).toContain("Review")
-      expect(blocksHtml).toContain("Auto-continue")
+      expect(blocksHtml).toContain("Check build")
+      expect(i18n.t("taskGoalTray.autoContinueOn")).toContain("Auto-continue")
       expect(/[\u4e00-\u9fff]/.test(blocksHtml)).toBe(false)
 
       const cmds = getBuiltinSlashCmds((k) => i18n.t(k))
