@@ -2,38 +2,27 @@ import { ArrowDown, RefreshCw, Terminal } from "lucide-react"
 import React, { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
-import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
-import { splitContextInjections, type ChatProcessMode } from "@/components/ai/AgentBlocks"
+import { splitContextInjections } from "@/components/ai/AgentBlocks"
 import { ConversationMinimap, type MinimapCompactBoundary, type MinimapTurnPair } from "@/components/ai/ConversationMinimap"
 import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { ActiveTurnStatusBar } from "@/components/workbench/ActiveTurnStatusBar"
-import { ChatTurnItem, type LightboxImageInfo } from "@/components/workbench/ChatTurnItem"
+import { ChatTurnItem, type ChatTurnSharedProps } from "@/components/workbench/ChatTurnItem"
 import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
 import { filterDeliverablesForSession, selectUnattachedDeliverables } from "@/lib/deliverableScope"
-import type { StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { cn } from "@/lib/utils"
-import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
-import type { ChatTurn, ContextInjectionItem, DeliverableItem, ExternalAppTarget, SkillItem } from "@/types"
+import type { ChatTurn, ContextInjectionItem, DeliverableItem } from "@/types"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
 
-export interface TurnRetryBannerState {
-  turnId: string
-  attempt: number
-  maxRetries: number
-  delayMs: number
-  reason: string
-  resetPartial: boolean
-}
+export interface TurnRetryBannerState { turnId: string; attempt: number; maxRetries: number; delayMs: number; reason: string; resetPartial: boolean }
 
-export interface ChatMessageStreamProps {
+export interface ChatMessageStreamProps extends ChatTurnSharedProps {
   turns: ChatTurn[]
   visibleTurnsWindow: number
   loadingOlderHistory: boolean
   activeSessionId: string | null
   readingMaxWidthPx: number
-  streamingStore: StreamingDeltaStore
   deliverables: DeliverableItem[]
   minimapTurnPairs: MinimapTurnPair[]
   activeMinimapTurnId: string | null
@@ -42,15 +31,10 @@ export interface ChatMessageStreamProps {
   copiedTurnId: string | null
   openTurnUsageId: string | null
   turnFeedback: Record<string, "up" | "down">
-  busy: boolean
   busyElapsedSec: number
   compacting: boolean
   compactElapsedSec: number
   turnRetry: TurnRetryBannerState | null
-  chatProcessMode: ChatProcessMode
-  skillsByName: Map<string, SkillItem>
-  slotRegistry: UiSlotRegistry
-  sharedSlotProps: Record<string, unknown>
   chatScrollRef: React.RefObject<HTMLDivElement | null>
   chatBottomRef: React.RefObject<HTMLDivElement | null>
   isNearBottomRef: React.MutableRefObject<boolean>
@@ -61,230 +45,93 @@ export interface ChatMessageStreamProps {
   onJumpToTurn: (turnId: string, pairIndex: number, anchorId?: string) => void
   onQuoteSelection: (text: string) => void
   onOpenSideQuestion: (text: string) => void
-  onToggleCompact: (turnId: string) => void
-  onCopyTurnText: (turnId: string, text: string, toastMsg: string) => void
-  onRequestRewind: (target: { turnId: string; rawTurnId: string; userText: string }) => void
-  onRequestFork: (target: { turnId: string; rawTurnId: string; userText: string }) => void
-  onEditResend: (text: string) => void
-  onRegenerate: (prompt: string) => void
-  onContinueErrorTurn: () => void
-  onToggleFeedback: (turnId: string, value: "up" | "down") => void
-  onToggleUsage: (turnId: string) => void
-  onDisablePlugin: (pluginId: string) => void
-  onOpenWorkspaceFile: (
-    path: string,
-    opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean; preferDownload?: boolean },
-  ) => void
-  onReviewChanges?: () => void
-  onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
-  resolveRawFileUrl: (path: string, download?: boolean) => string
-  onZoomImage: (img: LightboxImageInfo) => void
-  onPreviewDeliverable: (item: DeliverableItem) => void
   a2uiInlineSurfacesByTurn?: Record<string, A2uiSurfaceState[]>
-  a2uiCallbacks?: A2uiTurnCallbacks
   knowledgeCitationsByTurn?: Record<string, KnowledgeCitationItem[]>
-  resolveKnowledgeMediaUrl?: (url: string) => string
-  onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
 }
 
-const EMPTY_CONTEXTS: ContextInjectionItem[] = []
-const EMPTY_DELIVERABLES: DeliverableItem[] = []
+const EMPTY_CTX: ContextInjectionItem[] = []
+const EMPTY_DELIV: DeliverableItem[] = []
 
 export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMessageStreamProps) {
-  const {
-    turns, visibleTurnsWindow, loadingOlderHistory, activeSessionId, readingMaxWidthPx, streamingStore,
-    deliverables, minimapTurnPairs, activeMinimapTurnId, minimapCompactBoundaries, expandedCompactIds,
-    copiedTurnId, openTurnUsageId, turnFeedback, busy, busyElapsedSec, compacting, compactElapsedSec,
-    turnRetry, chatProcessMode, skillsByName, slotRegistry, sharedSlotProps, chatScrollRef, chatBottomRef,
-    isNearBottomRef, showScrollDown, onShowScrollDownChange, onLoadOlderHistory, onScheduleMinimapSync,
-    onJumpToTurn, onQuoteSelection, onOpenSideQuestion, onToggleCompact, onCopyTurnText, onRequestRewind,
-    onRequestFork, onEditResend, onRegenerate, onContinueErrorTurn, onToggleFeedback, onToggleUsage,
-    onDisablePlugin, onOpenWorkspaceFile, onReviewChanges, onOpenInApp, resolveRawFileUrl, onZoomImage,
-    onPreviewDeliverable, a2uiInlineSurfacesByTurn, a2uiCallbacks, knowledgeCitationsByTurn,
-    resolveKnowledgeMediaUrl, onOpenKnowledgeCitation,
-  } = p
+  const { turns, busy, turnRetry } = p
   const { t } = useTranslation()
   const [scrollEdge, setScrollEdge] = useState({ top: false, bottom: false })
   const { contentRef, snapToBottomIfPinned, pinToBottom, scrollHandlers } = useSmartScrollPinning({
-    scrollRef: chatScrollRef,
-    isPinnedRef: isNearBottomRef,
-    reattachThresholdPx: 24,
-    detachThresholdPx: 80,
-    onPinnedChange: (pinned) => onShowScrollDownChange(!pinned),
+    scrollRef: p.chatScrollRef, isPinnedRef: p.isNearBottomRef, reattachThresholdPx: 24, detachThresholdPx: 80,
+    onPinnedChange: (pinned) => p.onShowScrollDownChange(!pinned),
   })
 
-  useEffect(() => streamingStore.subscribeAny(() => {
-    if (isNearBottomRef.current) window.requestAnimationFrame(() => snapToBottomIfPinned())
-  }), [streamingStore, isNearBottomRef, snapToBottomIfPinned])
+  useEffect(() => p.streamingStore.subscribeAny(() => { if (p.isNearBottomRef.current) window.requestAnimationFrame(() => snapToBottomIfPinned()) }), [p.streamingStore, p.isNearBottomRef, snapToBottomIfPinned])
 
   const lastTurn = turns[turns.length - 1]
   useEffect(() => {
-    if (!isNearBottomRef.current) return
+    if (!p.isNearBottomRef.current) return
     snapToBottomIfPinned()
-    onScheduleMinimapSync()
-  }, [
-    turns.length, lastTurn?.text.length, lastTurn?.thinking?.length, lastTurn?.tools?.length,
-    lastTurn?.timeline?.length, busy, compacting, isNearBottomRef, snapToBottomIfPinned, onScheduleMinimapSync,
-  ])
+    p.onScheduleMinimapSync()
+  }, [turns.length, lastTurn?.text.length, lastTurn?.thinking?.length, lastTurn?.tools?.length, lastTurn?.timeline?.length, busy, p.compacting, p.isNearBottomRef, snapToBottomIfPinned, p.onScheduleMinimapSync])
 
-  const latestCompletedAssistantId = useMemo(() => {
-    for (let i = turns.length - 1; i >= 0; i--) {
-      if (turns[i].role === "assistant" && !turns[i].streaming) return turns[i].id
-    }
-    return null
-  }, [turns])
-
-  const hasStreamingAssistantTurn = useMemo(
-    () => turns.some((item) => item.role === "assistant" && item.streaming),
-    [turns],
-  )
-
-  const sessionDeliverables = useMemo(
-    () => filterDeliverablesForSession(deliverables, activeSessionId),
-    [deliverables, activeSessionId],
-  )
-  const deliverablesByTurnId = useMemo(() => {
+  const latestCompletedId = [...turns].reverse().find((it) => it.role === "assistant" && !it.streaming)?.id ?? null
+  const hasStreamingAssistantTurn = turns.some((it) => it.role === "assistant" && it.streaming)
+  const sessionDelivs = useMemo(() => filterDeliverablesForSession(p.deliverables, p.activeSessionId), [p.deliverables, p.activeSessionId])
+  const delivsByTurn = useMemo(() => {
     const map = new Map<string, DeliverableItem[]>()
-    for (const d of sessionDeliverables) {
-      if (!d.turnId) continue
-      const list = map.get(d.turnId)
-      if (list) list.push(d)
-      else map.set(d.turnId, [d])
-    }
+    for (const d of sessionDelivs) if (d.turnId) map.set(d.turnId, [...(map.get(d.turnId) ?? []), d])
     return map
-  }, [sessionDeliverables])
-  const unattachedDeliverables = useMemo(
-    () => selectUnattachedDeliverables(sessionDeliverables, turns, activeSessionId),
-    [sessionDeliverables, turns, activeSessionId],
-  )
+  }, [sessionDelivs])
+  const unattachedDelivs = useMemo(() => selectUnattachedDeliverables(sessionDelivs, turns, p.activeSessionId), [sessionDelivs, turns, p.activeSessionId])
+  const offset = Math.max(0, turns.length - p.visibleTurnsWindow)
+  const visibleTurns = offset > 0 ? turns.slice(offset) : turns
 
-  const visibleOffset = turns.length > visibleTurnsWindow ? turns.length - visibleTurnsWindow : 0
-  const visibleTurns = useMemo(() => (visibleOffset > 0 ? turns.slice(visibleOffset) : turns), [turns, visibleOffset])
-
-  const assistantMetaByTurnId = useMemo(() => {
-    const map = new Map<string, { precedingUserPrompt: string; inheritedContexts: ContextInjectionItem[] }>()
-    let lastUserPrompt = ""
-    for (let i = 0; i < turns.length; i++) {
-      const item = turns[i]
-      if (item.role === "user") {
-        lastUserPrompt = splitContextInjections(item.text).cleanText.trim()
-        continue
+  const assistantMeta = useMemo(() => {
+    const map = new Map<string, { prompt: string; ctx: ContextInjectionItem[] }>()
+    let lastPrompt = ""
+    turns.forEach((item, i) => {
+      if (item.role === "user") lastPrompt = splitContextInjections(item.text).cleanText.trim()
+      else if (item.role === "assistant") {
+        const prev = i > 0 ? turns[i - 1] : null
+        const list: ContextInjectionItem[] = prev?.role === "user" ? (prev.contexts || []).map((c) => ({ source: c.source, body: c.body, supersedes: Boolean(c.supersedes) })) : []
+        if (prev?.role === "user") for (const ic of splitContextInjections(prev.text).contexts) if (!list.some((c) => c.source.toLowerCase() === ic.source.toLowerCase())) list.push(ic)
+        map.set(item.id, { prompt: lastPrompt, ctx: list.length ? list : EMPTY_CTX })
       }
-      if (item.role !== "assistant") continue
-      const prev = i > 0 ? turns[i - 1] : null
-      let inherited = EMPTY_CONTEXTS
-      if (prev && prev.role === "user") {
-        const list: ContextInjectionItem[] = (prev.contexts || []).map((c) => ({
-          source: c.source, body: c.body, supersedes: Boolean(c.supersedes),
-        }))
-        for (const ic of splitContextInjections(prev.text).contexts) {
-          if (!list.some((c) => c.source.toLowerCase() === ic.source.toLowerCase())) list.push(ic)
-        }
-        if (list.length > 0) inherited = list
-      }
-      map.set(item.id, { precedingUserPrompt: lastUserPrompt, inheritedContexts: inherited })
-    }
+    })
     return map
   }, [turns])
+
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    scrollHandlers.onScroll()
+    const el = e.currentTarget
+    const top = el.scrollTop > 12
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight > 12
+    setScrollEdge((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+    p.onScheduleMinimapSync()
+    if (el.scrollTop <= 80 && turns.length > p.visibleTurnsWindow && !p.loadingOlderHistory) p.onLoadOlderHistory(el.scrollHeight)
+  }
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <ConversationMinimap
-        turnPairs={minimapTurnPairs}
-        activeTurnId={activeMinimapTurnId}
-        compactBoundaries={minimapCompactBoundaries}
-        onJumpToTurn={onJumpToTurn}
-      />
-      <SelectionQuoteToolbar containerRef={chatScrollRef} onQuote={onQuoteSelection} onSideQuestion={onOpenSideQuestion} />
-      <div
-        ref={chatScrollRef}
-        onWheel={scrollHandlers.onWheel}
-        onTouchStart={scrollHandlers.onTouchStart}
-        onTouchMove={scrollHandlers.onTouchMove}
-        onTouchEnd={scrollHandlers.onTouchEnd}
-        onScroll={(e) => {
-          scrollHandlers.onScroll()
-          const el = e.currentTarget
-          const canUp = el.scrollTop > 12
-          const canDown = el.scrollHeight - el.scrollTop - el.clientHeight > 12
-          setScrollEdge((prev) => (prev.top === canUp && prev.bottom === canDown ? prev : { top: canUp, bottom: canDown }))
-          onScheduleMinimapSync()
-          if (el.scrollTop <= 80 && turns.length > visibleTurnsWindow && !loadingOlderHistory) {
-            onLoadOlderHistory(el.scrollHeight)
-          }
-        }}
-        className={cn(
-          "min-h-0 flex-1 overflow-y-auto px-6 py-6",
-          scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined,
-        )}
-      >
-        <div ref={contentRef} style={{ maxWidth: `${readingMaxWidthPx}px` }} className="mx-auto">
-          {loadingOlderHistory && (
-            <div className="flex items-center justify-center gap-2 py-2 text-[12px] text-zinc-400">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              <span>正在加载更多历史记录...</span>
-            </div>
-          )}
-
+      <div className="hidden md:block"><ConversationMinimap turnPairs={p.minimapTurnPairs} activeTurnId={p.activeMinimapTurnId} compactBoundaries={p.minimapCompactBoundaries} onJumpToTurn={p.onJumpToTurn} /></div>
+      <SelectionQuoteToolbar containerRef={p.chatScrollRef} onQuote={p.onQuoteSelection} onSideQuestion={p.onOpenSideQuestion} />
+      <div ref={p.chatScrollRef} onWheel={scrollHandlers.onWheel} onTouchStart={scrollHandlers.onTouchStart} onTouchMove={scrollHandlers.onTouchMove} onTouchEnd={scrollHandlers.onTouchEnd} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6", scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined)}>
+        <div ref={contentRef} style={{ maxWidth: `${p.readingMaxWidthPx}px` }} className="mx-auto min-w-0">
+          {p.loadingOlderHistory && <div className="flex items-center justify-center gap-2 py-2 text-[12px] text-zinc-400"><RefreshCw className="h-3.5 w-3.5 animate-spin" /><span>正在加载更多历史记录...</span></div>}
           {visibleTurns.map((turn, vIdx) => {
             const prev = vIdx > 0 ? visibleTurns[vIdx - 1] : null
             const spacing = vIdx === 0 ? "" : prev?.role === "user" && turn.role === "assistant" ? "mt-4" : turn.role === "compact" ? "mt-8" : "mt-10"
-            const rawTurnId = turn.id.endsWith("-a") ? turn.id.slice(0, -2) : turn.id.startsWith("a-") ? turn.id.slice(2) : turn.id
-            const meta = turn.role === "assistant" ? assistantMetaByTurnId.get(turn.id) : undefined
+            const rawId = turn.id.endsWith("-a") ? turn.id.slice(0, -2) : turn.id.startsWith("a-") ? turn.id.slice(2) : turn.id
+            const meta = turn.role === "assistant" ? assistantMeta.get(turn.id) : undefined
             return (
               <ChatTurnItem
-                key={turn.id}
-                turn={turn}
-                turnSpacingClass={spacing}
-                streamingStore={streamingStore}
-                hasFollowingAssistant={turns[visibleOffset + vIdx + 1]?.role === "assistant"}
-                precedingUserPrompt={meta?.precedingUserPrompt ?? ""}
-                inheritedContexts={meta?.inheritedContexts ?? EMPTY_CONTEXTS}
-                isLatestAssistant={turn.id === latestCompletedAssistantId}
-                turnDeliverables={turn.role === "assistant" ? (deliverablesByTurnId.get(rawTurnId) ?? EMPTY_DELIVERABLES) : EMPTY_DELIVERABLES}
-                expandedCompact={Boolean(expandedCompactIds[turn.id])}
-                copied={copiedTurnId === turn.id}
-                usageOpen={openTurnUsageId === turn.id}
-                feedback={turnFeedback[`${activeSessionId || "local"}:${turn.id}`]}
-                busy={busy}
-                busyElapsedSec={turn.streaming ? busyElapsedSec : undefined}
-                chatProcessMode={chatProcessMode}
-                skillsByName={skillsByName}
-                slotRegistry={slotRegistry}
-                sharedSlotProps={sharedSlotProps}
-                onToggleCompact={onToggleCompact}
-                onCopyTurnText={onCopyTurnText}
-                onRequestRewind={onRequestRewind}
-                onRequestFork={onRequestFork}
-                onEditResend={onEditResend}
-                onRegenerate={onRegenerate}
-                onContinueErrorTurn={onContinueErrorTurn}
-                onToggleFeedback={onToggleFeedback}
-                onToggleUsage={onToggleUsage}
-                onDisablePlugin={onDisablePlugin}
-                onOpenWorkspaceFile={onOpenWorkspaceFile}
-                onReviewChanges={onReviewChanges}
-                onOpenInApp={onOpenInApp}
-                resolveRawFileUrl={resolveRawFileUrl}
-                onZoomImage={onZoomImage}
-                onPreviewDeliverable={onPreviewDeliverable}
-                a2uiSurfaces={turn.role === "assistant" ? a2uiInlineSurfacesByTurn?.[turn.id] || a2uiInlineSurfacesByTurn?.[rawTurnId] : undefined}
-                a2uiCallbacks={a2uiCallbacks}
-                knowledgeCitations={turn.role === "assistant" ? knowledgeCitationsByTurn?.[turn.id] || knowledgeCitationsByTurn?.[rawTurnId] : undefined}
-                resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
-                onOpenKnowledgeCitation={onOpenKnowledgeCitation}
+                {...p} key={turn.id} turn={turn} turnSpacingClass={spacing} hasFollowingAssistant={turns[offset + vIdx + 1]?.role === "assistant"}
+                precedingUserPrompt={meta?.prompt ?? ""} inheritedContexts={meta?.ctx ?? EMPTY_CTX} isLatestAssistant={turn.id === latestCompletedId}
+                turnDeliverables={turn.role === "assistant" ? (delivsByTurn.get(rawId) ?? EMPTY_DELIV) : EMPTY_DELIV}
+                expandedCompact={Boolean(p.expandedCompactIds[turn.id])} copied={p.copiedTurnId === turn.id} usageOpen={p.openTurnUsageId === turn.id}
+                feedback={p.turnFeedback[`${p.activeSessionId || "local"}:${turn.id}`]} busyElapsedSec={turn.streaming ? p.busyElapsedSec : undefined}
+                a2uiSurfaces={turn.role === "assistant" ? p.a2uiInlineSurfacesByTurn?.[turn.id] || p.a2uiInlineSurfacesByTurn?.[rawId] : undefined}
+                knowledgeCitations={turn.role === "assistant" ? p.knowledgeCitationsByTurn?.[turn.id] || p.knowledgeCitationsByTurn?.[rawId] : undefined}
               />
             )
           })}
-
-          {unattachedDeliverables.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2.5 pt-1">
-              {unattachedDeliverables.slice(0, 6).map((d) => (
-                <ArtifactDeliverableCard key={d.id} deliverable={d} resolveRawFileUrl={resolveRawFileUrl} onPreview={onPreviewDeliverable} />
-              ))}
-            </div>
-          )}
-
+          {unattachedDelivs.length > 0 && <div className="mt-3 flex flex-wrap gap-2.5 pt-1">{unattachedDelivs.slice(0, 6).map((d) => <ArtifactDeliverableCard key={d.id} deliverable={d} resolveRawFileUrl={p.resolveRawFileUrl} onPreview={p.onPreviewDeliverable} />)}</div>}
           {turnRetry && (
             <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200/90 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-900/70 dark:bg-amber-500/16 dark:text-amber-200">
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
@@ -294,36 +141,25 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
                 {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-200/60 px-1.5 py-0.5 text-[10.5px] dark:bg-amber-900/70">断流重连</span>}
                 {turnRetry.reason && <div className="mt-0.5 truncate text-[11px] opacity-75">{turnRetry.reason}</div>}
               </div>
-              <span className="shrink-0 text-[10.5px] opacity-75">{t("chatModern.escTwiceAbort")}</span>
+              <span className="hidden shrink-0 text-[10.5px] opacity-75 sm:inline">{t("chatModern.escTwiceAbort")}</span>
             </div>
           )}
-
-          {busy && !hasStreamingAssistantTurn && !turnRetry && (
-            <ActiveTurnStatusBar turns={turns} streamingStore={streamingStore} busy={busy} busyElapsedSec={busyElapsedSec} hasRetry={false} />
-          )}
-
-          {compacting && (
+          {busy && !hasStreamingAssistantTurn && !turnRetry && <ActiveTurnStatusBar turns={turns} streamingStore={p.streamingStore} busy={busy} busyElapsedSec={p.busyElapsedSec} hasRetry={false} />}
+          {p.compacting && (
             <div className="flex items-center gap-2 py-1 text-[12.5px] text-[var(--ai4j-text-muted)]">
-              <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
-              <span className="font-mono font-medium text-[var(--ai4j-text-secondary)]">compact</span>
-              <span className="text-[var(--ai4j-text-dim)]">·</span>
-              <Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
-              {compactElapsedSec > 0 && <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{compactElapsedSec}s</span>}
+              <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="font-mono font-medium text-[var(--ai4j-text-secondary)]">compact</span>
+              <span className="text-[var(--ai4j-text-dim)]">·</span><Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
+              {p.compactElapsedSec > 0 && <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{p.compactElapsedSec}s</span>}
             </div>
           )}
-
-          <div ref={chatBottomRef} />
+          <div ref={p.chatBottomRef} />
         </div>
       </div>
-
-      {showScrollDown && (
-        <button
-          type="button"
-          onClick={() => { pinToBottom({ smooth: true }); onShowScrollDownChange(false) }}
-          title={t("chatModern.scrollToBottom")}
-          aria-label={t("chatModern.scrollToBottom")}
-          className="absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs transition hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
-        >
+      {p.showScrollDown && (
+        <button type="button" onClick={() => {
+          pinToBottom({ smooth: true })
+          p.onShowScrollDownChange(false)
+        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs transition hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] active:scale-95">
           {busy && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-surface-0)]" />}
           <ArrowDown className="h-3.5 w-3.5" />
         </button>
