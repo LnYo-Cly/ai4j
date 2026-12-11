@@ -78,7 +78,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
             <button key={id} type="button" data-testid={`settings-nav-${id}`} onClick={() => {
               onSelectSection(id)
               if (searchQuery) onSearchChange("")
-            }} className={cn("flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-colors sm:w-full cursor-pointer", selected ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+            }} className={cn("flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-all duration-150 sm:w-full cursor-pointer", selected ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
               <Icon className={cn("h-4 w-4 shrink-0 transition-colors", selected ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
               <span className="min-w-0 flex-1 truncate">{t(labelKey)}</span>
               {dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotColor)} />}

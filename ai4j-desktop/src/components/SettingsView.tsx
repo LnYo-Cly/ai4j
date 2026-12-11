@@ -150,22 +150,26 @@ export function SettingsView({
 
   return (
     <div data-testid="settings-view" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] sm:flex-row">
-      <SettingsSidebar width={railPane.size} activeId={nav.group} searchQuery={nav.query} remoteStatus={remoteStatus} poolAlertCount={poolAlertCount} onSelectSection={(id) => setNav((p) => ({ ...p, group: resolveSettingsGroup(id), query: "" }))} onSearchChange={(query) => setNav((p) => ({ ...p, query }))} />
+      <SettingsSidebar width={modal ? 208 : railPane.size} activeId={nav.group} searchQuery={nav.query} remoteStatus={remoteStatus} poolAlertCount={poolAlertCount} onSelectSection={(id) => setNav((p) => ({ ...p, group: resolveSettingsGroup(id), query: "" }))} onSearchChange={(query) => setNav((p) => ({ ...p, query }))} />
       {!modal && <ResizeHandle edge="grow-right" currentSize={railPane.size} minSize={180} maxSize={280} onResize={railPane.setSize} onReset={railPane.resetSize} className="hidden sm:block" />}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         <div
           data-tauri-drag-region={!modal || undefined}
           onMouseDown={modal ? undefined : handleTitlebarMouseDown}
-          className={cn("flex h-11 shrink-0 select-none items-center justify-end gap-2 px-5", !modal && hasOverlayWindowControls() && "pr-[148px]")}
+          className={cn(
+            "flex shrink-0 select-none items-center justify-end gap-2 px-5 sm:px-6",
+            modal ? "h-10" : "h-11",
+            !modal && hasOverlayWindowControls() && "pr-[148px]",
+          )}
         >
           {flash?.kind === "saved" && <span className="inline-flex items-center gap-1 rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent-text)]"><Check className="h-3.5 w-3.5" /><span>{flash.text}</span></span>}
           {modal && onClose && (
-            <button type="button" data-testid="settings-modal-close" aria-label={t("common.close")} onClick={onClose} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[var(--ai4j-radius-sm)] text-[var(--ai4j-text-muted)] transition-colors duration-200 hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
+            <button type="button" data-testid="settings-modal-close" aria-label={t("common.close")} onClick={onClose} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors duration-200 hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 sm:px-7">
+        <div className={cn("min-h-0 flex-1 overflow-y-auto px-5 pb-6 sm:px-6", modal ? "pt-0" : "pt-1")}>
           {flash?.kind === "error" && <SettingsAlert tone="danger" className="mx-auto mb-4 max-w-3xl py-2" action={<button type="button" onClick={() => setFlash(null)} className="shrink-0 rounded p-0.5 hover:bg-rose-500/15 cursor-pointer"><X className="h-3 w-3" /></button>}><span className="truncate">{flash.text}</span></SettingsAlert>}
 
           {q ? (

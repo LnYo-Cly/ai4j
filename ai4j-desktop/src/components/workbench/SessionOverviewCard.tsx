@@ -87,7 +87,7 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
   }
 
   return (
-    <div data-testid="session-overview-card" className={cn("flex flex-col overflow-hidden text-[var(--ai4j-text-primary)]", p.mobileSheet ? "max-h-[82dvh] w-full max-w-none bg-transparent" : "max-h-[78vh] w-[360px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] shadow-[var(--ai4j-shadow-lg)] backdrop-blur-md")}>
+    <div data-testid="session-overview-card" className={cn("flex flex-col overflow-hidden text-[var(--ai4j-text-primary)]", p.mobileSheet ? "max-h-[82dvh] w-full max-w-none bg-transparent" : "max-h-[78vh] w-[360px] max-w-[calc(100vw-24px)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] shadow-[var(--ai4j-shadow-lg)] backdrop-blur-md dark:ring-1 dark:ring-white/[0.08]")}>
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
         <span className="text-[12px] font-semibold tracking-tight">{t("overviewPanel.title")}</span>
         <div className="flex items-center gap-1">
@@ -97,7 +97,7 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
       </div>
       <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
         {pendingCount > 0 && (
-          <section data-testid="overview-pending-section" className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5">
+          <section data-testid="overview-pending-section" className="rounded-xl border border-[var(--radix-amber-6)]/70 bg-[var(--radix-amber-3)]/70 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-800 dark:text-amber-200"><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" /><span>{t("overviewPanel.pendingTitle")}</span><span className="font-mono text-[12px] tabular-nums">{pendingCount}</span></div>
               <button type="button" data-testid="overview-pending-open-btn" onClick={openDecisionsAll} className="cursor-pointer text-[12px] font-medium text-amber-800 underline-offset-2 hover:underline dark:text-amber-200">{t("overviewPanel.pendingViewAll", { count: pendingCount })}</button>
