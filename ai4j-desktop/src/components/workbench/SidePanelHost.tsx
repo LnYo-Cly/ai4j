@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, Bot, ChevronLeft, FileDiff, FileText, Folder, Globe, Maximize2, MessageSquareQuote, Minimize2, Puzzle, ShieldCheck, Terminal, Users, X } from "lucide-react"
+import { AlertTriangle, BookOpen, Bot, ChevronLeft, FileDiff, FileText, Folder, Globe, Maximize2, MessageSquareQuote, Minimize2, Puzzle, RefreshCw, ShieldCheck, Terminal, Users, X } from "lucide-react"
 import type React from "react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -14,12 +14,13 @@ import { TaskInspectDrawerPane } from "@/components/iceberg/TaskInspectDrawerPan
 import { KnowledgeCitationDockPane } from "@/components/knowledge/KnowledgeCitationDockPane"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { ResizeHandle } from "@/components/ui/resize-handle"
+import { SegmentedControl } from "@/components/ui/segmented-control"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { AsyncDecisionList, type AsyncDecisionListProps } from "@/components/workbench/AsyncDecisionList"
 import { LivePreviewPane } from "@/components/workbench/LivePreviewPane"
 import type { SessionOverviewCardProps } from "@/components/workbench/SessionOverviewCard"
 import { useMobileViewport } from "@/components/workbench/useMobileViewport"
-import { WorkerDetailPane, type WorkerDetailPaneProps } from "@/components/workbench/WorkerDetailPane"
+import { WorkerDetailPane, type WorkerDetailPaneProps, type WorkerPaneViewMode } from "@/components/workbench/WorkerDetailPane"
 import { normalizeReviewPath } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import { createAutoRevealSnapshot, detectAutoRevealTarget, isHtmlDeliverable, normalizeSidePanelTarget, resolveLivePreviewSource, type SidePanelTarget } from "@/lib/workbenchOverview"
@@ -100,6 +101,18 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const [jobView, setJobView] = useState<{ id: string | null; text: string }>({ id: null, text: "" })
   const [reviewed, setReviewed] = useState<Record<string, boolean>>({})
   const [preview, setPreview] = useState({ input: "", target: "", nonce: 0, viewport: "auto" as "auto" | 1280 | 860 | 390 })
+  const [workerViewMode, setWorkerViewMode] = useState<WorkerPaneViewMode>(target === "agents" ? "canvas" : "detail")
+  const prevWorkerSelRef = useRef(p.selectedWorkerId ?? null)
+  useEffect(() => {
+    if (target === "agents") setWorkerViewMode("canvas")
+    else if (target === "worker") setWorkerViewMode("detail")
+  }, [target])
+  useEffect(() => {
+    const next = p.selectedWorkerId ?? null
+    const prev = prevWorkerSelRef.current
+    prevWorkerSelRef.current = next
+    if (next && next !== prev) setWorkerViewMode("detail")
+  }, [p.selectedWorkerId])
 
   const loadRootTree = useCallback(async (rootOverride?: string) => {
     const targetRoot = rootOverride !== undefined ? rootOverride : tree.root
@@ -171,6 +184,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
 
   const activeFileTab = target.startsWith("file:") ? openFileTabs.find((ft) => `file:${ft.path.replace(/\\/g, "/")}` === target) ?? null : null
   const activePluginTab = pluginTabs.find((pt) => pt.key === target)
+  const isWorkerPanel = !activeFileTab && (target === "worker" || target === "agents") && !(target === "worker" && p.renderWorkerDetail)
+  const workerCount = p.agents?.activities?.length ?? 0
   const meta = TARGET_META[target]
   const TargetIcon = meta?.[1] ?? Puzzle
   const showWindowControlsInset = !isMobileSheet && hasOverlayWindowControls()
@@ -199,13 +214,27 @@ export function SidePanelHost(p: SidePanelHostProps) {
                 )
               })}
             </div>
+          ) : isWorkerPanel ? (
+            <div className={cn("flex min-w-0 flex-1 items-center", isMobileSheet ? "justify-end" : "justify-start")}>
+              <SegmentedControl<WorkerPaneViewMode>
+                size="xs"
+                value={workerViewMode}
+                onValueChange={setWorkerViewMode}
+                options={[
+                  { value: "detail", label: t("overviewPanel.workerViewDetail") },
+                  { value: "list", label: t("overviewPanel.workerViewList"), count: workerCount },
+                  { value: "canvas", label: t("overviewPanel.workerViewCanvas") },
+                ]}
+              />
+            </div>
           ) : (
             <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2"><TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{meta ? t(meta[0]) : activePluginTab?.title ?? target}</span></div>
           )}
           <div className="flex shrink-0 items-center gap-0.5">
+            {isWorkerPanel && p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className={HDR_BTN}><RefreshCw className="h-3.5 w-3.5" /></button>}
             {p.kbClient && p.knowledgeCitationTarget?.citation && target !== "knowledge" && <button type="button" data-testid="side-panel-knowledge-btn" onClick={() => p.onSelectTarget("knowledge")} title={t("knowledge.chat.citationDockTitle")} aria-label={t("knowledge.chat.citationDockTitle")} className={HDR_BTN}><BookOpen className="h-3.5 w-3.5" /></button>}
             {!isMobileSheet && <button type="button" data-testid="side-panel-wide-toggle" aria-pressed={isWide} aria-label={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} title={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} onClick={toggleWide} className={HDR_BTN}>{isWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>}
-            <button type="button" data-testid="side-panel-close-btn" aria-label={t("overviewPanel.closePanel")} title={t("overviewPanel.closePanel")} onClick={p.onClose} className={HDR_BTN}><X className="h-3.5 w-3.5" /></button>
+            {(!isMobileSheet || Boolean(activeFileTab)) && <button type="button" data-testid="side-panel-close-btn" aria-label={t("overviewPanel.closePanel")} title={t("overviewPanel.closePanel")} onClick={p.onClose} className={HDR_BTN}><X className="h-3.5 w-3.5" /></button>}
           </div>
         </div>
         <div className={cn("min-h-0 flex-1", activeFileTab || FLEX_TARGETS.has(target) ? "flex flex-col overflow-hidden" : "overflow-y-auto")}>
@@ -221,7 +250,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
           {target === "knowledge" && p.kbClient && <KnowledgeCitationDockPane kbClient={p.kbClient} target={p.knowledgeCitationTarget ?? null} onSelectTarget={p.onSelectKnowledgeCitation} onOpenInKnowledge={p.onOpenInKnowledge} onZoomImage={(img) => p.onZoomImage?.(img)} />}
           {(target === "worker" || target === "agents") && (
             <div data-testid="side-panel-worker-slot" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-              {target === "worker" && p.renderWorkerDetail ? p.renderWorkerDetail(p.selectedWorkerId ?? null) : <WorkerDetailPane client={p.client} agents={p.agents} selectedWorkerId={p.selectedWorkerId ?? null} onSelectWorkerId={p.onSelectWorkerId} initialViewMode={target === "agents" ? "canvas" : "detail"} harnessOverview={p.harnessOverview ?? null} harnessBlueprints={p.harnessBlueprints ?? []} harnessSquadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.slotProps?.session?.model ?? undefined} onRefreshAgents={p.onRefreshAgents} onFollowUpAgent={p.onFollowUpAgent} onOpenFile={p.onOpenFile} onToast={p.onToast} />}
+              {target === "worker" && p.renderWorkerDetail ? p.renderWorkerDetail(p.selectedWorkerId ?? null) : <WorkerDetailPane client={p.client} agents={p.agents} selectedWorkerId={p.selectedWorkerId ?? null} onSelectWorkerId={p.onSelectWorkerId} initialViewMode={target === "agents" ? "canvas" : "detail"} viewMode={workerViewMode} onViewModeChange={setWorkerViewMode} hideToolbar harnessOverview={p.harnessOverview ?? null} harnessBlueprints={p.harnessBlueprints ?? []} harnessSquadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.slotProps?.session?.model ?? undefined} onRefreshAgents={p.onRefreshAgents} onFollowUpAgent={p.onFollowUpAgent} onOpenFile={p.onOpenFile} onToast={p.onToast} />}
             </div>
           )}
           {activePluginTab && <div className="h-full overflow-y-auto"><SlotKeyedView entry={activePluginTab} slotId="rightdock.tab" props={p.slotProps ?? {}} onDisablePlugin={p.onDisablePlugin} /></div>}

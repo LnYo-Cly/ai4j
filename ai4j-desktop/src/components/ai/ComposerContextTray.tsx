@@ -1,4 +1,4 @@
-import { ClipboardType, FileAudio, FileVideo, MessageSquareQuote, MessagesSquare, Server, X } from "lucide-react"
+import { BookOpen, ClipboardType, FileAudio, FileVideo, MessageSquareQuote, MessagesSquare, Server, X } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { SelectedSkillChip } from "@/components/ai/ComposerParts"
@@ -8,11 +8,14 @@ import { cn } from "@/lib/utils"
 import type { PastedTextChip, QuotedSnippet, TypedBlock } from "@/types"
 
 interface ComposerContextTrayProps {
+  mountedDatasets?: Array<{ id: string; name: string }>
   selectedSkills?: SelectedSkillChip[]
   mentionedFiles: string[]
   quotes: QuotedSnippet[]
   pastedTexts?: PastedTextChip[]
   attachments: TypedBlock[]
+  onOpenKnowledgeMount?: () => void
+  onRemoveKnowledgeDataset?: (datasetId: string) => void
   onOpenFile?: (path: string) => void
   onRemoveSkill?: (cmd: string) => void
   onRemoveMentionedFile: (path: string) => void
@@ -47,15 +50,24 @@ function HoverPreviewChip({ open, onEnter, onLeave, tooltipCls, tooltip, childre
 }
 
 export function ComposerContextTray(props: ComposerContextTrayProps) {
-  const { selectedSkills = [], mentionedFiles, quotes, pastedTexts = [], attachments, onOpenFile, onRemoveSkill, onRemoveMentionedFile, onRemoveQuote, onSendQuoteToSideQuestion, onRemovePastedText, onRemoveAttachment, onPreviewImage } = props
+  const { mountedDatasets = [], selectedSkills = [], mentionedFiles, quotes, pastedTexts = [], attachments, onOpenKnowledgeMount, onRemoveKnowledgeDataset, onOpenFile, onRemoveSkill, onRemoveMentionedFile, onRemoveQuote, onSendQuoteToSideQuestion, onRemovePastedText, onRemoveAttachment, onPreviewImage } = props
   const { t } = useTranslation()
   const [hoveredQuoteId, setHoveredQuoteId] = useState<string | null>(null)
   const [previewPastedId, setPreviewPastedId] = useState<string | null>(null)
 
-  if (selectedSkills.length + mentionedFiles.length + quotes.length + pastedTexts.length + attachments.length === 0) return null
+  if (mountedDatasets.length + selectedSkills.length + mentionedFiles.length + quotes.length + pastedTexts.length + attachments.length === 0) return null
 
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] pb-2">
+      {mountedDatasets.map((ds) => (
+        <div key={`kb:${ds.id}`} data-testid={`composer-mounted-dataset-${ds.id}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--ai4j-accent)]">
+          <button type="button" onClick={() => onOpenKnowledgeMount?.()} title={t("knowledge.chat.mountPopoverTitle")} className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer">
+            <BookOpen className="h-3 w-3 shrink-0" />
+            <span className="max-w-[140px] truncate">{ds.name}</span>
+          </button>
+          {onRemoveKnowledgeDataset && <RemoveChipBtn onClick={() => onRemoveKnowledgeDataset(ds.id)} label={t("common.remove")} className="opacity-75 hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100" />}
+        </div>
+      ))}
       {selectedSkills.map((sk) => {
         const isMcp = sk.source === "mcp"
         return (

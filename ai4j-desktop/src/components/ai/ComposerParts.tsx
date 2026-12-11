@@ -1,5 +1,5 @@
-import { Check, ChevronDown, Code2, Compass, KeyRound, Loader2, PanelRight, Paperclip, Plus, Shield, ShieldAlert, ShieldCheck, Sparkles, Zap } from "lucide-react"
-import type { ReactNode } from "react"
+import { BookOpen, Check, ChevronDown, Code2, Compass, KeyRound, Loader2, PanelRight, Paperclip, Plus, Shield, ShieldAlert, ShieldCheck, Sparkles, Zap } from "lucide-react"
+import { type ReactNode, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tip } from "@/components/ui/tooltip"
@@ -116,19 +116,45 @@ export function PermissionDropdownButton({ approvalMode, onSelectApprovalMode }:
   )
 }
 
-export function ComposerPlusMenu({ planMode, onAttachClick, onTogglePlanMode, onOpenRightDock, onOpenSecretVault }: { planMode: boolean; onAttachClick: () => void; onTogglePlanMode: () => void; onOpenRightDock: () => void; onOpenSecretVault?: () => void }) {
+export function ComposerPlusMenu({ planMode, onAttachClick, onTogglePlanMode, onOpenRightDock, onOpenSecretVault, onOpenKnowledgeMount, mountedKnowledgeCount = 0, knowledgeDisabled = false }: { planMode: boolean; onAttachClick: () => void; onTogglePlanMode: () => void; onOpenRightDock: () => void; onOpenSecretVault?: () => void; onOpenKnowledgeMount?: () => void; mountedKnowledgeCount?: number; knowledgeDisabled?: boolean }) {
   const { t } = useTranslation()
+  const skipCloseFocusRef = useRef(false)
   return (
     <DropdownMenu>
       <Tip content={t("composer.plusTooltip")}>
         <DropdownMenuTrigger asChild>
-          <button type="button" data-testid="composer-plus-trigger" aria-label={t("composer.plusTooltip")} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer">
+          <button type="button" data-testid="composer-plus-trigger" aria-label={t("composer.plusTooltip")} className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer">
             <Plus className="h-4 w-4" />
+            {mountedKnowledgeCount > 0 && <span data-testid="composer-plus-kb-dot" aria-hidden="true" className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--ai4j-accent)]" />}
           </button>
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent side="top" align="start" className="w-56">
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        className="w-56"
+        onCloseAutoFocus={(e) => {
+          if (skipCloseFocusRef.current) {
+            e.preventDefault()
+            skipCloseFocusRef.current = false
+          }
+        }}
+      >
         <DropdownMenuItem onSelect={onAttachClick}><Paperclip className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("composer.attachFile")}</span></DropdownMenuItem>
+        {onOpenKnowledgeMount && (
+          <DropdownMenuItem
+            data-testid="composer-open-knowledge-mount"
+            disabled={knowledgeDisabled}
+            onSelect={() => {
+              skipCloseFocusRef.current = true
+              onOpenKnowledgeMount()
+            }}
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+            <span className="flex-1">{t("knowledge.chat.mountButtonLabel")}</span>
+            {mountedKnowledgeCount > 0 && <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ai4j-accent)]">{mountedKnowledgeCount}</span>}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={onTogglePlanMode}><Compass className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{planMode ? t("composer.exitPlanMode") : t("composer.enterPlanMode")}</span></DropdownMenuItem>
         {onOpenSecretVault && <DropdownMenuItem data-testid="composer-open-secret-vault" onSelect={onOpenSecretVault}><KeyRound className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /><span>{t("iceberg.openSecretVault")}</span></DropdownMenuItem>}
         <DropdownMenuSeparator />

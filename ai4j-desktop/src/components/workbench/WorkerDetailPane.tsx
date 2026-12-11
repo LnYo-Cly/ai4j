@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUp, Bot, ChevronLeft, Clock, Cpu, FileDiff, List, Loader2, Lock, MessageSquare, MessageSquarePlus, Network, RefreshCw, Search, Users, X } from "lucide-react"
+import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -19,6 +19,7 @@ type StatusFilter = "all" | NormalizedWorkerStatus
 export interface WorkerDetailPaneProps {
   client: Pick<DesktopDaemonClient, "steerExecution">; agents: AgentsSnapshot | null; selectedWorkerId?: string | null
   onSelectWorkerId?: (workerId: string | null) => void; initialViewMode?: WorkerPaneViewMode
+  viewMode?: WorkerPaneViewMode; onViewModeChange?: (mode: WorkerPaneViewMode) => void; hideToolbar?: boolean
   harnessOverview?: HarnessOverview | null; harnessBlueprints?: HarnessBlueprint[]; harnessSquadRuns?: HarnessSquadRun[]
   activeGoal?: ActiveGoal | null; workspaceName?: string; activeModel?: string; onRefreshAgents?: () => void; onFollowUpAgent?: (prompt: string) => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void; onToast?: (msg: string) => void
@@ -36,7 +37,12 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   const { t } = useTranslation()
   const activities = p.agents?.activities ?? []
   const initialViewMode = p.initialViewMode ?? "detail"
-  const [viewMode, setViewMode] = useState<WorkerPaneViewMode>(initialViewMode)
+  const [internalViewMode, setInternalViewMode] = useState<WorkerPaneViewMode>(initialViewMode)
+  const viewMode = p.viewMode ?? internalViewMode
+  const setViewMode = (next: WorkerPaneViewMode) => {
+    if (p.viewMode === undefined) setInternalViewMode(next)
+    p.onViewModeChange?.(next)
+  }
   const [activeId, setActiveId] = useState<string | null>(p.selectedWorkerId ?? null)
   const [listFilter, setListFilter] = useState<{ status: StatusFilter; query: string }>({ status: "all", query: "" })
   const [steer, setSteer] = useState<{ draft: string; busy: boolean; error: string | null }>({ draft: "", busy: false, error: null })
@@ -45,16 +51,19 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   const composerRef = useRef<InlineTokenComposerHandle | null>(null)
   const prevSelRef = useRef(p.selectedWorkerId ?? null)
 
-  useEffect(() => setViewMode(initialViewMode), [initialViewMode])
+  useEffect(() => {
+    if (p.viewMode === undefined) setInternalViewMode(initialViewMode)
+  }, [initialViewMode, p.viewMode])
   useEffect(() => {
     const next = p.selectedWorkerId ?? null
     const prev = prevSelRef.current
     prevSelRef.current = next
     if (next && next !== prev) {
       setActiveId(next)
-      setViewMode("detail")
+      if (p.viewMode === undefined) setInternalViewMode("detail")
+      p.onViewModeChange?.("detail")
     }
-  }, [p.selectedWorkerId])
+  }, [p.selectedWorkerId, p.viewMode, p.onViewModeChange])
 
   const worker: AgentActivityItem | null = !activities.length ? null : (activeId ? activities.find((a) => a.id === activeId) : undefined) ?? activities.find((a) => normalizeWorkerStatus(a.status) === "running") ?? activities[0]
   const status = worker ? normalizeWorkerStatus(worker.status) : "completed"
@@ -106,10 +115,12 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
 
   return (
     <div data-testid="worker-detail-pane" data-view-mode={viewMode} className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
-        <SegmentedControl<WorkerPaneViewMode> size="xs" value={viewMode} onValueChange={setViewMode} options={[{ value: "detail", label: t("overviewPanel.workerViewDetail"), icon: Bot }, { value: "list", label: t("overviewPanel.workerViewList"), icon: List, count: activities.length }, { value: "canvas", label: t("overviewPanel.workerViewCanvas"), icon: Network }]} />
-        {p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3.5 w-3.5" /></button>}
-      </div>
+      {!p.hideToolbar && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
+          <SegmentedControl<WorkerPaneViewMode> size="xs" value={viewMode} onValueChange={setViewMode} options={[{ value: "detail", label: t("overviewPanel.workerViewDetail") }, { value: "list", label: t("overviewPanel.workerViewList"), count: activities.length }, { value: "canvas", label: t("overviewPanel.workerViewCanvas") }]} />
+          {p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3.5 w-3.5" /></button>}
+        </div>
+      )}
       {viewMode === "canvas" ? (
         <OrchestrationCanvas compact agents={p.agents} blueprints={p.harnessBlueprints ?? []} squadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.activeModel} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onOpenFile={p.onOpenFile} onFollowUpAgent={p.onFollowUpAgent} />
       ) : viewMode === "list" ? (
@@ -143,13 +154,17 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-[12px] text-[var(--ai4j-text-dim)]"><Bot className="h-6 w-6 opacity-60" /><span>{t("overviewPanel.workerSlotEmpty")}</span></div>
       ) : (
         <>
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/60 px-3 py-2">
-            <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
               {activities.length > 1 && <button type="button" onClick={() => setViewMode("list")} title={t("overviewPanel.workerBackToList")} aria-label={t("overviewPanel.workerBackToList")} className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ChevronLeft className="h-3.5 w-3.5" /></button>}
               {catIcon(worker.category)}
               <div className="min-w-0">
-                <div className="truncate text-[12.5px] font-semibold leading-tight">{worker.label || worker.role || worker.id}</div>
-                <div className="flex flex-wrap items-center gap-x-2 font-mono text-[10px] text-[var(--ai4j-text-dim)]">{worker.taskId && <span>{worker.taskId}</span>}{worker.durationMs && worker.durationMs > 0 ? <span>{formatDuration(worker.durationMs)}</span> : null}{startedAtMs && <span className="inline-flex items-center gap-0.5"><Clock className="h-2.5 w-2.5" />{formatRelativeTime(startedAtMs)}</span>}</div>
+                <div className="truncate text-[13px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
+                  {worker.taskId && <span>{worker.taskId}</span>}
+                  {worker.durationMs && worker.durationMs > 0 ? <><span aria-hidden="true">·</span><span>{formatDuration(worker.durationMs)}</span></> : null}
+                  {startedAtMs && <><span aria-hidden="true">·</span><span>{formatRelativeTime(startedAtMs)}</span></>}
+                </div>
               </div>
             </div>
             <StatusBadge status={status} spin className="shrink-0" />
