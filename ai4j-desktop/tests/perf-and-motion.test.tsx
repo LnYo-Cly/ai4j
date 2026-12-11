@@ -67,6 +67,11 @@ describe("Desktop performance bundle diet & restrained micro-motion", () => {
     expect(streamSrc).not.toContain("[...turns].reverse()")
     expect(streamSrc).toContain("scrollRafRef")
     expect(streamSrc).toContain("cancelAnimationFrame")
+    const appSrc = readSrc("src/App.tsx")
+    expect(appSrc).toContain("[openDock, setActiveCitationTarget]")
+    expect(appSrc).not.toContain("[openDock, knowledge]")
+    expect(appSrc).toContain("[openDock, setSelectedDeliverable]")
+    expect(appSrc).not.toContain("[openDock, session.set]")
   })
 
   test("ChatTurnItem applies content-visibility containment to settled turns only, never streaming turns", () => {

@@ -226,10 +226,12 @@ export default function App() {
 
   const handleRegenerateTurn = useCallback((prompt: string) => { void handleSendRef.current(prompt) }, [])
   const handleContinueErrorTurn = useCallback(() => { void handleSendRef.current("请继续完成上一轮未完成的步骤") }, [])
+  const { setSelectedDeliverable } = session.set
+  const { setActiveCitationTarget } = knowledge
   const handleReviewChanges = useCallback(() => openDock("changes"), [openDock])
-  const handlePreviewDeliverable = useCallback((item: DeliverableItem) => openDock("deliverables", () => session.set.setSelectedDeliverable(item)), [openDock, session.set])
+  const handlePreviewDeliverable = useCallback((item: DeliverableItem) => openDock("deliverables", () => setSelectedDeliverable(item)), [openDock, setSelectedDeliverable])
   const resolveKnowledgeMediaUrl = useCallback((url: string) => knowledge.kbClient.resolveMediaUrl(url), [knowledge.kbClient])
-  const handleOpenKnowledgeCitation = useCallback((citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => openDock("knowledge", () => knowledge.setActiveCitationTarget({ citation, allCitations: all })), [openDock, knowledge])
+  const handleOpenKnowledgeCitation = useCallback((citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => openDock("knowledge", () => setActiveCitationTarget({ citation, allCitations: all })), [openDock, setActiveCitationTarget])
 
   const revealScopeKey = `${session.activeWorkspacePath || ""}::${session.activeSessionId || ""}`
   const autoRevealRef = useRef({ scope: revealScopeKey, snap: createAutoRevealSnapshot(session.deliverables, session.files) })
@@ -242,9 +244,9 @@ export default function App() {
     const hit = detectAutoRevealTarget(autoRevealRef.current.snap, session.deliverables, session.files)
     autoRevealRef.current.snap = nextSnap
     if (hit && navPage === "workbench" && !rightDockOpen) {
-      openDock(hit.target, hit.deliverable ? () => session.set.setSelectedDeliverable(hit.deliverable!) : undefined)
+      openDock(hit.target, hit.deliverable ? () => setSelectedDeliverable(hit.deliverable!) : undefined)
     }
-  }, [revealScopeKey, session.deliverables, session.files, navPage, rightDockOpen, openDock, session.set])
+  }, [revealScopeKey, session.deliverables, session.files, navPage, rightDockOpen, openDock, setSelectedDeliverable])
   const overviewPendingItems = useMemo(() => mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items), [iceberg.localMicroCards, iceberg.globalInbox.items])
   const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => {
     setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null })
