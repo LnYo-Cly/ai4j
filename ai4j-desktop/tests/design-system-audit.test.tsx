@@ -116,6 +116,8 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
 
     expect(harnessSrc).toContain('data-testid="harness-top-nav"')
     expect(harnessSrc).not.toContain("<aside")
+    const primaryMatches = harnessSrc.match(/testId:\s*"harness-nav-[a-z]+"/g) ?? []
+    expect(primaryMatches.length).toBe(5)
     expect(secondarySrc).toContain("h-[min(82dvh,640px)] w-[min(92vw,860px)]")
     expect(channelSrc).toContain("space-y-1")
     expect(channelSrc).not.toContain("divide-y")
