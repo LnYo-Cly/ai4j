@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, Bot, ChevronDown, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Sparkles, Terminal, X } from "lucide-react"
+import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Sparkles, Terminal, X } from "lucide-react"
 import type React from "react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -7,6 +7,7 @@ import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { normalizeReviewPath } from "@/lib/sessionTitle"
 import { cn, formatDuration } from "@/lib/utils"
 import { computeDiffTotals, deriveSessionKnowledgeCitations, deriveSessionSkillsUsed, isHtmlDeliverable, type AsyncSyncConflictItem, type SessionSkillUsage, type SidePanelTarget } from "@/lib/workbenchOverview"
+import { normalizeActivityQuadState, resolveAgentEntityKind } from "@/lib/workerRouting"
 import type { AgentsSnapshot, BackgroundJobItem, ChatTurn, DeliverableItem, HarnessOverview, JobsSnapshot, SkillItem } from "@/types"
 import type { IcebergInboxItem } from "@/types/iceberg"
 import type { DatasetView, KnowledgeCitationItem } from "@/types/knowledge"
@@ -118,7 +119,26 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
         </div>
         {activities.length > 0 && (
           <SectionBlock testId="overview-section-workers" title={t("overviewPanel.sectionWorkers")} count={activities.length} open={!collapsed.workers} onToggle={() => toggle("workers")} extra={<div className="flex items-center gap-1.5">{runningWorkers > 0 && <Badge variant="emerald">{t("overviewPanel.runningBadge", { count: runningWorkers })}</Badge>}<button type="button" onClick={() => jump("agents")} className="cursor-pointer text-[10.5px] font-medium text-[var(--ai4j-accent)] hover:underline">{t("overviewPanel.sectionWorkersCanvas")}</button></div>}>
-            {activities.slice(0, 6).map((act) => <OverviewRow key={act.id} icon={<Bot className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />} label={act.label || act.role || act.id} labelCls="font-medium" right={<span className="shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : act.status}</span>} onClick={() => fire(() => (p.onSelectWorker ? p.onSelectWorker(act.id) : p.onOpenTarget("worker")))} />)}
+            {activities.slice(0, 6).map((act) => {
+              const entity = resolveAgentEntityKind(act)
+              const quad = normalizeActivityQuadState(act, p.harnessOverview)
+              const dotCls = quad === "working" ? "bg-[var(--ai4j-accent)] animate-pulse" : quad === "needs_you" ? "bg-amber-500 animate-pulse" : quad === "blocked" ? "bg-[var(--ai4j-danger)]" : "bg-emerald-500"
+              return (
+                <OverviewRow
+                  key={act.id}
+                  icon={<span className={cn("h-2 w-2 shrink-0 rounded-full", dotCls)} />}
+                  label={act.label || act.role || act.id}
+                  labelCls="font-medium"
+                  right={(
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span data-testid={`overview-entity-kind-${act.id}`} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--ai4j-text-muted)]">{t(entity.labelKey)}</span>
+                      <span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
+                    </span>
+                  )}
+                  onClick={() => fire(() => (p.onSelectWorker ? p.onSelectWorker(act.id) : p.onOpenTarget("worker")))}
+                />
+              )
+            })}
           </SectionBlock>
         )}
         {jobList.length > 0 && (

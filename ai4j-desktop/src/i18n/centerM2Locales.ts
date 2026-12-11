@@ -107,5 +107,7 @@ export const { zh: centerM2Zh, en: centerM2En } = expandDotNamespaces({
     "list.ackedToast": ["已确认消息 {{id}}", "Acknowledged message {{id}}"],
     "list.repliedToast": ["已回复消息 {{id}}", "Replied to message {{id}}"],
     "list.sseRefreshHint": ["已通过 SSE 实时同步最新 Peer 消息", "Live synced via SSE peer.message_received"],
+    "list.threadCount": ["{{count}} 条对话", "{{count}} msg(s)"],
+    "list.directThread": ["直连协作", "Direct"],
   },
 })

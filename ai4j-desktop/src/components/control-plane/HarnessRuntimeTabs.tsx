@@ -1,5 +1,5 @@
 import {
-  Activity, Bot, CheckCircle2, ChevronRight, Cpu, FileDiff, KeyRound, List,
+  Activity, Bot, CheckCircle2, ChevronRight, Cpu, FileDiff, KeyRound, LayoutGrid, List,
   Loader2, Network, Play, Plus, ShieldCheck, Sparkles, Trash2, Users,
 } from "lucide-react"
 import { type ReactNode, useEffect, useMemo, useState } from "react"
@@ -15,6 +15,7 @@ import { A2aInboundServerCard } from "./A2aInboundServerCard"
 import { AcpClientDetectionBar } from "./AcpClientDetectionBar"
 import { RuntimeCliIcon } from "./AgentCliIcon"
 import { CopyButton, EmptyState, SearchField, SectionCard } from "./controlPlanePrimitives"
+import { LiveFloorPatrolGrid } from "./LiveFloorPatrolGrid"
 import {
   activityStatusLabel, formatCapabilityLabel, formatShortId, formatShortVersion,
   healthDot, healthLabel, type HarnessSubViewContext,
@@ -52,7 +53,7 @@ function MetaCell({ label, span2, children }: { label: string; span2?: boolean; 
 export function HarnessLiveFloorTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const { t } = useTranslation()
   const { overview, client, workspaceName, activeModel, onNavigate, onOpenFile, onSwitchToHarnessChat, onToast } = ctx
-  const [viewMode, setViewMode] = useState<"canvas" | "sessions">("canvas")
+  const [viewMode, setViewMode] = useState<"grid" | "canvas" | "sessions">("grid")
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null)
   const activities = overview?.agents?.activities ?? []
   const runningCount = (overview?.agents?.workerRunning ?? 0) + (overview?.agents?.subagentRunning ?? 0) + (overview?.agents?.teamRunning ?? 0)
@@ -60,15 +61,32 @@ export function HarnessLiveFloorTab({ ctx }: { ctx: HarnessSubViewContext }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-6 py-2.5">
-        <SegmentedControl<"canvas" | "sessions">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-4 py-2.5 sm:px-6">
+        <SegmentedControl<"grid" | "canvas" | "sessions">
           size="md" value={viewMode} onValueChange={setViewMode}
-          options={[{ value: "canvas", label: t("harness.runtime.canvas"), icon: Network }, { value: "sessions", label: t("harness.runtime.sessions"), icon: List, count: activities.length }]}
+          options={[
+            { value: "grid", label: t("harness.runtime.patrolGrid"), icon: LayoutGrid, count: activities.length },
+            { value: "canvas", label: t("harness.runtime.canvas"), icon: Network },
+            { value: "sessions", label: t("harness.runtime.sessions"), icon: List, count: activities.length },
+          ]}
         />
         <div className="text-[11.5px] text-[var(--ai4j-text-dim)]">{t("harness.runtime.liveSummary", { running: runningCount, squads: overview?.squadRuns?.length ?? 0 })}</div>
       </div>
 
-      {viewMode === "canvas" ? (
+      {viewMode === "grid" ? (
+        <LiveFloorPatrolGrid
+          client={client}
+          overview={overview}
+          activeModel={activeModel}
+          onInspectActivity={(id) => {
+            setSelectedActivityId(id)
+            setViewMode("sessions")
+          }}
+          onContinueInChat={(label) => onSwitchToHarnessChat(label)}
+          onOpenFile={onOpenFile}
+          onToast={onToast}
+        />
+      ) : viewMode === "canvas" ? (
         <OrchestrationCanvas
           agents={overview?.agents ?? null} blueprints={overview?.agentBlueprints ?? []} squadRuns={overview?.squadRuns ?? []}
           activeGoal={overview?.activeGoal} workspaceName={workspaceName} activeModel={activeModel} client={client}
