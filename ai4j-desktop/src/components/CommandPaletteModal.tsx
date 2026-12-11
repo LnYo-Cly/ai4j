@@ -1,7 +1,7 @@
 import {
-  BarChart3, Brain, Check, Code2, Cpu, Database, Download, Folder, FolderX, GitBranch, Globe, Inbox,
+  BarChart3, Brain, Check, Cpu, Database, Download, Folder, FolderX, GitBranch, Globe, Inbox,
   KeyRound, Keyboard, Languages, MessageSquare, Minimize2, Moon, PanelLeft, PanelRight, Plus, Puzzle,
-  Search, Settings, ShieldCheck, Sparkles, Sun, Undo2, Zap,
+  Search, Settings, ShieldCheck, Sparkles, Sun, Undo2,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -15,7 +15,7 @@ import { cn, formatRelativeTime } from "@/lib/utils"
 import type { AgentMode, NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
 
 export interface CommandPaletteModalProps {
-  open: boolean; onClose: () => void; isMac: boolean; mode: AgentMode; theme: "light" | "dark"
+  open: boolean; onClose: () => void; isMac: boolean; mode?: AgentMode; theme: "light" | "dark"
   sidebarOpen: boolean; rightDockOpen: boolean; sessions: SessionListItem[]; activeSessionId: string | null
   workspaces?: SessionSnapshot[]; activeWorkspacePath?: string | null; onSelectWorkspace?: (workspacePath: string) => void
   models?: string[]; activeModel?: string; onSelectModel?: (model: string) => void
@@ -23,14 +23,14 @@ export interface CommandPaletteModalProps {
   onOpenDistillKnowledge?: () => void; onOpenSecretVault?: () => void
   onToggleTheme: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
   onOpenPreview: () => void; onOpenShortcuts: () => void; onNavigate: (page: NavPage, tab?: WorkbenchTab) => void
-  onChangeMode: (mode: AgentMode) => void; onResumeSession: (sessionId: string) => void
+  onChangeMode?: (mode: AgentMode) => void; onResumeSession: (sessionId: string) => void
 }
 
-type GroupId = "quick" | "workspace" | "model" | "nav" | "mode" | "session"
+type GroupId = "quick" | "workspace" | "model" | "nav" | "session"
 interface PaletteItem { id: string; group: GroupId; title: string; subtitle?: string; keywords?: string; shortcut?: string; badge?: string; active?: boolean; icon: React.ReactNode; run: () => void }
 
-const GROUP_ORDER: GroupId[] = ["quick", "workspace", "model", "nav", "mode", "session"]
-const GROUP_LABEL_KEYS: Record<GroupId, string> = { quick: "palette.groupActions", workspace: "palette.groupWorkspaces", model: "palette.groupModels", nav: "palette.groupNav", mode: "paletteWave3.groupMode", session: "palette.groupSessions" }
+const GROUP_ORDER: GroupId[] = ["quick", "workspace", "model", "nav", "session"]
+const GROUP_LABEL_KEYS: Record<GroupId, string> = { quick: "palette.groupActions", workspace: "palette.groupWorkspaces", model: "palette.groupModels", nav: "palette.groupNav", session: "palette.groupSessions" }
 const DEFAULT_CAPS: Partial<Record<GroupId, number>> = { session: 6, workspace: 5, model: 4 }
 const ic = (Icon: typeof Plus, cls = "text-[var(--ai4j-text-muted)]") => <Icon className={cn("h-4 w-4", cls)} />
 const ACC = "text-[var(--ai4j-accent)]"
@@ -53,11 +53,11 @@ function fuzzyScore(text: string, query: string): number {
 }
 
 export function CommandPaletteModal({
-  open, onClose, isMac, mode, theme, sidebarOpen, sessions, activeSessionId,
+  open, onClose, isMac, theme, sidebarOpen, sessions, activeSessionId,
   workspaces = [], activeWorkspacePath, onSelectWorkspace, models = [], activeModel, onSelectModel,
   onNewSession, onCompact, onUndo, onExportMarkdown, onOpenDistillKnowledge, onOpenSecretVault,
   onToggleTheme, onToggleSidebar, onToggleRightDock, onOpenPreview, onOpenShortcuts,
-  onNavigate, onChangeMode, onResumeSession,
+  onNavigate, onResumeSession,
 }: CommandPaletteModalProps) {
   const { t } = useTranslation()
   const [query, setQuery] = useState("")
@@ -105,9 +105,6 @@ export function CommandPaletteModal({
       mk("nav:plugins", "nav", "paletteWave3.navPlugins", () => onNavigate("plugins"), ic(Puzzle), undefined, "plugins mcp marketplace skills"),
       mk("nav:models", "nav", "paletteWave3.navModels", () => onNavigate("models"), ic(Cpu), undefined, "models provider api key"),
       mk("nav:settings", "nav", "sidebar.settings", () => onNavigate("settings"), ic(Settings), undefined, "settings preferences config"),
-      ...([["standard", ShieldCheck, ACC, mode === "standard" || mode === "build" || mode === "harness"], ["ptc", Code2, "text-indigo-500", mode === "ptc"], ["minimal", Zap, "text-amber-500", mode === "minimal"], ["creator", Sparkles, "text-violet-500", mode === "creator"]] as const).map(([id, Icon, cls, active]) => ({
-        id: `mode:${id}`, group: "mode" as const, title: t("paletteWave3.modeItemTitle", { label: t(`modes.${id}.label`) }), subtitle: t(`modes.${id}.desc`), keywords: `mode ${id} ${t(`modes.${id}.label`)}`, active, badge: active ? currentTag : undefined, icon: ic(Icon, cls), run: () => onChangeMode(id as AgentMode),
-      })),
     ]
     if (onSelectWorkspace) {
       const noProj = isNoProjectWorkspace(activeWorkspacePath)
@@ -126,7 +123,7 @@ export function CommandPaletteModal({
       items.push({ id: `session:${s.sessionId}`, group: "session", title: sanitizeSessionTitle(s.summary, s.sessionId, t("paletteWave3.unnamedSession")), subtitle: [s.model, formatRelativeTime(s.updatedAt)].filter(Boolean).join(" · ") || s.sessionId.slice(0, 12), keywords: `${s.sessionId} ${s.model || ""} session`, badge: active ? currentTag : undefined, active, icon: ic(MessageSquare, "text-[var(--ai4j-text-dim)]"), run: () => onResumeSession(s.sessionId) })
     }
     return items
-  }, [activeModel, activeSessionId, activeWorkspacePath, currentTag, defaultWsLabel, mod, mode, models, onChangeMode, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenDistillKnowledge, onOpenPreview, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
+  }, [activeModel, activeSessionId, activeWorkspacePath, currentTag, defaultWsLabel, mod, models, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenDistillKnowledge, onOpenPreview, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
 
   const grouped = useMemo(() => {
     const q = query.trim()

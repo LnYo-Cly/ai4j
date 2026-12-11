@@ -32,9 +32,7 @@ final class RuntimeSettingsSections {
         sections.add(section("appearance", "外观与皮肤", "桌面端 GUI 与终端 TUI 独立外观、参数化皮肤与主题导入导出", "palette", 12,
                 Collections.<Map<String, Object>>emptyList()));
 
-        sections.add(section("agent", "Agent 与上下文", "默认预设、大输出自动裁剪、上下文压缩与自动重试重连", "bot", 20, Arrays.asList(
-                selectField("defaultPreset", "默认预设", "新建会话时的默认 Agent 预设",
-                        Arrays.asList("standard", "harness", "ptc", "minimal", "creator")),
+        sections.add(section("agent", "Agent 与上下文", "大输出自动裁剪、上下文压缩与自动重试重连", "bot", 20, Arrays.asList(
                 boolField("retryEnabled", "自动重试与断流重连", "遇到 429 限流、5xx 过载或网络抖动时自动指数退避重连"),
                 numberField("maxRetries", "最大自动重试次数", "单次模型请求的最大自动重试次数（默认 4 次）", 0, 10),
                 numberField("retryInitialDelayMs", "初始重试退避 (ms)", "首次重试等待时长，后续按指数退避 + 抖动递增", 200, 10000),

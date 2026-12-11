@@ -76,7 +76,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
   return (
     <>
       <CommandPaletteModal
-        open={modals.palette} onClose={() => setModal("palette", false)} isMac={p.isMac} mode={session.mode} theme={chrome.theme}
+        open={modals.palette} onClose={() => setModal("palette", false)} isMac={p.isMac} theme={chrome.theme}
         sidebarOpen={p.isMobileViewport ? chrome.mobileDrawerOpen : p.sidebarOpen} rightDockOpen={p.rightDockOpen}
         sessions={session.sessions} activeSessionId={session.activeSessionId} workspaces={session.workspaces} activeWorkspacePath={session.activeWorkspacePath}
         onSelectWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} models={session.modelCatalog.map((m) => m.id)} activeModel={session.model}
@@ -89,7 +89,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
         onExportMarkdown={() => void conv.exportConversationMarkdown()} onOpenDistillKnowledge={session.turns.length > 0 ? () => setModal("distill", true) : undefined}
         onOpenSecretVault={p.onOpenSecretVault} onToggleTheme={chrome.handleToggleTheme} onToggleSidebar={p.onToggleSidebar} onToggleRightDock={p.onToggleRightDock}
         onOpenPreview={p.onOpenPreview} onOpenShortcuts={() => setModal("shortcuts", true)} onNavigate={p.onNavigate}
-        onChangeMode={(m) => void actions.handleModeChange(m)} onResumeSession={(sid) => void actions.handleResumeSession(sid)}
+        onResumeSession={(sid) => void actions.handleResumeSession(sid)}
       />
       <ShortcutsModal open={modals.shortcuts} isMac={p.isMac} onClose={() => setModal("shortcuts", false)} />
       <ImageLightboxModal image={p.lightboxImage} onClose={() => p.setLightboxImage(null)} />
