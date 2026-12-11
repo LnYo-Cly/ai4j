@@ -2,7 +2,7 @@ import { ArrowUp, Compass, Edit3, PauseCircle, PlayCircle, Square, Target, Trash
 import { useMemo, useRef, useState, type MutableRefObject } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, ModeDropdownButton, PermissionDropdownButton, SlashCommandPopup } from "@/components/ai/ComposerParts"
+import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, PermissionDropdownButton, SlashCommandPopup } from "@/components/ai/ComposerParts"
 import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
@@ -124,7 +124,6 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   const fusedControls = (
     <>
       <PermissionDropdownButton approvalMode={session.approvalMode} compact onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)} />
-      <ModeDropdownButton mode={session.mode} switching={actions.modeSwitching} compact side="top" onSelectMode={(m) => void actions.handleModeChange(m)} />
       <SlotListView registry={p.slotRegistry} slotId="composer.dock" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
     </>
   )

@@ -1,4 +1,4 @@
-import { BookOpen, Check, ChevronDown, Code2, Compass, KeyRound, Loader2, PanelRight, Paperclip, Plus, Shield, ShieldAlert, ShieldCheck, Sparkles, Zap } from "lucide-react"
+import { BookOpen, Check, ChevronDown, Compass, KeyRound, PanelRight, Paperclip, Plus, Shield, ShieldAlert, ShieldCheck } from "lucide-react"
 import { type ReactNode, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -31,12 +31,6 @@ export interface MentionPopupItem {
 }
 
 type NormalizedMode = "standard" | "ptc" | "minimal" | "creator"
-const MODE_ICONS: Record<NormalizedMode, { Icon: typeof ShieldCheck; cls: string }> = {
-  ptc: { Icon: Code2, cls: "text-indigo-600 dark:text-indigo-400" },
-  minimal: { Icon: Zap, cls: "text-amber-500" },
-  creator: { Icon: Sparkles, cls: "text-violet-500" },
-  standard: { Icon: ShieldCheck, cls: "text-[var(--ai4j-accent)]" },
-}
 const PERM_ICONS: Record<ApprovalMode, typeof Shield> = { manual: ShieldCheck, safe: Shield, auto: ShieldAlert }
 const TRIGGER_BASE = "inline-flex shrink-0 items-center whitespace-nowrap transition-colors active:scale-[0.98] cursor-pointer"
 const TRIGGER_SIZE_DEFAULT = "h-7 gap-1.5 rounded-lg text-[12px]"
@@ -45,11 +39,6 @@ const TRIGGER_GHOST = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-al
 
 export function normalizeModeKey(mode: AgentMode): NormalizedMode {
   return mode === "ptc" || mode === "minimal" || mode === "creator" ? mode : "standard"
-}
-
-export function getModeIcon(mode: AgentMode) {
-  const { Icon, cls } = MODE_ICONS[normalizeModeKey(mode)]
-  return <Icon className={cn("h-3.5 w-3.5", cls)} />
 }
 
 function PickerOption({ icon, label, desc, active, activeCls, labelCls, onSelect }: { icon: ReactNode; label: string; desc: string; active: boolean; activeCls: string; labelCls?: string; onSelect: () => void }) {
@@ -64,32 +53,6 @@ function PickerOption({ icon, label, desc, active, activeCls, labelCls, onSelect
         <span className="mt-0.5 block text-[11px] leading-snug text-[var(--ai4j-text-dim)]">{desc}</span>
       </span>
     </DropdownMenuItem>
-  )
-}
-
-export function ModeDropdownButton({ mode, switching = false, bordered = false, compact = false, side = "top", onSelectMode }: { mode: AgentMode; switching?: boolean; bordered?: boolean; compact?: boolean; side?: "top" | "bottom"; onSelectMode: (mode: AgentMode) => void }) {
-  const { t } = useTranslation()
-  const activeKey = normalizeModeKey(mode)
-  const renderItem = (m: NormalizedMode) => (
-    <PickerOption key={m} icon={getModeIcon(m)} label={t(`modes.${m}.label`)} desc={t(`modes.${m}.desc`)} active={activeKey === m} activeCls="bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)] focus:bg-[var(--ai4j-accent-soft)]" onSelect={() => onSelectMode(m)} />
-  )
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" data-testid="composer-mode-trigger" className={cn(TRIGGER_BASE, compact ? TRIGGER_SIZE_COMPACT : TRIGGER_SIZE_DEFAULT, bordered ? "border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)]" : cn(!compact && "px-2", TRIGGER_GHOST))}>
-          {switching ? <Loader2 className={cn("animate-spin text-[var(--ai4j-accent)]", compact ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} /> : getModeIcon(activeKey)}
-          <span className="font-medium">{t(`modes.${activeKey}.label`)}</span>
-          <ChevronDown className={cn("text-[var(--ai4j-text-dim)]", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side={side} align="start" className="w-[312px]">
-        <DropdownMenuLabel>{t("modes.coreGroup")}</DropdownMenuLabel>
-        {renderItem("standard")}
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t("modes.advancedGroup")}</DropdownMenuLabel>
-        {(["ptc", "minimal", "creator"] as const).map(renderItem)}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

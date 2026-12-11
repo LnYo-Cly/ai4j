@@ -196,7 +196,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
           onChangeMcpMode={(nextMode) => runMcp(() => client.setMcpToolMode(nextMode), t(nextMode === "gateway" ? "appWave3.mcpGatewayOn" : "appWave3.mcpGatewayOff"))}
           onSaveMcpServer={(payload) => runMcp(() => client.saveMcpServer(payload), payload.json ? t("appWave3.mcpImported") : t("appWave3.mcpSaved", { name: payload.name }))}
           onDeleteMcpServer={(server) => runMcp(() => client.deleteMcpServer(server), t("appWave3.mcpDeleted", { server }))}
-          onRefreshMcpGateway={refreshMcp} onEnterCreatorMode={() => goWorkbench("chat", () => void actions.handleModeChange("creator"))}
+          onRefreshMcpGateway={refreshMcp} onEnterCreatorMode={() => goWorkbench("chat", () => composer.setComposerText(t("pluginsView.actions.createPluginPrompt"), "end"))}
         />
       )
     }

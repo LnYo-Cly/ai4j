@@ -71,7 +71,7 @@ public class HarnessModeControlPlaneTest {
         assertTrue(containsTool(harnessTools, HarnessRuntimeOrchestrator.TOOL_DISPATCH_WORKER));
         assertTrue(containsTool(harnessTools, HarnessRuntimeOrchestrator.TOOL_DISPATCH_REVIEWER));
         assertTrue(containsTool(harnessTools, TuiHostTools.TOOL_RUN_CODE));
-        assertFalse(containsTool(harnessTools, TuiHostTools.TOOL_PLUGIN_CREATE));
+        assertTrue(containsTool(harnessTools, TuiHostTools.TOOL_PLUGIN_CREATE));
 
         List<Object> buildTools = RpcAgentFactory.ResilientReasoningModelClient.filterToolsForMode(allTools, "build");
         // DEF-RT-08: Default chat progressively exposes lightweight bootstrap tools, keeping heavy orchestrator tools hidden until expanded
@@ -79,6 +79,7 @@ public class HarnessModeControlPlaneTest {
         assertTrue(containsTool(buildTools, HarnessToolNames.TASK_MANAGE));
         assertTrue(containsTool(buildTools, HarnessToolNames.FACT_RECORD));
         assertTrue(containsTool(buildTools, HarnessToolNames.DECISION_PROPOSE));
+        assertTrue(containsTool(buildTools, TuiHostTools.TOOL_PLUGIN_CREATE));
         assertFalse(containsTool(buildTools, HarnessRuntimeOrchestrator.TOOL_DISPATCH_WORKER));
         assertFalse(containsTool(buildTools, HarnessToolNames.SUBMISSION_REQUEST));
         assertFalse(containsTool(buildTools, TuiHostTools.TOOL_RUN_CODE));

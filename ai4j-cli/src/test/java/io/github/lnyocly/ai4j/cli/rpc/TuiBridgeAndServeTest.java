@@ -581,10 +581,10 @@ public class TuiBridgeAndServeTest {
         assertEquals(2, ptcTools.size()); // run_code + skill
 
         List<Object> buildTools = RpcAgentFactory.ResilientReasoningModelClient.filterToolsForMode(allTools, "build");
-        assertEquals(5, buildTools.size()); // excludes run_code & plugin_create_and_load
+        assertEquals(6, buildTools.size()); // includes plugin_create_and_load by default, excludes run_code
 
         List<Object> creatorTools = RpcAgentFactory.ResilientReasoningModelClient.filterToolsForMode(allTools, "creator");
-        assertEquals(6, creatorTools.size()); // includes plugin_create_and_load, excludes run_code
+        assertEquals(6, creatorTools.size()); // legacy creator alias matches standard toolset, excludes run_code
 
         assertTrue(RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon("ptc").contains("run_code"));
         assertTrue(RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon("minimal").contains("MINIMAL"));

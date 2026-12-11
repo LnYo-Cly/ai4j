@@ -227,8 +227,7 @@ final class UnifiedChatHarnessPolicy {
             boolean changed = false;
             for (Object item : rawTools) {
                 String name = extractToolName(item);
-                if (TuiHostTools.TOOL_PLUGIN_CREATE.equals(name)
-                        || (hideClientWebSearch && TuiHostTools.TOOL_WEB_SEARCH.equals(name))) {
+                if (hideClientWebSearch && TuiHostTools.TOOL_WEB_SEARCH.equals(name)) {
                     changed = true;
                     continue;
                 }
@@ -241,9 +240,10 @@ final class UnifiedChatHarnessPolicy {
             return changed ? harness : rawTools;
         }
 
-        // Default unified STANDARD (including legacy build/plan aliases) and CREATOR:
-        // Always expose lightweight Harness bootstrap/query tools; progressively expand heavy
-        // orchestration/closeout tools when Harness work is active or engaged in this session.
+        // Default unified STANDARD (including legacy build/plan/creator aliases):
+        // Expose plugin_create_and_load directly (still gated by requestPluginCreateApproval),
+        // keep lightweight Harness bootstrap/query tools always on, and progressively expand
+        // heavy orchestration/closeout tools when Harness work is active or engaged.
         List<Object> filtered = new ArrayList<Object>(rawTools.size());
         boolean changed = false;
         for (Object item : rawTools) {
@@ -251,10 +251,6 @@ final class UnifiedChatHarnessPolicy {
             if (TuiHostTools.TOOL_RUN_CODE.equals(name)
                     || (!harnessExpanded && isHeavyHarnessTool(name))
                     || (hideClientWebSearch && TuiHostTools.TOOL_WEB_SEARCH.equals(name))) {
-                changed = true;
-                continue;
-            }
-            if (TuiHostTools.TOOL_PLUGIN_CREATE.equals(name) && !"creator".equals(normalizedMode)) {
                 changed = true;
                 continue;
             }
@@ -379,7 +375,8 @@ final class UnifiedChatHarnessPolicy {
             sb.append("<preset name=\"STANDARD\">\n")
                     .append("Full daily engineering & research toolkit is active: FS/Shell, async background jobs (`job_start`/`job_list`/`job_output`/`job_kill` or `bash(run_in_background=true)`), ")
                     .append("web tools (`web_fetch`/`web_search`), multimodal `read_image`, deliverable cards (`present`), git worktrees (`enter_worktree`/`exit_worktree`), ")
-                    .append("active `goal_manage`, and lightweight `subagent`/`subagent_fork`/`list_agents`/`send_message`/`wait_agent`.\n")
+                    .append("active `goal_manage`, lightweight `subagent`/`subagent_fork`/`list_agents`/`send_message`/`wait_agent`, ")
+                    .append("and on-demand plugin authoring via `runtime_inspect`, `plugin_manager`, and approval-gated `plugin_create_and_load`.\n")
                     .append("Seamless Built-in Harness: casual Q&A and tiny one-off edits need zero Harness ceremony. ")
                     .append("For multi-step engineering work, durable facts/decisions, or delegated execution, use `harness_context_get`, `harness_task_manage`, `harness_fact_record`, and `harness_decision_propose` directly in this chat.");
             if (harnessExpanded) {
