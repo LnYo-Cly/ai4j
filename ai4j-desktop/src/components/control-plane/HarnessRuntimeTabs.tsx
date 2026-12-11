@@ -50,7 +50,7 @@ function MetaCell({ label, span2, children }: { label: string; span2?: boolean; 
 }
 
 /** Live & Orchestration Floor */
-export function HarnessLiveFloorTab({ ctx }: { ctx: HarnessSubViewContext }) {
+export function HarnessLiveFloorTab({ ctx, topBarLeft }: { ctx: HarnessSubViewContext; topBarLeft?: ReactNode }) {
   const { t } = useTranslation()
   const { overview, client, workspaceName, activeModel, onNavigate, onOpenFile, onSwitchToHarnessChat, onToast } = ctx
   const [viewMode, setViewMode] = useState<"grid" | "canvas" | "sessions">("grid")
@@ -62,14 +62,17 @@ export function HarnessLiveFloorTab({ ctx }: { ctx: HarnessSubViewContext }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--ai4j-surface-0)] px-5 pt-3 pb-1 sm:px-6">
-        <SegmentedControl<"grid" | "canvas" | "sessions">
-          size="md" value={viewMode} onValueChange={setViewMode}
-          options={[
-            { value: "grid", label: t("harness.runtime.patrolGrid"), icon: LayoutGrid, count: activities.length },
-            { value: "canvas", label: t("harness.runtime.canvas"), icon: Network },
-            { value: "sessions", label: t("harness.runtime.sessions"), icon: List, count: activities.length },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          {topBarLeft}
+          <SegmentedControl<"grid" | "canvas" | "sessions">
+            size="sm" value={viewMode} onValueChange={setViewMode}
+            options={[
+              { value: "grid", label: t("harness.runtime.patrolGrid"), icon: LayoutGrid, count: activities.length },
+              { value: "canvas", label: t("harness.runtime.canvas"), icon: Network },
+              { value: "sessions", label: t("harness.runtime.sessions"), icon: List, count: activities.length },
+            ]}
+          />
+        </div>
         <div className="text-[12px] text-[var(--ai4j-text-dim)]">{t("harness.runtime.liveSummary", { running: runningCount, squads: overview?.squadRuns?.length ?? 0 })}</div>
       </div>
 

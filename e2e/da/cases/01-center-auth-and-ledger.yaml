@@ -70,10 +70,15 @@ steps:
   - browser.click:
       testid: header-open-control-plane
   - browser.wait:
-      testid: harness-nav-center
+      testid: harness-nav-system
       timeout_ms: 15000
   - browser.click:
-      testid: harness-nav-center
+      testid: harness-nav-system
+  - browser.wait:
+      testid: harness-subnav-center
+      timeout_ms: 15000
+  - browser.click:
+      testid: harness-subnav-center
 
   # 4. Verify backend-driven Unified Sign-In Shell & pre-login EasyTier Mesh card
   - browser.wait:

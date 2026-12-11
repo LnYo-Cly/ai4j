@@ -1,6 +1,5 @@
 import {
-  Activity, ArrowLeft, BookOpen, Bot, Check, ChevronDown, Cpu, Folder, Globe, Kanban,
-  LayoutGrid, Loader2, Package, RefreshCw, Search, Server, ShieldCheck,
+  ArrowLeft, BookOpen, Check, ChevronDown, Folder, Loader2, RefreshCw, Search,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -98,19 +97,25 @@ export function HarnessView(props: HarnessViewProps) {
 
   const normalizedWsPath = (props.workspacePath || "").replace(/\\/g, "/").toLowerCase()
   const acpPresets = overview?.acpPresets ?? []
-  const isStrict = overview?.closeoutSettings?.profile === "strict"
   const attentionCount = (overview?.escalations ?? []).filter((e) => e.status === "OPEN").length + (overview?.decisions ?? []).filter((d) => d.status === "PROPOSED").length + (overview?.tasks ?? []).filter((x) => x.status === "IN_REVIEW").length
   const liveRunningCount = (overview?.agents?.workerRunning ?? 0) + (overview?.agents?.subagentRunning ?? 0) + (overview?.agents?.teamRunning ?? 0)
+  const primarySection =
+    nav === "overview" ? "overview"
+      : nav === "work" ? "work"
+        : nav === "live" || nav === "agentSquad" || nav === "providers" ? "runtime"
+          : nav === "approvals" || nav === "ledger" ? "governance"
+            : "system"
 
-  const navGroups = useMemo(() => {
-    const mk = (id: HarnessNavId, icon: typeof LayoutGrid, count?: number, alert?: boolean) => ({ id, label: t(`harness.nav.${id}.title`), icon, count, alert })
-    return [
-      { id: "workspace", items: [mk("overview", LayoutGrid), mk("center", Globe), mk("work", Kanban, overview?.tasks?.length ?? 0), mk("live", Activity, liveRunningCount || undefined)] },
-      { id: "governance", items: [mk("approvals", ShieldCheck, attentionCount, attentionCount > 0), mk("ledger", BookOpen, (overview?.decisions?.length ?? 0) + (overview?.facts?.length ?? 0))] },
-      { id: "runtime", items: [mk("agentSquad", Bot, (overview?.agentBlueprints?.length ?? 0) + (overview?.squadRuns?.length ?? 0)), mk("providers", Cpu, overview?.runtimes?.length ?? 0)] },
-      { id: "system", items: [mk("presets", Package, (overview?.presets?.length ?? 0) + (overview?.verticalCatalog?.length ?? 0)), mk("system", Server, (overview?.remoteNodes?.length ?? 0) + (overview?.fleetNodes?.length ?? 0))] },
-    ]
-  }, [overview, attentionCount, liveRunningCount, t])
+  const primaryNavItems = useMemo(
+    () => [
+      { id: "overview" as const, target: "overview" as HarnessNavId, testId: "harness-nav-overview", label: t("harness.nav.primary.overview"), count: undefined as number | undefined, alert: false },
+      { id: "work" as const, target: "work" as HarnessNavId, testId: "harness-nav-work", label: t("harness.nav.primary.work"), count: overview?.tasks?.length ?? 0, alert: false },
+      { id: "runtime" as const, target: "live" as HarnessNavId, testId: "harness-nav-live", label: t("harness.nav.primary.runtime"), count: liveRunningCount || undefined, alert: false },
+      { id: "governance" as const, target: "approvals" as HarnessNavId, testId: "harness-nav-approvals", label: t("harness.nav.primary.governance"), count: attentionCount || undefined, alert: attentionCount > 0 },
+      { id: "system" as const, target: "system" as HarnessNavId, testId: "harness-nav-system", label: t("harness.nav.primary.system"), count: undefined as number | undefined, alert: false },
+    ],
+    [overview?.tasks?.length, liveRunningCount, attentionCount, t],
+  )
 
   const runAction = async (key: string, fn: () => Promise<void>, successMsg?: string) => {
     setBusyAction(key)
@@ -175,10 +180,23 @@ export function HarnessView(props: HarnessViewProps) {
     node.kind === "remote" ? [["name", t("harness.modals.nodeNamePlaceholder"), "text", false], ["url", "http://host:port", "text", true], ["token", t("harness.modals.authTokenPlaceholder"), "password", true]]
       : [["edgeId", t("harness.modals.edgeIdPlaceholder"), "text", true], ["edgeTags", t("harness.modals.edgeTagsPlaceholder"), "text", true]]
 
+  const runtimeSubSwitcher = (
+    <SegmentedControl<"live" | "agentSquad" | "providers">
+      size="sm"
+      value={nav === "agentSquad" || nav === "providers" ? nav : "live"}
+      onValueChange={(next) => setNav(next, next === "agentSquad" ? { agentId: null } : undefined)}
+      options={[
+        { value: "live", label: t("harness.nav.live.title"), count: liveRunningCount || undefined },
+        { value: "agentSquad", label: t("harness.nav.agentSquad.title"), count: (overview?.agentBlueprints?.length ?? 0) + (overview?.squadRuns?.length ?? 0) || undefined },
+        { value: "providers", label: t("harness.nav.providers.title"), count: overview?.runtimes?.length ?? 0 },
+      ]}
+    />
+  )
+
   return (
     <div data-testid="harness-control-plane" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-      <header data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-5", isMacTauriDesktop() ? "min-h-11 pb-1.5" : "h-11", isMacTauriDesktop() && "pt-9", hasOverlayWindowControls() && "pr-[148px]")}>
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5", isMacTauriDesktop() ? "min-h-12 pb-1.5" : "h-12", isMacTauriDesktop() && "pt-9", hasOverlayWindowControls() && "pr-[148px]")}>
+        <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             data-testid="harness-back-to-chat"
@@ -190,7 +208,7 @@ export function HarnessView(props: HarnessViewProps) {
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] transition-colors hover:bg-[var(--ai4j-surface-2)]">
+              <button type="button" className="inline-flex h-7 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] transition-colors hover:bg-[var(--ai4j-surface-2)]">
                 {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
                 <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{props.workspaceName || t("sidebar.workspaces")}</span>
                 <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
@@ -208,18 +226,41 @@ export function HarnessView(props: HarnessViewProps) {
               })}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Tip content={t("harness.policyTip")}>
-            <button type="button" onClick={() => setNav("system")} className="hidden h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] sm:inline-flex">
-              <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isStrict ? "bg-amber-500" : "bg-emerald-500")} />
-              <span>{isStrict ? t("harness.policyStrict") : t("harness.policyStandard")}</span>
-            </button>
-          </Tip>
+
+          <nav aria-label={t("harness.nav.overview.title")} data-testid="harness-top-nav" className="ml-2 flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+            {primaryNavItems.map((item) => {
+              const active = primarySection === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={item.testId}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setNav(item.target, { ...(item.target === "work" ? { taskId: null } : {}), ...(item.target === "live" ? { agentId: null } : {}) })}
+                  className={cn(
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors duration-150",
+                    active
+                      ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
+                      : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+                  )}
+                >
+                  <span className="whitespace-nowrap">{item.label}</span>
+                  {typeof item.count === "number" && item.count > 0 && (
+                    <span className={cn("font-mono text-[12px] tabular-nums", item.alert ? "rounded-full bg-[var(--radix-amber-3)] px-1.5 py-0 font-semibold text-[var(--radix-amber-11)]" : "text-[var(--ai4j-text-dim)]")}>
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </nav>
         </div>
+
         <div className="flex shrink-0 items-center gap-1.5">
           {nav === "overview" && <Button size="sm" variant="secondary" onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}><BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.generateBrief")}</span></Button>}
           {props.onOpenCommandPalette && (
             <Tip content={t("harness.commandPaletteTip")} shortcut="Ctrl+K">
-              <button type="button" onClick={props.onOpenCommandPalette} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
+              <button type="button" onClick={props.onOpenCommandPalette} className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] lg:inline-flex"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
             </Tip>
           )}
           <Tip content={t("harness.refreshTip")}>
@@ -230,41 +271,38 @@ export function HarnessView(props: HarnessViewProps) {
         </div>
       </header>
 
-      <nav aria-label={t("harness.nav.overview.title")} data-testid="harness-top-nav" className="ai4j-scroll-fade-x flex h-10 shrink-0 items-center gap-3.5 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5 pb-1 [scrollbar-width:none]">
-        {navGroups.map((grp) => (
-          <div key={grp.id} className="flex shrink-0 items-center gap-0.5">
-            {grp.items.map((item) => {
-              const Icon = item.icon
-              const active = nav === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`harness-nav-${item.id}`}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setNav(item.id, { ...(item.id === "work" ? { taskId: null } : {}), ...(item.id === "agentSquad" ? { agentId: null } : {}) })}
-                  className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors duration-150",
-                    active
-                      ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
-                      : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
-                  )}
-                >
-                  <Icon className={cn("h-3.5 w-3.5 shrink-0", active ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
-                  <span className="whitespace-nowrap">{item.label}</span>
-                  {typeof item.count === "number" && item.count > 0 && (
-                    <span className={cn("font-mono text-[12px] tabular-nums", item.alert ? "rounded-full bg-[var(--radix-amber-3)] px-1.5 py-0 font-semibold text-[var(--radix-amber-11)]" : "text-[var(--ai4j-text-dim)]")}>
-                      {item.count}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        ))}
-      </nav>
-
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
+        {!showSkeleton && (nav === "agentSquad" || nav === "providers") && (
+          <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">{runtimeSubSwitcher}</div>
+        )}
+        {!showSkeleton && primarySection === "governance" && (
+          <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
+            <SegmentedControl<"approvals" | "ledger">
+              size="sm"
+              value={nav === "ledger" ? "ledger" : "approvals"}
+              onValueChange={(next) => setNav(next)}
+              options={[
+                { value: "approvals", label: t("harness.nav.approvals.title"), count: attentionCount || undefined },
+                { value: "ledger", label: t("harness.nav.ledger.title"), count: (overview?.decisions?.length ?? 0) + (overview?.facts?.length ?? 0) },
+              ]}
+            />
+          </div>
+        )}
+        {!showSkeleton && primarySection === "system" && (
+          <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
+            <SegmentedControl<"system" | "center" | "presets">
+              size="sm"
+              testIdPrefix="harness-subnav"
+              value={nav === "center" || nav === "presets" ? nav : "system"}
+              onValueChange={(next) => setNav(next)}
+              options={[
+                { value: "system", label: t("harness.nav.system.title") },
+                { value: "center", label: t("harness.nav.centerShort") },
+                { value: "presets", label: t("harness.nav.presets.title"), count: (overview?.presets?.length ?? 0) + (overview?.verticalCatalog?.length ?? 0) || undefined },
+              ]}
+            />
+          </div>
+        )}
 
         {showSkeleton ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
@@ -280,7 +318,7 @@ export function HarnessView(props: HarnessViewProps) {
         ) : nav === "overview" ? <HarnessOverviewTab ctx={subCtx} />
           : nav === "center" ? <CenterOpsPanel daemonClient={client} projectKey={centerProjectKey} onToast={props.onToast} />
           : nav === "work" ? <HarnessWorkBoardTab ctx={subCtx} initialSubMode={workSubMode} initialTaskId={focusedTaskId} />
-          : nav === "live" ? <HarnessLiveFloorTab ctx={subCtx} />
+          : nav === "live" ? <HarnessLiveFloorTab ctx={subCtx} topBarLeft={runtimeSubSwitcher} />
           : nav === "approvals" ? <HarnessApprovalsTab ctx={subCtx} />
           : nav === "ledger" ? <HarnessLedgerTab ctx={subCtx} />
           : nav === "agentSquad" ? <HarnessAgentSquadTab ctx={subCtx} initialSelectedAgentId={focusedAgentId} />
