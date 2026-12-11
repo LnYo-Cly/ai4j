@@ -77,12 +77,12 @@ function renderUserBody(body: string, skills: Map<string, SkillItem>, onOpen: (p
   return <div className="space-y-2">{blocks}</div>
 }
 
-export function CompactTurnRow({ turn, turnSpacingClass, expandedCompact, onToggleCompact }: Pick<ChatTurnItemProps, "turn" | "turnSpacingClass" | "expandedCompact" | "onToggleCompact">) {
+export const CompactTurnRow = React.memo(function CompactTurnRow({ turn, turnSpacingClass, expandedCompact, onToggleCompact }: Pick<ChatTurnItemProps, "turn" | "turnSpacingClass" | "expandedCompact" | "onToggleCompact">) {
   const { t } = useTranslation()
   const cp = turn.compact ?? { compactionId: turn.id, beforeTokens: 0, afterTokens: 0, summary: turn.text }
   const summary = (cp.summary || turn.text || "").trim()
   return (
-    <div className={cn(turnSpacingClass, "space-y-2.5")}>
+    <div className={cn(turnSpacingClass, "ai4j-turn-settled space-y-2.5")}>
       <div className="flex items-center gap-3">
         <div className="h-px flex-1 bg-[var(--ai4j-border-subtle)]" />
         <button type="button" onClick={() => onToggleCompact(turn.id)} className="inline-flex max-w-full cursor-pointer flex-wrap items-center justify-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-[11.5px] text-teal-800 shadow-2xs transition-colors hover:bg-teal-500/15 dark:text-teal-200">
@@ -109,11 +109,11 @@ export function CompactTurnRow({ turn, turnSpacingClass, expandedCompact, onTogg
       )}
     </div>
   )
-}
+})
 
 type UserTurnRowProps = Pick<ChatTurnItemProps, "turn" | "turnSpacingClass" | "hasFollowingAssistant" | "copied" | "busy" | "skillsByName" | "slotRegistry" | "sharedSlotProps" | "onCopyTurnText" | "onRequestRewind" | "onRequestFork" | "onEditResend" | "onDisablePlugin" | "onZoomImage"> & { onOpenWorkspaceFile: (path: string) => void; resolveRawFileUrl?: (path: string, download?: boolean) => string }
 
-export function UserTurnRow(p: UserTurnRowProps) {
+export const UserTurnRow = React.memo(function UserTurnRow(p: UserTurnRowProps) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const { contexts: inlineCtxs, cleanText: withoutCtx } = splitContextInjections(p.turn.text)
@@ -127,7 +127,7 @@ export function UserTurnRow(p: UserTurnRowProps) {
   const isFolded = lineCount > 8 && !expanded
 
   return (
-    <div data-turn-anchor={p.turn.id} className={cn(p.turnSpacingClass, "group scroll-mt-4")}>
+    <div data-turn-anchor={p.turn.id} className={cn(p.turnSpacingClass, "ai4j-turn-settled group scroll-mt-4")}>
       <div className="flex flex-col items-end">
         {mergedAtts.length > 0 && (
           <div className="mb-1.5 flex flex-wrap justify-end gap-2">
@@ -161,7 +161,7 @@ export function UserTurnRow(p: UserTurnRowProps) {
       {visibleCtxs.length > 0 && <div className="mt-2 space-y-0.5">{visibleCtxs.map((ctx, i) => <ContextInjectionBlock key={`${p.turn.id}-ctx-${i}`} block={ctx} />)}</div>}
     </div>
   )
-}
+})
 
 function buildTimeline(turn: ChatTurn, inherited: ContextInjectionItem[]): ChatTimelineItem[] {
   if (turn.timeline?.length) return [...inherited.filter((c) => !turn.timeline!.some((it) => it.kind === "context" && it.context.source === c.source && it.context.body === c.body)).map((context, i): ChatTimelineItem => ({ id: `${turn.id}-inh-ctx-${i}`, kind: "context", context })), ...turn.timeline]
@@ -204,7 +204,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
   ].filter(([label]) => Boolean(label))
 
   return (
-    <div className={cn(p.turnSpacingClass, "group min-w-0")}>
+    <div className={cn(p.turnSpacingClass, !turn.streaming && "ai4j-turn-settled", "group min-w-0")}>
       {showFold && <AgentLoopFoldBlock steps={loopSteps} running={loopRunning} elapsedSec={turn.streaming ? p.busyElapsedSec : undefined} totalDurationMs={!turn.streaming ? tu?.durationMs : undefined} processMode={p.chatProcessMode} renderPluginTool={renderPluginTool} onOpenFile={p.onOpenWorkspaceFile} />}
       {replyItems.map((item, idx) => {
         const gap = idx === 0 && !showFold ? "" : item.kind === "media" || item.kind === "a2ui" ? "mt-3" : "mt-2"

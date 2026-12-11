@@ -1,6 +1,6 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { AppEntryGate } from "@/components/control-plane/WebHostedHubShell"
+import { AppEntryGate } from "@/components/control-plane/AppEntryGate"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import "./i18n"
 import "./styles.css"

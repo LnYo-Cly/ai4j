@@ -1,6 +1,39 @@
-import { FileIcon, FolderIcon } from "@react-symbols/icons/utils"
+import { FileCode2, Folder } from "lucide-react"
+import { useEffect, useState } from "react"
 import { extractRawFilePathFromUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
+
+type SymbolIconsModule = typeof import("@react-symbols/icons/utils")
+let cachedSymbolIcons: SymbolIconsModule | null = null
+let symbolIconsPromise: Promise<SymbolIconsModule | null> | null = null
+
+function loadSymbolIcons(): Promise<SymbolIconsModule | null> {
+  if (cachedSymbolIcons) return Promise.resolve(cachedSymbolIcons)
+  if (!symbolIconsPromise) {
+    symbolIconsPromise = import("@react-symbols/icons/utils")
+      .then((mod) => {
+        cachedSymbolIcons = mod
+        return mod
+      })
+      .catch(() => null)
+  }
+  return symbolIconsPromise
+}
+
+function useSymbolIcons(): SymbolIconsModule | null {
+  const [mod, setMod] = useState<SymbolIconsModule | null>(() => cachedSymbolIcons)
+  useEffect(() => {
+    if (mod || typeof window === "undefined") return
+    let alive = true
+    void loadSymbolIcons().then((loaded) => {
+      if (alive && loaded) setMod(loaded)
+    })
+    return () => {
+      alive = false
+    }
+  }, [mod])
+  return mod
+}
 
 export interface ParsedFileRef {
   path: string
@@ -162,11 +195,22 @@ export function WorkspaceFileIcon({
     return extMap[l] || `file.${l}`
   })()
 
+  const symbolIcons = useSymbolIcons()
+  if (symbolIcons) {
+    const FileIcon = symbolIcons.FileIcon
+    return (
+      <FileIcon
+        fileName={resolvedName}
+        autoAssign
+        className={cn("inline-block h-3.5 w-3.5 shrink-0", className)}
+      />
+    )
+  }
   return (
-    <FileIcon
-      fileName={resolvedName}
-      autoAssign
-      className={cn("inline-block h-3.5 w-3.5 shrink-0", className)}
+    <FileCode2
+      aria-hidden="true"
+      data-file-icon-fallback={resolvedName}
+      className={cn("inline-block h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]", className)}
     />
   )
 }
@@ -178,10 +222,21 @@ export function WorkspaceFolderIcon({
   folderName: string
   className?: string
 }) {
+  const symbolIcons = useSymbolIcons()
+  if (symbolIcons) {
+    const FolderIcon = symbolIcons.FolderIcon
+    return (
+      <FolderIcon
+        folderName={folderName}
+        className={cn("inline-block h-3.5 w-3.5 shrink-0", className)}
+      />
+    )
+  }
   return (
-    <FolderIcon
-      folderName={folderName}
-      className={cn("inline-block h-3.5 w-3.5 shrink-0", className)}
+    <Folder
+      aria-hidden="true"
+      data-folder-icon-fallback={folderName}
+      className={cn("inline-block h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]", className)}
     />
   )
 }

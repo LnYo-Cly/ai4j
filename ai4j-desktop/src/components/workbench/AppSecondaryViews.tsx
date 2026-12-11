@@ -2,9 +2,7 @@ import type React from "react"
 import { lazy, Suspense, useMemo, type Dispatch, type SetStateAction } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { RagModelsSection } from "@/components/settings/RagModelsSection"
-import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/SettingsSidebar"
-import { AsyncDecisionList } from "@/components/workbench/AsyncDecisionList"
+import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
 import type { useConversationUtils } from "@/hooks/useConversationUtils"
@@ -21,11 +19,13 @@ import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { NavPage, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
 
+const AsyncDecisionList = lazy(() => import("@/components/workbench/AsyncDecisionList").then((m) => ({ default: m.AsyncDecisionList })))
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
 const ModelsAndRuntimesPanel = lazy(() => import("@/components/settings/ModelsAndRuntimesPanel").then((m) => ({ default: m.ModelsAndRuntimesPanel })))
 const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
+const RagModelsSection = lazy(() => import("@/components/settings/RagModelsSection").then((m) => ({ default: m.RagModelsSection })))
 const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })))
 const StatsView = lazy(() => import("@/components/StatsView").then((m) => ({ default: m.StatsView })))
 const TrajectoryView = lazy(() => import("@/components/TrajectoryView").then((m) => ({ default: m.TrajectoryView })))

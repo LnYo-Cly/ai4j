@@ -74,6 +74,10 @@ export const { zh: modernUiZh, en: modernUiEn } = expandDotNamespaces({
     exportPng: ["导出 PNG", "Export PNG"],
     imageLoadError: ["图片加载失败", "Failed to load image"],
     copyImageUrl: ["复制地址", "Copy URL"],
+    loadingOlderHistory: ["正在加载更多历史记录…", "Loading earlier messages…"],
+    reconnectingTitle: ["Reconnecting · 模型自动重试中 ({{attempt}}/{{max}})", "Reconnecting · retrying model ({{attempt}}/{{max}})"],
+    reconnectingWait: ["等待 {{sec}}s", "Waiting {{sec}}s"],
+    reconnectingResetPartial: ["断流重连", "Stream reset"],
   },
   tools: {
     exploredGroup: ["探索了 {{parts}}", "Explored {{parts}}"],

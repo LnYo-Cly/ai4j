@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Sparkles, Terminal, X } from "lucide-react"
+import { AlertTriangle, BookOpen, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Sparkles, Terminal, X } from "lucide-react"
 import type React from "react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -26,21 +26,21 @@ export interface SessionOverviewCardProps {
 }
 
 type SectionKey = "workers" | "jobs" | "deliverables" | "files" | "tasks" | "skills"
-const ROW_CLS = "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
-const QUICK_CLS = "flex cursor-pointer flex-col gap-1 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 text-left transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)]"
-const PENDING_CLS = "flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-[var(--ai4j-surface-0)]"
+const ROW_CLS = "ai4j-interactive flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.99]"
+const QUICK_CLS = "ai4j-interactive flex cursor-pointer flex-col gap-1 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 text-left hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] active:scale-[0.985]"
+const PENDING_CLS = "ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[11.5px] hover:bg-[var(--ai4j-surface-0)]"
 
 function SectionBlock({ testId, title, count, extra, open, onToggle, children }: { testId: string; title: string; count: number; extra?: React.ReactNode; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   return (
     <section data-testid={testId} className="border-t border-[var(--ai4j-border-subtle)] pt-2">
       <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
         <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]">
-          {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
+          <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-90")} />
           <span className="truncate">{title}</span><span className="font-mono text-[10.5px] font-normal tabular-nums text-[var(--ai4j-text-dim)]">{count}</span>
         </button>
         {extra}
       </div>
-      {open && <div className="mt-1 space-y-0.5">{children}</div>}
+      {open && <div className="ai4j-collapse-in mt-1 space-y-0.5">{children}</div>}
     </section>
   )
 }
