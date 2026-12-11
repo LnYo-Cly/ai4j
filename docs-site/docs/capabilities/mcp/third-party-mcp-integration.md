@@ -111,6 +111,51 @@ List<Tool.Function> tools = gateway.getAvailableTools().join();
 
 如果两个第三方 server 都导出了 `search` 之类的名字，当前映射会覆盖。
 
+### 3.1 完整实例：Floo（远程 Streamable HTTP 服务）
+
+[Floo](https://getfloo.com/docs/guides/mcp) 是一个供 agent 构建和运行生产级 Web 应用的平台，提供托管、Postgres、人员与 agent 登录、定时任务和文件存储。它的 MCP server 是远程 Streamable HTTP 服务（`https://api.getfloo.com/mcp`），通过 OAuth 或 `Authorization: Bearer` 头加 Floo API key 认证，正好可以按上面的方式二接入。
+
+先用单 client 验证连通性（方式一的 Streamable HTTP 写法，profile 用默认 `AUTO`）：
+
+```java
+TransportConfig config = TransportConfig.streamableHttp(
+        "https://api.getfloo.com/mcp"
+);
+config.setHeaders(Collections.singletonMap(
+        "Authorization",
+        "Bearer " + System.getenv("FLOO_KEY")
+));
+
+McpTransport transport = new StreamableHttpTransport(config);
+McpClient client = new McpClient("floo-client", "1.0.0", transport);
+client.connect().join();
+
+List<McpToolDefinition> tools = client.getAvailableTools().join();
+String result = client.callTool("list_apps", Collections.<String, Object>emptyMap()).join();
+
+client.disconnect().join();
+```
+
+连通后写进 gateway 配置（`headers` 里的 `${FLOO_KEY}` 是占位符，落地时替换为环境变量或密钥管理里的真实 key，不要把 key 写死进仓库）：
+
+```json
+{
+  "mcpServers": {
+    "floo": {
+      "type": "streamable_http",
+      "url": "https://api.getfloo.com/mcp",
+      "protocolProfile": "AUTO",
+      "headers": {
+        "Authorization": "Bearer ${FLOO_KEY}"
+      },
+      "enabled": true
+    }
+  }
+}
+```
+
+Floo 暴露的工具包括 `list_orgs`、`list_apps`、`create_app`、`plan_deploy`、`list_deploys`、`get_logs`、`set_env_var` 等。接入 Agent 时按第 6 节的方式把服务名 `floo` 传给 `toolRegistry(..., mcpServices)`，只暴露本次任务需要的服务。仓库根目录的默认 `mcp-servers-config.json` 里也有一条 `floo` 条目，默认 `enabled: false`，填好 key 后改成 `true` 即可启用。
+
 ## 4. 方式三：运行时动态增删
 
 这是“平台模式”才需要的集成深度。
