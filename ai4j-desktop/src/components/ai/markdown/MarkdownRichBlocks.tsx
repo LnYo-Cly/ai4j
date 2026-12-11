@@ -1,13 +1,16 @@
 import {
   AlertCircle, AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Eye, ImageOff, Info, Lightbulb, ShieldAlert, WrapText,
 } from "lucide-react"
-import React, { useState } from "react"
+import React, { lazy, Suspense, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
 import { PierreCodeSurface, PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { extractNodeText, LightboxPortal, useCopyAction } from "@/components/ai/markdown/markdownUiPrimitives"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { cn } from "@/lib/utils"
+
+const LazyMermaidDiagramBlock = lazy(() =>
+  import("@/components/ai/MermaidDiagramBlock").then((m) => ({ default: m.MermaidDiagramBlock })),
+)
 
 const FOLD_LINE_THRESHOLD = 28
 const CALLOUT_MARKER_RE = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\r?\n|[ \t]+|$)/i
@@ -84,7 +87,22 @@ export function MarkdownCodeBlock({
   const isStreaming = unterminatedFenceLang != null && unterminatedFenceLang.toLowerCase() === lowerLang
 
   if (lowerLang === "mermaid" || lowerLang === "mmd") {
-    if (!isStreaming) return <MermaidDiagramBlock source={rawCode} />
+    if (!isStreaming) {
+      return (
+        <Suspense
+          fallback={
+            <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
+              <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">
+                mermaid · {lineCount} lines
+              </div>
+              <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{rawCode}</pre>
+            </div>
+          }
+        >
+          <LazyMermaidDiagramBlock source={rawCode} />
+        </Suspense>
+      )
+    }
     return (
       <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
         <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">

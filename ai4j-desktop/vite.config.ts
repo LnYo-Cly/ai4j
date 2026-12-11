@@ -344,6 +344,9 @@ export default defineConfig({
           if (/\/node_modules\/(@radix-ui|i18next|react-i18next)\//.test(normalized)) {
             return "vendor-ui"
           }
+          if (/\/node_modules\/(katex|rehype-katex|remark-math)\//.test(normalized)) {
+            return "vendor-katex"
+          }
           if (
             /\/node_modules\/(react-markdown|remark-|rehype-|unified|mdast-|hast-|micromark|unist-|vfile|property-information|space-separated-tokens|comma-separated-tokens|decode-named-character-reference|character-entities|zwitch|bail|trough|trim-lines|devlop|html-url-attributes|ccount|markdown-table|longest-streak|is-plain-obj)/.test(
               normalized,

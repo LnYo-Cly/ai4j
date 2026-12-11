@@ -1,5 +1,5 @@
 import { ArrowDown, RefreshCw, Terminal } from "lucide-react"
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
 import { splitContextInjections } from "@/components/ai/AgentBlocks"
@@ -61,7 +61,23 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
     onPinnedChange: (pinned) => p.onShowScrollDownChange(!pinned),
   })
 
-  useEffect(() => p.streamingStore.subscribeAny(() => { if (p.isNearBottomRef.current) window.requestAnimationFrame(() => snapToBottomIfPinned()) }), [p.streamingStore, p.isNearBottomRef, snapToBottomIfPinned])
+  const scrollRafRef = useRef<number | null>(null)
+  useEffect(() => {
+    const unsub = p.streamingStore.subscribeAny(() => {
+      if (!p.isNearBottomRef.current || scrollRafRef.current !== null) return
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null
+        snapToBottomIfPinned()
+      })
+    })
+    return () => {
+      unsub()
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    }
+  }, [p.streamingStore, p.isNearBottomRef, snapToBottomIfPinned])
 
   const lastTurn = turns[turns.length - 1]
   useEffect(() => {
@@ -70,8 +86,18 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
     p.onScheduleMinimapSync()
   }, [turns.length, lastTurn?.text.length, lastTurn?.thinking?.length, lastTurn?.tools?.length, lastTurn?.timeline?.length, busy, p.compacting, p.isNearBottomRef, snapToBottomIfPinned, p.onScheduleMinimapSync])
 
-  const latestCompletedId = [...turns].reverse().find((it) => it.role === "assistant" && !it.streaming)?.id ?? null
-  const hasStreamingAssistantTurn = turns.some((it) => it.role === "assistant" && it.streaming)
+  const { latestCompletedId, hasStreamingAssistantTurn } = useMemo(() => {
+    let latestId: string | null = null
+    let streamingFound = false
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const it = turns[i]
+      if (it.role !== "assistant") continue
+      if (it.streaming) streamingFound = true
+      else if (latestId === null) latestId = it.id
+      if (latestId !== null && streamingFound) break
+    }
+    return { latestCompletedId: latestId, hasStreamingAssistantTurn: streamingFound }
+  }, [turns])
   const sessionDelivs = useMemo(() => filterDeliverablesForSession(p.deliverables, p.activeSessionId), [p.deliverables, p.activeSessionId])
   const delivsByTurn = useMemo(() => {
     const map = new Map<string, DeliverableItem[]>()
@@ -113,7 +139,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
       <SelectionQuoteToolbar containerRef={p.chatScrollRef} onQuote={p.onQuoteSelection} onSideQuestion={p.onOpenSideQuestion} />
       <div ref={p.chatScrollRef} onWheel={scrollHandlers.onWheel} onTouchStart={scrollHandlers.onTouchStart} onTouchMove={scrollHandlers.onTouchMove} onTouchEnd={scrollHandlers.onTouchEnd} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6", scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined)}>
         <div ref={contentRef} style={{ maxWidth: `${p.readingMaxWidthPx}px` }} className="mx-auto min-w-0">
-          {p.loadingOlderHistory && <div className="flex items-center justify-center gap-2 py-2 text-[12px] text-zinc-400"><RefreshCw className="h-3.5 w-3.5 animate-spin" /><span>正在加载更多历史记录...</span></div>}
+          {p.loadingOlderHistory && <div className="flex items-center justify-center gap-2 py-2 text-[12px] text-[var(--ai4j-text-dim)]"><RefreshCw className="h-3.5 w-3.5 animate-spin" /><span>{t("chatModern.loadingOlderHistory")}</span></div>}
           {visibleTurns.map((turn, vIdx) => {
             const prev = vIdx > 0 ? visibleTurns[vIdx - 1] : null
             const spacing = vIdx === 0 ? "" : prev?.role === "user" && turn.role === "assistant" ? "mt-4" : turn.role === "compact" ? "mt-8" : "mt-10"
@@ -121,11 +147,44 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
             const meta = turn.role === "assistant" ? assistantMeta.get(turn.id) : undefined
             return (
               <ChatTurnItem
-                {...p} key={turn.id} turn={turn} turnSpacingClass={spacing} hasFollowingAssistant={turns[offset + vIdx + 1]?.role === "assistant"}
-                precedingUserPrompt={meta?.prompt ?? ""} inheritedContexts={meta?.ctx ?? EMPTY_CTX} isLatestAssistant={turn.id === latestCompletedId}
+                key={turn.id}
+                streamingStore={p.streamingStore}
+                busy={busy}
+                busyElapsedSec={turn.streaming ? p.busyElapsedSec : undefined}
+                chatProcessMode={p.chatProcessMode}
+                skillsByName={p.skillsByName}
+                slotRegistry={p.slotRegistry}
+                sharedSlotProps={p.sharedSlotProps}
+                onToggleCompact={p.onToggleCompact}
+                onCopyTurnText={p.onCopyTurnText}
+                onRequestRewind={p.onRequestRewind}
+                onRequestFork={p.onRequestFork}
+                onEditResend={p.onEditResend}
+                onRegenerate={p.onRegenerate}
+                onContinueErrorTurn={p.onContinueErrorTurn}
+                onToggleFeedback={p.onToggleFeedback}
+                onToggleUsage={p.onToggleUsage}
+                onDisablePlugin={p.onDisablePlugin}
+                onOpenWorkspaceFile={p.onOpenWorkspaceFile}
+                onReviewChanges={p.onReviewChanges}
+                onOpenInApp={p.onOpenInApp}
+                resolveRawFileUrl={p.resolveRawFileUrl}
+                onZoomImage={p.onZoomImage}
+                onPreviewDeliverable={p.onPreviewDeliverable}
+                a2uiCallbacks={p.a2uiCallbacks}
+                resolveKnowledgeMediaUrl={p.resolveKnowledgeMediaUrl}
+                onOpenKnowledgeCitation={p.onOpenKnowledgeCitation}
+                turn={turn}
+                turnSpacingClass={spacing}
+                hasFollowingAssistant={turns[offset + vIdx + 1]?.role === "assistant"}
+                precedingUserPrompt={meta?.prompt ?? ""}
+                inheritedContexts={meta?.ctx ?? EMPTY_CTX}
+                isLatestAssistant={turn.id === latestCompletedId}
                 turnDeliverables={turn.role === "assistant" ? (delivsByTurn.get(rawId) ?? EMPTY_DELIV) : EMPTY_DELIV}
-                expandedCompact={Boolean(p.expandedCompactIds[turn.id])} copied={p.copiedTurnId === turn.id} usageOpen={p.openTurnUsageId === turn.id}
-                feedback={p.turnFeedback[`${p.activeSessionId || "local"}:${turn.id}`]} busyElapsedSec={turn.streaming ? p.busyElapsedSec : undefined}
+                expandedCompact={Boolean(p.expandedCompactIds[turn.id])}
+                copied={p.copiedTurnId === turn.id}
+                usageOpen={p.openTurnUsageId === turn.id}
+                feedback={p.turnFeedback[`${p.activeSessionId || "local"}:${turn.id}`]}
                 a2uiSurfaces={turn.role === "assistant" ? p.a2uiInlineSurfacesByTurn?.[turn.id] || p.a2uiInlineSurfacesByTurn?.[rawId] : undefined}
                 knowledgeCitations={turn.role === "assistant" ? p.knowledgeCitationsByTurn?.[turn.id] || p.knowledgeCitationsByTurn?.[rawId] : undefined}
               />
@@ -133,12 +192,12 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
           })}
           {unattachedDelivs.length > 0 && <div className="mt-3 flex flex-wrap gap-2.5 pt-1">{unattachedDelivs.slice(0, 6).map((d) => <ArtifactDeliverableCard key={d.id} deliverable={d} resolveRawFileUrl={p.resolveRawFileUrl} onPreview={p.onPreviewDeliverable} />)}</div>}
           {turnRetry && (
-            <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200/90 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-900/70 dark:bg-amber-500/16 dark:text-amber-200">
+            <div className="ai4j-reveal-up mt-3 flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
               <div className="min-w-0 flex-1">
-                <span className="font-medium">Reconnecting · 模型自动重试中 ({turnRetry.attempt}/{Math.max(turnRetry.attempt, turnRetry.maxRetries)})</span>
-                {turnRetry.delayMs > 0 && <span className="ml-1.5 font-mono text-[11px] opacity-80">等待 {(turnRetry.delayMs / 1000).toFixed(1)}s</span>}
-                {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-200/60 px-1.5 py-0.5 text-[10.5px] dark:bg-amber-900/70">断流重连</span>}
+                <span className="font-medium">{t("chatModern.reconnectingTitle", { attempt: turnRetry.attempt, max: Math.max(turnRetry.attempt, turnRetry.maxRetries) })}</span>
+                {turnRetry.delayMs > 0 && <span className="ml-1.5 font-mono text-[11px] opacity-80">{t("chatModern.reconnectingWait", { sec: (turnRetry.delayMs / 1000).toFixed(1) })}</span>}
+                {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10.5px]">{t("chatModern.reconnectingResetPartial")}</span>}
                 {turnRetry.reason && <div className="mt-0.5 truncate text-[11px] opacity-75">{turnRetry.reason}</div>}
               </div>
               <span className="hidden shrink-0 text-[10.5px] opacity-75 sm:inline">{t("chatModern.escTwiceAbort")}</span>
@@ -159,7 +218,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
         <button type="button" onClick={() => {
           pinToBottom({ smooth: true })
           p.onShowScrollDownChange(false)
-        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs transition hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] active:scale-95">
+        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="ai4j-reveal-up ai4j-interactive absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] active:scale-95">
           {busy && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-surface-0)]" />}
           <ArrowDown className="h-3.5 w-3.5" />
         </button>
