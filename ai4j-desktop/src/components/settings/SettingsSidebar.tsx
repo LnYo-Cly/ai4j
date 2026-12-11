@@ -1,21 +1,36 @@
 import { Brain, Cpu, Globe, Search, ShieldCheck, Sliders, Smartphone, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import {
+  SETTINGS_ABOUT_ID,
+  SETTINGS_APPEARANCE_ID,
+  SETTINGS_CENTER_ID,
+  SETTINGS_COMPUTE_POOL_ID,
+  SETTINGS_DOCTOR_ID,
+  SETTINGS_GENERAL_ID,
+  SETTINGS_MEMORY_ID,
+  SETTINGS_MODELS_ID,
+  SETTINGS_REMOTE_ID,
+  SETTINGS_SYSTEM_ID,
+  SETTINGS_USAGE_ID,
+  type SettingsGroupId,
+} from "@/components/settings/settingsIds"
 import { cn } from "@/lib/utils"
 import type { RemoteAccessStatus, SettingsSectionDescriptor } from "@/types"
 
-export const SETTINGS_GENERAL_ID = "general"
-export const SETTINGS_APPEARANCE_ID = "appearance"
-export const SETTINGS_MODELS_ID = "__models__"
-export const SETTINGS_COMPUTE_POOL_ID = "__compute_pool__"
-export const SETTINGS_MEMORY_ID = "__memory__"
-export const SETTINGS_CENTER_ID = "__center__"
-export const SETTINGS_REMOTE_ID = "__remote_access__"
-export const SETTINGS_SYSTEM_ID = "__system__"
-export const SETTINGS_DOCTOR_ID = "__doctor__"
-export const SETTINGS_ABOUT_ID = "__about__"
-export const SETTINGS_USAGE_ID = "__usage__"
-
-export type SettingsGroupId = typeof SETTINGS_GENERAL_ID | typeof SETTINGS_MODELS_ID | typeof SETTINGS_MEMORY_ID | typeof SETTINGS_CENTER_ID | typeof SETTINGS_REMOTE_ID | typeof SETTINGS_SYSTEM_ID
+export {
+  SETTINGS_ABOUT_ID,
+  SETTINGS_APPEARANCE_ID,
+  SETTINGS_CENTER_ID,
+  SETTINGS_COMPUTE_POOL_ID,
+  SETTINGS_DOCTOR_ID,
+  SETTINGS_GENERAL_ID,
+  SETTINGS_MEMORY_ID,
+  SETTINGS_MODELS_ID,
+  SETTINGS_REMOTE_ID,
+  SETTINGS_SYSTEM_ID,
+  SETTINGS_USAGE_ID,
+  type SettingsGroupId,
+}
 
 const GROUP_MAP: Record<string, SettingsGroupId> = {
   [SETTINGS_MODELS_ID]: SETTINGS_MODELS_ID, [SETTINGS_COMPUTE_POOL_ID]: SETTINGS_MODELS_ID, [SETTINGS_MEMORY_ID]: SETTINGS_MEMORY_ID,

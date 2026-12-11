@@ -36,9 +36,9 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-3 pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:px-6">
-      <div className="flex w-full max-w-[740px] flex-col items-center">
+      <div className="ai4j-reveal-up flex w-full max-w-[740px] flex-col items-center">
         <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-2xs"><BrandMark className="h-6 w-6 shrink-0" /></div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-[var(--ai4j-shadow-sm)]"><BrandMark className="h-6 w-6 shrink-0" /></div>
           <h2 className="text-[22px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("chat.heroTitle")}</h2>
         </div>
         {brief && !isNoProject && (
@@ -67,7 +67,7 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
         )}
         {p.composerCard}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {starterPrompts.map((prompt) => <button key={prompt} type="button" onClick={() => p.onSelectStarterPrompt(prompt)} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-transparent px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">{prompt}</button>)}
+          {starterPrompts.map((prompt) => <button key={prompt} type="button" onClick={() => p.onSelectStarterPrompt(prompt)} className="ai4j-interactive rounded-xl border border-[var(--ai4j-border-subtle)] bg-transparent px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)] hover:-translate-y-[1px] hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] hover:shadow-[var(--ai4j-shadow-sm)] active:translate-y-0 cursor-pointer">{prompt}</button>)}
         </div>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--ai4j-text-dim)]">
           {hints.map(([kbd, key]) => <span key={key} className="inline-flex items-center gap-1.5"><Kbd size="xs">{kbd}</Kbd><span>{t(key)}</span></span>)}

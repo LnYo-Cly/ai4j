@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next"
-import { AlertCircle, Brain, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Compass, Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
+import { AlertCircle, Brain, CheckCircle2, ChevronDown, ChevronRight, Compass, Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
 import type { ReactNode } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -120,13 +120,13 @@ function ExplorationCluster({ tools, renderTool }: { tools: ChatToolCall[]; rend
   const parts = [counts.read > 0 && t("tools.exploredFiles", { count: counts.read }), counts.grep > 0 && t("tools.exploredSearches", { count: counts.grep }), counts.glob > 0 && t("tools.exploredGlobs", { count: counts.glob }), counts.kb > 0 && t("tools.exploredKb", { count: counts.kb })].filter(Boolean) as string[]
   return (
     <div className="my-0.5">
-      <button type="button" data-testid="exploration-group-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-[3px] text-left text-[12.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
-        {active ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
+      <button type="button" data-testid="exploration-group-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-[3px] text-left text-[12.5px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
+        {active ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-90")} />}
         <Compass className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <span className="min-w-0 flex-1 truncate">{t("tools.exploredGroup", { parts: parts.length > 0 ? parts.join(" · ") : t("tools.exploredFiles", { count: tools.length }) })}</span>
         {dur > 0 && !active && <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(dur)}</span>}
       </button>
-      {open && <div className="mt-0.5 ml-3 space-y-0.5 border-l border-[var(--ai4j-border-subtle)] pl-2.5">{tools.map((tool) => <div key={tool.id}>{renderTool(tool)}</div>)}</div>}
+      {open && <div className="ai4j-collapse-in mt-0.5 ml-3 space-y-0.5 border-l border-[var(--ai4j-border-subtle)] pl-2.5">{tools.map((tool) => <div key={tool.id}>{renderTool(tool)}</div>)}</div>}
     </div>
   )
 }
@@ -179,14 +179,14 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
 
   return (
     <div data-testid="agent-loop-fold-block" data-running={isLive ? "true" : "false"} data-step-count={summary.stepCount} className={cn("my-1 min-w-0", className)}>
-      <button type="button" data-testid="agent-loop-fold-toggle" disabled={!canExpand} aria-expanded={canExpand ? open : undefined} aria-label={t("thoughtChain.toggleGroup")} onClick={() => canExpand && toggleOpen()} className={cn("group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[13px] transition-colors", canExpand && "cursor-pointer", summary.hasError && !isLive ? "text-rose-700 hover:bg-rose-500/10 dark:text-rose-300" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+      <button type="button" data-testid="agent-loop-fold-toggle" disabled={!canExpand} aria-expanded={canExpand ? open : undefined} aria-label={t("thoughtChain.toggleGroup")} onClick={() => canExpand && toggleOpen()} className={cn("ai4j-interactive group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[13px]", canExpand && "cursor-pointer", summary.hasError && !isLive ? "text-rose-700 hover:bg-rose-500/10 dark:text-rose-300" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
         {isLive ? (summary.hasRunningTool ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-[var(--ai4j-accent)]" />) : summary.hasError ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
         <span data-testid="agent-loop-fold-title" className="min-w-0 truncate font-medium">{isLive ? <Shimmer>{summary.title}</Shimmer> : summary.title}</span>
         {metaParts.length > 0 && <span className="shrink-0 font-mono text-[11.5px] font-normal tabular-nums text-[var(--ai4j-text-dim)]">· {metaParts.join(" · ")}</span>}
-        {canExpand && (open ? <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />)}
+        {canExpand && <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-180")} />}
       </button>
       {open && canExpand && (
-        <div data-testid="agent-loop-fold-body" className="mt-1 ml-1.5 max-h-[460px] space-y-1 overflow-y-auto border-l border-[var(--ai4j-border-subtle)] pl-3">
+        <div data-testid="agent-loop-fold-body" className="ai4j-collapse-in mt-1 ml-1.5 max-h-[460px] space-y-1 overflow-y-auto border-l border-[var(--ai4j-border-subtle)] pl-3">
           {grouped.map((entry) => {
             if (entry.kind === "exploration") return <ExplorationCluster key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} />} />
             const { step, isLast } = entry

@@ -136,6 +136,30 @@ export function resetAppUpdateStoreForTests() {
   Object.assign(store, { state: createInitialState(), checkPromise: null, installAttemptId: 0, backgroundStarted: false })
   emitChange()
 }
+export function useTrayCheckUpdateListener(onTrigger: () => void) {
+  useEffect(() => {
+    const listen = getTauriEventListen()
+    if (typeof listen !== "function") return
+    let unlisten: (() => void) | null = null
+    let disposed = false
+    void Promise.resolve(
+      listen("studio://check-update", () => {
+        if (disposed) return
+        requestTrayUpdateCheck()
+        onTrigger()
+      }),
+    ).then((fn) => {
+      if (typeof fn !== "function") return
+      if (disposed) fn()
+      else unlisten = fn
+    })
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [onTrigger])
+}
+
 export function useAppUpdate() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   useEffect(() => { ensureBackgroundUpdaterStarted() }, [])

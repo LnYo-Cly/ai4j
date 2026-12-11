@@ -17,13 +17,17 @@ const SAMPLE_NODES: CenterFleetNodeRecord[] = [
 ]
 
 describe("Phase 3: WebHostedHub responsive mobile UX and node workbench bridge", () => {
-  test("WebHostedHubShell and CenterOpsPanel use semantic surface tokens instead of raw #FAFAFB / #0B0B0D", () => {
+  test("WebHostedHubShell and CenterOpsPanel use semantic surface tokens and AppEntryGate preserves lazy hub split", () => {
     const shellSrc = readFileSync(resolve(ROOT, "src/components/control-plane/WebHostedHubShell.tsx"), "utf8")
     const opsSrc = readFileSync(resolve(ROOT, "src/components/control-plane/CenterOpsPanel.tsx"), "utf8")
+    const gateSrc = readFileSync(resolve(ROOT, "src/components/control-plane/AppEntryGate.tsx"), "utf8")
     expect(shellSrc).not.toContain("#FAFAFB")
     expect(shellSrc).not.toContain("#0B0B0D")
     expect(opsSrc).not.toContain("#FAFAFB")
     expect(opsSrc).not.toContain("#0D0D10")
+    expect(gateSrc).toContain('import("@/components/control-plane/WebHostedHubShell")')
+    expect(gateSrc).not.toContain("CenterOpsPanel")
+    expect(gateSrc).toContain("WebHostedWorkbenchReturnPill")
   })
 
   test("WebHostedHubShell and WebHostedWorkbenchReturnPill render cleanly in English with Workbench round-trip controls", async () => {

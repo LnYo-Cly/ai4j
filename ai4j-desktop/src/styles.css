@@ -196,6 +196,14 @@
   from { opacity: 0.85; transform: translateY(18px); }
   to { opacity: 1; transform: translateY(0); }
 }
+@keyframes ai4j-reveal-up {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ai4j-collapse-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 .ai4j-popover-anim { animation: ai4j-pop-in var(--ai4j-dur-fast, 120ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)); transform-origin: var(--radix-popper-transform-origin, top center); }
 .ai4j-dialog-anim { animation: ai4j-dialog-in var(--ai4j-dur-base, 150ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)); }
@@ -203,6 +211,30 @@
 .ai4j-fade-anim { animation: ai4j-fade-in var(--ai4j-dur-fast, 130ms) ease-out; }
 .ai4j-mobile-drawer-in { animation: ai4j-mobile-drawer-in var(--ai4j-dur-base, 180ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)); }
 .ai4j-mobile-sheet-in { animation: ai4j-mobile-sheet-in var(--ai4j-dur-base, 180ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)); }
+.ai4j-reveal-up { animation: ai4j-reveal-up var(--ai4j-dur-base, 160ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)); }
+.ai4j-collapse-in { animation: ai4j-collapse-in var(--ai4j-dur-fast, 120ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)); }
+
+/* Restrained surface elevation & interactive feel */
+.ai4j-interactive {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: var(--ai4j-dur-fast, 120ms);
+  transition-timing-function: var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.ai4j-composer-shell {
+  box-shadow: var(--ai4j-shadow-composer);
+  transition: border-color var(--ai4j-dur-base, 160ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--ai4j-dur-base, 160ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1)),
+    background-color var(--ai4j-dur-fast, 120ms) ease;
+}
+.ai4j-composer-shell:focus-within {
+  box-shadow: var(--ai4j-shadow-composer-focus);
+}
+
+/* CSS render containment for completed historical turns on long threads */
+.ai4j-turn-settled {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
 
 /* Mobile (< 768px) touch & overflow guardrails */
 @media (max-width: 767px) {
@@ -223,7 +255,9 @@
 :root[data-reduce-motion="true"] .ai4j-dialog-top-anim,
 :root[data-reduce-motion="true"] .ai4j-fade-anim,
 :root[data-reduce-motion="true"] .ai4j-mobile-drawer-in,
-:root[data-reduce-motion="true"] .ai4j-mobile-sheet-in { animation: none; }
+:root[data-reduce-motion="true"] .ai4j-mobile-sheet-in,
+:root[data-reduce-motion="true"] .ai4j-reveal-up,
+:root[data-reduce-motion="true"] .ai4j-collapse-in { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ai4j-shimmer, .ai4j-shimmer-blue {
@@ -234,5 +268,6 @@
     background-clip: initial;
   }
   .ai4j-popover-anim, .ai4j-dialog-anim, .ai4j-dialog-top-anim,
-  .ai4j-fade-anim, .ai4j-mobile-drawer-in, .ai4j-mobile-sheet-in { animation: none; }
+  .ai4j-fade-anim, .ai4j-mobile-drawer-in, .ai4j-mobile-sheet-in,
+  .ai4j-reveal-up, .ai4j-collapse-in { animation: none; }
 }

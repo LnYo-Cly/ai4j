@@ -3,16 +3,11 @@ import { lazy, Suspense, useEffect, useState, type Dispatch, type SetStateAction
 import { useTranslation } from "react-i18next"
 import { Toaster } from "sonner"
 import type { DesktopDaemonClient } from "@/api/client"
-import { ImageLightboxModal } from "@/components/ai/DeliverableCard"
-import { CommandPaletteModal } from "@/components/CommandPaletteModal"
-import { SessionActionModals } from "@/components/modals/SessionActionModals"
-import { UpdateAvailableModal } from "@/components/modals/UpdateAvailableModal"
-import { ShortcutsModal } from "@/components/ShortcutsModal"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { KnowledgeComposerDropDialog } from "@/components/workbench/KnowledgeComposerDropDialog"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
+import { useAppUpdate } from "@/hooks/useAppUpdate"
 import type { useComposerController } from "@/hooks/useComposerController"
 import type { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
 import type { useConversationUtils } from "@/hooks/useConversationUtils"
@@ -23,9 +18,15 @@ import type { useShellChrome } from "@/hooks/useShellChrome"
 import { cn } from "@/lib/utils"
 import type { NavPage, SessionSnapshot, WorkbenchTab } from "@/types"
 
+const CommandPaletteModal = lazy(() => import("@/components/CommandPaletteModal").then((m) => ({ default: m.CommandPaletteModal })))
 const CreateWorkspaceModal = lazy(() => import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })))
 const EditWorkspaceModal = lazy(() => import("@/components/modals/EditWorkspaceModal").then((m) => ({ default: m.EditWorkspaceModal })))
+const ImageLightboxModal = lazy(() => import("@/components/ai/DeliverableCard").then((m) => ({ default: m.ImageLightboxModal })))
+const KnowledgeComposerDropDialog = lazy(() => import("@/components/workbench/KnowledgeComposerDropDialog").then((m) => ({ default: m.KnowledgeComposerDropDialog })))
 const KnowledgeDistillModal = lazy(() => import("@/components/knowledge/KnowledgeDistillModal").then((m) => ({ default: m.KnowledgeDistillModal })))
+const SessionActionModals = lazy(() => import("@/components/modals/SessionActionModals").then((m) => ({ default: m.SessionActionModals })))
+const ShortcutsModal = lazy(() => import("@/components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })))
+const UpdateAvailableModal = lazy(() => import("@/components/modals/UpdateAvailableModal").then((m) => ({ default: m.UpdateAvailableModal })))
 
 export interface LightboxImageTarget { src: string; name: string; path?: string; downloadUrl?: string }
 export interface AppModalsState { createWs: boolean; palette: boolean; shortcuts: boolean; distill: boolean; teamDisable: boolean; effort: boolean; overview: boolean }
@@ -50,6 +51,9 @@ export function AppModalsHost(p: AppModalsHostProps) {
   const { client, session, actions, chrome, conv, composer, composerDrop, knowledge, iceberg, modals, setModal, showToast } = p
   const { set, applySnapshot } = session
   const secretVaultOpen = p.secretVaultOpen ?? false
+  const appUpdate = useAppUpdate()
+  const showSessionActions = Boolean(actions.rewindDialogTarget || actions.forkDialogTarget || modals.teamDisable)
+  const showDropDialog = Boolean(composerDrop.pendingDropFiles?.length || composerDrop.pendingLocalItems?.length)
   const [secret, setSecret] = useState(EMPTY_SECRET)
   const [secretUi, setSecretUi] = useState<{ saving: boolean; saved: boolean; err: string | null }>({ saving: false, saved: false, err: null })
 
@@ -75,42 +79,66 @@ export function AppModalsHost(p: AppModalsHostProps) {
 
   return (
     <>
-      <CommandPaletteModal
-        open={modals.palette} onClose={() => setModal("palette", false)} isMac={p.isMac} theme={chrome.theme}
-        sidebarOpen={p.isMobileViewport ? chrome.mobileDrawerOpen : p.sidebarOpen} rightDockOpen={p.rightDockOpen}
-        sessions={session.sessions} activeSessionId={session.activeSessionId} workspaces={session.workspaces} activeWorkspacePath={session.activeWorkspacePath}
-        onSelectWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} models={session.modelCatalog.map((m) => m.id)} activeModel={session.model}
-        onSelectModel={(m) => void client.saveProvider({ provider: session.config?.provider ?? "openai", protocol: session.protocol, model: m, ...(session.reasoningEffort && session.reasoningEffort !== "default" ? { reasoningEffort: session.reasoningEffort } : {}) }).then((res) => {
-          set.setConfig(res.config)
-          applySnapshot(res.session, { syncBusy: false })
-          showToast(t("appWave3.modelSwitched", { model: m }))
-        })}
-        onNewSession={() => void actions.handleNewSession()} onCompact={() => void actions.handleCompact()} onUndo={() => void actions.handleUndo()}
-        onExportMarkdown={() => void conv.exportConversationMarkdown()} onOpenDistillKnowledge={session.turns.length > 0 ? () => setModal("distill", true) : undefined}
-        onOpenSecretVault={p.onOpenSecretVault} onToggleTheme={chrome.handleToggleTheme} onToggleSidebar={p.onToggleSidebar} onToggleRightDock={p.onToggleRightDock}
-        onOpenPreview={p.onOpenPreview} onOpenShortcuts={() => setModal("shortcuts", true)} onNavigate={p.onNavigate}
-        onResumeSession={(sid) => void actions.handleResumeSession(sid)}
-      />
-      <ShortcutsModal open={modals.shortcuts} isMac={p.isMac} onClose={() => setModal("shortcuts", false)} />
-      <ImageLightboxModal image={p.lightboxImage} onClose={() => p.setLightboxImage(null)} />
-      <UpdateAvailableModal />
-      <SessionActionModals
-        rewindDialogTarget={actions.rewindDialogTarget} rewindMode={actions.rewindMode} rewinding={actions.rewinding}
-        onChangeRewindMode={actions.setRewindMode} onCloseRewind={() => actions.setRewindDialogTarget(null)} onConfirmRewind={() => void actions.handleConfirmRewind()}
-        forkDialogTarget={actions.forkDialogTarget} forkTitle={actions.forkTitle} forkCreateWorktree={actions.forkCreateWorktree} forking={actions.forking}
-        onChangeForkTitle={actions.setForkTitle} onChangeForkWorktree={actions.setForkCreateWorktree} onCloseFork={() => actions.setForkDialogTarget(null)} onConfirmFork={() => void actions.handleConfirmFork()}
-        teamDisableConfirmOpen={modals.teamDisable} onCloseTeamDisable={() => setModal("teamDisable", false)}
-        onConfirmTeamDisable={() => {
-          setModal("teamDisable", false)
-          void actions.commitTeamCollaboration(false)
-        }}
-      />
-      <KnowledgeComposerDropDialog
-        files={composerDrop.pendingDropFiles} localItems={composerDrop.pendingLocalItems} datasets={knowledge.datasets}
-        mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} onAttachChatOnly={(dropped) => void composer.handleFilePick(dropped)}
-        onSaveToKnowledgeBase={composerDrop.handleSaveFilesToKb} onAttachLocalChatOnly={composerDrop.handleAttachLocalChatOnly}
-        onSaveLocalToKnowledgeBase={composerDrop.handleSaveLocalToKb} onClose={composerDrop.closeDropDialog}
-      />
+      {modals.palette && (
+        <Suspense fallback={null}>
+          <CommandPaletteModal
+            open={modals.palette} onClose={() => setModal("palette", false)} isMac={p.isMac} theme={chrome.theme}
+            sidebarOpen={p.isMobileViewport ? chrome.mobileDrawerOpen : p.sidebarOpen} rightDockOpen={p.rightDockOpen}
+            sessions={session.sessions} activeSessionId={session.activeSessionId} workspaces={session.workspaces} activeWorkspacePath={session.activeWorkspacePath}
+            onSelectWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} models={session.modelCatalog.map((m) => m.id)} activeModel={session.model}
+            onSelectModel={(m) => void client.saveProvider({ provider: session.config?.provider ?? "openai", protocol: session.protocol, model: m, ...(session.reasoningEffort && session.reasoningEffort !== "default" ? { reasoningEffort: session.reasoningEffort } : {}) }).then((res) => {
+              set.setConfig(res.config)
+              applySnapshot(res.session, { syncBusy: false })
+              showToast(t("appWave3.modelSwitched", { model: m }))
+            })}
+            onNewSession={() => void actions.handleNewSession()} onCompact={() => void actions.handleCompact()} onUndo={() => void actions.handleUndo()}
+            onExportMarkdown={() => void conv.exportConversationMarkdown()} onOpenDistillKnowledge={session.turns.length > 0 ? () => setModal("distill", true) : undefined}
+            onOpenSecretVault={p.onOpenSecretVault} onToggleTheme={chrome.handleToggleTheme} onToggleSidebar={p.onToggleSidebar} onToggleRightDock={p.onToggleRightDock}
+            onOpenPreview={p.onOpenPreview} onOpenShortcuts={() => setModal("shortcuts", true)} onNavigate={p.onNavigate}
+            onResumeSession={(sid) => void actions.handleResumeSession(sid)}
+          />
+        </Suspense>
+      )}
+      {modals.shortcuts && (
+        <Suspense fallback={null}>
+          <ShortcutsModal open={modals.shortcuts} isMac={p.isMac} onClose={() => setModal("shortcuts", false)} />
+        </Suspense>
+      )}
+      {p.lightboxImage && (
+        <Suspense fallback={null}>
+          <ImageLightboxModal image={p.lightboxImage} onClose={() => p.setLightboxImage(null)} />
+        </Suspense>
+      )}
+      {appUpdate.update && appUpdate.modalOpen && (
+        <Suspense fallback={null}>
+          <UpdateAvailableModal />
+        </Suspense>
+      )}
+      {showSessionActions && (
+        <Suspense fallback={null}>
+          <SessionActionModals
+            rewindDialogTarget={actions.rewindDialogTarget} rewindMode={actions.rewindMode} rewinding={actions.rewinding}
+            onChangeRewindMode={actions.setRewindMode} onCloseRewind={() => actions.setRewindDialogTarget(null)} onConfirmRewind={() => void actions.handleConfirmRewind()}
+            forkDialogTarget={actions.forkDialogTarget} forkTitle={actions.forkTitle} forkCreateWorktree={actions.forkCreateWorktree} forking={actions.forking}
+            onChangeForkTitle={actions.setForkTitle} onChangeForkWorktree={actions.setForkCreateWorktree} onCloseFork={() => actions.setForkDialogTarget(null)} onConfirmFork={() => void actions.handleConfirmFork()}
+            teamDisableConfirmOpen={modals.teamDisable} onCloseTeamDisable={() => setModal("teamDisable", false)}
+            onConfirmTeamDisable={() => {
+              setModal("teamDisable", false)
+              void actions.commitTeamCollaboration(false)
+            }}
+          />
+        </Suspense>
+      )}
+      {showDropDialog && (
+        <Suspense fallback={null}>
+          <KnowledgeComposerDropDialog
+            files={composerDrop.pendingDropFiles} localItems={composerDrop.pendingLocalItems} datasets={knowledge.datasets}
+            mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} onAttachChatOnly={(dropped) => void composer.handleFilePick(dropped)}
+            onSaveToKnowledgeBase={composerDrop.handleSaveFilesToKb} onAttachLocalChatOnly={composerDrop.handleAttachLocalChatOnly}
+            onSaveLocalToKnowledgeBase={composerDrop.handleSaveLocalToKb} onClose={composerDrop.closeDropDialog}
+          />
+        </Suspense>
+      )}
       {modals.distill && <Suspense fallback={null}><KnowledgeDistillModal open={modals.distill} onOpenChange={(o) => setModal("distill", o)} kbV2Client={knowledge.kbV2Client} datasets={knowledge.datasets} defaultDatasetId={knowledge.sessionMount.mountedDatasetIds[0] ?? null} sessionId={session.activeSessionId} turns={session.turns} onRefreshDatasets={knowledge.refreshDatasets} onToast={showToast} /></Suspense>}
       {modals.createWs && (
         <Suspense fallback={null}>
