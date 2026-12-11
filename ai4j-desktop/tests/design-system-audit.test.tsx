@@ -149,4 +149,30 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(settingsSrc).not.toContain('Smartphone className="h-3.5 w-3.5 text-[var(--radix-green-11)]"')
     expect(sidebarSrc).not.toContain("py-[6px]")
   })
+
+  test("Unslop deep audit (Batch A/B/C): zero emoji pins or decorative Sparkles across Control Plane & Secondary Views, no raw API paths in Center labels, no pulsing splash logo", () => {
+    const readSrc = (rel: string) => fs.readFileSync(path.join(SRC_ROOT, rel), "utf8")
+    const noSparklesFiles = [
+      "components/control-plane/HarnessOverviewTab.tsx",
+      "components/control-plane/HarnessGovernanceTabs.tsx",
+      "components/control-plane/HarnessRuntimeTabs.tsx",
+      "components/control-plane/HarnessSystemTabs.tsx",
+      "components/models/ProviderModelGrid.tsx",
+      "components/StatsView.tsx",
+      "components/PluginsView.tsx",
+      "components/CommandPaletteModal.tsx",
+      "components/TrajectoryView.tsx",
+    ]
+    for (const rel of noSparklesFiles) {
+      expect(readSrc(rel), rel).not.toContain("Sparkles")
+    }
+    expect(readSrc("components/control-plane/HarnessOverviewTab.tsx")).not.toContain("📌")
+    expect(readSrc("components/settings/ModelsAndRuntimesPanel.tsx")).not.toContain("Zap")
+    expect(readSrc("i18n/locales/viewsCenter.ts")).not.toContain("/api/auth/methods")
+    expect(readSrc("components/control-plane/CenterLedgerPane.tsx")).not.toContain("uppercase tracking-wider")
+    expect(readSrc("components/control-plane/CenterLedgerPane.tsx")).not.toContain("#FAFAFB")
+    expect(readSrc("components/control-plane/CenterAuthShell.tsx")).not.toContain("zinc-")
+    expect(readSrc("App.tsx")).not.toContain('<BrandMark className="h-8 w-8 animate-pulse"')
+    expect(readSrc("components/TrajectoryView.tsx")).not.toContain("italic ")
+  })
 })

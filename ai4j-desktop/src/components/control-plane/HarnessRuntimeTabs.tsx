@@ -1,6 +1,6 @@
 import {
   Activity, Bot, CheckCircle2, ChevronRight, Cpu, FileDiff, KeyRound, LayoutGrid, List,
-  Loader2, Network, Play, Plus, ShieldCheck, Sparkles, Trash2, Users,
+  Loader2, Network, Play, Plus, ShieldCheck, Trash2, Users,
 } from "lucide-react"
 import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -32,8 +32,8 @@ const activityVariant = (status?: string): "rose" | "blue" | "emerald" => (statu
 function RailGroup({ label, count, children }: { label: string; count: number; children: ReactNode }) {
   return (
     <div>
-      <div className="flex items-center justify-between px-2 pb-1 text-[12px] font-semibold tracking-wide text-[var(--ai4j-text-dim)] uppercase">
-        <span>{label}</span><span className="font-mono">{count}</span>
+      <div className="flex items-center justify-between px-2 pb-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">
+        <span>{label}</span><span className="font-mono tabular-nums">{count}</span>
       </div>
       <div className="space-y-0.5">{children}</div>
     </div>
@@ -212,7 +212,7 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
           <RailGroup label={t("harness.runtime.agents")} count={filteredAgents.length}>
             {filteredAgents.map((bp) => (
               <button key={bp.name} type="button" onClick={() => setSelection({ kind: "agent", id: bp.name })} className={RAIL_ITEM(effectiveSelection?.kind === "agent" && effectiveSelection.id === bp.name)}>
-                <div className="flex min-w-0 items-center gap-2"><Bot className="h-3.5 w-3.5 shrink-0 text-violet-500" /><span className="truncate">{bp.name}</span></div>
+                <div className="flex min-w-0 items-center gap-2"><Bot className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="truncate">{bp.name}</span></div>
                 <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{bp.capabilities?.[0] ? cleanTag(bp.capabilities[0]) : `v${bp.version}`}</span>
               </button>
             ))}
@@ -220,7 +220,7 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
           <RailGroup label={t("harness.runtime.squads")} count={filteredSquads.length}>
             {filteredSquads.map((sq) => (
               <button key={sq.squadRunId} type="button" onClick={() => setSelection({ kind: "squad", id: sq.squadRunId })} className={RAIL_ITEM(effectiveSelection?.kind === "squad" && effectiveSelection.id === sq.squadRunId)}>
-                <div className="flex min-w-0 items-center gap-2"><Users className="h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="truncate">{sq.objective}</span></div>
+                <div className="flex min-w-0 items-center gap-2"><Users className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="truncate">{sq.objective}</span></div>
                 <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{t("harness.runtime.membersUnit", { count: (sq.memberIds?.length ?? 0) + 1 })}</span>
               </button>
             ))}
@@ -228,7 +228,7 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
         </div>
         <div className="border-t border-[var(--ai4j-border-subtle)] p-2.5">
           <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => onSwitchToHarnessChat(t("harness.prompts.newAgentSquad"))}>
-            <Sparkles className="h-3.5 w-3.5 text-violet-500" /><span>{t("harness.runtime.newAgentSquad")}</span>
+            <Plus className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.runtime.newAgentSquad")}</span>
           </Button>
         </div>
       </div>
@@ -239,7 +239,7 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Bot className="h-5 w-5 text-violet-500" />
+                  <Bot className="h-5 w-5 text-[var(--ai4j-text-muted)]" />
                   <h2 className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{inspected?.name || selectedAgent.name}</h2>
                   <Badge variant="violet">{cleanTag(inspected?.role || selectedAgent.capabilities?.[0] || "agent")}</Badge>
                   {inspected?.hostAccess && <Badge variant="outline">{t("harness.runtime.hostAccess", { access: inspected.hostAccess })}</Badge>}
@@ -289,7 +289,7 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <Users className="h-5 w-5 text-blue-500" />
+                  <Users className="h-5 w-5 text-[var(--ai4j-text-muted)]" />
                   <h2 className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{inspected?.name || selectedSquad.objective}</h2>
                   {typeof (inspected?.leaderTurnBudget ?? selectedSquad.leaderTurnBudget) === "number" && <Badge variant="blue">{t("harness.runtime.budgetTurns", { count: inspected?.leaderTurnBudget ?? selectedSquad.leaderTurnBudget })}</Badge>}
                 </div>
@@ -304,7 +304,7 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {[{ id: inspected?.leader || selectedSquad.leaderId, role: t("harness.runtime.roleLeader") }, ...(inspected?.workers ?? selectedSquad.memberIds ?? []).map((w) => ({ id: w, role: t("harness.runtime.roleMember") }))].map((m) => (
                   <button key={`${m.role}-${m.id}`} type="button" onClick={() => setSelection({ kind: "agent", id: m.id })} className="group flex cursor-pointer items-center justify-between rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-left hover:border-blue-400">
-                    <div className="flex items-center gap-2"><Bot className="h-4 w-4 text-violet-500" /><div><div className="text-[12px] font-medium text-[var(--ai4j-text-primary)]">{m.id}</div><div className="text-[12px] text-[var(--ai4j-text-dim)]">{m.role}</div></div></div>
+                    <div className="flex items-center gap-2"><Bot className="h-4 w-4 text-[var(--ai4j-text-muted)]" /><div><div className="text-[12px] font-medium text-[var(--ai4j-text-primary)]">{m.id}</div><div className="text-[12px] text-[var(--ai4j-text-dim)]">{m.role}</div></div></div>
                     <ChevronRight className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)] group-hover:text-blue-500" />
                   </button>
                 ))}
@@ -359,7 +359,7 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
           </div>
           <div className="flex items-center gap-2">
             {onOpenModels && <Button size="sm" variant="outline" onClick={onOpenModels}><KeyRound className="h-3.5 w-3.5" /><span>{t("harness.runtime.configModelsKey")}</span></Button>}
-            <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.configureRuntimeInChat"))}><Sparkles className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.runtime.configInChat")}</span></Button>
+            <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.configureRuntimeInChat"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.runtime.configInChat")}</span></Button>
           </div>
         </div>
         <AcpClientDetectionBar presets={overview?.acpPresets ?? []} detectedInstallations={overview?.detectedInstallations ?? []} isScanning={busyAction === "detect-acp"} onRescan={() => void runAction("detect-acp", async () => { await client.listRuntimeInstances(true) }, t("harness.refreshedState"))} onSelectPreset={onOpenRuntimeModal} />
@@ -402,7 +402,7 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button size="sm" variant="outline" disabled={isProbing} onClick={() => void runAction(`probe-${selectedRuntime.id}`, async () => { await client.probeRuntimeInstance(selectedRuntime.id) }, t("harness.runtime.probeDone", { name: selectedRuntime.name }))}>
-                    {isProbing ? <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" /> : <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />}
+                    {isProbing ? <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" /> : <ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
                     <span>{t(isProbing ? "harness.runtime.probing" : "harness.runtime.probeConnectivity")}</span>
                   </Button>
                   {!selectedRuntime.builtin && (confirmRemoveId === selectedRuntime.id ? (
@@ -458,7 +458,7 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                   <div className="flex flex-wrap gap-2">
                     {compatibleAgents.map((bp) => (
                       <button key={bp.name} type="button" onClick={() => onNavigate("agentSquad", { agentId: bp.name })} className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-primary)] hover:border-blue-400 hover:text-[var(--ai4j-accent)]">
-                        <Bot className="h-3.5 w-3.5 text-violet-500" /><span>{bp.name}</span>
+                        <Bot className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{bp.name}</span>
                       </button>
                     ))}
                   </div>

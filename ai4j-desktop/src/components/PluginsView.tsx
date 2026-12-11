@@ -1,4 +1,4 @@
-import { Bot, Clock, Download, Play, Plus, RefreshCw, Sparkles, Users } from "lucide-react"
+import { Bot, Clock, Download, Play, Plus, RefreshCw, Users } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -153,7 +153,7 @@ export function PluginsView(props: PluginsViewProps) {
             </>}
             {tab === "automation" && client && <Button variant="outline" size="sm" data-testid="capabilities-new-schedule-btn" onClick={() => setSched({ ...EMPTY_SCHED, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button>}
             {tab === "identities" && onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button>}
-            <Button variant="primary" size="sm" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Sparkles className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
+            <Button variant="primary" size="sm" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
           </div>
         </div>
         {tab === "plugins" && (
@@ -178,7 +178,7 @@ export function PluginsView(props: PluginsViewProps) {
         {tab === "automation" && (
           <div data-testid="capabilities-automation-panel" className="space-y-4">
             <ListRow className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4"
-              title={<><Clock className="h-4 w-4 text-[var(--ai4j-accent)]" /><span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("capabilities.patrolTitle")}</span>{ambient?.quietHours?.enabled && <Badge variant="outline">{t("capabilities.patrolQuietHours")} {ambient.quietHours.startHour ?? 22}:00–{ambient.quietHours.endHour ?? 8}:00</Badge>}</>}
+              title={<><Clock className="h-4 w-4 text-[var(--ai4j-text-muted)]" /><span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("capabilities.patrolTitle")}</span>{ambient?.quietHours?.enabled && <Badge variant="outline">{t("capabilities.patrolQuietHours")} {ambient.quietHours.startHour ?? 22}:00–{ambient.quietHours.endHour ?? 8}:00</Badge>}</>}
               sub={<p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{t("capabilities.patrolDesc")}</p>}
               right={client && <>
                 <Button variant="outline" size="sm" disabled={busy.main === "patrol-tick"} onClick={() => void runHarness("patrol-tick", async () => { await client.triggerAmbientTick() }, "capabilities.patrolTickToast")}><Play className="h-3 w-3" /><span>{t("capabilities.patrolTickNow")}</span></Button>
@@ -199,13 +199,13 @@ export function PluginsView(props: PluginsViewProps) {
           <div data-testid="capabilities-identities-panel" className="space-y-4">
             <SectionList title={t("capabilities.identitiesTitle")} count={filtered.blueprints.length} emptyText={t("capabilities.identitiesEmpty")}>
               {filtered.blueprints.map((bp) => <ListRow key={bp.name}
-                title={<><Bot className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
+                title={<><Bot className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
                 sub={bp.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{bp.description}</p>}
                 right={onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.dispatchIdentityPrompt", { name: bp.name }))}><Play className="h-3 w-3" /><span>{t("capabilities.dispatchIdentity")}</span></Button>} />)}
             </SectionList>
             {filtered.squads.length > 0 && (
               <SectionList title={t("capabilities.squadsTitle")} count={filtered.squads.length} emptyText="">
-                {filtered.squads.map((sq) => <ListRow key={sq.squadRunId} title={<><Users className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span></>} sub={<p className="mt-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>} />)}
+                {filtered.squads.map((sq) => <ListRow key={sq.squadRunId} title={<><Users className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span></>} sub={<p className="mt-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>} />)}
               </SectionList>
             )}
           </div>

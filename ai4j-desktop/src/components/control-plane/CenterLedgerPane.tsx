@@ -110,26 +110,26 @@ export function CenterLedgerPane({
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div style={{ width: leftPane.size }} className="flex min-h-0 shrink-0 flex-col border-r border-zinc-200/80 bg-[#FAFAFB] dark:border-zinc-800/80 dark:bg-[#101013]">
-        <div className="flex items-center gap-1.5 border-b border-zinc-200/75 p-3 dark:border-zinc-800/75">
+      <div style={{ width: leftPane.size }} className="flex min-h-0 shrink-0 flex-col border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]">
+        <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] p-3">
           <Input value={scopeFilter} onChange={(e) => onScopeChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onApplyFilters()} placeholder={boundScope || t("center.ledger.scopePlaceholder")} className="h-7 text-[12px]" />
           {boundScope && <Badge variant="blue" data-testid="center-bound-project-badge" className="shrink-0 font-mono">{boundScope}</Badge>}
-          <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-7 px-2 text-[12px] dark:bg-zinc-900" />
+          <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-7 px-2 text-[12px]" />
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           <SurfaceOverlapAdvisoryStrip overlaps={agenda?.surfaceOverlaps ?? []} truncated={agenda?.surfaceOverlapsTruncated} onAddDependsOn={onAddDependsOn} onSelectTask={onSelectTask} busyKey={busyAction} testId="center-surface-overlap-strip" />
-          <div className="flex items-center justify-between text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <div className="flex items-center justify-between text-[12px] font-medium text-[var(--ai4j-text-muted)]">
             <span className="inline-flex items-center gap-1"><GitBranch className="h-3.5 w-3.5" /><span>{t("center.ledger.worksTitle")}</span></span>
-            <span data-testid="center-ledger-summary" className="font-mono">{t("center.ledger.loadedSummary", { count: displayedCount, pages: Math.max(1, loadedPages) })}</span>
+            <span data-testid="center-ledger-summary" className="font-mono tabular-nums">{t("center.ledger.loadedSummary", { count: displayedCount, pages: Math.max(1, loadedPages) })}</span>
           </div>
           {visibleTree.length === 0 ? <DashedEmpty className="p-5">{t("center.ledger.noTasks")}</DashedEmpty> : visibleTree.map((workNode) => {
             const lim = visibleLimit[workNode.workId] ?? INITIAL_VISIBLE
             const slice = workNode.tasks.slice(0, lim)
             const remaining = workNode.tasks.length - slice.length
             return (
-              <div key={workNode.workId} data-testid={`center-work-${workNode.workId}`} className="rounded-xl border border-zinc-200/85 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900/75">
+              <div key={workNode.workId} data-testid={`center-work-${workNode.workId}`} className="rounded-xl bg-[var(--ai4j-surface-elevated)] p-2.5 shadow-[var(--ai4j-shadow-sm)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]">
                 <div className="flex items-center justify-between gap-2 pb-1.5">
-                  <div className="flex min-w-0 items-center gap-1.5"><Layers className="h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="truncate text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">{workNode.title}</span></div>
+                  <div className="flex min-w-0 items-center gap-1.5"><Layers className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{workNode.title}</span></div>
                   <div className="flex shrink-0 items-center gap-1">{workNode.blockedCount > 0 && <Badge variant="rose">{t("center.ledger.blockedBadge", { count: workNode.blockedCount })}</Badge>}<Badge variant="default">{workNode.totalTasks}</Badge></div>
                 </div>
                 <div className="space-y-1 pl-2">

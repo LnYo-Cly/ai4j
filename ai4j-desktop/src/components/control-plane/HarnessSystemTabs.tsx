@@ -1,6 +1,6 @@
 import {
   Bell, Brain, Clock, Compass, Loader2, Moon, Package, Play,
-  Plus, Radar, Send, Server, ShieldCheck, Sparkles, Trash2,
+  Plus, Radar, Send, Server, ShieldCheck, Trash2,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -70,7 +70,7 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
           { value: "verticals", label: t("harness.system.verticalsTab"), icon: Compass, count: verticals.length },
         ]} />
         <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t(mode === "presets" ? "harness.prompts.newPreset" : "harness.prompts.extendVertical"))}>
-          <Sparkles className="h-3.5 w-3.5 text-violet-500" />
+          <Plus className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
           <span>{t(mode === "presets" ? "harness.system.newPreset" : "harness.system.extendDomain")}</span>
         </Button>
       </div>
@@ -115,7 +115,7 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
                     </div>
                   </div>
                   <Button size="sm" variant="outline" className="shrink-0" onClick={() => onSwitchToHarnessChat(t("harness.prompts.applyPreset", { id: selectedPreset.id, title: selectedPreset.title }))}>
-                    <Sparkles className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.system.applyPreset")}</span>
+                    <Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.system.applyPreset")}</span>
                   </Button>
                 </div>
                 {(inspected?.description || selectedPreset.description) && <p className="text-[14px] leading-relaxed text-[var(--ai4j-text-secondary)]">{inspected?.description || selectedPreset.description}</p>}
@@ -159,7 +159,7 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
           {verticals.map((v) => (
             <div key={v.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12px]">
               <div className="flex flex-wrap items-center gap-2">
-                <Compass className="h-4 w-4 text-emerald-500" />
+                <Compass className="h-4 w-4 text-[var(--ai4j-text-muted)]" />
                 <span className="font-semibold text-[var(--ai4j-text-primary)]">{formatVerticalLabel(v.id)}</span>
                 <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{v.id}</span>
                 {v.version && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{v.version}</span>}
@@ -223,7 +223,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
     <PageShell maxWidth="4xl" innerClassName="space-y-6">
       <SectionCard divide title={t("harness.system.workspacePolicyTitle")}>
         <FieldRow horizontal label={t("harness.system.ledgerSource")} description={<span className="font-mono text-[12px]" title={overview?.scopeKey}>{`${t("harness.builtinLedger")} ${overview?.scopeKey || "-"}`}</span>}><span /></FieldRow>
-        <FieldRow horizontal label={<span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-emerald-500" />{t("harness.system.closeoutPolicy")}</span>} description={t("harness.system.closeoutPolicyDesc")}>
+        <FieldRow horizontal label={<span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-[var(--ai4j-text-muted)]" />{t("harness.system.closeoutPolicy")}</span>} description={t("harness.system.closeoutPolicyDesc")}>
           <SegmentedControl<"standard" | "strict">
             size="sm" value={isStrict ? "strict" : "standard"} className="shrink-0"
             onValueChange={(next) => { if ((next === "standard") === isStrict) act(`profile-${next}`, () => client.updateCloseoutSettings({ profile: next }), t(next === "standard" ? "harness.system.policySwitchedStd" : "harness.system.policySwitchedStrict")) }}
@@ -233,9 +233,9 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
       </SectionCard>
 
       <SectionCard
-        divide title={t("harness.system.ambientTitle")} icon={<Moon className="h-4 w-4 text-blue-500" />}
+        divide title={t("harness.system.ambientTitle")} icon={<Moon className="h-4 w-4 text-[var(--ai4j-text-muted)]" />}
         badge={<Badge variant={!ambientEnabled ? "outline" : ambient?.quietNow ? "amber" : "emerald"}>{t(!ambientEnabled ? "harness.system.ambientStatePaused" : ambient?.quietNow ? "harness.system.ambientStateQuiet" : "harness.system.ambientStateActive")}</Badge>}
-        actions={<Button size="sm" variant="outline" disabled={busyAction === "ambient-tick"} onClick={() => act("ambient-tick", () => client.triggerAmbientTick(), t("harness.system.ambientTickDone"))}>{busyAction === "ambient-tick" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 text-emerald-500" />}<span>{t("harness.system.ambientRunTick")}</span></Button>}
+        actions={<Button size="sm" variant="outline" disabled={busyAction === "ambient-tick"} onClick={() => act("ambient-tick", () => client.triggerAmbientTick(), t("harness.system.ambientTickDone"))}>{busyAction === "ambient-tick" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}<span>{t("harness.system.ambientRunTick")}</span></Button>}
       >
         <FieldRow horizontal label={t("harness.system.ambientToggle")} description={t("harness.system.ambientToggleDesc")}>
           <div className="w-28"><SelectMenu size="sm" value={String(ambient?.heartbeatIntervalSeconds ?? 60)} onValueChange={(val) => updateAmbient("ambient-interval", { heartbeatIntervalSeconds: Number(val) }, t("harness.system.ambientUpdatedToast"))} options={INTERVAL_OPTS} /></div>
@@ -262,14 +262,14 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
         )}
         <FieldRow
           horizontal
-          label={<span className="inline-flex flex-wrap items-center gap-2"><Radar className="h-3.5 w-3.5 text-emerald-500" /><span>{t("harness.system.sentinelTitle")}</span><Badge data-testid="sentinel-backend-badge" variant={sentinelBadge.variant}>{sentinelBadge.label}</Badge></span>}
+          label={<span className="inline-flex flex-wrap items-center gap-2"><Radar className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.system.sentinelTitle")}</span><Badge data-testid="sentinel-backend-badge" variant={sentinelBadge.variant}>{sentinelBadge.label}</Badge></span>}
           description={<span className="font-mono text-[12px]">ticks={sys1?.totalTicks ?? 0} alerts {sys1?.dailyAlertsUsed ?? 0}/{sys1?.dailyAlertBudget ?? 12}</span>}
         >
           <Button size="sm" variant="outline" onClick={openSys1Modal}>{t("harness.system.sentinelConfigure")}</Button>
         </FieldRow>
         <FieldRow
           horizontal
-          label={<span className="inline-flex flex-wrap items-center gap-2"><Brain className="h-3.5 w-3.5 text-violet-500" /><span>{t("harness.system.dreamTitle")}</span><Badge variant="violet">{dream?.memoryIndexPath || ".ai4j/memory/MEMORY.md"}</Badge></span>}
+          label={<span className="inline-flex flex-wrap items-center gap-2"><Brain className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.system.dreamTitle")}</span><Badge variant="violet">{dream?.memoryIndexPath || ".ai4j/memory/MEMORY.md"}</Badge></span>}
           description={<div><div>{t("harness.system.dreamToggleDesc")}</div><div className="mt-1 font-mono text-[12px]">episodes={dream?.totalEpisodes ?? 0} pending={dream?.pendingEpisodes ?? 0} quarantined={dream?.quarantinedCount ?? 0} proposals={dream?.pendingProposalCount ?? 0}</div></div>}
         >
           <Button size="sm" variant="outline" disabled={busyAction === "sys-run-dream"} onClick={() => act("sys-run-dream", () => client.runDreamNow(), t("harness.overview.morningBriefDreamDone"))}>{t("harness.system.dreamRunNow")}</Button>

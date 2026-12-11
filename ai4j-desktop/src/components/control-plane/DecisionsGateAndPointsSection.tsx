@@ -90,13 +90,13 @@ export function DecisionsGateAndPointsSection({
           })}
         </div>
         {recentEvaluations.length > 0 && (
-          <div className="border-t border-zinc-100 bg-[#FAFAFB] px-5 py-2.5 dark:border-zinc-800/70 dark:bg-[#111113]">
-            <div className="mb-1.5 text-[12px] font-medium uppercase tracking-wide text-zinc-400">{t("decisions.pointRecentTitle")}</div>
+          <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-5 py-2.5">
+            <div className="mb-1.5 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("decisions.pointRecentTitle")}</div>
             <div className="space-y-1">
               {recentEvaluations.slice(0, 3).map((ev, idx) => (
-                <div key={ev.eventId || `${ev.pointId}-${idx}`} className="flex items-center justify-between gap-2 font-mono text-[12px] text-zinc-500 dark:text-zinc-400">
+                <div key={ev.eventId || `${ev.pointId}-${idx}`} className="flex items-center justify-between gap-2 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                   <span className="truncate">{ev.pointId} {ev.status || "OK"}{ev.model ? ` (${ev.model})` : ""}</span>
-                  {typeof ev.latencyMs === "number" && <span className="shrink-0 text-zinc-400">{ev.latencyMs}ms</span>}
+                  {typeof ev.latencyMs === "number" && <span className="shrink-0 tabular-nums text-[var(--ai4j-text-dim)]">{ev.latencyMs}ms</span>}
                 </div>
               ))}
             </div>

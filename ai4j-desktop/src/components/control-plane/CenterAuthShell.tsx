@@ -90,25 +90,48 @@ export function CenterAuthShell({
   ] as const
 
   return (
-    <div data-testid="center-auth-shell" className={`${CP_CARD_CLASS} p-4`}>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/75 pb-3 dark:border-zinc-800/75">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-zinc-800 dark:text-zinc-100">
-            {activeProfile.isSameOrigin ? <Globe className="h-3.5 w-3.5 text-blue-500" /> : <Server className="h-3.5 w-3.5 text-blue-500" />}<span>{t("center.profile.selectorLabel")}</span>
-          </span>
-          <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-zinc-50 px-2 dark:bg-zinc-900" />
-          <Badge variant={activeProfile.isSameOrigin ? "blue" : "outline"}>{activeProfile.isSameOrigin ? t("center.sameOriginBadge") : t("center.remoteCenterBadge")}</Badge>
-          {discovery && <Badge variant={discovery.multiTenant ? "violet" : "default"}>{discovery.multiTenant ? t("center.multiTenantBadge") : t("center.singleTenantBadge")}</Badge>}
+    <div data-testid="center-auth-shell" className={principal ? "rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2" : `${CP_CARD_CLASS} p-4`}>
+      {principal ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
+              {activeProfile.isSameOrigin ? <Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /> : <Server className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
+            </span>
+            <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-elevated)] px-2" />
+            <div data-testid="center-auth-principal" className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              <UserCheck className="h-3.5 w-3.5 text-[var(--radix-green-11)]" />
+              <span className="font-medium text-[var(--ai4j-text-primary)]">{principal.displayName || principal.principalId}</span>
+              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{principal.tenantId}</span>
+              {departments.length > 0 && <span className="hidden items-center gap-1 text-[12px] text-[var(--ai4j-text-dim)] md:inline-flex"><Building2 className="h-3 w-3" /><span>{departments.map((d) => d.name).join(" / ")}</span></span>}
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            <Button size="icon-sm" variant="ghost" title={t("center.profile.discoverMethods")} aria-label={t("center.profile.discoverMethods")} onClick={() => void onDiscover()} disabled={discovering}><RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} /></Button>
+            <Button size="sm" variant="ghost" onClick={() => setAdding((v) => !v)}><Plus className="h-3.5 w-3.5" /><span>{t("center.profile.addProfile")}</span></Button>
+            {onRemoveProfile && profiles.length > 1 && !activeProfile.isSameOrigin && <Button size="icon-sm" variant="destructive" aria-label={t("center.profile.removeProfile")} onClick={() => onRemoveProfile(activeProfile.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
+            {onLogout && <Button size="sm" variant="ghost" onClick={() => void onLogout()}><LogOut className="h-3.5 w-3.5" /><span>{t("center.auth.signOutAction")}</span></Button>}
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <Button size="sm" variant="ghost" onClick={() => void onDiscover()} disabled={discovering}><RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} /><span>{t("center.profile.discoverMethods")}</span></Button>
-          <Button size="sm" variant="outline" onClick={() => setAdding((v) => !v)}><Plus className="h-3.5 w-3.5" /><span>{t("center.profile.addProfile")}</span></Button>
-          {onRemoveProfile && profiles.length > 1 && !activeProfile.isSameOrigin && <Button size="icon-sm" variant="destructive" aria-label={t("center.profile.removeProfile")} onClick={() => onRemoveProfile(activeProfile.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+              {activeProfile.isSameOrigin ? <Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /> : <Server className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}<span>{t("center.profile.selectorLabel")}</span>
+            </span>
+            <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-1)] px-2" />
+            <Badge variant="default">{activeProfile.isSameOrigin ? t("center.sameOriginBadge") : t("center.remoteCenterBadge")}</Badge>
+            {discovery && <Badge variant="outline">{discovery.multiTenant ? t("center.multiTenantBadge") : t("center.singleTenantBadge")}</Badge>}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="ghost" onClick={() => void onDiscover()} disabled={discovering}><RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} /><span>{t("center.profile.discoverMethods")}</span></Button>
+            <Button size="sm" variant="outline" onClick={() => setAdding((v) => !v)}><Plus className="h-3.5 w-3.5" /><span>{t("center.profile.addProfile")}</span></Button>
+            {onRemoveProfile && profiles.length > 1 && !activeProfile.isSameOrigin && <Button size="icon-sm" variant="destructive" aria-label={t("center.profile.removeProfile")} onClick={() => onRemoveProfile(activeProfile.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
+          </div>
         </div>
-      </div>
+      )}
 
       {adding && (
-        <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 sm:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-950/60">
+        <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-xl bg-[var(--ai4j-surface-0)] p-2.5 sm:grid-cols-4">
           {draftInputs.map(([key, ph, mono]) => <Input key={key} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} placeholder={ph} className={`h-8 text-[12px] ${mono ? "font-mono" : ""}`} />)}
           <div className="flex items-center gap-1.5">
             <Input value={draft.tenant} onChange={(e) => setDraft((d) => ({ ...d, tenant: e.target.value }))} placeholder={t("center.profile.tenantPlaceholder")} className="h-8 font-mono text-[12px]" />
@@ -117,38 +140,27 @@ export function CenterAuthShell({
         </div>
       )}
 
-      {principal ? (
-        <div data-testid="center-auth-principal" className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-[12px]">
-            <UserCheck className="h-4 w-4 text-emerald-500" />
-            <span className="font-semibold text-zinc-900 dark:text-zinc-100">{t("center.auth.signedInAs", { name: principal.displayName || principal.principalId })}</span>
-            <Badge variant="emerald">{principal.tenantId}</Badge>
-            {(principal.roles ?? []).map((role) => <Badge key={role} variant="outline">{role}</Badge>)}
-            {departments.length > 0 && <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400"><Building2 className="h-3 w-3" /><span>{departments.map((d) => d.name).join(" / ")}</span></span>}
-          </div>
-          {onLogout && <Button size="sm" variant="outline" onClick={() => void onLogout()}><LogOut className="h-3.5 w-3.5" /><span>{t("center.auth.signOutAction")}</span></Button>}
-        </div>
-      ) : (
+      {!principal && (
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-zinc-800 dark:text-zinc-100"><KeyRound className="h-3.5 w-3.5 text-blue-500" /><span>{t("center.auth.signInTitle")}</span></div>
-            <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400"><Shield className="h-3 w-3 text-emerald-500" /><span>{t("center.zeroCredentialNotice")}</span></span>
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]"><KeyRound className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("center.auth.signInTitle")}</span></div>
+            <span className="inline-flex items-center gap-1 text-[12px] text-[var(--ai4j-text-muted)]"><Shield className="h-3 w-3 text-[var(--ai4j-text-muted)]" /><span>{t("center.zeroCredentialNotice")}</span></span>
           </div>
-          {discovering ? <div className="text-[12px] text-zinc-500">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
+          {discovering ? <div className="text-[12px] text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
             <div className="space-y-3">
               <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("center.auth.providerLabel")}>
                 {methods.map((method) => {
                   const sel = activeMethod?.providerId === method.providerId
                   return (
-                    <button key={method.providerId} type="button" role="tab" aria-selected={sel} data-testid={`center-auth-provider-${method.providerId}`} onClick={() => setSelectedProviderId(method.providerId)} className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer ${sel ? "border-blue-500 bg-blue-50/80 font-semibold text-blue-700 dark:border-blue-400 dark:bg-blue-500/15 dark:text-blue-200" : "border-zinc-200 bg-zinc-50/80 text-zinc-600 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"}`}>
+                    <button key={method.providerId} type="button" role="tab" aria-selected={sel} data-testid={`center-auth-provider-${method.providerId}`} onClick={() => setSelectedProviderId(method.providerId)} className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer ${sel ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-semibold text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]"}`}>
                       <span>{method.displayName}</span><Badge variant="outline">{method.authMode}</Badge>
                     </button>
                   )
                 })}
               </div>
               {activeMethod && (
-                <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
-                  {activeMethod.authMode === "LOCAL_SINGLE_OWNER" && <p className="text-[12px] text-zinc-600 dark:text-zinc-300">{t("center.auth.localAutoHint")}</p>}
+                <div className="space-y-2.5 rounded-xl bg-[var(--ai4j-surface-1)] p-3">
+                  {activeMethod.authMode === "LOCAL_SINGLE_OWNER" && <p className="text-[12px] text-[var(--ai4j-text-secondary)]">{t("center.auth.localAutoHint")}</p>}
                   {activeMethod.authMode === "NODE_TOKEN" && <p className="text-[12px] text-amber-700 dark:text-amber-300">{t("center.auth.nodeTokenHint")}</p>}
                   {activeMethod.interactiveLoginUrl && (
                     <AlertBanner tone="blue" className="flex flex-wrap items-center justify-between gap-2 rounded-lg">
@@ -164,7 +176,7 @@ export function CenterAuthShell({
                       {activeFields.map((field) => {
                         const label = KNOWN_FIELDS.has(field.trim()) ? t(`center.auth.fields.${field.trim()}`) : field
                         return (
-                          <label key={field} className="flex flex-col gap-1 text-[12px] text-zinc-600 dark:text-zinc-300">
+                          <label key={field} className="flex flex-col gap-1 text-[12px] text-[var(--ai4j-text-secondary)]">
                             <span>{label}</span>
                             <Input name={field} data-testid={`center-auth-field-${field}`} type={/password|secret|token/i.test(field) ? "password" : "text"} value={fieldValues[field] ?? ""} onChange={(e) => setFieldValues((prev) => ({ ...prev, [field]: e.target.value }))} placeholder={label} className="h-8 font-mono text-[12px]" />
                           </label>

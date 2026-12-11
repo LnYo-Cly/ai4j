@@ -147,7 +147,7 @@ export function ModelConfigPopover({
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {groupedOptions.length === 0 ? <div className="px-3 py-6 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t("modelConfig.noMatchingModels")}</div> : groupedOptions.map(([group, opts]) => (
                 <div key={group} className="mb-1.5 last:mb-0">
-                  <div className="px-2.5 py-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{group}</div>
+                  <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{group}</div>
                   <div className="space-y-0.5">
                     {opts.map((opt) => {
                       const isActive = opt.model === model && opt.protocol === protocol

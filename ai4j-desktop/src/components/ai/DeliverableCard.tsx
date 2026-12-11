@@ -57,7 +57,7 @@ export function TurnImageGallery({ items, resolveRawFileUrl, onZoomImage }: { it
         const downloadUrl = item.path ? resolveRawFileUrl(item.path, true) : item.dataUrl
         const sizeLabel = formatFileSize(item.sizeBytes)
         return (
-          <button key={item.id} type="button" onClick={() => onZoomImage({ src, name: item.name, path: item.path, downloadUrl })} className="group relative cursor-pointer overflow-hidden rounded-xl border border-zinc-200/90 bg-zinc-50 text-left shadow-2xs transition-all hover:border-blue-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70 dark:hover:border-blue-800">
+          <button key={item.id} type="button" onClick={() => onZoomImage({ src, name: item.name, path: item.path, downloadUrl })} className="group relative cursor-pointer overflow-hidden rounded-xl border border-zinc-200/90 bg-zinc-50 text-left shadow-2xs transition-[border-color,box-shadow] duration-150 hover:border-blue-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70 dark:hover:border-blue-800">
             <div className="relative flex max-h-48 min-h-[96px] max-w-[260px] items-center justify-center overflow-hidden bg-zinc-100/70 dark:bg-zinc-950/60">
               <img src={src} alt={item.name} loading="lazy" className="max-h-48 w-auto max-w-[260px] object-contain transition-transform duration-200 group-hover:scale-[1.02]" />
               <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-md bg-black/55 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"><Maximize2 className="h-3 w-3" /></span>

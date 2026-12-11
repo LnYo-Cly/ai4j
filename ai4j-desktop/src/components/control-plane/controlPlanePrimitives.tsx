@@ -26,7 +26,7 @@ export function SectionHeader({ title, subtitle, icon, count, badge, actions, cl
         <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
           {icon}
           <span className="truncate">{title}</span>
-          {count !== undefined && <span className="font-mono text-[12px] font-normal text-[var(--ai4j-text-muted)]">{count}</span>}
+          {count !== undefined && <span className="font-mono text-[12px] font-normal tabular-nums text-[var(--ai4j-text-muted)]">{count}</span>}
           {badge}
         </div>
         {subtitle && <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{subtitle}</div>}

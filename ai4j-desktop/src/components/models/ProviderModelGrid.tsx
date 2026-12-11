@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Cpu, Layers, Pencil, RefreshCw, Search, Sparkles, Tag } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Cpu, Layers, Pencil, RefreshCw, Search, Tag } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { DataGrid, DataGridTags, type DataGridTagItem } from "@/components/ui/data-grid"
 import { HighlightText } from "@/components/ui/marker"
@@ -119,7 +119,7 @@ export function ProviderModelGrid({
           {
             id: "context", header: t("modelsView.colContextWindow"), headerIcon: <Layers className="h-3.5 w-3.5" />, align: "right", minWidth: "110px",
             render: (m) => (
-              <div className="font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
+              <div className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-secondary)]">
                 {formatWindow(m.contextWindow)}
                 {(m.maxOutputTokens ?? 0) > 0 && <span className="ml-1 text-[12px] text-[var(--ai4j-text-dim)]">/ {formatWindow(m.maxOutputTokens)} out</span>}
               </div>
@@ -157,7 +157,7 @@ export function ProviderModelGrid({
                   {t("modelsView.switchModel")}
                 </button>
               ),
-            footer: <span className="inline-flex items-center gap-1 text-[var(--ai4j-text-dim)]"><Sparkles className="h-3 w-3" />{protocolLabel(group.protocol)}</span>,
+            footer: <span className="font-mono text-[var(--ai4j-text-dim)]">{protocolLabel(group.protocol)}</span>,
           },
         ]}
       />

@@ -1,6 +1,6 @@
 import {
-  Activity, CalendarDays, ChevronDown, Cpu, Database, Flame, Gauge, GitBranch,
-  Layers, Loader2, MessageSquare, Minimize2, RefreshCw, Sparkles, Wrench,
+  CalendarDays, ChevronDown, Cpu, GitBranch,
+  Layers, Loader2, MessageSquare, Minimize2, RefreshCw, Wrench,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -85,12 +85,12 @@ function TokenCalendarHeatmapCard({ fetchHeatmap }: { fetchHeatmap?: (days?: num
     <SectionCard
       padded
       title={t("statsView.heatmap.title")}
-      icon={<CalendarDays className="h-4 w-4 text-[var(--ai4j-accent)]" />}
+      icon={<CalendarDays className="h-4 w-4 text-[var(--ai4j-text-muted)]" />}
       badge={
         <>
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-text-dim)]" />}
-          <StatusPill mono variant="blue"><Flame className="h-3 w-3" />{t("statsView.heatmap.streakPill", { days: data.streakDays || 0 })}</StatusPill>
-          <StatusPill mono><Sparkles className="h-3 w-3 text-[var(--ai4j-accent)]" />{t("statsView.heatmap.peakPill", { value: metric === "turns" ? `${peakVal}` : formatTokens(peakVal) })}</StatusPill>
+          <StatusPill mono variant="blue">{t("statsView.heatmap.streakPill", { days: data.streakDays || 0 })}</StatusPill>
+          <StatusPill mono>{t("statsView.heatmap.peakPill", { value: metric === "turns" ? `${peakVal}` : formatTokens(peakVal) })}</StatusPill>
           {data.totalTokens30d > 0 && <StatusPill mono className="hidden sm:inline-flex">{t("statsView.heatmap.total30dPill", { tokens: formatTokens(data.totalTokens30d) })}</StatusPill>}
         </>
       }
@@ -194,7 +194,7 @@ export function StatsView(props: StatsViewProps) {
     <PageShell maxWidth="4xl" className="bg-[var(--ai4j-surface-0)]" innerClassName="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("statsView.header.title")}</h2>
+          <h2 className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{t("statsView.header.title")}</h2>
           <p className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
             <span>{t("statsView.header.activeModel")}<span className="font-mono text-[var(--ai4j-text-primary)]">{model}</span><span className="ml-1.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{compactLimit(effectiveLimit)}</span></span>
             {onRefreshModelMeta && <button type="button" onClick={onRefreshModelMeta} title={t("statsView.header.syncMetaTitle")} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3 w-3" /><span>{t("statsView.header.syncMeta")}</span></button>}
@@ -214,15 +214,15 @@ export function StatsView(props: StatsViewProps) {
         actions={onCompact && <Button variant={ctxPct >= 75 ? "primary" : "outline"} size="sm" disabled={compacting} onClick={onCompact}>{compacting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Minimize2 className="h-3.5 w-3.5" />}<span>{t(compacting ? "statsView.contextBar.compacting" : "statsView.contextBar.compact")}</span></Button>}
       >
         <div className="h-2 overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">
-          <div className={cn("h-full rounded-full transition-all duration-300", ctxTone === "rose" ? "bg-rose-500" : ctxTone === "amber" ? "bg-amber-500" : "bg-blue-500")} style={{ width: `${Math.max(ctxPct > 0 ? 2 : 0, ctxPct)}%` }} />
+          <div className={cn("h-full rounded-full transition-[width] duration-200", ctxTone === "rose" ? "bg-rose-500" : ctxTone === "amber" ? "bg-amber-500" : "bg-blue-500")} style={{ width: `${Math.max(ctxPct > 0 ? 2 : 0, ctxPct)}%` }} />
         </div>
       </SectionCard>
 
       <KvGrid items={[
-        { key: "turns-steps", label: t("statsView.cards.turnsStepsLabel"), value: t("statsView.cards.turnsStepsValue", { turns: stats.turns, steps: stats.steps }), hint: t("statsView.cards.turnsStepsSub", { toolCalls: stats.toolCalls, errors: stats.errorCount }), icon: <Activity className="h-4 w-4 text-blue-500" /> },
-        { key: "total-tokens", label: t("statsView.cards.totalTokensLabel"), value: formatTokens(stats.totalTokens), hint: stats.tokensPerSec ? t("statsView.cards.totalTokensSubRate", { rate: stats.tokensPerSec.toFixed(0) }) : t("statsView.cards.totalTokensSubPending"), icon: <Database className="h-4 w-4 text-violet-500" /> },
-        { key: "prefix-cache", label: t("statsView.cards.prefixCacheLabel"), value: `${cachePct}%`, hint: t("statsView.cards.prefixCacheSub"), icon: <Gauge className="h-4 w-4 text-emerald-500" /> },
-        { key: "context-usage", label: t("statsView.cards.contextUsageLabel"), value: formatTokens(stats.contextTokens), hint: `${formatTokens(stats.contextTokens)} / ${compactLimit(effectiveLimit)}`, icon: <Cpu className="h-4 w-4 text-amber-500" /> },
+        { key: "turns-steps", label: t("statsView.cards.turnsStepsLabel"), value: t("statsView.cards.turnsStepsValue", { turns: stats.turns, steps: stats.steps }), hint: t("statsView.cards.turnsStepsSub", { toolCalls: stats.toolCalls, errors: stats.errorCount }) },
+        { key: "total-tokens", label: t("statsView.cards.totalTokensLabel"), value: formatTokens(stats.totalTokens), hint: stats.tokensPerSec ? t("statsView.cards.totalTokensSubRate", { rate: stats.tokensPerSec.toFixed(0) }) : t("statsView.cards.totalTokensSubPending") },
+        { key: "prefix-cache", label: t("statsView.cards.prefixCacheLabel"), value: `${cachePct}%`, hint: t("statsView.cards.prefixCacheSub") },
+        { key: "context-usage", label: t("statsView.cards.contextUsageLabel"), value: formatTokens(stats.contextTokens), hint: `${formatTokens(stats.contextTokens)} / ${compactLimit(effectiveLimit)}` },
       ]} />
 
       {allCount > 0 && (
@@ -284,7 +284,7 @@ export function StatsView(props: StatsViewProps) {
                   <span className="font-mono text-[var(--ai4j-text-muted)]">{count}</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">
-                  <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${Math.max(count > 0 ? 4 : 0, Math.round((count / totalEntities) * 100))}%` }} />
+                  <div className={`h-full rounded-full ${color} transition-[width] duration-200`} style={{ width: `${Math.max(count > 0 ? 4 : 0, Math.round((count / totalEntities) * 100))}%` }} />
                 </div>
               </div>
             )

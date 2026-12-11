@@ -31,7 +31,7 @@ export interface TaskInspectDrawerPaneProps {
 }
 const ACTIVE_EXEC = new Set(["RUNNING", "LEASED", "CLAIMED", "ACTIVE", "READY"])
 const CARD = "rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3"
-const LABEL = "text-[12px] font-semibold uppercase tracking-wide text-[var(--ai4j-text-dim)]"
+const LABEL = "text-[12px] font-medium text-[var(--ai4j-text-dim)]"
 const STATUS_TONE: Record<string, BadgeTone> = { BLOCKED: "rose", IN_REVIEW: "amber", WAITING: "amber", ACTIVE: "blue", DONE: "emerald" }
 const VERDICT_TONE: Record<string, BadgeTone> = { APPROVED: "emerald", REJECTED: "rose" }
 const EMPTY_DRAFT = { steer: "", rejectOpen: false, rejectReason: "", dialog: null as "approve" | "cancel" | null, approveRationale: "", error: null as string | null, notice: null as string | null }
