@@ -2,38 +2,20 @@ import { ArrowUp, CheckCircle2, ExternalLink, FolderOpen, Info, Loader2, Refresh
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { SETTINGS_BTN_CLS, SETTINGS_CARD_CLS, SettingsAlert, toErrMsg } from "@/components/settings/settingsPrimitives"
-import { consumeTrayUpdateCheck, requestTrayUpdateCheck, useAppUpdate } from "@/hooks/useAppUpdate"
+import { consumeTrayUpdateCheck, useAppUpdate, useTrayCheckUpdateListener } from "@/hooks/useAppUpdate"
 import { openExternalUrl } from "@/lib/externalLinks"
 import { aggregateReleaseNotes, type UpdateCheckResult } from "@/lib/updateNotes"
 import { cn } from "@/lib/utils"
 
+export { useTrayCheckUpdateListener }
 export type { UpdateCheckResult }
 
 interface TauriGlobal {
   core?: { invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T> }
-  event?: { listen?: (event: string, handler: (payload: unknown) => void) => Promise<() => void> }
 }
 
 const getTauri = () => (typeof window === "undefined" ? undefined : (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__)
 const RELEASES_URL = "https://github.com/LnYo-Cly/ai4j/releases"
-
-export function useTrayCheckUpdateListener(onTrigger: () => void) {
-  useEffect(() => {
-    const listen = getTauri()?.event?.listen
-    if (typeof listen !== "function") return
-    let unlisten: (() => void) | null = null
-    let disposed = false
-    void listen("studio://check-update", () => {
-      if (disposed) return
-      requestTrayUpdateCheck()
-      onTrigger()
-    }).then((fn) => (disposed ? fn() : (unlisten = fn)))
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  }, [onTrigger])
-}
 
 export function AboutUpdatesPanel({ autoCheckToken = 0, onToast }: { autoCheckToken?: number; onToast?: (message: string) => void }) {
   const { i18n } = useTranslation()

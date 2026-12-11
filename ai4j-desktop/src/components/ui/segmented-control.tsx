@@ -55,12 +55,12 @@ export function SegmentedControl<T extends string = string>({
             disabled={isDisabled}
             onClick={() => !isDisabled && onValueChange(opt.value)}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
+              "ai4j-interactive inline-flex items-center justify-center gap-1.5 rounded-lg active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
               size === "xs" && "px-2 py-0.5 text-[11px]",
               size === "sm" && "px-2.5 py-1 text-[11.5px]",
               size === "md" && "px-3 py-1.5 text-[12px]",
               active
-                ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-subtle)]"
+                ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-subtle)]"
                 : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >

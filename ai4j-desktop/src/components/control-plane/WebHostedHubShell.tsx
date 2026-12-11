@@ -1,19 +1,13 @@
 import { Globe, Languages, Moon, Sun } from "lucide-react"
-import { lazy, Suspense, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { AuthMethodsDiscoveryResponse, PublicHarnessBoardResponse } from "@/api/centerTypes"
 import { CenterOpsPanel } from "@/components/control-plane/CenterOpsPanel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { toggleAppLanguage } from "@/i18n"
-import { isSameOriginWebHostedCandidate, probeSameOriginHub, type WebHostedHubProbeResult } from "@/lib/webHostedHub"
 
-const LazyStudioApp = lazy(() => import("@/App"))
-const Splash = () => (
-  <div role="status" className="flex h-[100dvh] w-screen items-center justify-center bg-[#FAFAFB] text-[13px] text-zinc-500 dark:bg-[#0B0B0D] dark:text-zinc-400">
-    AI4J Studio…
-  </div>
-)
+export { AppEntryGate } from "@/components/control-plane/AppEntryGate"
 
 export interface WebHostedHubShellProps {
   initialAuthDiscovery?: AuthMethodsDiscoveryResponse | null
@@ -73,25 +67,4 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
       )}
     </div>
   )
-}
-
-export function AppEntryGate() {
-  const shouldProbe = isSameOriginWebHostedCandidate()
-  const [probe, setProbe] = useState<WebHostedHubProbeResult | null>(() => (shouldProbe ? null : { isHubHost: false, authDiscovery: null, publicBoard: null }))
-  const [forceWorkbench, setForceWorkbench] = useState(false)
-
-  useEffect(() => {
-    if (!shouldProbe) return
-    let cancelled = false
-    void probeSameOriginHub().then((res) => !cancelled && setProbe(res))
-    return () => {
-      cancelled = true
-    }
-  }, [shouldProbe])
-
-  if (!forceWorkbench && probe === null) return <Splash />
-  if (!forceWorkbench && probe?.isHubHost) {
-    return <WebHostedHubShell initialAuthDiscovery={probe.authDiscovery} initialPublicBoard={probe.publicBoard} onSwitchToWorkbench={() => setForceWorkbench(true)} />
-  }
-  return <Suspense fallback={<Splash />}><LazyStudioApp /></Suspense>
 }
