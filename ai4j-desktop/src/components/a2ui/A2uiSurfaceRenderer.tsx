@@ -48,7 +48,7 @@ class A2uiErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: boolean }) {
   if (state === "streaming") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
         <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" />
         Generating
       </span>
@@ -56,7 +56,7 @@ function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: b
   }
   if (state === "active") {
     return blocking ? (
-      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ai4j-accent)]">
+      <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-accent)]">
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--ai4j-accent)]" />
         Awaiting Input
       </span>
@@ -64,7 +64,7 @@ function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: b
   }
   if (state === "submitted") {
     return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ai4j-success)]">
+      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-success)]">
         <CheckCircle2 className="h-3 w-3" />
         Submitted
       </span>
@@ -72,14 +72,14 @@ function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: b
   }
   if (state === "expired") {
     return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ai4j-warning)]">
+      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-warning)]">
         <Clock className="h-3 w-3" />
         Expired
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+    <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
       <Archive className="h-3 w-3" />
       Archived
     </span>
@@ -113,7 +113,7 @@ function buildCollapsedHint(surface: A2uiSurfaceState): string {
   if (parts.length === 0 && dataKeys > 0) {
     parts.push(`${dataKeys} field${dataKeys > 1 ? "s" : ""}`)
   }
-  return parts.join(" · ")
+  return parts.join(" / ")
 }
 
 function resolveTextProp(
@@ -302,7 +302,7 @@ export function A2uiSurfaceRenderer({
     if (basicNode !== undefined) return basicNode
 
     return (
-      <div className="border-l-2 border-[var(--ai4j-border-default)] pl-2.5 py-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+      <div className=" pl-2.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
         Unsupported A2UI component: <code className="font-mono">{comp.component}</code>
       </div>
     )
@@ -333,12 +333,11 @@ export function A2uiSurfaceRenderer({
           >
             <div className="flex min-w-0 items-center gap-2">
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
-              <span className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-secondary)]">
+              <span className="truncate text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                 {headerTitle || surface.surfaceId}
               </span>
               {collapsedHint && (
-                <span className="truncate text-[11px] text-[var(--ai4j-text-muted)]">
-                  · {collapsedHint}
+                <span className="truncate text-[12px] text-[var(--ai4j-text-muted)]"> {collapsedHint}
                 </span>
               )}
             </div>
@@ -366,7 +365,7 @@ export function A2uiSurfaceRenderer({
         <div className={compact ? "space-y-3" : "space-y-3.5"}>
           {secondaryCardTitle && (
             <div className="space-y-0.5">
-              <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
+              <div className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
                 {secondaryCardTitle}
               </div>
               {rootCardSubtitle && (
@@ -392,7 +391,7 @@ export function A2uiSurfaceRenderer({
       title="Copy surface as Markdown"
       onClick={handleCopyMarkdown}
       className={cn(
-        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-opacity duration-150 cursor-pointer",
+        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium transition-opacity duration-150 cursor-pointer",
         copiedMd
           ? "text-[var(--ai4j-success)] opacity-100"
           : "text-[var(--ai4j-text-muted)] opacity-0 hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover/a2ui:opacity-100 focus:opacity-100",
@@ -436,7 +435,7 @@ export function A2uiSurfaceRenderer({
               )}
               <div className="min-w-0 flex-1">
                 {headerTitle && (
-                  <h3 className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
+                  <h3 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
                     {headerTitle}
                   </h3>
                 )}

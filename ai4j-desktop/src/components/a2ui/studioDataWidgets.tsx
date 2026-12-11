@@ -123,7 +123,7 @@ export function renderStudioDataWidget(
                 {Math.round(pct)}%
               </span>
               {showFraction && (
-                <span className="text-[11px] text-[var(--ai4j-text-muted)]">
+                <span className="text-[12px] text-[var(--ai4j-text-muted)]">
                   {formatCompactNumber(value)}/{formatCompactNumber(max)}
                 </span>
               )}
@@ -143,7 +143,7 @@ export function renderStudioDataWidget(
             />
           </div>
           {hint && (
-            <div className="text-[11px] leading-snug text-[var(--ai4j-text-muted)]">{hint}</div>
+            <div className="text-[12px] leading-snug text-[var(--ai4j-text-muted)]">{hint}</div>
           )}
         </div>
       )
@@ -163,7 +163,7 @@ export function renderStudioDataWidget(
         >
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium leading-tight",
+              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium leading-tight",
               tone.pillClass,
             )}
           >

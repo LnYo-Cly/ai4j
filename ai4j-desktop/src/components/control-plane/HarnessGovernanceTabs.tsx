@@ -56,12 +56,12 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
           <SectionHeader icon={<AlertCircle className="h-3.5 w-3.5 text-amber-600" />} title={`${t("harness.governance.openQuestions")} (${openEscalations.length})`} className="px-1" />
           <div className="space-y-2">
             {openEscalations.map((esc) => (
-              <div key={esc.escalationId} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/85 bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12.5px] dark:border-amber-900/60">
+              <div key={esc.escalationId} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/85 bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12px] dark:border-amber-900/60">
                 <div className="flex min-w-0 flex-1 items-start gap-2">
                   <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                   <div className="min-w-0">
                     <div className="font-medium text-[var(--ai4j-text-primary)]">{esc.question}</div>
-                    {esc.reason && <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-dim)]">{esc.reason}</div>}
+                    {esc.reason && <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-dim)]">{esc.reason}</div>}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -87,7 +87,7 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
       {proposedDecisions.length > 0 && (
         <SectionCard divide title={`${t("harness.governance.pendingDecisions")} (${proposedDecisions.length})`} icon={<GitBranch className="h-3.5 w-3.5 text-amber-500" />}>
           {proposedDecisions.map((d) => (
-            <div key={d.decisionId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12.5px]">
+            <div key={d.decisionId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12px]">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-[var(--ai4j-text-primary)]">{d.question}</div>
                 {d.chosenOption && <div className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{t("harness.overview.suggestedOption")}{d.chosenOption}</div>}
@@ -106,10 +106,10 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
           {inReviewTasks.map((item) => {
             const sub = item.submissionId ? (overview?.submissions ?? []).find((s) => s.submissionId === item.submissionId) : null
             return (
-              <div key={item.taskId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12.5px]">
+              <div key={item.taskId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12px]">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2"><Badge variant="amber">{t("common.inReview")}</Badge><span className="truncate font-medium text-[var(--ai4j-text-primary)]">{item.title}</span></div>
-                  <div className="mt-1 font-mono text-[11px] text-[var(--ai4j-text-dim)]" title={item.taskId}>{formatShortId(item.taskId)}{sub?.completionClaim ? ` · ${sub.completionClaim}` : ""}</div>
+                  <div className="mt-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]" title={item.taskId}>{formatShortId(item.taskId)}{sub?.completionClaim ? ` ${sub.completionClaim}` : ""}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button size="sm" variant="outline" onClick={() => onNavigate("work", { taskId: item.taskId })}>{t("harness.governance.viewDetail")}</Button>
@@ -174,7 +174,7 @@ export function HarnessLedgerTab({ ctx }: { ctx: HarnessSubViewContext }) {
         {filteredDecisions.length === 0 ? <EmptyState compact title={t("harness.governance.noDecisions")} /> : filteredDecisions.map((d) => {
           const [badgeVar, statusKey] = DEC_STATUS_META[d.status] ?? ["amber", "harness.governance.filterPending"]
           return (
-            <div key={d.decisionId} className="flex items-center justify-between gap-3 px-5 py-3.5 text-[12.5px]">
+            <div key={d.decisionId} className="flex items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
               <div className="min-w-0">
                 <div className="font-medium text-[var(--ai4j-text-primary)]">{d.question}</div>
                 <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-dim)]">{t(d.status === "ACCEPTED" ? "harness.governance.chosenOption" : "harness.overview.suggestedOption")}{d.chosenOption || "-"}</div>
@@ -204,21 +204,21 @@ export function HarnessLedgerTab({ ctx }: { ctx: HarnessSubViewContext }) {
         })}
       </SectionCard>
 
-      <SectionCard title={`${t("harness.governance.factsTitle")} (${facts.length})`} actions={facts.length > 0 ? <SearchField value={factQuery} onChange={setFactQuery} placeholder={t("harness.governance.searchFactsPlaceholder")} className="w-56" inputClassName="h-7 text-[11.5px]" /> : undefined}>
+      <SectionCard title={`${t("harness.governance.factsTitle")} (${facts.length})`} actions={facts.length > 0 ? <SearchField value={factQuery} onChange={setFactQuery} placeholder={t("harness.governance.searchFactsPlaceholder")} className="w-56" inputClassName="h-7 text-[12px]" /> : undefined}>
         {facts.length === 0 ? (
           <EmptyState compact title={t("harness.governance.noFacts")} action={<button type="button" onClick={() => onNavigate("work")} className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline">{t("harness.governance.goToBoard")}</button>} />
         ) : filteredFacts.length === 0 ? <EmptyState compact title={t("harness.governance.noMatchingFacts")} /> : (
           <div className="max-h-[380px] divide-y divide-[var(--ai4j-border-subtle)] overflow-y-auto">
             {filteredFacts.map((f) => (
-              <div key={f.factId} className="space-y-1.5 px-5 py-3 text-[12.5px]">
+              <div key={f.factId} className="space-y-1.5 px-5 py-3 text-[12px]">
                 <div className="flex items-start justify-between gap-3">
                   <span className="leading-relaxed text-[var(--ai4j-text-primary)]">{f.statement}</span>
-                  {f.confidence && <Badge variant="outline" className="shrink-0 font-mono text-[10px]">{f.confidence}</Badge>}
+                  {f.confidence && <Badge variant="outline" className="shrink-0 font-mono text-[12px]">{f.confidence}</Badge>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                   <span>{f.factId}</span>
-                  {f.source && <span className="max-w-[360px] truncate" title={f.source}>· {f.source}</span>}
-                  {f.taskId && <button type="button" onClick={() => onNavigate("work", { workSubTab: "list", taskId: f.taskId! })} className="inline-flex cursor-pointer items-center gap-1 font-sans text-[11px] font-medium text-[var(--ai4j-accent)] hover:underline">· {taskTitleById.get(f.taskId) || formatShortId(f.taskId)}</button>}
+                  {f.source && <span className="max-w-[360px] truncate" title={f.source}> {f.source}</span>}
+                  {f.taskId && <button type="button" onClick={() => onNavigate("work", { workSubTab: "list", taskId: f.taskId! })} className="inline-flex cursor-pointer items-center gap-1 font-sans text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline"> {taskTitleById.get(f.taskId) || formatShortId(f.taskId)}</button>}
                 </div>
               </div>
             ))}
@@ -228,21 +228,21 @@ export function HarnessLedgerTab({ ctx }: { ctx: HarnessSubViewContext }) {
           <div className="flex items-center justify-between">
             <button type="button" onClick={() => setEventsExpanded((v) => !v)} className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]">
               {eventsExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              <Activity className="h-3.5 w-3.5" /><span>{t("harness.governance.auditEvents")}</span><span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{events.length}</span>
+              <Activity className="h-3.5 w-3.5" /><span>{t("harness.governance.auditEvents")}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{events.length}</span>
             </button>
-            <button type="button" onClick={() => act("rebuild-cqrs", () => client.rebuildHarnessProjection(), t("harness.governance.rebuiltToast"))} className="cursor-pointer text-[11.5px] text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]">{t("harness.governance.rebuildCache")}</button>
+            <button type="button" onClick={() => act("rebuild-cqrs", () => client.rebuildHarnessProjection(), t("harness.governance.rebuiltToast"))} className="cursor-pointer text-[12px] text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]">{t("harness.governance.rebuildCache")}</button>
           </div>
           {eventsExpanded && (
-            <div className="mt-2.5 max-h-52 space-y-1 overflow-y-auto font-mono text-[11px] text-[var(--ai4j-text-muted)]">
+            <div className="mt-2.5 max-h-52 space-y-1 overflow-y-auto font-mono text-[12px] text-[var(--ai4j-text-muted)]">
               {events.length === 0 ? <div className="py-2 text-[var(--ai4j-text-dim)]">{t("harness.governance.noEvents")}</div> : events.slice(0, 30).map((ev, idx) => {
                 const fmt = formatAuditEvent(ev)
                 return (
-                  <div key={ev.eventId || idx} className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <div key={ev.eventId || idx} className="flex items-center justify-between gap-2 text-[12px]">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-text-secondary)]" title={fmt.rawType}>{fmt.typeLabel}</span>
+                      <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)]" title={fmt.rawType}>{fmt.typeLabel}</span>
                       {fmt.targetTaskId ? <button type="button" onClick={() => onNavigate("work", { workSubTab: "list", taskId: fmt.targetTaskId! })} className="cursor-pointer truncate font-sans text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)]">{fmt.targetLabel}</button> : <span className="truncate text-[var(--ai4j-text-muted)]">{fmt.targetLabel}</span>}
                     </div>
-                    <span className="shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.timestampEpochMs || ev.createdAtEpochMs)}</span>
+                    <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.timestampEpochMs || ev.createdAtEpochMs)}</span>
                   </div>
                 )
               })}

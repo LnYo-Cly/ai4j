@@ -54,7 +54,7 @@ export function MarkdownBlockquote({ children }: { children?: React.ReactNode })
   if (!kind) return <blockquote>{children}</blockquote>
   const { border, bg, title, label, icon: IconComp } = CALLOUT_STYLES[kind]
   return (
-    <div data-callout={kind.toLowerCase()} className={cn("my-3 rounded-xl border px-3.5 py-2.5 text-[13px] leading-relaxed", border, bg)}>
+    <div data-callout={kind.toLowerCase()} className={cn("my-3 rounded-xl border px-3.5 py-2.5 text-[14px] leading-relaxed", border, bg)}>
       <div className={cn("mb-1 flex items-center gap-1.5 text-[12px] font-semibold", title)}>
         <IconComp className="h-3.5 w-3.5 shrink-0" /><span>{label}</span>
       </div>
@@ -77,7 +77,7 @@ export function MarkdownCodeBlock({
   const langMatch = /language-([\w-]+)/.exec(className || "")
   const lang = langMatch?.[1] || ""
   if (!langMatch && !String(children ?? "").includes("\n")) {
-    return <code className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12.5px] text-[var(--ai4j-text-primary)]">{children}</code>
+    return <code className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-primary)]">{children}</code>
   }
 
   const rawCode = extractNodeText(children).replace(/\n$/, "")
@@ -92,8 +92,8 @@ export function MarkdownCodeBlock({
         <Suspense
           fallback={
             <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-              <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">
-                mermaid · {lineCount} lines
+              <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
+                mermaid {lineCount} lines
               </div>
               <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{rawCode}</pre>
             </div>
@@ -105,10 +105,10 @@ export function MarkdownCodeBlock({
     }
     return (
       <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-        <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
           <span className="inline-flex items-center gap-1.5 font-mono lowercase">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" />
-            <span>mermaid · {lineCount} lines</span>
+            <span>mermaid {lineCount} lines</span>
           </span>
         </div>
         <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{rawCode}</pre>
@@ -129,22 +129,22 @@ export function MarkdownCodeBlock({
   return (
     <>
       <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-2xs">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
           <span className="inline-flex items-center gap-1.5 font-mono lowercase">
             {isStreaming ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" /> : <WorkspaceFileIcon lang={lowerLang || "text"} className="h-3.5 w-3.5" />}
             <span>{lang || "code"}</span>
-            {lineCount > 1 && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[10px] tabular-nums text-[var(--ai4j-text-dim)]">{lineCount}L</span>}
+            {lineCount > 1 && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{lineCount}L</span>}
           </span>
           <div className="flex items-center gap-1">
             {isPreviewable && (
-              <button type="button" data-testid="code-preview-html-btn" onClick={() => setPreviewOpen(true)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">
+              <button type="button" data-testid="code-preview-html-btn" onClick={() => setPreviewOpen(true)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">
                 <Eye className="h-3 w-3" /><span>{t("chatModern.previewHtml")}</span>
               </button>
             )}
             <button type="button" onClick={() => setWrap((v) => !v)} className={cn("inline-flex items-center justify-center rounded p-1 transition-colors cursor-pointer", wrap ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
               <WrapText className="h-3 w-3" />
             </button>
-            <button type="button" onClick={() => copyText(rawCode)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+            <button type="button" onClick={() => copyText(rawCode)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
               {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
               <span>{copied ? t("common.copied") : t("common.copy")}</span>
             </button>
@@ -152,7 +152,7 @@ export function MarkdownCodeBlock({
         </div>
 
         {isStreaming ? (
-          <pre className={cn("m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-[var(--ai4j-text-primary)]", wrap && "whitespace-pre-wrap break-words")}>{rawCode}</pre>
+          <pre className={cn("m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-[var(--ai4j-text-primary)]", wrap && "whitespace-pre-wrap break-words")}>{rawCode}</pre>
         ) : isDiffBlock ? (
           <PierreDiffSurface patch={rawCode} wrap={wrap} />
         ) : (
@@ -163,7 +163,7 @@ export function MarkdownCodeBlock({
         )}
 
         {canFold && (
-          <button type="button" onClick={() => setExpanded((v) => !v)} className="flex w-full items-center justify-center gap-1 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] py-1.5 text-[11px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+          <button type="button" onClick={() => setExpanded((v) => !v)} className="flex w-full items-center justify-center gap-1 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] py-1.5 text-[12px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer">
             {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             <span>{expanded ? t("chatModern.collapseLines") : t("chatModern.expandLines", { count: lineCount })}</span>
           </button>
@@ -171,7 +171,7 @@ export function MarkdownCodeBlock({
       </div>
 
       {previewOpen && (
-        <LightboxPortal onClose={() => setPreviewOpen(false)} title={`${t("chatModern.previewHtml")} · ${lowerLang.toUpperCase()}`} panelClassName="h-[82vh] max-w-[90vw]">
+        <LightboxPortal onClose={() => setPreviewOpen(false)} title={`${t("chatModern.previewHtml")} ${lowerLang.toUpperCase()}`} panelClassName="h-[82vh] max-w-[90vw]">
           <iframe title="Live HTML Preview" sandbox="allow-scripts" srcDoc={previewSrcDoc} className="min-h-0 flex-1 w-full border-0 bg-white" />
         </LightboxPortal>
       )}
@@ -195,7 +195,7 @@ export function MarkdownImageBlock({
           <ImageOff className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />
           <span className="truncate">{t("chatModern.imageLoadError")}: {label}</span>
         </span>
-        <button type="button" onClick={() => copyUrl(resolvedSrc)} className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">
+        <button type="button" onClick={() => copyUrl(resolvedSrc)} className="shrink-0 rounded-md px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">
           {copied ? t("common.copied") : t("chatModern.copyImageUrl")}
         </button>
       </span>
@@ -208,7 +208,7 @@ export function MarkdownImageBlock({
         onClick={() => onZoom?.({ src: resolvedSrc, name: label, path: isRemoteOrData ? undefined : rawSrc })}
         className={cn("max-h-[340px] max-w-full rounded-xl border border-[var(--ai4j-border-default)] object-contain shadow-2xs", onZoom && "cursor-zoom-in transition-transform hover:scale-[1.01]")}
       />
-      {alt && <span className="mt-1 block text-[11px] text-[var(--ai4j-text-dim)]">{alt}</span>}
+      {alt && <span className="mt-1 block text-[12px] text-[var(--ai4j-text-dim)]">{alt}</span>}
     </span>
   )
 }

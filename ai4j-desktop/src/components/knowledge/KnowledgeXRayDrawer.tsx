@@ -105,7 +105,7 @@ export function KnowledgeXRayDrawer({
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <Activity className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledge.xray.title")}
           </span>
         </div>
@@ -156,12 +156,12 @@ export function KnowledgeXRayDrawer({
               { value: "all", label: t("knowledge.xray.scopeAll") },
             ]}
           />
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
             <span>{t("knowledge.xray.topKLabel")}</span>
             <select
               value={topK}
               onChange={(e) => setTopK(Number(e.target.value))}
-              className="h-6 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-1.5 font-mono text-[11px] text-[var(--ai4j-text-primary)]"
+              className="h-6 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-1.5 font-mono text-[12px] text-[var(--ai4j-text-primary)]"
             >
               {[3, 5, 6, 8, 12].map((k) => (
                 <option key={k} value={k}>
@@ -189,31 +189,31 @@ export function KnowledgeXRayDrawer({
               data-testid="xray-pipeline-chain"
               className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3 space-y-2"
             >
-              <div className="flex items-center justify-between text-[11px] text-[var(--ai4j-text-muted)]">
+              <div className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]">
                 <span>{t("knowledge.xray.hitsCount", { count: result.hits.length })}</span>
                 <span className="font-mono">
                   {t("knowledge.xray.elapsedMs", { ms: result.elapsedMs })}
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                 <span className="rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 text-[var(--ai4j-text-secondary)]">
                   {t("knowledge.xray.stagePlan")}
-                  <span className="ml-1 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+                  <span className="ml-1 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                     {trace?.planningDurationMs ?? 0}ms
                   </span>
                 </span>
                 <ArrowRight className="h-3 w-3 text-[var(--ai4j-text-dim)]" />
                 <span className="rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 text-[var(--ai4j-text-secondary)]">
                   {t("knowledge.xray.stageRecall")}
-                  <span className="ml-1 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+                  <span className="ml-1 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                     {trace?.retrieveDurationMs ?? 0}ms
                   </span>
                 </span>
                 <ArrowRight className="h-3 w-3 text-[var(--ai4j-text-dim)]" />
                 <span className="rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 text-[var(--ai4j-text-secondary)]">
                   {t("knowledge.xray.stageRerank")}
-                  <span className="ml-1 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+                  <span className="ml-1 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                     {trace?.rerankDurationMs ?? 0}ms
                   </span>
                 </span>
@@ -227,14 +227,14 @@ export function KnowledgeXRayDrawer({
               </div>
 
               {result.degradedToLexical && (
-                <div className="flex items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[11px] text-[var(--ai4j-text-secondary)]">
+                <div className="flex items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)]">
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-warning)]" />
                   <span>{t("knowledge.xray.degradedBm25")}</span>
                 </div>
               )}
 
               {trace?.queryPlan?.rewrittenQuery && trace.queryPlan.rewrittenQuery !== result.query && (
-                <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
+                <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
                   <span className="font-medium text-[var(--ai4j-text-secondary)]">
                     {t("knowledge.xray.rewriteLabel")}{" "}
                   </span>
@@ -245,7 +245,7 @@ export function KnowledgeXRayDrawer({
               {candidateEntities.length > 0 && (
                 <div
                   data-testid="xray-candidate-entities"
-                  className="flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[11px]"
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px]"
                 >
                   <span className="font-medium text-[var(--ai4j-text-secondary)]">
                     {t("knowledge.xray.candidateEntitiesLabel")}
@@ -253,7 +253,7 @@ export function KnowledgeXRayDrawer({
                   {candidateEntities.map((entity) => (
                     <span
                       key={entity}
-                      className="rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 font-mono text-[10px] text-[var(--ai4j-accent)]"
+                      className="rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-accent)]"
                     >
                       {entity}
                     </span>
@@ -264,7 +264,7 @@ export function KnowledgeXRayDrawer({
               {traceWarnings.length > 0 && (
                 <div
                   data-testid="xray-trace-warnings"
-                  className="rounded-lg border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 text-[11px] text-[var(--ai4j-warning)] space-y-1"
+                  className="rounded-lg border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 text-[12px] text-[var(--ai4j-warning)] space-y-1"
                 >
                   <div className="flex items-center gap-1.5 font-semibold">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -282,7 +282,7 @@ export function KnowledgeXRayDrawer({
                 <div
                   role="alert"
                   data-testid="xray-dataset-errors"
-                  className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--ai4j-danger)] space-y-1"
+                  className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-2 text-[12px] text-[var(--ai4j-danger)] space-y-1"
                 >
                   <div className="flex items-center gap-1.5 font-semibold">
                     <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
@@ -322,7 +322,7 @@ export function KnowledgeXRayDrawer({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 rounded bg-[var(--ai4j-accent)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ai4j-accent-fg)]">
+                          <span className="shrink-0 rounded bg-[var(--ai4j-accent)] px-1.5 py-0.5 font-mono text-[12px] font-semibold text-[var(--ai4j-accent-fg)]">
                             {hit.citationId}
                           </span>
                           <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
@@ -330,32 +330,32 @@ export function KnowledgeXRayDrawer({
                             {hit.sourceName || hit.documentId}
                           </span>
                         </div>
-                        <span className="shrink-0 font-mono text-[11px] font-semibold text-[var(--ai4j-accent)]">
+                        <span className="shrink-0 font-mono text-[12px] font-semibold text-[var(--ai4j-accent)]">
                           {fmtScore(hit.score)}
                         </span>
                       </div>
 
                       {(hit.datasetName || hit.datasetId || hit.sectionTitle || hit.pageNumber != null || hit.retrieverSource) && (
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--ai4j-text-muted)]">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
                           <span data-testid="xray-hit-dataset-name">{hit.datasetName || hit.datasetId}</span>
-                          {hit.sectionTitle && <span>· {hit.sectionTitle}</span>}
+                          {hit.sectionTitle && <span> {hit.sectionTitle}</span>}
                           {hit.pageNumber != null && (
-                            <span>· {t("knowledge.chat.citationPage", { page: hit.pageNumber })}</span>
+                            <span> {t("knowledge.chat.citationPage", { page: hit.pageNumber })}</span>
                           )}
                           {hit.retrieverSource && (
-                            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0 font-mono text-[10px]">
+                            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0 font-mono text-[12px]">
                               {hit.retrieverSource}
                             </span>
                           )}
                         </div>
                       )}
 
-                      <p className="mt-1.5 line-clamp-3 text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+                      <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
                         {hit.displayContent || hit.content}
                       </p>
 
                       {/* Score Breakdown Pills */}
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                         {hit.retrievalScore != null && (
                           <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5">
                             {t("knowledge.xray.scoreRetrieval")} {fmtScore(hit.retrievalScore)}

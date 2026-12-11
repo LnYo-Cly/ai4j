@@ -46,7 +46,7 @@ export function KnowledgeDistillTargetBar({
   return (
     <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3 sm:grid-cols-12">
       <div className="sm:col-span-5">
-        <label className="mb-1 block text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+        <label className="mb-1 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
           {t("knowledgeV2.distill.targetDatasetLabel")}
         </label>
         <select
@@ -65,7 +65,7 @@ export function KnowledgeDistillTargetBar({
       </div>
 
       <div className="sm:col-span-4">
-        <label className="mb-1 block text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+        <label className="mb-1 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
           {t("knowledgeV2.distill.scopeLabel")}
         </label>
         <select

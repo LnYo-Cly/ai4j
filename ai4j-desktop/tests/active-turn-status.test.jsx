@@ -204,7 +204,7 @@ test("ActiveTurnStatusBar hides during streaming-text and renders localized phas
       </I18nextProvider>,
     )
     expect(toolEnHtml).toContain('data-phase="executing-tool"')
-    expect(toolEnHtml).toContain("Running tools · 1m 15s")
+    expect(toolEnHtml).toContain("Running tools 1m 15s")
   } finally {
     await i18n.changeLanguage(prevLang)
   }

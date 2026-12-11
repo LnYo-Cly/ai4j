@@ -34,7 +34,7 @@ export function PopoverSearchHeader({ inputRef, value, onChange, placeholder, lo
   return (
     <div className="flex items-center gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
       <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
-      <input ref={inputRef} type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
+      <input ref={inputRef} type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
       {loading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-text-dim)]" />}
     </div>
   )

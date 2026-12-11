@@ -84,7 +84,7 @@ test("ToolCallCard delegates todo_write to compact TodoToolCard without raw JSON
   const collapsedHtml = renderToStaticMarkup(<ToolCallCard tool={tool} processMode="concise" />)
   expect(collapsedHtml).toContain('data-testid="todo-tool-card"')
   expect(collapsedHtml).toContain("更新任务清单")
-  expect(collapsedHtml).toContain("1/2 · Running verification")
+  expect(collapsedHtml).toContain("1/2 Running verification")
   expect(collapsedHtml).not.toContain('"rawOutput"')
 
   const expandedHtml = renderToStaticMarkup(<TodoToolCard tool={tool} processMode="expanded" />)

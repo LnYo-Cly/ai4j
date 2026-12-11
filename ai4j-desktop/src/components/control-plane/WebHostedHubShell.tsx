@@ -45,7 +45,7 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 sm:gap-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2">
           <Globe className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="truncate text-[13.5px] font-semibold tracking-tight sm:text-[14px]">{t("webHub.brandTitle")}</span>
+          <span className="truncate text-[14px] font-semibold tracking-tight sm:text-[14px]">{t("webHub.brandTitle")}</span>
           <Badge variant="blue" className="hidden sm:inline-flex">{t("webHub.sameOriginTag")}</Badge>
         </div>
         <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
@@ -58,7 +58,7 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
           )}
           <Button size="sm" variant="ghost" aria-label={t("common.switchLanguage")} onClick={() => toggleAppLanguage()}>
             <Languages className="h-3.5 w-3.5" />
-            <span className="font-mono text-[11px]">{i18n.language?.startsWith("en") ? "EN" : "中"}</span>
+            <span className="font-mono text-[12px]">{i18n.language?.startsWith("en") ? "EN" : "中"}</span>
           </Button>
           <Button size="icon-sm" variant="ghost" aria-label={t("common.toggleTheme")} onClick={handleToggleTheme}>
             {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}

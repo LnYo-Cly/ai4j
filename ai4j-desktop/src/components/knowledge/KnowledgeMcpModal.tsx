@@ -161,7 +161,7 @@ export function KnowledgeMcpBody({
           {/* Read-only Guarantee & Endpoint Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5">
             <div className="min-w-0 space-y-0.5">
-              <div className="text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+              <div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                 {t("knowledgeV2.mcp.endpointLabel")}
               </div>
               <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-primary)]">
@@ -170,7 +170,7 @@ export function KnowledgeMcpBody({
             </div>
             <span
               data-testid="kb-mcp-readonly-badge"
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ai4j-success)]"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[12px] font-semibold text-[var(--ai4j-success)]"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               {t("knowledgeV3.mcp.readOnlyBadgeDynamic", { count: config.tools.length })}
@@ -180,7 +180,7 @@ export function KnowledgeMcpBody({
           {/* KV-Cache-Safe Notice (V3 7-tool Read-Only MCP) */}
           <div
             data-testid="kb-mcp-kv-cache-note"
-            className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11px] space-y-0.5"
+            className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] space-y-0.5"
           >
             <div className="font-semibold text-[var(--ai4j-text-primary)]">
               {t("knowledgeV3.mcp.kvCacheSafeTitle")}
@@ -192,7 +192,7 @@ export function KnowledgeMcpBody({
 
           {/* Read-Only Tools Grid (dynamically renders all exposed tools from /mcp/config) */}
           <div className="space-y-1.5" data-testid="kb-mcp-tools">
-            <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+            <div className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
               {t("knowledgeV2.mcp.toolsHeading")}
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -203,15 +203,15 @@ export function KnowledgeMcpBody({
                   className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11.5px] font-semibold text-[var(--ai4j-accent)]">
+                    <span className="font-mono text-[12px] font-semibold text-[var(--ai4j-accent)]">
                       {tool.name}
                     </span>
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--ai4j-text-muted)]">
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
                       <Lock className="h-2.5 w-2.5" />
                       RO
                     </span>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
+                  <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
                     {tool.description}
                   </p>
                 </div>
@@ -222,7 +222,7 @@ export function KnowledgeMcpBody({
           {/* Client & Transport Tabs */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+              <span className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
                 {t("knowledgeV2.mcp.clientTabsHeading")}
               </span>
               <div className="inline-flex rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-0.5">
@@ -238,7 +238,7 @@ export function KnowledgeMcpBody({
                     data-testid={`kb-mcp-transport-${tid}`}
                     onClick={() => setTransportTab(tid)}
                     className={cn(
-                      "rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                      "rounded-md px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer",
                       transportTab === tid
                         ? "bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)]"
                         : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
@@ -264,7 +264,7 @@ export function KnowledgeMcpBody({
                   data-testid={`kb-mcp-client-${cid}`}
                   onClick={() => setClientTab(cid)}
                   className={cn(
-                    "rounded-lg border px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer",
+                    "rounded-lg border px-3 py-1.5 text-[12px] font-semibold transition-colors cursor-pointer",
                     clientTab === cid
                       ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
                       : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]",
@@ -280,7 +280,7 @@ export function KnowledgeMcpBody({
               <div
                 role="alert"
                 data-testid="kb-mcp-copy-error"
-                className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[11.5px] text-[var(--ai4j-danger)]"
+                className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
               >
                 {copyError}
               </div>
@@ -289,7 +289,7 @@ export function KnowledgeMcpBody({
               {activeClientEntry?.cliCommand && (
                 <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">
+                    <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                       <Terminal className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
                       {t("knowledgeV2.mcp.cliCommandLabel")}
                     </span>
@@ -311,7 +311,7 @@ export function KnowledgeMcpBody({
                       </span>
                     </Button>
                   </div>
-                  <pre className="overflow-x-auto rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[11px] text-[var(--ai4j-text-primary)]">
+                  <pre className="overflow-x-auto rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[12px] text-[var(--ai4j-text-primary)]">
                     {activeClientEntry.cliCommand}
                   </pre>
                 </div>
@@ -320,7 +320,7 @@ export function KnowledgeMcpBody({
               {activeClientEntry?.toml && (
                 <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[var(--ai4j-text-secondary)]">
+                    <span className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                       {t("knowledgeV2.mcp.tomlConfigLabel")}
                     </span>
                     <Button
@@ -341,7 +341,7 @@ export function KnowledgeMcpBody({
                       </span>
                     </Button>
                   </div>
-                  <pre className="overflow-x-auto rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[11px] text-[var(--ai4j-text-primary)]">
+                  <pre className="overflow-x-auto rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[12px] text-[var(--ai4j-text-primary)]">
                     {activeClientEntry.toml}
                   </pre>
                 </div>
@@ -350,7 +350,7 @@ export function KnowledgeMcpBody({
               {jsonSnippet && (
                 <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[var(--ai4j-text-secondary)]">
+                    <span className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                       {t("knowledgeV2.mcp.jsonConfigLabel")}
                     </span>
                     <Button
@@ -371,7 +371,7 @@ export function KnowledgeMcpBody({
                       </span>
                     </Button>
                   </div>
-                  <pre className="max-h-48 overflow-auto rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[11px] text-[var(--ai4j-text-primary)]">
+                  <pre className="max-h-48 overflow-auto rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[12px] text-[var(--ai4j-text-primary)]">
                     {jsonSnippet}
                   </pre>
                 </div>
@@ -380,7 +380,7 @@ export function KnowledgeMcpBody({
           </div>
 
           {/* Loopback Token Safety Notice */}
-          <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)] px-3 py-2.5 text-[11px] space-y-1">
+          <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)] px-3 py-2.5 text-[12px] space-y-1">
             <div className="font-semibold text-[var(--ai4j-text-primary)]">
               {t("knowledgeV2.mcp.securityTitle")}
             </div>

@@ -1,62 +1,133 @@
-/* AI4J Studio Six-Layer Semantic Token Foundation (Light/Dark + Dual Density + Motion) */
+/* AI4J Studio Radix UI Colors 12-Step Token Foundation (Light/Dark + Concentric Radii + 4-Step Type Scale) */
 
 :root,
 :root[data-mode="light"] {
   color-scheme: light;
 
-  /* Layer 1: Base primitives */
+  /* Radix UI Colors — Gray (Light) */
+  --radix-gray-1: #fcfcfc;
+  --radix-gray-2: #f9f9f9;
+  --radix-gray-3: #f0f0f0;
+  --radix-gray-4: #e8e8e8;
+  --radix-gray-5: #e0e0e0;
+  --radix-gray-6: #d9d9d9;
+  --radix-gray-7: #cecece;
+  --radix-gray-8: #bbbbbb;
+  --radix-gray-9: #8d8d8d;
+  --radix-gray-10: #838383;
+  --radix-gray-11: #646464;
+  --radix-gray-12: #202020;
+
+  /* Radix UI Colors — Blue (Accent, Light) */
+  --radix-blue-2: #f4faff;
+  --radix-blue-3: #e6f4fe;
+  --radix-blue-4: #d5efff;
+  --radix-blue-6: #acd8fc;
+  --radix-blue-7: #8ec8f6;
+  --radix-blue-9: #0090ff;
+  --radix-blue-10: #0588f0;
+  --radix-blue-11: #0d74ce;
+  --radix-blue-12: #113264;
+
+  /* Radix UI Colors — Semantic Scales (Light) */
+  --radix-green-3: #e6f6eb;
+  --radix-green-6: #b4dfc4;
+  --radix-green-9: #30a46c;
+  --radix-green-11: #218358;
+
+  --radix-amber-3: #fff7c2;
+  --radix-amber-6: #f3d673;
+  --radix-amber-9: #ffc53d;
+  --radix-amber-11: #ab6400;
+
+  --radix-red-3: #feebec;
+  --radix-red-6: #fdbdbe;
+  --radix-red-9: #e5484d;
+  --radix-red-11: #ce2c31;
+
+  --radix-violet-3: #f4f0fe;
+  --radix-violet-6: #d7cff9;
+  --radix-violet-9: #6e56cf;
+  --radix-violet-11: #654dc4;
+
+  --radix-cyan-3: #def7f9;
+  --radix-cyan-6: #9ddde7;
+  --radix-cyan-11: #107d98;
+
+  --radix-teal-3: #e0f8f3;
+  --radix-teal-6: #9ce0d0;
+  --radix-teal-11: #008573;
+
+  /* Layer 1: Typography & Concentric Radii (4 sizes max, 12px floor) */
   --ai4j-font-sans: var(--ai4j-font-sans-override, "Inter"), -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", sans-serif;
   --ai4j-font-mono: var(--ai4j-font-mono-override, "JetBrains Mono"), "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ai4j-text-xs: 12px;
+  --ai4j-text-sm: 14px;
+  --ai4j-text-md: 16px;
+  --ai4j-text-lg: 20px;
+  --ai4j-hairline: 0.5px;
+  --ai4j-radius-xs: 4px;
   --ai4j-radius-sm: 6px;
   --ai4j-radius-md: 8px;
   --ai4j-radius-lg: 12px;
   --ai4j-radius-xl: 16px;
 
-  /* Layer 2: Auto-inverting Neutral / Alpha */
-  --ai4j-alpha-subtle: rgba(17, 17, 19, 0.035);
-  --ai4j-alpha-soft: rgba(17, 17, 19, 0.065);
-  --ai4j-alpha-medium: rgba(17, 17, 19, 0.11);
-  --ai4j-alpha-strong: rgba(17, 17, 19, 0.18);
-  --ai4j-border-subtle: rgba(17, 17, 19, 0.075);
-  --ai4j-border-default: rgba(17, 17, 19, 0.125);
-  --ai4j-border-strong: rgba(17, 17, 19, 0.22);
+  /* Layer 2: Radix-mapped Alpha & Borders (Steps 3-8) */
+  --ai4j-alpha-subtle: rgba(0, 0, 0, 0.025);
+  --ai4j-alpha-soft: rgba(0, 0, 0, 0.055);
+  --ai4j-alpha-medium: rgba(0, 0, 0, 0.095);
+  --ai4j-alpha-strong: rgba(0, 0, 0, 0.16);
+  --ai4j-border-subtle: var(--radix-gray-6);
+  --ai4j-border-default: var(--radix-gray-7);
+  --ai4j-border-strong: var(--radix-gray-8);
 
-  /* Layer 3: Four-level monotonic Elevation */
-  --ai4j-surface-0: #ffffff;
+  /* Layer 3: Radix Surface Hierarchy (Steps 1-5) & Functional Floating Shadows Only */
+  --ai4j-surface-0: var(--radix-gray-1);
   --ai4j-page-bg: var(--ai4j-surface-0);
-  --ai4j-surface-1: #f8f9fb;
-  --ai4j-surface-2: #f0f2f6;
-  --ai4j-surface-3: #e5e8ef;
+  --ai4j-surface-1: var(--radix-gray-2);
+  --ai4j-surface-2: var(--radix-gray-3);
+  --ai4j-surface-3: var(--radix-gray-4);
   --ai4j-surface-elevated: #ffffff;
-  --ai4j-surface-overlay: rgba(255, 255, 255, 0.96);
+  --ai4j-surface-overlay: rgba(252, 252, 252, 0.97);
   --ai4j-surface-highlight: rgba(255, 255, 255, 0.72);
-  --ai4j-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.045), 0 0 0 0.5px rgba(15, 23, 42, 0.03);
-  --ai4j-shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.09), 0 2px 6px -1px rgba(15, 23, 42, 0.045);
-  --ai4j-shadow-lg: 0 20px 52px -12px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
-  --ai4j-shadow-composer: 0 2px 8px -2px rgba(15, 23, 42, 0.05), 0 10px 28px -12px rgba(15, 23, 42, 0.08), inset 0 1px 0 var(--ai4j-surface-highlight);
-  --ai4j-shadow-composer-focus: 0 4px 16px -4px rgba(37, 99, 235, 0.12), 0 12px 32px -12px rgba(15, 23, 42, 0.1), 0 0 0 3px var(--ai4j-accent-soft);
+  --ai4j-shadow-sm: none;
+  --ai4j-shadow-md: 0 4px 16px -4px rgba(32, 32, 32, 0.08), 0 1px 3px rgba(32, 32, 32, 0.04);
+  --ai4j-shadow-lg: 0 16px 40px -12px rgba(32, 32, 32, 0.16), 0 2px 8px rgba(32, 32, 32, 0.06);
+  --ai4j-shadow-composer: 0 2px 10px -4px rgba(32, 32, 32, 0.06);
+  --ai4j-shadow-composer-focus: 0 4px 16px -4px rgba(0, 144, 255, 0.12);
 
-  /* Layer 4: Purpose semantics */
-  --ai4j-text-primary: #111113;
-  --ai4j-text-secondary: #3f3f46;
-  --ai4j-text-muted: #71717a;
-  --ai4j-text-dim: #a1a1aa;
-  --ai4j-accent: #2563eb;
-  --ai4j-accent-hover: #1d4ed8;
-  --ai4j-accent-soft: rgba(37, 99, 235, 0.11);
+  /* Layer 4: Radix Accessible Text (Steps 11-12) & Purpose Semantics (Steps 3/6/9/10/11) */
+  --ai4j-text-primary: var(--radix-gray-12);
+  --ai4j-text-secondary: #3a3a3a;
+  --ai4j-text-muted: var(--radix-gray-11);
+  --ai4j-text-dim: var(--radix-gray-10);
+  --ai4j-accent: var(--radix-blue-11);
+  --ai4j-accent-hover: var(--radix-blue-12);
+  --ai4j-accent-text: var(--radix-blue-11);
+  --ai4j-accent-soft: var(--radix-blue-3);
+  --ai4j-accent-border: var(--radix-blue-6);
   --ai4j-accent-fg: #ffffff;
-  --ai4j-danger: #e11d48;
-  --ai4j-danger-soft: rgba(225, 29, 72, 0.1);
-  --ai4j-success: #15803d;
-  --ai4j-warning: #d97706;
-  --ai4j-diff-added: #15803d;
-  --ai4j-diff-added-bg: rgba(21, 128, 61, 0.1);
-  --ai4j-diff-removed: #e11d48;
-  --ai4j-diff-removed-bg: rgba(225, 29, 72, 0.1);
-  --ai4j-skill: #7c3aed;
-  --ai4j-skill-soft: rgba(124, 58, 237, 0.11);
+  --ai4j-danger: var(--radix-red-11);
+  --ai4j-danger-solid: var(--radix-red-9);
+  --ai4j-danger-soft: var(--radix-red-3);
+  --ai4j-danger-border: var(--radix-red-6);
+  --ai4j-success: var(--radix-green-11);
+  --ai4j-success-solid: var(--radix-green-9);
+  --ai4j-success-soft: var(--radix-green-3);
+  --ai4j-success-border: var(--radix-green-6);
+  --ai4j-warning: var(--radix-amber-11);
+  --ai4j-warning-solid: var(--radix-amber-9);
+  --ai4j-warning-soft: var(--radix-amber-3);
+  --ai4j-warning-border: var(--radix-amber-6);
+  --ai4j-diff-added: var(--radix-green-11);
+  --ai4j-diff-added-bg: var(--radix-green-3);
+  --ai4j-diff-removed: var(--radix-red-11);
+  --ai4j-diff-removed-bg: var(--radix-red-3);
+  --ai4j-skill: var(--radix-violet-11);
+  --ai4j-skill-soft: var(--radix-violet-3);
+  --ai4j-skill-border: var(--radix-violet-6);
 
-  /* Layer 5: Dual Density (Compact default) */
+  /* Layer 5: Dual Density (Compact default; 12px floor) */
   --ai4j-space-xs: 4px;
   --ai4j-space-sm: 8px;
   --ai4j-space-md: 12px;
@@ -65,15 +136,15 @@
   --ai4j-control-h-sm: 28px;
   --ai4j-row-py: 12px;
   --ai4j-panel-px: 16px;
-  --ai4j-font-size-body: 13.5px;
-  --ai4j-font-size-meta: 11.5px;
+  --ai4j-font-size-body: 14px;
+  --ai4j-font-size-meta: 12px;
 
-  /* Layer 6: Motion, Window Focus & Z-Index Scale */
-  --ai4j-dur-fast: 120ms;
-  --ai4j-dur-base: 160ms;
-  --ai4j-dur-slow: 220ms;
-  --ai4j-ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
-  --ai4j-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Layer 6: Minimal Motion (250ms ease-out baseline) & Z-Index Scale */
+  --ai4j-dur-fast: 200ms;
+  --ai4j-dur-base: 250ms;
+  --ai4j-dur-slow: 250ms;
+  --ai4j-ease-standard: ease-out;
+  --ai4j-ease-spring: ease-out;
   --ai4j-chrome-saturation: 1;
   --ai4j-chrome-opacity: 1;
   --ai4j-z-drawer-backdrop: 40;
@@ -92,56 +163,122 @@
 .dark,
 :root[data-mode="dark"] {
   color-scheme: dark;
-  --ai4j-alpha-subtle: rgba(255, 255, 255, 0.04);
-  --ai4j-alpha-soft: rgba(255, 255, 255, 0.075);
-  --ai4j-alpha-medium: rgba(255, 255, 255, 0.12);
-  --ai4j-alpha-strong: rgba(255, 255, 255, 0.19);
-  --ai4j-border-subtle: rgba(255, 255, 255, 0.065);
-  --ai4j-border-default: rgba(255, 255, 255, 0.1);
-  --ai4j-border-strong: rgba(255, 255, 255, 0.18);
-  --ai4j-surface-0: #0b0c0f;
-  --ai4j-surface-1: #111217;
-  --ai4j-surface-2: #181a21;
-  --ai4j-surface-3: #22242e;
-  --ai4j-surface-elevated: #1c1e26;
-  --ai4j-surface-overlay: rgba(24, 26, 33, 0.95);
-  --ai4j-surface-highlight: rgba(255, 255, 255, 0.055);
-  --ai4j-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --ai4j-shadow-md: 0 12px 32px -4px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.055);
-  --ai4j-shadow-lg: 0 24px 64px -8px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --ai4j-shadow-composer: 0 4px 18px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--ai4j-surface-highlight);
-  --ai4j-shadow-composer-focus: 0 6px 24px -4px rgba(0, 0, 0, 0.55), 0 0 0 3px var(--ai4j-accent-soft), inset 0 1px 0 var(--ai4j-surface-highlight);
-  --ai4j-text-primary: #f4f4f5;
-  --ai4j-text-secondary: #d4d4d8;
-  --ai4j-text-muted: #a1a1aa;
-  --ai4j-text-dim: #71717a;
-  --ai4j-accent: #60a5fa;
-  --ai4j-accent-hover: #93c5fd;
-  --ai4j-accent-soft: rgba(96, 165, 250, 0.16);
+
+  /* Radix UI Colors — Gray (Dark) */
+  --radix-gray-1: #111111;
+  --radix-gray-2: #191919;
+  --radix-gray-3: #222222;
+  --radix-gray-4: #2a2a2a;
+  --radix-gray-5: #313131;
+  --radix-gray-6: #3a3a3a;
+  --radix-gray-7: #484848;
+  --radix-gray-8: #606060;
+  --radix-gray-9: #6e6e6e;
+  --radix-gray-10: #7b7b7b;
+  --radix-gray-11: #b4b4b4;
+  --radix-gray-12: #eeeeee;
+
+  /* Radix UI Colors — Blue (Accent, Dark) */
+  --radix-blue-2: #111927;
+  --radix-blue-3: #0d2847;
+  --radix-blue-4: #003362;
+  --radix-blue-6: #104d87;
+  --radix-blue-7: #205d9e;
+  --radix-blue-9: #0090ff;
+  --radix-blue-10: #3b9eff;
+  --radix-blue-11: #70b8ff;
+  --radix-blue-12: #c2e6ff;
+
+  /* Radix UI Colors — Semantic Scales (Dark) */
+  --radix-green-3: #132d21;
+  --radix-green-6: #20573e;
+  --radix-green-9: #30a46c;
+  --radix-green-11: #3dd68c;
+
+  --radix-amber-3: #302008;
+  --radix-amber-6: #5c3d05;
+  --radix-amber-9: #ffc53d;
+  --radix-amber-11: #ffca16;
+
+  --radix-red-3: #3b1219;
+  --radix-red-6: #72232d;
+  --radix-red-9: #e5484d;
+  --radix-red-11: #ff9592;
+
+  --radix-violet-3: #291f43;
+  --radix-violet-6: #473876;
+  --radix-violet-9: #6e56cf;
+  --radix-violet-11: #baa7ff;
+
+  --radix-cyan-3: #082c36;
+  --radix-cyan-6: #125465;
+  --radix-cyan-11: #4ccce6;
+
+  --radix-teal-3: #0d2d2a;
+  --radix-teal-6: #1c5750;
+  --radix-teal-11: #0bd8b6;
+
+  --ai4j-alpha-subtle: rgba(255, 255, 255, 0.035);
+  --ai4j-alpha-soft: rgba(255, 255, 255, 0.065);
+  --ai4j-alpha-medium: rgba(255, 255, 255, 0.11);
+  --ai4j-alpha-strong: rgba(255, 255, 255, 0.18);
+  --ai4j-border-subtle: var(--radix-gray-6);
+  --ai4j-border-default: var(--radix-gray-7);
+  --ai4j-border-strong: var(--radix-gray-8);
+  --ai4j-surface-0: var(--radix-gray-1);
+  --ai4j-surface-1: var(--radix-gray-2);
+  --ai4j-surface-2: var(--radix-gray-3);
+  --ai4j-surface-3: var(--radix-gray-4);
+  --ai4j-surface-elevated: var(--radix-gray-2);
+  --ai4j-surface-overlay: rgba(25, 25, 25, 0.96);
+  --ai4j-surface-highlight: rgba(255, 255, 255, 0.045);
+  --ai4j-shadow-sm: none;
+  --ai4j-shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.48);
+  --ai4j-shadow-lg: 0 20px 48px -10px rgba(0, 0, 0, 0.62);
+  --ai4j-shadow-composer: 0 2px 12px -4px rgba(0, 0, 0, 0.42);
+  --ai4j-shadow-composer-focus: 0 4px 18px -4px rgba(0, 144, 255, 0.2);
+  --ai4j-text-primary: var(--radix-gray-12);
+  --ai4j-text-secondary: #d4d4d4;
+  --ai4j-text-muted: var(--radix-gray-11);
+  --ai4j-text-dim: var(--radix-gray-10);
+  --ai4j-accent: var(--radix-blue-10);
+  --ai4j-accent-hover: var(--radix-blue-11);
+  --ai4j-accent-text: var(--radix-blue-11);
+  --ai4j-accent-soft: var(--radix-blue-3);
+  --ai4j-accent-border: var(--radix-blue-6);
   --ai4j-accent-fg: #09090b;
-  --ai4j-danger: #fb7185;
-  --ai4j-danger-soft: rgba(251, 113, 133, 0.15);
-  --ai4j-success: #4ade80;
-  --ai4j-warning: #fbbf24;
-  --ai4j-diff-added: #4ade80;
-  --ai4j-diff-added-bg: rgba(74, 222, 128, 0.16);
-  --ai4j-diff-removed: #fb7185;
-  --ai4j-diff-removed-bg: rgba(251, 113, 133, 0.16);
-  --ai4j-skill: #a78bfa;
-  --ai4j-skill-soft: rgba(167, 139, 250, 0.16);
+  --ai4j-danger: var(--radix-red-11);
+  --ai4j-danger-solid: var(--radix-red-9);
+  --ai4j-danger-soft: var(--radix-red-3);
+  --ai4j-danger-border: var(--radix-red-6);
+  --ai4j-success: var(--radix-green-11);
+  --ai4j-success-solid: var(--radix-green-9);
+  --ai4j-success-soft: var(--radix-green-3);
+  --ai4j-success-border: var(--radix-green-6);
+  --ai4j-warning: var(--radix-amber-11);
+  --ai4j-warning-solid: var(--radix-amber-9);
+  --ai4j-warning-soft: var(--radix-amber-3);
+  --ai4j-warning-border: var(--radix-amber-6);
+  --ai4j-diff-added: var(--radix-green-11);
+  --ai4j-diff-added-bg: var(--radix-green-3);
+  --ai4j-diff-removed: var(--radix-red-11);
+  --ai4j-diff-removed-bg: var(--radix-red-3);
+  --ai4j-skill: var(--radix-violet-11);
+  --ai4j-skill-soft: var(--radix-violet-3);
+  --ai4j-skill-border: var(--radix-violet-6);
 }
 
 :root[data-density="comfortable"] {
   --ai4j-space-xs: 6px;
   --ai4j-space-sm: 10px;
   --ai4j-space-md: 16px;
-  --ai4j-space-lg: 22px;
+  --ai4j-space-lg: 20px;
   --ai4j-control-h: 36px;
   --ai4j-control-h-sm: 32px;
-  --ai4j-row-py: 16px;
+  --ai4j-row-py: 14px;
   --ai4j-panel-px: 20px;
-  --ai4j-font-size-body: 14.5px;
-  --ai4j-font-size-meta: 12px;
+  --ai4j-font-size-body: 16px;
+  --ai4j-font-size-meta: 14px;
 }
 
 :root[data-window-active="false"] {

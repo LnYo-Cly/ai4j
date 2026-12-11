@@ -42,10 +42,10 @@ export interface LiveFloorPatrolGridProps {
 type QuadFilter = "all" | UnifiedActivityState
 
 const STATE_STYLE: Record<UnifiedActivityState, { dot: string; badge: "blue" | "amber" | "rose" | "emerald"; key: string }> = {
-  working: { dot: "bg-blue-500 animate-pulse", badge: "blue", key: "harness.runtime.patrolWorking" },
-  needs_you: { dot: "bg-amber-500 animate-pulse", badge: "amber", key: "harness.runtime.patrolNeedsYou" },
-  blocked: { dot: "bg-rose-500", badge: "rose", key: "harness.runtime.patrolBlocked" },
-  done: { dot: "bg-emerald-500", badge: "emerald", key: "harness.runtime.patrolDone" },
+  working: { dot: "bg-[var(--radix-blue-9)]", badge: "blue", key: "harness.runtime.patrolWorking" },
+  needs_you: { dot: "bg-[var(--radix-amber-9)]", badge: "amber", key: "harness.runtime.patrolNeedsYou" },
+  blocked: { dot: "bg-[var(--radix-red-9)]", badge: "rose", key: "harness.runtime.patrolBlocked" },
+  done: { dot: "bg-[var(--radix-green-9)]", badge: "emerald", key: "harness.runtime.patrolDone" },
 }
 
 export function LiveFloorPatrolGrid({
@@ -121,7 +121,7 @@ export function LiveFloorPatrolGrid({
             data-testid={`patrol-filter-${id}`}
             onClick={() => setFilter(id)}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] transition-colors",
+              "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] transition-colors",
               filter === id
                 ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]"
                 : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
@@ -129,7 +129,7 @@ export function LiveFloorPatrolGrid({
           >
             {id !== "all" && <span className={cn("h-1.5 w-1.5 rounded-full", STATE_STYLE[id].dot)} />}
             <span>{t(key)}</span>
-            <span className="font-mono text-[10.5px] opacity-75">{counts[id]}</span>
+            <span className="font-mono text-[12px] opacity-75">{counts[id]}</span>
           </button>
         ))}
       </div>
@@ -144,7 +144,7 @@ export function LiveFloorPatrolGrid({
               const latestStep = act.steps?.[act.steps.length - 1]
               const canSteer = state === "working" && Boolean(exec.executionId)
               const activityLine = latestStep
-                ? `${latestStep.name || latestStep.kind}${latestStep.summary ? ` · ${latestStep.summary}` : ""}`
+                ? `${latestStep.name || latestStep.kind}${latestStep.summary ? ` ${latestStep.summary}` : ""}`
                 : (act.liveOutput || act.outputPreview || act.summary || t("harness.runtime.patrolStepIdle")).trim()
               return (
                 <article
@@ -152,7 +152,7 @@ export function LiveFloorPatrolGrid({
                   data-testid={`patrol-card-${act.id}`}
                   data-quad-state={state}
                   data-entity-kind={entity.kind}
-                  className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3.5 shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-border-strong)]"
+                  className="flex flex-col justify-between gap-3 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-3.5 transition-colors duration-250 ease-out hover:border-[var(--ai4j-border-strong)]"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
@@ -167,8 +167,8 @@ export function LiveFloorPatrolGrid({
                           <Cpu className="h-4 w-4 shrink-0 text-emerald-500" />
                         )}
                         <div className="min-w-0">
-                          <h4 className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{act.label || act.role || act.id}</h4>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+                          <h4 className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{act.label || act.role || act.id}</h4>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                             <span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-secondary)]">
                               {entity.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}
                               <span>{t(entity.labelKey)}</span>
@@ -184,9 +184,9 @@ export function LiveFloorPatrolGrid({
                       </Badge>
                     </div>
 
-                    <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+                    <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
                       <div className="line-clamp-2 break-words">{activityLine}</div>
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--ai4j-text-dim)]">
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-dim)]">
                         <span>
                           {act.changedFiles && act.changedFiles.length > 0 ? (
                             <button
@@ -228,7 +228,7 @@ export function LiveFloorPatrolGrid({
                             }
                           }}
                           placeholder={t("harness.runtime.patrolSteerPlaceholder")}
-                          className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -247,7 +247,7 @@ export function LiveFloorPatrolGrid({
                         type="button"
                         data-testid={`patrol-inspect-${act.id}`}
                         onClick={() => onInspectActivity(act.id)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
                       >
                         <Eye className="h-3.5 w-3.5" />
                         <span>{t("harness.runtime.patrolInspect")}</span>
@@ -255,7 +255,7 @@ export function LiveFloorPatrolGrid({
                       <button
                         type="button"
                         onClick={() => onContinueInChat(act.label || act.id)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]"
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
                         <span>{t("harness.runtime.patrolContinueChat")}</span>

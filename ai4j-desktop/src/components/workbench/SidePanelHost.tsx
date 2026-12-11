@@ -207,7 +207,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
               {openFileTabs.map((ft) => {
                 const tabKey = `file:${ft.path.replace(/\\/g, "/")}`
                 return (
-                  <div key={tabKey} className={cn("flex shrink-0 items-center gap-1 rounded-lg py-1 pr-1 pl-2 text-[11.5px] whitespace-nowrap", target === tabKey ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)]")}>
+                  <div key={tabKey} className={cn("flex shrink-0 items-center gap-1 rounded-lg py-1 pr-1 pl-2 text-[12px] whitespace-nowrap", target === tabKey ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)]")}>
                     <button type="button" onClick={() => p.onSelectTarget(tabKey)} className="inline-flex cursor-pointer items-center gap-1.5"><WorkspaceFileIcon fileName={ft.basename} className="h-3.5 w-3.5" /><span className="max-w-[130px] truncate">{ft.basename}</span></button>
                     {p.onCloseFileTab && <button type="button" onClick={() => p.onCloseFileTab?.(ft.path)} aria-label={t("common.close")} className="cursor-pointer rounded p-0.5 text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]"><X className="h-2.5 w-2.5" /></button>}
                   </div>
@@ -229,7 +229,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
               />
             </div>
           ) : (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2"><TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{meta ? t(meta[0]) : activePluginTab?.title ?? target}</span></div>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2"><TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{meta ? t(meta[0]) : activePluginTab?.title ?? target}</span></div>
           )}
           <div className="flex shrink-0 items-center gap-0.5">
             {isWorkerPanel && p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className={HDR_BTN}><RefreshCw className="h-3.5 w-3.5" /></button>}

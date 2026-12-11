@@ -124,15 +124,15 @@ export function CenterAuthShell({
             <span className="font-semibold text-zinc-900 dark:text-zinc-100">{t("center.auth.signedInAs", { name: principal.displayName || principal.principalId })}</span>
             <Badge variant="emerald">{principal.tenantId}</Badge>
             {(principal.roles ?? []).map((role) => <Badge key={role} variant="outline">{role}</Badge>)}
-            {departments.length > 0 && <span className="inline-flex items-center gap-1 text-[11.5px] text-zinc-500 dark:text-zinc-400"><Building2 className="h-3 w-3" /><span>{departments.map((d) => d.name).join(" · ")}</span></span>}
+            {departments.length > 0 && <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400"><Building2 className="h-3 w-3" /><span>{departments.map((d) => d.name).join(" / ")}</span></span>}
           </div>
           {onLogout && <Button size="sm" variant="outline" onClick={() => void onLogout()}><LogOut className="h-3.5 w-3.5" /><span>{t("center.auth.signOutAction")}</span></Button>}
         </div>
       ) : (
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-100"><KeyRound className="h-3.5 w-3.5 text-blue-500" /><span>{t("center.auth.signInTitle")}</span></div>
-            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400"><Shield className="h-3 w-3 text-emerald-500" /><span>{t("center.zeroCredentialNotice")}</span></span>
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-zinc-800 dark:text-zinc-100"><KeyRound className="h-3.5 w-3.5 text-blue-500" /><span>{t("center.auth.signInTitle")}</span></div>
+            <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500 dark:text-zinc-400"><Shield className="h-3 w-3 text-emerald-500" /><span>{t("center.zeroCredentialNotice")}</span></span>
           </div>
           {discovering ? <div className="text-[12px] text-zinc-500">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
             <div className="space-y-3">
@@ -154,7 +154,7 @@ export function CenterAuthShell({
                     <AlertBanner tone="blue" className="flex flex-wrap items-center justify-between gap-2 rounded-lg">
                       <div>
                         <div className="font-medium">{activeMethod.issuer ? `Issuer: ${activeMethod.issuer}` : activeMethod.displayName}</div>
-                        <div className="text-[11px] opacity-80">{t("center.auth.ssoExchangeHint")}</div>
+                        <div className="text-[12px] opacity-80">{t("center.auth.ssoExchangeHint")}</div>
                       </div>
                       <a href={activeMethod.interactiveLoginUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-700"><span>{t("center.auth.openSsoUrl")}</span><ExternalLink className="h-3.5 w-3.5" /></a>
                     </AlertBanner>
@@ -164,7 +164,7 @@ export function CenterAuthShell({
                       {activeFields.map((field) => {
                         const label = KNOWN_FIELDS.has(field.trim()) ? t(`center.auth.fields.${field.trim()}`) : field
                         return (
-                          <label key={field} className="flex flex-col gap-1 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+                          <label key={field} className="flex flex-col gap-1 text-[12px] text-zinc-600 dark:text-zinc-300">
                             <span>{label}</span>
                             <Input name={field} data-testid={`center-auth-field-${field}`} type={/password|secret|token/i.test(field) ? "password" : "text"} value={fieldValues[field] ?? ""} onChange={(e) => setFieldValues((prev) => ({ ...prev, [field]: e.target.value }))} placeholder={label} className="h-8 font-mono text-[12px]" />
                           </label>

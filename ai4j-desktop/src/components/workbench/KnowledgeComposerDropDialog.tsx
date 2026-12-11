@@ -55,11 +55,11 @@ export function KnowledgeComposerDropBody({ files = [], localItems = [], dataset
   return (
     <div className="mt-3 space-y-3.5" data-testid="kb-composer-drop-dialog">
       <div className="flex flex-wrap gap-1.5">
-        {displayNames.slice(0, 6).map((name, idx) => <span key={`${idx}-${name}`} className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-secondary)]">{name}</span>)}
-        {displayNames.length > 6 && <span className="rounded-lg bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">+{displayNames.length - 6}</span>}
+        {displayNames.slice(0, 6).map((name, idx) => <span key={`${idx}-${name}`} className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{name}</span>)}
+        {displayNames.length > 6 && <span className="rounded-lg bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">+{displayNames.length - 6}</span>}
       </div>
       <div>
-        <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">{t("knowledgeV3.composerDrop.targetDatasetLabel")}</label>
+        <label className="mb-1 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t("knowledgeV3.composerDrop.targetDatasetLabel")}</label>
         <select disabled={saving} value={selectedDatasetId} onChange={(e) => setSelectedDatasetId(e.target.value)} data-testid="kb-composer-drop-dataset-select" className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)]">
           {writableDatasets.map((ds) => <option key={ds.id} value={ds.id}>{ds.name} ({ds.scope})</option>)}
           <option value={AUTO_CREATE_VALUE}>{t("knowledgeV3.composerDrop.autoCreateOption", { name: analysis.suggestedDatasetName })}</option>
@@ -68,12 +68,12 @@ export function KnowledgeComposerDropBody({ files = [], localItems = [], dataset
       {errorMsg && <div role="alert" className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]">{errorMsg}</div>}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <button type="button" disabled={saving} data-testid="kb-composer-drop-chat-only" onClick={() => void submitDrop(false)} className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3 text-left transition-colors hover:border-[var(--ai4j-border-strong)] cursor-pointer disabled:opacity-60">
-          <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]"><Paperclip className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("knowledgeV3.composerDrop.onlyThisChatBtn")}</span></div>
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("knowledgeV3.composerDrop.onlyThisChatDesc")}</p>
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]"><Paperclip className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("knowledgeV3.composerDrop.onlyThisChatBtn")}</span></div>
+          <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("knowledgeV3.composerDrop.onlyThisChatDesc")}</p>
         </button>
         <button type="button" disabled={saving} data-testid="kb-composer-drop-save-kb" onClick={() => void submitDrop(true)} className="rounded-xl border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] p-3 text-left transition-colors hover:opacity-95 cursor-pointer disabled:opacity-60">
-          <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--ai4j-accent)]">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />}<span>{t(saving ? "knowledgeV3.composerDrop.savingBtn" : "knowledgeV3.composerDrop.saveToKbBtn")}</span></div>
-          <p className="mt-1 text-[11px] leading-relaxed text-[var(--ai4j-text-secondary)]">{t("knowledgeV3.composerDrop.saveToKbDesc")}</p>
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-accent)]">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />}<span>{t(saving ? "knowledgeV3.composerDrop.savingBtn" : "knowledgeV3.composerDrop.saveToKbBtn")}</span></div>
+          <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{t("knowledgeV3.composerDrop.saveToKbDesc")}</p>
         </button>
       </div>
       <DialogFooter className="mt-2"><Button variant="ghost" size="sm" disabled={saving} onClick={onClose}>{t("common.cancel")}</Button></DialogFooter>

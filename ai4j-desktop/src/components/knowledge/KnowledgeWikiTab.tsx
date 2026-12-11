@@ -436,18 +436,18 @@ export function KnowledgeWikiTab({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <BookOpen className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {scopedIndex?.datasetName || dataset.name}
           </span>
           {(scopedIndex?.wikiRevision ?? dataset.wikiRevision ?? 0) > 0 && (
-            <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-secondary)]">
+            <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
               {t("knowledgeV3.modes.wikiRevBadge", {
                 rev: scopedIndex?.wikiRevision ?? dataset.wikiRevision ?? 0,
               })}
             </span>
           )}
           {(scopedIndex?.obsidianVault || dataset.obsidianVault) && (
-            <span className="rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]">
+            <span className="rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]">
               {t("knowledgeV3.modes.obsidianVaultBadge")}
             </span>
           )}
@@ -522,7 +522,7 @@ export function KnowledgeWikiTab({
 
       {/* Split Wiki Body: Left Page Switcher + Right Reader/Editor */}
       {loadingIndex ? (
-        <div className="flex items-center justify-center py-12 text-[12.5px] text-[var(--ai4j-text-muted)]">
+        <div className="flex items-center justify-center py-12 text-[12px] text-[var(--ai4j-text-muted)]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
           <span>{t("common.loading")}</span>
         </div>

@@ -209,7 +209,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
   return (
     <div data-testid="models-runtimes-panel" className="space-y-5">
       <SettingsSectionHeader
-        icon={<Cpu className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.title")} subtitle={t("modelsRuntimes.subtitle")}
+        icon={<Cpu className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.title")}
         actions={
           <>
             <Button variant="outline" size="sm" disabled={gridUi.refreshing || !connected} onClick={() => void loadPoolData(false)}><RefreshCw className={cn("h-3.5 w-3.5", gridUi.refreshing && "animate-spin")} /><span>{t("computePool.refresh")}</span></Button>
@@ -220,18 +220,18 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
       {errorMsg && <SettingsAlert tone="danger" icon={null}>{errorMsg}</SettingsAlert>}
       {activeAlerts.length > 0 && (
         <div data-testid="compute-pool-exhausted-banner" className="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-rose-700 dark:text-rose-300">
-          <div className="flex items-center gap-2 text-[12.5px] font-semibold"><AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" /><span>{t("computePool.poolExhaustedTitle")}</span></div>
-          <ul className="mt-1 space-y-0.5 text-[11.5px] opacity-90">{activeAlerts.map((a, i) => <li key={a.alertId || `${a.poolGroup}-${i}`}>{t("computePool.poolExhaustedItem", { pool: a.poolGroup, reason: a.reason || a.message ? ` (${a.reason || a.message})` : "" })}</li>)}</ul>
+          <div className="flex items-center gap-2 text-[12px] font-semibold"><AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" /><span>{t("computePool.poolExhaustedTitle")}</span></div>
+          <ul className="mt-1 space-y-0.5 text-[12px] opacity-90">{activeAlerts.map((a, i) => <li key={a.alertId || `${a.poolGroup}-${i}`}>{t("computePool.poolExhaustedItem", { pool: a.poolGroup, reason: a.reason || a.message ? ` (${a.reason || a.message})` : "" })}</li>)}</ul>
         </div>
       )}
 
       <section className={cn(SETTINGS_CARD_CLS, "flex flex-wrap items-center justify-between gap-4 px-5 py-4")}>
         <div className="min-w-0">
-          <div className="text-[11.5px] font-medium text-[var(--ai4j-text-dim)]">{t("modelsView.currentModel")}</div>
-          <div className="mt-1 flex items-center gap-2"><span className={cn("h-2 w-2 shrink-0 rounded-full", isConfigured ? "bg-emerald-500" : "bg-[var(--ai4j-border-strong)]")} /><span className="truncate font-mono text-[15px] font-semibold text-[var(--ai4j-text-primary)]">{isConfigured ? activeModel : t("modelsView.unconfiguredModel")}</span></div>
+          <div className="text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("modelsView.currentModel")}</div>
+          <div className="mt-1 flex items-center gap-2"><span className={cn("h-2 w-2 shrink-0 rounded-full", isConfigured ? "bg-emerald-500" : "bg-[var(--ai4j-border-strong)]")} /><span className="truncate font-mono text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{isConfigured ? activeModel : t("modelsView.unconfiguredModel")}</span></div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ai4j-text-dim)]">
-            <span>{activeGroup?.title || config?.provider || t("modelsView.disconnected")}</span><span>·</span><span>{protocolLabel(activeProtocol || config?.protocol || "chat")}</span>
-            {(activeGroup?.baseUrl || config?.baseUrl) && <><span>·</span><span className="font-mono text-[11.5px]">{formatHost(activeGroup?.baseUrl || config?.baseUrl)}</span></>}
+            <span>{activeGroup?.title || config?.provider || t("modelsView.disconnected")}</span><span>{protocolLabel(activeProtocol || config?.protocol || "chat")}</span>
+            {(activeGroup?.baseUrl || config?.baseUrl) && <><span className="font-mono text-[12px]">{formatHost(activeGroup?.baseUrl || config?.baseUrl)}</span></>}
           </div>
         </div>
         {activeSupportsReasoning && (
@@ -247,8 +247,8 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
           <div className="flex min-w-0 flex-1 items-center gap-2 text-[var(--ai4j-text-secondary)]"><Shield className={cn("h-3.5 w-3.5 shrink-0", wlCount > 0 ? "text-emerald-500" : "text-[var(--ai4j-text-dim)]")} /><span>{wlCount > 0 ? t("modelsRuntimes.whitelistActiveBanner", { count: wlCount }) : t("modelsRuntimes.whitelistFallbackBanner")}</span></div>
           {failoverModels.length > 0 && <Badge variant="emerald" data-testid="failover-pools-summary">{t("modelsRuntimes.failoverPoolSummary", { models: failoverModels.join(", ") })}</Badge>}
         </div>
-        <SettingsRow testId="machine-max-concurrent-control" icon={<Layers className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.machineCapTitle")} description={t("modelsRuntimes.machineCapDesc")} badge={<span className="font-mono text-[11px] font-normal text-[var(--ai4j-text-muted)]">{t("modelsRuntimes.machineCapLive", { active: pool?.machineActiveWorkers ?? pool?.totalInFlight ?? 0, max: machineMax, queued: pool?.machineQueuedWorkers ?? 0 })}</span>} control={<SelectMenu size="sm" className="w-20" disabled={busyKey === "policy" || !connected} value={String(machineMax)} options={CONC_OPTS} onValueChange={handleMachineCapChange} />} />
-        <SettingsRow testId="compute-autoclaim-card" icon={<Zap className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("computePool.autoClaimTitle")} description={<span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{t("computePool.autoClaimStats", { claimed: autoClaim.totalClaimed ?? autoClaim.claimedCount ?? 0, skipped: autoClaim.skippedConflictCount ?? autoClaim.conflictSkippedCount ?? 0 })}</span>} control={
+        <SettingsRow testId="machine-max-concurrent-control" icon={<Layers className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.machineCapTitle")} badge={<span className="font-mono text-[12px] font-normal text-[var(--ai4j-text-muted)]">{t("modelsRuntimes.machineCapLive", { active: pool?.machineActiveWorkers ?? pool?.totalInFlight ?? 0, max: machineMax, queued: pool?.machineQueuedWorkers ?? 0 })}</span>} control={<SelectMenu size="sm" className="w-20" disabled={busyKey === "policy" || !connected} value={String(machineMax)} options={CONC_OPTS} onValueChange={handleMachineCapChange} />} />
+        <SettingsRow testId="compute-autoclaim-card" icon={<Zap className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("computePool.autoClaimTitle")} description={<span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{t("computePool.autoClaimStats", { claimed: autoClaim.totalClaimed ?? autoClaim.claimedCount ?? 0, skipped: autoClaim.skippedConflictCount ?? autoClaim.conflictSkippedCount ?? 0 })}</span>} control={
           <>
             <SelectMenu size="sm" className="w-16" disabled={busyKey === "autoclaim" || !connected} value={String(acMax)} options={CONC_OPTS.slice(0, 6)} onValueChange={(v) => void handleAutoClaim({ enabled: autoClaim.enabled, maxConcurrent: Number.parseInt(v, 10) || 2 })} />
             <Button variant="outline" size="sm" data-testid="compute-autoclaim-trigger" disabled={busyKey === "autoclaim-run" || !connected} onClick={() => void handleAutoClaim()}><Play className="h-3 w-3" /><span>{t("computePool.autoClaimRunNow")}</span></Button>
@@ -261,7 +261,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
         <div className="px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t("modelsView.configuredConnectionsCount", { count: providers.length })}</div>
         {providers.length === 0 ? (
           <EmptyDashedBox className="rounded-2xl bg-[var(--ai4j-surface-elevated)] py-10">
-            <div className="text-[13.5px] font-medium text-[var(--ai4j-text-primary)]">{t("modelsView.emptyTitle")}</div>
+            <div className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("modelsView.emptyTitle")}</div>
             <p className="mt-1 text-[12px] text-[var(--ai4j-text-dim)]">{t("modelsView.emptyDesc")}</p>
             <Button variant="primary" size="sm" className="mt-3" onClick={() => setConn({ ...EMPTY_CONN, mode: "add" })}><Plus className="h-3.5 w-3.5" /><span>{t("modelsView.addConnection")}</span></Button>
           </EmptyDashedBox>
@@ -280,7 +280,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
             <div className="mt-3 flex flex-wrap gap-2">
               {providers.map((g) => {
                 const selected = allowedProfiles.includes(g.title)
-                return <button key={g.id} type="button" data-testid={`project-channel-toggle-${g.title}`} disabled={busyKey === "policy" || !connected} onClick={() => void handleUpdatePolicy({ allowedProfiles: selected ? allowedProfiles.filter((p) => p !== g.title) : [...allowedProfiles, g.title] })} className={cn("inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer", selected ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]")}><span>{g.title}</span><span className="font-mono text-[10.5px] opacity-70">{protocolLabel(g.protocol)}</span></button>
+                return <button key={g.id} type="button" data-testid={`project-channel-toggle-${g.title}`} disabled={busyKey === "policy" || !connected} onClick={() => void handleUpdatePolicy({ allowedProfiles: selected ? allowedProfiles.filter((p) => p !== g.title) : [...allowedProfiles, g.title] })} className={cn("inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer", selected ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]")}><span>{g.title}</span><span className="font-mono text-[12px] opacity-70">{protocolLabel(g.protocol)}</span></button>
               })}
             </div>
           </SettingsRow>
@@ -299,18 +299,18 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
                 <div key={item.id} data-testid={`compute-account-${item.id}`} className={cn("flex flex-wrap items-center justify-between gap-3 px-5 py-3", item.enabled === false && "opacity-60")}>
                   <div className="min-w-[200px] flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
+                      <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
                       <Badge variant={item.runtimeType === "acp" ? "violet" : item.runtimeType === "a2a" ? "teal" : "blue"}>{item.runtimeType}</Badge>
                       <Badge variant={state === "HEALTHY" ? "emerald" : state === "COOLDOWN_429" ? "amber" : "rose"} data-testid={`compute-health-${item.id}`}>{HEALTH_KEYS[state] ? t(HEALTH_KEYS[state]) : state}</Badge>
                       {item.credentialSource === "provider-profile" ? <Badge variant="outline">{t("modelsRuntimes.credFromProfile")}</Badge> : (Boolean(item.apiKeyConfigured) || Boolean(item.secretEnvKeys?.length)) ? <Badge variant="outline" className="gap-1"><Lock className="h-2.5 w-2.5 text-emerald-500" /><span>{t("computePool.vaultStored")}</span></Badge> : null}
                       {item.builtin && <Badge variant="default">{t("computePool.builtinBadge")}</Badge>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2.5 font-mono text-[11px] tabular-nums text-[var(--ai4j-text-muted)]">
+                    <div className="flex flex-wrap items-center gap-x-2.5 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
                       {(item.profileName || item.model || item.command) && <span className="text-[var(--ai4j-text-secondary)]">{[item.profileName, item.model || item.command].filter(Boolean).join(" / ")}</span>}
                       <span>{t("computePool.loadLabel", { inFlight: item.inFlight ?? item.activeSessions ?? 0, max: item.maxConcurrent ?? 1 })}</span>
                       {typeof item.emaLatencyMs === "number" && item.emaLatencyMs > 0 && <span>{t("computePool.latencyLabel", { ms: Math.round(item.emaLatencyMs) })}</span>}
                     </div>
-                    {degraded && item.lastError && <div className="truncate text-[11px] text-rose-600 dark:text-rose-300">{item.lastError}</div>}
+                    {degraded && item.lastError && <div className="truncate text-[12px] text-rose-600 dark:text-rose-300">{item.lastError}</div>}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <Button variant="outline" size="sm" data-testid={`compute-probe-${item.id}`} disabled={rowBusy || !connected} onClick={() => runRuntimeOp(item, () => probePoolRuntime(client, item.id), "computePool.toastProbed")}><Activity className="h-3 w-3" /><span>{t("computePool.probe")}</span></Button>

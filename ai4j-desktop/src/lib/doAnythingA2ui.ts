@@ -98,7 +98,7 @@ export function synthesizeDoAnythingSurface(
     const verdict = ok ? "PASS" : exitCode === 3 ? "INVALID" : exitCode === 5 ? "TIMEOUT" : "FAIL"
     const summaryParts = [verdict, cases > 0 ? `${passed}/${cases} cases` : "", failed > 0 ? `${failed} failed` : "", errored > 0 ? `${errored} errored` : "", steps > 0 ? `${steps} steps` : "", durationMs > 0 ? `${durationMs} ms` : ""].filter(Boolean)
 
-    pushBanner(ok ? "success" : "error", summaryParts.join(" · "))
+    pushBanner(ok ? "success" : "error", summaryParts.join(" / "))
     if (cases > 0) {
       pushMetricRow([
         metric("m_cases", "Cases", `${passed}/${cases}`, ok ? "pass" : "fail", failed > 0 ? `${failed} failed` : errored > 0 ? `${errored} errored` : "All passed"),
@@ -128,12 +128,12 @@ export function synthesizeDoAnythingSurface(
     const recordDir = strVal(json.recordDir)
     if (recordDir) buttons.push({ label: `Record: ${recordDir}`, path: recordDir })
     pushButtons(buttons)
-    return finish(summaryParts.slice(0, 3).join(" · "), ok ? "success" : "error")
+    return finish(summaryParts.slice(0, 3).join(" / "), ok ? "success" : "error")
   }
 
   if (mode === "lint") {
     const [files, cases, errors, warnings] = [num("files"), num("cases"), num("errors"), num("warnings")]
-    pushBanner(ok ? "success" : "error", `${ok ? "Lint OK" : "Lint Invalid"} · ${files} files · ${cases} cases · ${errors} errors`)
+    pushBanner(ok ? "success" : "error", `${ok ? "Lint OK" : "Lint Invalid"} ${files} files ${cases} cases ${errors} errors`)
     pushMetricRow([
       metric("m_files", "Files", String(files), "neutral"),
       metric("m_cases", "Cases", String(cases), "accent"),
@@ -144,7 +144,7 @@ export function synthesizeDoAnythingSurface(
       components.push({ id: "lint_text", component: "Text", text: details.join("\n"), variant: "caption" })
       rootChildren.push("lint_text")
     }
-    return finish(`${ok ? "Lint OK" : `${errors} lint errors`} · ${cases} cases`, ok ? "success" : "error")
+    return finish(`${ok ? "Lint OK" : `${errors} lint errors`} ${cases} cases`, ok ? "success" : "error")
   }
 
   if (SESSION_ACTIONS.has(action)) {
@@ -153,10 +153,10 @@ export function synthesizeDoAnythingSurface(
     const alive = json.sessionAlive === true
     const bannerText =
       action === "replay"
-        ? `${ok ? "Replay OK" : "Replay Failed"}${caseName ? ` · ${caseName}` : ""}${sid ? ` (${sid})` : ""}`
+        ? `${ok ? "Replay OK" : "Replay Failed"}${caseName ? ` ${caseName}` : ""}${sid ? ` (${sid})` : ""}`
         : action === "export"
-          ? `Exported ${caseName || "case"}${exportedSteps !== null ? ` · ${exportedSteps} steps` : ""}`
-          : `${action.toUpperCase()} ${ok ? "OK" : "FAILED"}${sid ? ` · ${sid}` : ""}${errMsg ? ` — ${errMsg}` : ""}`
+          ? `Exported ${caseName || "case"}${exportedSteps !== null ? ` ${exportedSteps} steps` : ""}`
+          : `${action.toUpperCase()} ${ok ? "OK" : "FAILED"}${sid ? ` ${sid}` : ""}${errMsg ? ` — ${errMsg}` : ""}`
     const tone: SynthesizedPluginA2ui["verdictTone"] = ok ? (healed && healed > 0 ? "warning" : "success") : "error"
 
     pushBanner(tone, bannerText)
@@ -173,7 +173,7 @@ export function synthesizeDoAnythingSurface(
       rootChildren.push("sess_detail")
     }
     if (outPath) pushButtons([{ label: `Open ${outPath}`, path: outPath, primary: true }])
-    return finish(action === "replay" && replayed !== null ? `${replayed} 0-token${healed ? ` · ${healed} healed` : ""}` : bannerText, tone)
+    return finish(action === "replay" && replayed !== null ? `${replayed} 0-token${healed ? ` ${healed} healed` : ""}` : bannerText, tone)
   }
 
   if (action === "doctor") {
@@ -181,7 +181,7 @@ export function synthesizeDoAnythingSurface(
     const version = strVal(json.version) || "da"
     const binary = strVal(json.binary)
     const drivers = Array.isArray(json.drivers) ? json.drivers.map(strVal).filter(Boolean) : []
-    pushBanner(installed ? "success" : "warning", installed ? `READY · ${version}${binary ? ` (${binary})` : ""}` : "`da` binary not found — install do-anything to enable execution")
+    pushBanner(installed ? "success" : "warning", installed ? `READY ${version}${binary ? ` (${binary})` : ""}` : "`da` binary not found — install do-anything to enable execution")
     if (installed && drivers.length) {
       const badgeIds = drivers.map((d, idx) => {
         const id = `drv_${idx}`
@@ -194,13 +194,13 @@ export function synthesizeDoAnythingSurface(
       components.push({ id: "install_code", component: "CodePreviewCard", title: "Install do-anything (da)", language: "bash", code: INSTALL_SNIPPET })
       rootChildren.push("install_code")
     }
-    return finish(installed ? `READY · ${version}` : "NOT INSTALLED", installed ? "success" : "warning")
+    return finish(installed ? `READY ${version}` : "NOT INSTALLED", installed ? "success" : "warning")
   }
 
   if (typeof json.report === "string" && json.report.trim()) {
     const reportPath = json.report.trim()
     const [passed, failed, images, bytes] = [num("passed"), num("failed"), num("images_embedded"), num("bytes")]
-    pushBanner(ok ? "success" : "error", `Offline HTML Report · ${formatKb(bytes)} · ${images} screenshots`)
+    pushBanner(ok ? "success" : "error", `Offline HTML Report ${formatKb(bytes)} ${images} screenshots`)
     pushMetricRow([
       metric("m_pass", "Passed", String(passed), "pass"),
       metric("m_fail", "Failed", String(failed), failed > 0 ? "fail" : "pass"),

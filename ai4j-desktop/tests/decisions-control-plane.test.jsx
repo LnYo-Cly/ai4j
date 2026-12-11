@@ -267,7 +267,7 @@ test("SSR renders empty state, multi-vendor list with redacted keys, digest drif
   expect(populatedHtml).toContain("TypeSafe Prod")
   expect(populatedHtml).toContain("ts-****8842")
   expect(populatedHtml).toContain("env:OPENROUTER_API_KEY")
-  expect(populatedHtml).toContain("连通正常 · 118ms")
+  expect(populatedHtml).toContain("连通正常 118ms")
   expect(populatedHtml).toContain("401 Unauthorized")
   expect(populatedHtml).toContain("摘要一致")
   expect(populatedHtml).toContain("摘要已漂移")

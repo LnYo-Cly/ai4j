@@ -39,7 +39,7 @@ export function MobileSidebarDrawer({ open, onClose, children }: { open: boolean
   return (
     <MobileOverlayShell open={open} onClose={onClose} ariaLabel={t("mobile.openMenu")} backdropTestId="mobile-sidebar-backdrop">
       <div data-testid="mobile-sidebar-drawer" className="relative z-10 flex h-full max-w-[calc(100vw-48px)] shadow-2xl ai4j-mobile-drawer-in">{children}</div>
-      <button type="button" data-testid="mobile-sidebar-close" onClick={onClose} aria-label={t("common.close")} className="relative z-10 mt-2.5 ml-2 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-xs transition-colors hover:bg-black/75 active:scale-95">
+      <button type="button" data-testid="mobile-sidebar-close" onClick={onClose} aria-label={t("common.close")} className="relative z-10 mt-2.5 ml-2 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/55 text-white shadow-md backdrop-blur-xs transition-colors hover:bg-black/75">
         <X className="h-4 w-4" />
       </button>
     </MobileOverlayShell>

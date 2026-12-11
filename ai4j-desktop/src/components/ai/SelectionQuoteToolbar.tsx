@@ -32,7 +32,7 @@ export function QuotedTurnCard({ quote, compact = false }: { quote: string; comp
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   return (
-    <button type="button" onClick={() => setExpanded((v) => !v)} title={expanded ? t("composer.collapseQuote") : t("composer.expandQuote")} className={cn("rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3 py-1.5 text-left leading-relaxed text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-accent)]/40 cursor-pointer", compact ? "max-w-[88%] text-[12px]" : "max-w-[82%] text-[12.5px]")}>
+    <button type="button" onClick={() => setExpanded((v) => !v)} title={expanded ? t("composer.collapseQuote") : t("composer.expandQuote")} className={cn("rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3 py-1.5 text-left leading-relaxed text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-accent)]/40 cursor-pointer", compact ? "max-w-[88%] text-[12px]" : "max-w-[82%] text-[12px]")}>
       <div className={cn("whitespace-pre-wrap break-words [overflow-wrap:anywhere]", !expanded && "line-clamp-2")}><span className="mr-1 font-serif font-bold text-[var(--ai4j-accent)]">“</span>{quote}</div>
     </button>
   )
@@ -106,12 +106,12 @@ export function SelectionQuoteToolbar({ containerRef, onQuote, onSideQuestion, f
     <div role="toolbar" aria-label="选中文本快捷操作" data-no-quote-toolbar="true" style={{ top: anchor.top, left: anchor.left }} onMouseDown={(e) => e.preventDefault()} className="fixed z-[var(--ai4j-z-floating-toolbar,95)] inline-flex items-center overflow-hidden rounded-xl border border-zinc-200/95 bg-white/98 p-0.5 text-[12px] shadow-[0_10px_28px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-zinc-700/90 dark:bg-[#18181C]/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.5)]">
       <button type="button" onClick={() => triggerAction(onQuote)} className={TOOLBAR_BTN}>
         <span className="font-medium">{t("composer.quoteAction")}</span>
-        <kbd className="font-sans text-[11px] text-zinc-400 dark:text-zinc-500">{QUOTE_SHORTCUT_LABEL}</kbd>
+        <kbd className="font-sans text-[12px] text-zinc-400 dark:text-zinc-500">{QUOTE_SHORTCUT_LABEL}</kbd>
       </button>
       <span className="h-4 w-px bg-zinc-200/90 dark:bg-zinc-700/80" />
       <button type="button" onClick={() => triggerAction(onSideQuestion)} className={TOOLBAR_BTN}>
         <span className="font-medium">{t("composer.sideQuestionAction")}</span>
-        <kbd className="font-sans text-[11px] text-zinc-400 dark:text-zinc-500">{SIDE_QUESTION_SHORTCUT_LABEL}</kbd>
+        <kbd className="font-sans text-[12px] text-zinc-400 dark:text-zinc-500">{SIDE_QUESTION_SHORTCUT_LABEL}</kbd>
       </button>
     </div>,
     document.body,
@@ -131,7 +131,7 @@ export function QuoteChipList({ quotes, onRemove, onSendToSideQuestion, compact 
         return (
           <div key={q.id} className="relative max-w-full" onMouseEnter={() => setHoveredId(q.id)} onMouseLeave={() => setHoveredId((cur) => (cur === q.id ? null : cur))}>
             {hoveredId === q.id && (
-              <div role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-[360px] max-w-[min(420px,calc(100vw-48px))] rounded-2xl border border-zinc-200/90 bg-white/98 p-3.5 text-[12.5px] leading-relaxed text-zinc-700 shadow-[0_14px_38px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-zinc-700/90 dark:bg-[#18181C]/98 dark:text-zinc-200 dark:shadow-[0_14px_38px_rgba(0,0,0,0.5)]">
+              <div role="tooltip" className="pointer-events-none absolute bottom-full left-0 z-50 mb-2 w-[360px] max-w-[min(420px,calc(100vw-48px))] rounded-2xl border border-zinc-200/90 bg-white/98 p-3.5 text-[12px] leading-relaxed text-zinc-700 shadow-[0_14px_38px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-zinc-700/90 dark:bg-[#18181C]/98 dark:text-zinc-200 dark:shadow-[0_14px_38px_rgba(0,0,0,0.5)]">
                 <div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words">{q.text}</div>
               </div>
             )}

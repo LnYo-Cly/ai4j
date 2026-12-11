@@ -34,7 +34,7 @@ type NormalizedMode = "standard" | "ptc" | "minimal" | "creator"
 const PERM_ICONS: Record<ApprovalMode, typeof Shield> = { manual: ShieldCheck, safe: Shield, auto: ShieldAlert }
 const TRIGGER_BASE = "inline-flex shrink-0 items-center whitespace-nowrap transition-colors active:scale-[0.98] cursor-pointer"
 const TRIGGER_SIZE_DEFAULT = "h-7 gap-1.5 rounded-lg text-[12px]"
-const TRIGGER_SIZE_COMPACT = "h-6 gap-1 rounded-md px-1.5 text-[11px] sm:h-7 sm:gap-1.5 sm:rounded-lg sm:px-2 sm:text-[11.5px]"
+const TRIGGER_SIZE_COMPACT = "h-6 gap-1 rounded-md px-1.5 text-[12px] sm:h-7 sm:gap-1.5 sm:rounded-lg sm:px-2 sm:text-[12px]"
 const TRIGGER_GHOST = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 export function normalizeModeKey(mode: AgentMode): NormalizedMode {
@@ -47,10 +47,10 @@ function PickerOption({ icon, label, desc, active, activeCls, labelCls, onSelect
       <span className="mt-0.5 shrink-0">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
-          <span className={cn("text-[12.5px] font-medium", labelCls)}>{label}</span>
+          <span className={cn("text-[12px] font-medium", labelCls)}>{label}</span>
           {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
         </span>
-        <span className="mt-0.5 block text-[11px] leading-snug text-[var(--ai4j-text-dim)]">{desc}</span>
+        <span className="mt-0.5 block text-[12px] leading-snug text-[var(--ai4j-text-dim)]">{desc}</span>
       </span>
     </DropdownMenuItem>
   )
@@ -88,7 +88,7 @@ export function ComposerPlusMenu({ planMode, onAttachClick, onTogglePlanMode, on
     <DropdownMenu>
       <Tip content={t("composer.plusTooltip")}>
         <DropdownMenuTrigger asChild>
-          <button type="button" data-testid="composer-plus-trigger" aria-label={t("composer.plusTooltip")} className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer">
+          <button type="button" data-testid="composer-plus-trigger" aria-label={t("composer.plusTooltip")} className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
             <Plus className="h-4 w-4" />
             {mountedKnowledgeCount > 0 && <span data-testid="composer-plus-kb-dot" aria-hidden="true" className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--ai4j-accent)]" />}
           </button>
@@ -117,7 +117,7 @@ export function ComposerPlusMenu({ planMode, onAttachClick, onTogglePlanMode, on
           >
             <BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
             <span className="flex-1">{t("knowledge.chat.mountButtonLabel")}</span>
-            {mountedKnowledgeCount > 0 && <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ai4j-accent)]">{mountedKnowledgeCount}</span>}
+            {mountedKnowledgeCount > 0 && <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-[12px] font-medium text-[var(--ai4j-accent)]">{mountedKnowledgeCount}</span>}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={onTogglePlanMode}><Compass className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{planMode ? t("composer.exitPlanMode") : t("composer.enterPlanMode")}</span></DropdownMenuItem>

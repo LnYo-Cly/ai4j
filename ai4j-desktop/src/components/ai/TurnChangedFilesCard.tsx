@@ -69,7 +69,7 @@ export function TurnChangedFilesCard({ files, onOpenFileDiff, onReviewAll, onOpe
   return (
     <div className="overflow-hidden rounded-2xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-zinc-800/90 dark:bg-[#161619]">
       <div className="flex items-center justify-between gap-2 px-3.5 py-2">
-        <button type="button" onClick={() => setExpanded((v) => !v)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-[13px] transition-colors hover:text-zinc-950 dark:hover:text-zinc-50">
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-[14px] transition-colors hover:text-zinc-950 dark:hover:text-zinc-50">
           <span className="font-medium text-zinc-700 dark:text-zinc-200">{files.length} 个文件已变更</span>
           <DiffCounts added={totalAdded} removed={totalRemoved} size="text-[12px]" />
           <Chevron className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -84,14 +84,14 @@ export function TurnChangedFilesCard({ files, onOpenFileDiff, onReviewAll, onOpe
       {expanded && (
         <div className="border-t border-zinc-100 px-2 py-1.5 dark:border-zinc-800/80">
           {files.map((item) => (
-            <div key={item.path} className="group/row flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] transition-colors hover:bg-zinc-100/85 dark:hover:bg-zinc-800/70">
+            <div key={item.path} className="group/row flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[12px] transition-colors hover:bg-zinc-100/85 dark:hover:bg-zinc-800/70">
               <button type="button" onClick={() => onOpenFileDiff(item)} title={`查看 ${item.path} 变更差异`} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-0.5 text-left">
                 <WorkspaceFileIcon fileName={item.basename} className="h-4 w-4 shrink-0" />
                 <span className="shrink-0 font-medium text-zinc-800 dark:text-zinc-100">{item.basename}</span>
-                {item.dirPath && <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-zinc-400 dark:text-zinc-500">{item.dirPath}</span>}
+                {item.dirPath && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-zinc-400 dark:text-zinc-500">{item.dirPath}</span>}
               </button>
               <div className="flex shrink-0 items-center gap-1.5">
-                <DiffCounts added={item.added} removed={item.removed} size="text-[11.5px]" />
+                <DiffCounts added={item.added} removed={item.removed} size="text-[12px]" />
                 {onOpenInApp && <OpenInAppMenu path={item.path} onOpenInApp={onOpenInApp} compact className="opacity-70 transition-opacity group-hover/row:opacity-100" />}
               </div>
             </div>

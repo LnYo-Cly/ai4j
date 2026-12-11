@@ -146,7 +146,7 @@ export function attachSameOriginElementInspector(
       display: "block", left: `${Math.max(0, r.left)}px`, top: `${Math.max(0, r.top)}px`,
       width: `${Math.max(0, r.width)}px`, height: `${Math.max(0, r.height)}px`,
     })
-    badge.textContent = `${buildConciseSelector(el)} · ${Math.round(r.width)}×${Math.round(r.height)}`
+    badge.textContent = `${buildConciseSelector(el)} ${Math.round(r.width)}×${Math.round(r.height)}`
     badge.style.top = r.top < 26 ? `${Math.max(0, r.height + 4)}px` : "-22px"
   }
 

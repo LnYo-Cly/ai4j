@@ -19,7 +19,7 @@ export function KnowledgeDocAssetsTab({
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <div className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+        <div className="mb-2.5 flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
           <TableIcon className="h-4 w-4 text-[var(--ai4j-accent)]" />
           <span>
             {t("knowledge.canvas.tablesHeading", { count: document.tables?.length || 0 })}
@@ -42,14 +42,14 @@ export function KnowledgeDocAssetsTab({
             ))}
           </div>
         ) : (
-          <p className="text-[12.5px] text-[var(--ai4j-text-muted)]">
+          <p className="text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledge.canvas.noTables")}
           </p>
         )}
       </div>
 
       <div>
-        <div className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+        <div className="mb-2.5 flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
           <ImageIcon className="h-4 w-4 text-[var(--ai4j-accent)]" />
           <span>
             {t("knowledge.canvas.imagesHeading", {
@@ -80,7 +80,7 @@ export function KnowledgeDocAssetsTab({
                       />
                     </button>
                   )}
-                  <div className="p-2.5 text-[11.5px]">
+                  <div className="p-2.5 text-[12px]">
                     <div className="font-medium text-[var(--ai4j-text-primary)]">{label}</div>
                     {asset.visualDescription && (
                       <p className="mt-1 line-clamp-3 text-[var(--ai4j-text-muted)]">
@@ -93,7 +93,7 @@ export function KnowledgeDocAssetsTab({
             })}
           </div>
         ) : (
-          <p className="text-[12.5px] text-[var(--ai4j-text-muted)]">
+          <p className="text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledge.canvas.noImages")}
           </p>
         )}

@@ -91,7 +91,7 @@ export function GroupedTable<T>({
       <div
         ref={containerRef}
         className={cn(
-          "rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-4 py-8 text-center text-[12.5px] text-[var(--ai4j-text-muted)]",
+          "rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-4 py-8 text-center text-[12px] text-[var(--ai4j-text-muted)]",
           className,
         )}
       >
@@ -139,13 +139,13 @@ export function GroupedTable<T>({
                 <span
                   className={cn(
                     "truncate font-medium",
-                    compact ? "text-[11.5px]" : "text-[12.5px]",
+                    compact ? "text-[12px]" : "text-[12px]",
                     GROUP_HEADER_TONE[tone],
                   )}
                 >
                   {group.label}
                 </span>
-                <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-zinc-200/75 px-1.5 font-mono text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-zinc-200/75 px-1.5 font-mono text-[12px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                   {count}
                 </span>
               </div>
@@ -157,7 +157,7 @@ export function GroupedTable<T>({
                     <span
                       key={col.id}
                       className={cn(
-                        "shrink-0 text-[10.5px] font-medium text-zinc-400 dark:text-zinc-500",
+                        "shrink-0 text-[12px] font-medium text-zinc-400 dark:text-zinc-500",
                         col.align === "right" ? "text-right" : "text-left",
                         col.className,
                       )}

@@ -74,7 +74,10 @@ export default function App() {
   }, [showToast])
 
   const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window === "undefined" ? true : window.innerWidth >= 860))
-  const [navPage, setNavPage] = useState<NavPage>("workbench")
+  const [navPage, setRawNavPage] = useState<NavPage>("workbench")
+  const navPageRef = useRef<NavPage>(navPage)
+  navPageRef.current = navPage
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("chat")
   const [rightDockOpen, setRightDockOpen] = useState(false)
   const [rightDockTab, setRightDockTab] = useState<RightDockTab>("changes")
@@ -89,6 +92,24 @@ export default function App() {
   const [questionDraft, setQuestionDraft] = useState("")
   const [goalUi, setGoalUi] = useState({ editing: false, draft: "" })
 
+  const setNavPage = useCallback((next: NavPage | ((prev: NavPage) => NavPage)) => {
+    const resolved = typeof next === "function" ? next(navPageRef.current) : next
+    if (resolved === "settings") {
+      setSettingsModalOpen(true)
+      return
+    }
+    if (resolved === "models") {
+      setSettingsInitialSection(SETTINGS_MODELS_ID)
+      setSettingsModalOpen(true)
+      return
+    }
+    setRawNavPage(resolved)
+  }, [])
+  const closeSettingsModal = useCallback(() => {
+    setSettingsModalOpen(false)
+    setSettingsInitialSection(null)
+  }, [])
+
   const setModal = useCallback(<K extends keyof AppModalsState>(k: K, val: boolean) => setModals((m) => (m[k] === val ? m : { ...m, [k]: val })), [])
   const makeModalSetter = useCallback(<K extends keyof AppModalsState>(k: K) => (v: boolean | ((p: boolean) => boolean)) => setModals((m) => ({ ...m, [k]: typeof v === "function" ? v(m[k]) : v })), [])
   const setCommandPaletteOpen = useMemo(() => makeModalSetter("palette"), [makeModalSetter])
@@ -97,9 +118,9 @@ export default function App() {
   const setTeamDisableConfirmOpen = useMemo(() => makeModalSetter("teamDisable"), [makeModalSetter])
   const setGoalEditing = useCallback((v: boolean | ((p: boolean) => boolean)) => setGoalUi((g) => ({ ...g, editing: typeof v === "function" ? v(g.editing) : v })), [])
   const clearKnowledgeFocus = useCallback(() => setKnowledgeFocus(null), [])
-  useEffect(() => { if (navPage !== "settings" && settingsInitialSection) setSettingsInitialSection(null) }, [navPage, settingsInitialSection])
+  useEffect(() => { if (!settingsModalOpen && settingsInitialSection) setSettingsInitialSection(null) }, [settingsModalOpen, settingsInitialSection])
   useTrayCheckUpdateListener(useCallback(() => {
-    setNavPage("settings")
+    setSettingsModalOpen(true)
     setUpdateCheckToken((n) => n + 1)
   }, []))
 
@@ -342,7 +363,7 @@ export default function App() {
     <LeftSidebar
       open={isMobile ? true : sidebarOpen} width={isMobile ? 272 : chrome.leftSidebarPane.size} dragging={chrome.leftSidebarPane.dragging}
       onToggleOpen={() => (isMobile ? chrome.setMobileDrawerOpen(false) : setSidebarOpen((v) => !v))}
-      brandSlot={<SlotSingleView registry={slotRegistry} slotId="sidebar.brand" props={sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} fallback={<div className="flex min-w-0 items-center gap-2"><BrandMark /><span className="truncate text-[14.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">AI4J Studio</span></div>} />}
+      brandSlot={<SlotSingleView registry={slotRegistry} slotId="sidebar.brand" props={sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} fallback={<div className="flex min-w-0 items-center gap-2"><BrandMark /><span className="truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">AI4J Studio</span></div>} />}
       brandMarkOnly={<BrandMark />} navPage={navPage} workbenchTab={workbenchTab} onSelectNav={handleNavigate}
       onOpenCommandPalette={() => {
         closeMobile()
@@ -381,7 +402,7 @@ export default function App() {
               <div data-splash-drag-region="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className="absolute inset-x-0 top-0 h-12 select-none" />
               <div className="flex flex-col items-center gap-4">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs"><BrandMark className="h-8 w-8 animate-pulse" /></div>
-                <div className="flex flex-col items-center gap-1.5"><span className="text-[17px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">AI4J Studio</span><div className="flex items-center gap-2 text-[12.5px] text-zinc-500 dark:text-zinc-400"><Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" /><span>{t("chat.syncingWorkspace")}</span></div></div>
+                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">AI4J Studio</span><div className="flex items-center gap-2 text-[12px] text-zinc-500 dark:text-zinc-400"><Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" /><span>{t("chat.syncingWorkspace")}</span></div></div>
               </div>
             </div>
           )}
@@ -438,8 +459,8 @@ export default function App() {
             <AppSecondaryViews
               client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
               knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}
-              effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsInitialSection={settingsInitialSection}
-              updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
+              effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection}
+              onCloseSettings={closeSettingsModal} updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
               setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab} onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
               onClearKnowledgeFocus={clearKnowledgeFocus} onRefreshSettings={chrome.handleRefreshSettings} onOpenCommandPalette={() => setModal("palette", true)}
               onZoomImage={setLightboxImage} onResolveConflict={handleResolveConflict} showToast={showToast}
@@ -450,8 +471,8 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-3 py-2 text-[12px] sm:px-6 dark:border-amber-900/50 dark:bg-amber-500/12">
                       <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200"><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" /><span className="truncate font-medium">{t("chat.interruptedBanner", { stepCount: session.interruptedTurn.stepCount, snippet: session.interruptedTurn.userText.slice(0, 48) })}</span></div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <button type="button" disabled={session.busy} onClick={() => void actions.handleContinueInterruptedTurn()} className="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-amber-700 disabled:opacity-50">{t("chat.interruptedContinue")}</button>
-                        <button type="button" onClick={() => void actions.handleDismissInterruptedTurn()} className="cursor-pointer rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-amber-800 hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50">{t("chat.interruptedDismiss")}</button>
+                        <button type="button" disabled={session.busy} onClick={() => void actions.handleContinueInterruptedTurn()} className="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-amber-700 disabled:opacity-50">{t("chat.interruptedContinue")}</button>
+                        <button type="button" onClick={() => void actions.handleDismissInterruptedTurn()} className="cursor-pointer rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 text-[12px] font-medium text-amber-800 hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50">{t("chat.interruptedDismiss")}</button>
                       </div>
                     </div>
                   )}

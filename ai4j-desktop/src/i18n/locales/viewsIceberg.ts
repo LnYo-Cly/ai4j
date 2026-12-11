@@ -74,7 +74,7 @@ export const { zh: icebergZh, en: icebergEn } = expandLocalePairs({
     failoverDefaultReason: ["节点不可用", "unavailable"],
     autoClaimTitle: ["自动调度 (AutoClaim)", "Auto-Schedule (AutoClaim)"],
     autoClaimRunNow: ["立即调度", "Run Now"],
-    autoClaimStats: ["已认领 {{claimed}} · 冲突跳过 {{skipped}}", "Claimed {{claimed}} · Conflict-skipped {{skipped}}"],
+    autoClaimStats: ["已认领 {{claimed}} 冲突跳过 {{skipped}}", "Claimed {{claimed}} Conflict-skipped {{skipped}}"],
     autoClaimUpdated: ["自动调度配置已更新", "Auto-schedule settings updated"],
     autoClaimTriggered: ["已触发一次自动认领调度", "Auto-claim sweep triggered"],
     vaultStored: ["Vault Stored", "Vault Stored"],
@@ -107,7 +107,7 @@ export const { zh: icebergZh, en: icebergEn } = expandLocalePairs({
   overlap: {
     stripTitle: ["写作用域重叠提醒", "Write-Surface Overlap Advisory"],
     drawerOverlapHeading: ["并发写作用域重叠", "Concurrent Write-Surface Overlap"],
-    advisoryOnly: ["仅供参考 · 不阻塞执行", "Advisory only · Non-blocking"],
+    advisoryOnly: ["仅供参考，不阻塞执行", "Advisory only Non-blocking"],
     statusInReview: ["待验收", "In Review"],
     statusActive: ["执行中", "Active"],
     statusPlanned: ["待启动", "Planned"],

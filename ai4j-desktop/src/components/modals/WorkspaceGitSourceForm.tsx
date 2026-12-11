@@ -20,7 +20,7 @@ export const WorkspaceGitSourceForm: React.FC<WorkspaceGitSourceFormProps> = ({
   return (
     <div className={MODAL_SECTION_CLS}>
       <ModalField label={t("createWorkspace.git.repoUrlLabel")} hint={<>{t("createWorkspace.git.repoUrlHintPrefix")}<code className="font-mono">~/.ai4j/workspaces/</code>{t("createWorkspace.git.repoUrlHintSuffix")}</>}>
-        <Input autoFocus value={repoUrl} onChange={(e) => onRepoUrlChange(e.target.value)} placeholder={t("createWorkspace.git.repoUrlPlaceholder")} className="h-9 bg-[var(--ai4j-surface-0)] font-mono text-[12.5px]" />
+        <Input autoFocus value={repoUrl} onChange={(e) => onRepoUrlChange(e.target.value)} placeholder={t("createWorkspace.git.repoUrlPlaceholder")} className="h-9 bg-[var(--ai4j-surface-0)] font-mono text-[12px]" />
       </ModalField>
       <div className="grid grid-cols-2 gap-3">
         <ModalField label={t("createWorkspace.git.branchLabel")} mutedLabel>
@@ -32,7 +32,7 @@ export const WorkspaceGitSourceForm: React.FC<WorkspaceGitSourceFormProps> = ({
       </div>
       <div className="flex items-center justify-between pt-1">
         <ModalSwitchRow checked={gitShallow} onCheckedChange={onGitShallowChange} label={t("createWorkspace.git.shallowLabel")} />
-        <button type="button" onClick={onToggleGitAdvanced} className="text-[11.5px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">
+        <button type="button" onClick={onToggleGitAdvanced} className="text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">
           {t(showGitAdvanced ? "createWorkspace.git.hideToken" : "createWorkspace.git.showToken")}
         </button>
       </div>

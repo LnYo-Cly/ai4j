@@ -75,7 +75,7 @@ export function DecisionsProvidersPanelView({
           const probeOk = probe ? probe.ok : provider.lastProbeOk
           const probeMsg = probe?.message ?? provider.lastProbeMessage
           return (
-            <div key={provider.providerId} data-testid={`decisions-provider-row-${provider.providerId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12.5px]">
+            <div key={provider.providerId} data-testid={`decisions-provider-row-${provider.providerId}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-medium text-zinc-900 dark:text-zinc-100">{provider.name}</span>
@@ -84,12 +84,12 @@ export function DecisionsProvidersPanelView({
                   {probeOk === true ? <Badge variant="emerald">{probe?.latencyMs != null ? t("decisions.probeOkBadge", { ms: probe.latencyMs }) : t("decisions.probeOkSimpleBadge")}</Badge>
                     : <Badge variant={probeOk === false ? "rose" : "default"}>{probeOk === false ? t("decisions.probeFailBadge") : t("decisions.probeNeverBadge")}</Badge>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-400">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] text-zinc-400">
                   <span>{provider.model}</span>
-                  {provider.baseUrl && <span className="truncate">· {provider.baseUrl}</span>}
-                  <span className="inline-flex items-center gap-1">· <KeyRound className="h-3 w-3" />{provider.apiKeyMasked || provider.credentialRef || t("decisions.noSecretBadge")}</span>
+                  {provider.baseUrl && <span className="truncate"> {provider.baseUrl}</span>}
+                  <span className="inline-flex items-center gap-1"> <KeyRound className="h-3 w-3" />{provider.apiKeyMasked || provider.credentialRef || t("decisions.noSecretBadge")}</span>
                 </div>
-                {probeOk === false && probeMsg && <div className="truncate font-mono text-[10.5px] text-rose-500 dark:text-rose-400">{probeMsg}</div>}
+                {probeOk === false && probeMsg && <div className="truncate font-mono text-[12px] text-rose-500 dark:text-rose-400">{probeMsg}</div>}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 {!isDefault && <Button size="sm" variant="ghost" disabled={rowBusy} data-testid={`decisions-provider-default-${provider.providerId}`} onClick={() => onSetDefaultClick(provider)}><Star className="h-3.5 w-3.5" /><span>{t("decisions.setDefault")}</span></Button>}

@@ -38,7 +38,7 @@ export function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 z-[var(--ai4j-z-dialog,105)] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-lg)] outline-none",
+          "fixed left-1/2 z-[var(--ai4j-z-dialog,105)] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-lg)] outline-none",
           placement === "top"
             ? "top-[12vh] translate-y-0 ai4j-dialog-top-anim"
             : "top-1/2 -translate-y-1/2 ai4j-dialog-anim",
@@ -50,7 +50,7 @@ export function DialogContent({
         {!hideClose && (
           <DialogPrimitive.Close
             aria-label="Close"
-            className="absolute top-3.5 right-3.5 rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+            className="absolute top-3.5 right-3.5 rounded-[var(--ai4j-radius-sm)] p-1.5 text-[var(--ai4j-text-muted)] transition-colors duration-250 ease-out hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </DialogPrimitive.Close>
@@ -74,7 +74,7 @@ export function DialogTitle({
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
-      className={cn("text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]", className)}
+      className={cn("text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]", className)}
       {...props}
     />
   )
@@ -86,7 +86,7 @@ export function DialogDescription({
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
   return (
     <DialogPrimitive.Description
-      className={cn("text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]", className)}
+      className={cn("text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]", className)}
       {...props}
     />
   )

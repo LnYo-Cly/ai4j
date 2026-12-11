@@ -93,9 +93,9 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
                 const selected = !resolvedGui.isCustom && resolvedGui.spec.id === preset.id
                 return (
                   <button key={preset.id} type="button" disabled={busy} onClick={() => updateGui({ preset: preset.id })} className={cn(tileCls(selected), "gap-[var(--ai4j-space-xs)] p-[var(--ai4j-space-md)]")}>
-                    <div className="flex items-center justify-between gap-2"><span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{preset.label}</span>{selected && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</div>
-                    <div className="flex items-center justify-between rounded-lg border px-2.5 py-2" style={{ backgroundColor: pal.surface, color: pal.ink, ...SWATCH_BORDER }}><span className="font-mono text-[11px]">Aa · 01</span><div className="flex items-center gap-1.5">{[pal.accent, pal.semanticColors.skill, pal.semanticColors.diffAdded, pal.semanticColors.diffRemoved].map((bg, i) => <span key={i} className="h-3 w-3 rounded-full" style={{ backgroundColor: bg }} />)}</div></div>
-                    <div className="text-[11px] leading-snug text-[var(--ai4j-text-muted)]">{activeLocale === "en" ? preset.descriptionEn : preset.descriptionZh}</div>
+                    <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{preset.label}</span>{selected && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</div>
+                    <div className="flex items-center justify-between rounded-lg border px-2.5 py-2" style={{ backgroundColor: pal.surface, color: pal.ink, ...SWATCH_BORDER }}><span className="font-mono text-[12px]">Aa 01</span><div className="flex items-center gap-1.5">{[pal.accent, pal.semanticColors.skill, pal.semanticColors.diffAdded, pal.semanticColors.diffRemoved].map((bg, i) => <span key={i} className="h-3 w-3 rounded-full" style={{ backgroundColor: bg }} />)}</div></div>
+                    <div className="text-[12px] leading-snug text-[var(--ai4j-text-muted)]">{activeLocale === "en" ? preset.descriptionEn : preset.descriptionZh}</div>
                   </button>
                 )
               })}
@@ -108,8 +108,8 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
                 {appearance.customThemes.map((skin) => (
                   <div key={skin.id} className={cn("flex items-center justify-between gap-2 rounded-xl border p-2.5", resolvedGui.isCustom && resolvedGui.spec.id === skin.id ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]")}>
                     <button type="button" onClick={() => updateGui({ preset: skin.id, mode: skin.variant })} className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[10px] font-bold" style={{ backgroundColor: skin.surface, color: skin.ink, borderColor: skin.accent }}>Aa</span>
-                      <div className="min-w-0"><div className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">{skin.label}</div><div className="text-[10.5px] text-[var(--ai4j-text-muted)]">{t(skin.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")} · {skin.accent}</div></div>
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[12px] font-bold" style={{ backgroundColor: skin.surface, color: skin.ink, borderColor: skin.accent }}>Aa</span>
+                      <div className="min-w-0"><div className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{skin.label}</div><div className="text-[12px] text-[var(--ai4j-text-muted)]">{t(skin.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")} / {skin.accent}</div></div>
                     </button>
                     <Button variant="destructive" size="icon-sm" title={t("appearance.deleteCustomSkin")} onClick={() => void handleDeleteCustomTheme(skin.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>
@@ -129,8 +129,8 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
             <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
               {BUILTIN_TUI_PREVIEWS.map((item) => (
                 <button key={item.id} type="button" disabled={busy || appearance.tui.followGui} onClick={() => updateTui({ preset: item.id, followGui: false })} className={cn(tileCls(effectiveTuiId === item.id, appearance.tui.followGui), "gap-2 p-3")}>
-                  <div className="flex items-center justify-between gap-2"><span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{item.label}</span><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10px] text-[var(--ai4j-text-muted)]">{t(item.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")}</span></div>
-                  <div className="flex items-center justify-between rounded-lg border px-2.5 py-1.5 font-mono text-[11px]" style={{ backgroundColor: item.surface, color: item.ink, ...SWATCH_BORDER }}><span>$ /theme {item.id}</span><span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.accent }} /><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.secondary }} /></span></div>
+                  <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{item.label}</span><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{t(item.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")}</span></div>
+                  <div className="flex items-center justify-between rounded-lg border px-2.5 py-1.5 font-mono text-[12px]" style={{ backgroundColor: item.surface, color: item.ink, ...SWATCH_BORDER }}><span>$ /theme {item.id}</span><span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.accent }} /><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.secondary }} /></span></div>
                 </button>
               ))}
             </div>

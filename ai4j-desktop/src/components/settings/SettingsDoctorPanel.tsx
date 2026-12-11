@@ -34,27 +34,27 @@ export function SettingsDoctorPanel({
       />
       {doctorError && <SettingsAlert tone="danger">{doctorError}</SettingsAlert>}
       {doctorExportResult?.path && (
-        <SettingsAlert tone="success" icon={null}><span className="font-medium">{L("Saved redacted ZIP: ", "已保存脱敏 ZIP：")}</span><span className="font-mono text-[11.5px] break-all">{doctorExportResult.path}</span></SettingsAlert>
+        <SettingsAlert tone="success" icon={null}><span className="font-medium">{L("Saved redacted ZIP: ", "已保存脱敏 ZIP：")}</span><span className="font-mono text-[12px] break-all">{doctorExportResult.path}</span></SettingsAlert>
       )}
       <div className={SETTINGS_DIVIDE_CARD_CLS}>
         {doctorLoading && !doctorReport ? (
-          <div className="px-5 py-8 text-center text-[12.5px] text-[var(--ai4j-text-dim)]">{L("Running environment checks…", "正在执行环境诊断…")}</div>
+          <div className="px-5 py-8 text-center text-[12px] text-[var(--ai4j-text-dim)]">{L("Running environment checks…", "正在执行环境诊断…")}</div>
         ) : doctorReport?.checks?.length ? (
           doctorReport.checks.map((item) => (
             <div key={item.id} className="flex items-start justify-between gap-4 px-5 py-3.5">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
-                  {item.category && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ai4j-text-muted)]">{item.category}</span>}
+                  <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
+                  {item.category && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{item.category}</span>}
                 </div>
                 <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{item.summary}</div>
-                {item.remediation && <div className="mt-1 text-[11.5px] text-amber-600 dark:text-amber-400">{item.remediation}</div>}
+                {item.remediation && <div className="mt-1 text-[12px] text-amber-600 dark:text-amber-400">{item.remediation}</div>}
               </div>
-              <span className={cn("shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-medium uppercase", statusTone(item.status))}>{item.status}</span>
+              <span className={cn("shrink-0 rounded-full px-2 py-0.5 font-mono text-[12px] font-medium uppercase", statusTone(item.status))}>{item.status}</span>
             </div>
           ))
         ) : (
-          <div className="px-5 py-8 text-center text-[12.5px] text-[var(--ai4j-text-dim)]">{L("Click 'Run Checks' to inspect your local environment.", "点击「重新检测」运行环境自检。")}</div>
+          <div className="px-5 py-8 text-center text-[12px] text-[var(--ai4j-text-dim)]">{L("Click 'Run Checks' to inspect your local environment.", "点击「重新检测」运行环境自检。")}</div>
         )}
       </div>
     </div>

@@ -105,7 +105,7 @@ export function DecisionsProviderFormBody({
         <div role="radiogroup" aria-label={t("decisions.fieldVendor")} className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
           {DECISIONS_VENDOR_PRESETS.map((p) => (
             <button key={p.code} type="button" role="radio" aria-checked={form.vendor === p.code} data-testid={`decisions-vendor-option-${p.code}`} onClick={() => onSelectVendor(p.code)} className={cn("flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer", form.vendor === p.code ? "border-blue-500/70 bg-blue-50/70 text-blue-800 dark:border-blue-400/60 dark:bg-blue-500/15 dark:text-blue-200" : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300 dark:hover:border-zinc-700")}>
-              <span className="text-[11.5px] font-medium leading-tight">{p.label}</span><span className="font-mono text-[10px] opacity-65">{p.code}</span>
+              <span className="text-[12px] font-medium leading-tight">{p.label}</span><span className="font-mono text-[12px] opacity-65">{p.code}</span>
             </button>
           ))}
         </div>
@@ -113,11 +113,11 @@ export function DecisionsProviderFormBody({
       {renderPair(pairRows[0])}
       <FieldRow label={<>{t("decisions.fieldBaseUrl")}{preset.requiresBaseUrl ? <span className="ml-1 text-rose-500">*</span> : null}</>}>
         <Input data-testid="decisions-input-baseurl" value={form.baseUrl} onChange={(e) => onChange({ baseUrl: e.target.value })} onKeyDown={handleKeyDown} {...imeGuard.compositionProps} placeholder={preset.defaultBaseUrl || t("decisions.fieldBaseUrlPlaceholder")} className="font-mono text-[12px]" />
-        {preset.requiresBaseUrl && <p className="text-[11px] text-amber-600 dark:text-amber-400">{t("decisions.fieldBaseUrlRequiredHint")}</p>}
+        {preset.requiresBaseUrl && <p className="text-[12px] text-amber-600 dark:text-amber-400">{t("decisions.fieldBaseUrlRequiredHint")}</p>}
       </FieldRow>
       {renderPair(pairRows[1])}
       <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 dark:border-zinc-800 dark:bg-zinc-900/50">
-        <button type="button" data-testid="decisions-advanced-toggle" onClick={onToggleAdvanced} className="flex w-full items-center justify-between px-3 py-2 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 cursor-pointer">
+        <button type="button" data-testid="decisions-advanced-toggle" onClick={onToggleAdvanced} className="flex w-full items-center justify-between px-3 py-2 text-[12px] font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 cursor-pointer">
           <span>{t("decisions.advancedToggle")}</span>{advancedOpen ? <ChevronDown className="h-3.5 w-3.5 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />}
         </button>
         {advancedOpen && (
@@ -125,7 +125,7 @@ export function DecisionsProviderFormBody({
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               {advFields.map((f) => (
                 <FieldRow key={f.key} label={f.label}>
-                  <Input data-testid={f.testId} type={f.type} min={f.min} max={f.max} disabled={f.disabled} value={form[f.key]} onChange={(e) => onChange({ [f.key]: e.target.value })} {...(f.ime ? imeGuard.compositionProps : {})} placeholder={f.ph} className="font-mono text-[11.5px]" />
+                  <Input data-testid={f.testId} type={f.type} min={f.min} max={f.max} disabled={f.disabled} value={form[f.key]} onChange={(e) => onChange({ [f.key]: e.target.value })} {...(f.ime ? imeGuard.compositionProps : {})} placeholder={f.ph} className="font-mono text-[12px]" />
                 </FieldRow>
               ))}
             </div>
@@ -137,9 +137,9 @@ export function DecisionsProviderFormBody({
           </div>
         )}
       </div>
-      {validationError && <AlertBanner tone="rose" role="alert" className="rounded-lg text-[11.5px]" icon={<AlertCircle className="h-3.5 w-3.5 shrink-0" />}>{validationError}</AlertBanner>}
+      {validationError && <AlertBanner tone="rose" role="alert" className="rounded-lg text-[12px]" icon={<AlertCircle className="h-3.5 w-3.5 shrink-0" />}>{validationError}</AlertBanner>}
       {probeFeedback && (
-        <AlertBanner tone={probeFeedback.ok ? "emerald" : "amber"} testId="decisions-modal-probe-banner" className="rounded-lg text-[11.5px]" icon={probeFeedback.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}>
+        <AlertBanner tone={probeFeedback.ok ? "emerald" : "amber"} testId="decisions-modal-probe-banner" className="rounded-lg text-[12px]" icon={probeFeedback.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}>
           <span className="truncate">{probeFeedback.ok ? t("decisions.probeBannerOk", { model: probeFeedback.model || form.model, ms: probeFeedback.latencyMs }) : t("decisions.probeBannerFail", { message: probeFeedback.message || `HTTP ${probeFeedback.statusCode}` })}</span>
         </AlertBanner>
       )}

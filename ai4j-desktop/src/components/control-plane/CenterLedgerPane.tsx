@@ -39,7 +39,7 @@ export function CenterConflictBanners({ conflicts, onRefresh, onDismiss }: { con
                 {alert.entityId && <Badge variant="outline">{alert.entityId}</Badge>}
               </div>
               <div>{KNOWN_CODES.has(alert.code) ? t(`center.conflicts.${alert.code}`) : t("center.conflicts.defaultHint")}</div>
-              <div className="font-mono text-[11px] opacity-85">{alert.upgradeGuidance || alert.message}</div>
+              <div className="font-mono text-[12px] opacity-85">{alert.upgradeGuidance || alert.message}</div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <Button size="sm" variant="outline" onClick={onRefresh}>{t("center.conflicts.refreshState")}</Button>
@@ -112,13 +112,13 @@ export function CenterLedgerPane({
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div style={{ width: leftPane.size }} className="flex min-h-0 shrink-0 flex-col border-r border-zinc-200/80 bg-[#FAFAFB] dark:border-zinc-800/80 dark:bg-[#101013]">
         <div className="flex items-center gap-1.5 border-b border-zinc-200/75 p-3 dark:border-zinc-800/75">
-          <Input value={scopeFilter} onChange={(e) => onScopeChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onApplyFilters()} placeholder={boundScope || t("center.ledger.scopePlaceholder")} className="h-7 text-[11.5px]" />
+          <Input value={scopeFilter} onChange={(e) => onScopeChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onApplyFilters()} placeholder={boundScope || t("center.ledger.scopePlaceholder")} className="h-7 text-[12px]" />
           {boundScope && <Badge variant="blue" data-testid="center-bound-project-badge" className="shrink-0 font-mono">{boundScope}</Badge>}
-          <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-7 px-2 text-[11.5px] dark:bg-zinc-900" />
+          <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-7 px-2 text-[12px] dark:bg-zinc-900" />
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           <SurfaceOverlapAdvisoryStrip overlaps={agenda?.surfaceOverlaps ?? []} truncated={agenda?.surfaceOverlapsTruncated} onAddDependsOn={onAddDependsOn} onSelectTask={onSelectTask} busyKey={busyAction} testId="center-surface-overlap-strip" />
-          <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+          <div className="flex items-center justify-between text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">
             <span className="inline-flex items-center gap-1"><GitBranch className="h-3.5 w-3.5" /><span>{t("center.ledger.worksTitle")}</span></span>
             <span data-testid="center-ledger-summary" className="font-mono">{t("center.ledger.loadedSummary", { count: displayedCount, pages: Math.max(1, loadedPages) })}</span>
           </div>
@@ -142,14 +142,14 @@ export function CenterLedgerPane({
                           <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-zinc-800 dark:text-zinc-100"><ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" /><span className="truncate">{tn.task.title}</span></span>
                           <div className="flex shrink-0 items-center gap-1">{tn.circuitBroken && <Badge variant="rose">{t("center.ledger.circuitBrokenBadge")}</Badge>}<Badge variant={meta.variant}>{meta.label}</Badge></div>
                         </div>
-                        {tn.isBlocked && tn.blockerReason && <div className="truncate pl-4 text-[11px] text-rose-600 dark:text-rose-400">{tn.blockerReason}</div>}
+                        {tn.isBlocked && tn.blockerReason && <div className="truncate pl-4 text-[12px] text-rose-600 dark:text-rose-400">{tn.blockerReason}</div>}
                       </button>
                     )
                   })}
                   {remaining > 0 && (
                     <div className="flex items-center gap-1.5 pt-1">
-                      <Button size="sm" variant="ghost" className="h-6 flex-1 text-[11px]" onClick={() => setVisibleLimit((p) => ({ ...p, [workNode.workId]: lim + EXPAND_STEP }))}>{t("center.ledger.showMoreWorkTasks", { step: Math.min(EXPAND_STEP, remaining), remaining })}</Button>
-                      <Button size="sm" variant="outline" className="h-6 text-[11px]" onClick={() => setVisibleLimit((p) => ({ ...p, [workNode.workId]: workNode.tasks.length }))}>{t("center.ledger.showAllWorkTasks", { count: workNode.tasks.length })}</Button>
+                      <Button size="sm" variant="ghost" className="h-6 flex-1 text-[12px]" onClick={() => setVisibleLimit((p) => ({ ...p, [workNode.workId]: lim + EXPAND_STEP }))}>{t("center.ledger.showMoreWorkTasks", { step: Math.min(EXPAND_STEP, remaining), remaining })}</Button>
+                      <Button size="sm" variant="outline" className="h-6 text-[12px]" onClick={() => setVisibleLimit((p) => ({ ...p, [workNode.workId]: workNode.tasks.length }))}>{t("center.ledger.showAllWorkTasks", { count: workNode.tasks.length })}</Button>
                     </div>
                   )}
                 </div>
@@ -161,7 +161,7 @@ export function CenterLedgerPane({
               <Button size="sm" variant="outline" data-testid="center-ledger-load-more" disabled={loadingPage} onClick={onLoadMoreTasks} className="w-full">
                 {loadingPage && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<span>{loadingPage ? t("center.ledger.loadingMore") : t("center.ledger.loadMore")}</span>
               </Button>
-            ) : <span data-testid="center-ledger-end" className="text-[11px] text-zinc-400">{t("center.ledger.noMorePages")}</span>}
+            ) : <span data-testid="center-ledger-end" className="text-[12px] text-zinc-400">{t("center.ledger.noMorePages")}</span>}
           </div>
         </div>
       </div>
@@ -170,12 +170,12 @@ export function CenterLedgerPane({
         {selectedTask ? (
           <div data-testid="center-selected-task-card" className={`${CP_CARD_CLASS} p-4`}>
             <div className="flex items-center gap-2"><h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{selectedTask.title}</h3><Badge data-testid="center-selected-task-status" variant={statusMeta(selectedTask.status).variant}>{selectedTask.status}</Badge></div>
-            <div className="mt-1 font-mono text-[11px] text-zinc-500">{selectedTask.taskId}{selectedTask.scopeKey ? ` · ${selectedTask.scopeKey}` : ""}{selectedTask.budgetUsage ? ` · ${t("center.ledger.budgetTokens", { tokens: selectedTask.budgetUsage.totalTokens })}` : ""}</div>
+            <div className="mt-1 font-mono text-[12px] text-zinc-500">{selectedTask.taskId}{selectedTask.scopeKey ? ` ${selectedTask.scopeKey}` : ""}{selectedTask.budgetUsage ? ` ${t("center.ledger.budgetTokens", { tokens: selectedTask.budgetUsage.totalTokens })}` : ""}</div>
             {selectedTask.blockedReason && <AlertBanner tone="rose" className="mt-2.5" icon={<ShieldAlert className="h-4 w-4 shrink-0" />}>{selectedTask.blockedReason}</AlertBanner>}
             {selectedTaskExecs.length > 0 && (
               <div className="mt-3 space-y-1.5">
                 {selectedTaskExecs.slice(0, 4).map((ex) => (
-                  <div key={ex.executionId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 font-mono text-[11.5px] dark:bg-zinc-950/60">
+                  <div key={ex.executionId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 font-mono text-[12px] dark:bg-zinc-950/60">
                     <span>{ex.executionId} [{ex.status}]</span><span className="text-zinc-500">{t("center.ledger.leaseInfo", { leaseId: ex.leaseId || "none", epoch: ex.fencingToken ?? 0 })}</span>
                   </div>
                 ))}
@@ -188,11 +188,11 @@ export function CenterLedgerPane({
               </div>
             )}
           </div>
-        ) : <DashedEmpty className="rounded-2xl p-6 text-[12.5px]">{t("center.ledger.selectTaskHint")}</DashedEmpty>}
+        ) : <DashedEmpty className="rounded-2xl p-6 text-[12px]">{t("center.ledger.selectTaskHint")}</DashedEmpty>}
 
         <div data-testid="center-agenda-card" className={`${CP_CARD_CLASS} p-4`}>
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-            <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">{t("center.ledger.agendaTitle")}</h3>
+            <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{t("center.ledger.agendaTitle")}</h3>
             <div className="flex items-center gap-1.5">
               <Badge variant="amber">{t("center.ledger.awaitingRulingCount", { count: visibleAgenda?.awaitingRuling?.length ?? 0 })}</Badge>
               <Badge variant="blue">{t("center.ledger.pendingFollowUpCount", { count: visibleAgenda?.answeredPendingFollowUp?.length ?? 0 })}</Badge>
@@ -206,8 +206,8 @@ export function CenterLedgerPane({
                 return (
                   <div key={item.itemId} data-testid={`center-agenda-item-${item.itemId}`} className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/60">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5"><Badge variant={isReview ? "amber" : "rose"}>{item.kind}</Badge><span className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">{item.title || item.question || item.itemId}</span></div>
-                      {item.taskId && <span className="font-mono text-[11px] text-zinc-500">{item.taskId}</span>}
+                      <div className="flex items-center gap-1.5"><Badge variant={isReview ? "amber" : "rose"}>{item.kind}</Badge><span className="text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">{item.title || item.question || item.itemId}</span></div>
+                      {item.taskId && <span className="font-mono text-[12px] text-zinc-500">{item.taskId}</span>}
                     </div>
                     {item.reason && <p className="mt-1 text-[12px] text-zinc-600 dark:text-zinc-300">{item.reason}</p>}
                     {isReview ? (

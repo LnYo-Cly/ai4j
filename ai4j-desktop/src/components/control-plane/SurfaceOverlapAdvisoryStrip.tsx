@@ -79,12 +79,12 @@ export function SurfaceOverlapAdvisoryStrip({
     return (
       <div className="flex shrink-0 items-center gap-1.5">
         {onAddDependsOn && (
-          <Button size="sm" variant="outline" disabled={busyKey === `dep:${waiterId}:${leaderId}`} title={prefix === "overlap" ? t("overlap.waitOrderTooltip", { waiter: waiterId, leader: leaderId }) : undefined} data-testid={`${prefix}-depends-on-${ov.taskId}-${ov.targetTaskId}`} className={cn(h, "gap-1 px-2 text-[11px]")} onClick={() => void onAddDependsOn(waiterId, leaderId, ov)}>
+          <Button size="sm" variant="outline" disabled={busyKey === `dep:${waiterId}:${leaderId}`} title={prefix === "overlap" ? t("overlap.waitOrderTooltip", { waiter: waiterId, leader: leaderId }) : undefined} data-testid={`${prefix}-depends-on-${ov.taskId}-${ov.targetTaskId}`} className={cn(h, "gap-1 px-2 text-[12px]")} onClick={() => void onAddDependsOn(waiterId, leaderId, ov)}>
             <Link2 className="h-3 w-3" /><span>{t("overlap.waitOrderBtn", { waiter: waiterId, leader: leaderId })}</span>
           </Button>
         )}
         {onSteerOverlap && (
-          <Button size="sm" variant="ghost" disabled={busyKey === `steer:${ov.taskId}:${ov.targetTaskId}`} data-testid={`${prefix}-steer-${ov.taskId}-${ov.targetTaskId}`} className={cn(h, "gap-1 px-2 text-[11px] text-[var(--ai4j-text-muted)]")} onClick={() => void onSteerOverlap(ov)}>
+          <Button size="sm" variant="ghost" disabled={busyKey === `steer:${ov.taskId}:${ov.targetTaskId}`} data-testid={`${prefix}-steer-${ov.taskId}-${ov.targetTaskId}`} className={cn(h, "gap-1 px-2 text-[12px] text-[var(--ai4j-text-muted)]")} onClick={() => void onSteerOverlap(ov)}>
             <Send className="h-3 w-3" /><span>{t("overlap.steerHint")}</span>
           </Button>
         )}
@@ -95,11 +95,11 @@ export function SurfaceOverlapAdvisoryStrip({
   if (compact) {
     const isModalDraft = !focusTaskId
     return (
-      <div data-testid={testId} role="region" aria-label={title || t("overlap.stripTitle")} className={cn(isModalDraft ? "rounded-lg border border-amber-400/45 bg-amber-500/[0.04] px-3 py-2 text-[11.5px]" : "rounded-xl border border-amber-500/30 bg-amber-500/[0.04] p-3 text-[12px]", className)}>
+      <div data-testid={testId} role="region" aria-label={title || t("overlap.stripTitle")} className={cn(isModalDraft ? "rounded-lg border border-amber-400/45 bg-amber-500/[0.04] px-3 py-2 text-[12px]" : "rounded-xl border border-amber-500/30 bg-amber-500/[0.04] p-3 text-[12px]", className)}>
         <div className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--ai4j-text-primary)]">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
           <span className="truncate">{title || t("overlap.drawerOverlapHeading")}</span>
-          <span className="shrink-0 text-[10.5px] font-normal text-[var(--ai4j-text-dim)]">· {t("overlap.advisoryOnly")}</span>
+          <span className="shrink-0 text-[12px] font-normal text-[var(--ai4j-text-dim)]"> {t("overlap.advisoryOnly")}</span>
         </div>
         <div className="mt-2 space-y-2">
           {scoped.map((ov, idx) => {
@@ -107,32 +107,32 @@ export function SurfaceOverlapAdvisoryStrip({
             const parsed = firstPath ? splitOverlapPath(firstPath) : null
             const itemId = `surface-overlap-item-${ov.taskId}-${ov.targetTaskId}`
             return isModalDraft ? (
-              <div key={`${ov.targetTaskId}-${idx}`} data-testid={itemId} className="flex items-center justify-between gap-2 text-[11.5px]">
+              <div key={`${ov.targetTaskId}-${idx}`} data-testid={itemId} className="flex items-center justify-between gap-2 text-[12px]">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="shrink-0 font-mono font-medium text-[var(--ai4j-text-primary)]">{ov.targetTaskId}</span>
                   {ov.targetTitle && <span className="truncate text-[var(--ai4j-text-muted)]">{ov.targetTitle}</span>}
                 </div>
-                {parsed && <span title={firstPath} className="shrink-0 rounded bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-[10.5px] text-amber-700 dark:text-amber-300">{parsed.name}</span>}
+                {parsed && <span title={firstPath} className="shrink-0 rounded bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-[12px] text-amber-700 dark:text-amber-300">{parsed.name}</span>}
               </div>
             ) : (
               <div key={`${ov.targetTaskId}-${idx}`} data-testid={itemId} className="space-y-1.5 rounded-lg bg-[var(--ai4j-surface-1)]/80 px-2.5 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="font-mono text-[11.5px] font-medium text-[var(--ai4j-text-primary)]">{ov.targetTaskId}</span>
-                    <span className="truncate text-[11.5px] text-[var(--ai4j-text-secondary)]">{ov.targetTitle || ""}</span>
+                    <span className="font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{ov.targetTaskId}</span>
+                    <span className="truncate text-[12px] text-[var(--ai4j-text-secondary)]">{ov.targetTitle || ""}</span>
                   </div>
-                  <span className="shrink-0 text-[10.5px] text-[var(--ai4j-text-dim)]">{[statusText(ov.targetStatus), ov.targetNodeId].filter(Boolean).join(" · ")}</span>
+                  <span className="shrink-0 text-[12px] text-[var(--ai4j-text-dim)]">{[statusText(ov.targetStatus), ov.targetNodeId].filter(Boolean).join(" / ")}</span>
                 </div>
                 {parsed && (
-                  <div className="flex items-center gap-1.5 text-[11px]" title={firstPath}>
+                  <div className="flex items-center gap-1.5 text-[12px]" title={firstPath}>
                     <FileCode2 className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
                     <span className="font-mono font-medium text-[var(--ai4j-text-primary)]">{parsed.name}</span>
-                    {parsed.dir && <span className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{parsed.dir}</span>}
+                    {parsed.dir && <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{parsed.dir}</span>}
                   </div>
                 )}
                 {(onAddDependsOn || onSteerOverlap) && (
                   <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
-                    <span className="text-[10.5px] text-[var(--ai4j-text-dim)]">{reasonText(ov)}</span>
+                    <span className="text-[12px] text-[var(--ai4j-text-dim)]">{reasonText(ov)}</span>
                     {renderActions(ov, "drawer")}
                   </div>
                 )}
@@ -159,17 +159,17 @@ export function SurfaceOverlapAdvisoryStrip({
             {parsedPaths.map((fp) => (
               <span key={fp.raw} title={fp.raw} className="inline-flex items-baseline gap-1 font-mono">
                 <span className="font-semibold text-[var(--ai4j-text-primary)]">{fp.name}</span>
-                {fp.dir && <span className="text-[10.5px] text-[var(--ai4j-text-dim)]">{fp.dir}</span>}
+                {fp.dir && <span className="text-[12px] text-[var(--ai4j-text-dim)]">{fp.dir}</span>}
               </span>
             ))}
-            {extraPaths > 0 && <span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">+{extraPaths}</span>}
-            <span className="text-[11px] text-[var(--ai4j-text-muted)]">· {reasonText(ov)}</span>
+            {extraPaths > 0 && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">+{extraPaths}</span>}
+            <span className="text-[12px] text-[var(--ai4j-text-muted)]"> {reasonText(ov)}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-3 text-[11.5px] text-[var(--ai4j-text-muted)]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-3 text-[12px] text-[var(--ai4j-text-muted)]">
             {pairs.map(([id, st, nid, ttl]) => (
               <button key={id} type="button" onClick={() => onSelectTask?.(id)} className={cn("inline-flex max-w-[360px] items-center gap-1 text-left", onSelectTask && "cursor-pointer hover:text-[var(--ai4j-text-primary)]")}>
                 <span className="shrink-0 font-mono font-medium text-[var(--ai4j-text-primary)]">{id}</span>
-                <span className="shrink-0 text-[10.5px] text-[var(--ai4j-text-dim)]">({[statusText(st), nid].filter(Boolean).join(" · ")})</span>
+                <span className="shrink-0 text-[12px] text-[var(--ai4j-text-dim)]">({[statusText(st), nid].filter(Boolean).join(" / ")})</span>
                 {ttl && <span className="truncate">{ttl}</span>}
               </button>
             ))}
@@ -189,17 +189,17 @@ export function SurfaceOverlapAdvisoryStrip({
             {primaryOverlaps.length > 0 ? t("overlap.compactSummary", { count: primaryOverlaps.length }) : t("overlap.compactLowOnly", { count: lowOverlaps.length })}
           </span>
           {lead && leadPath && (
-            <span className="hidden min-w-0 items-center gap-1 truncate text-[11.5px] text-[var(--ai4j-text-muted)] sm:inline-flex">
-              <span>·</span><span className="font-mono text-[var(--ai4j-text-secondary)]">{lead.taskId}</span><span>/</span>
+            <span className="hidden min-w-0 items-center gap-1 truncate text-[12px] text-[var(--ai4j-text-muted)] sm:inline-flex">
+              <span className="font-mono text-[var(--ai4j-text-secondary)]">{lead.taskId}</span><span>/</span>
               <span className="font-mono text-[var(--ai4j-text-secondary)]">{lead.targetTaskId}</span><span>{t("overlap.coEditingVerb")}</span>
-              <code title={lead.paths?.[0]} className="truncate rounded bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-[11px] text-amber-700 dark:text-amber-300">{leadPath.name}</code>
+              <code title={lead.paths?.[0]} className="truncate rounded bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-[12px] text-amber-700 dark:text-amber-300">{leadPath.name}</code>
             </span>
           )}
-          {truncated && <span data-testid="surface-overlap-truncated" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3 w-3" />{t("overlap.truncatedShort", { cap })}</span>}
+          {truncated && <span data-testid="surface-overlap-truncated" className="inline-flex shrink-0 items-center gap-1 text-[12px] text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3 w-3" />{t("overlap.truncatedShort", { cap })}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {primaryOverlaps.length > 0 && lowOverlaps.length > 0 && !expanded && <span className="text-[11px] text-[var(--ai4j-text-dim)]">+{lowOverlaps.length} {t("overlap.lowShort")}</span>}
-          <button type="button" data-testid="surface-overlap-expand" onClick={() => setExpanded((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)]">
+          {primaryOverlaps.length > 0 && lowOverlaps.length > 0 && !expanded && <span className="text-[12px] text-[var(--ai4j-text-dim)]">+{lowOverlaps.length} {t("overlap.lowShort")}</span>}
+          <button type="button" data-testid="surface-overlap-expand" onClick={() => setExpanded((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)]">
             <span>{t(expanded ? "overlap.collapseDetails" : "overlap.expandDetails")}</span>
             {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           </button>
@@ -210,7 +210,7 @@ export function SurfaceOverlapAdvisoryStrip({
           {primaryOverlaps.map((ov, i) => renderDetailRow(ov, i))}
           {lowOverlaps.length > 0 && (
             <div className="py-1.5">
-              <button type="button" data-testid="surface-overlap-toggle-low" onClick={() => setShowLow((p) => !p)} className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]">
+              <button type="button" data-testid="surface-overlap-toggle-low" onClick={() => setShowLow((p) => !p)} className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]">
                 {showLow ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 <span>{t("overlap.lowHotspotToggle", { count: lowOverlaps.length })}</span>
               </button>

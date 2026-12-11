@@ -111,7 +111,7 @@ export function PierreCodeSurface({
   const options = useMemo(() => ({ ...baseOptions, disableLineNumbers: !showLineNumbers }), [baseOptions, showLineNumbers])
 
   return (
-    <PierreSurfaceFrame fallbackText={code} fallbackSizeClass="text-[12.5px]" className={className}>
+    <PierreSurfaceFrame fallbackText={code} fallbackSizeClass="text-[12px]" className={className}>
       <LazyPierreFile file={fileObj} selectedLines={selectedLines ?? null} options={options} disableWorkerPool />
     </PierreSurfaceFrame>
   )

@@ -26,7 +26,7 @@ interface SideQuestionPanelProps {
   focusSignal?: number
 }
 
-const MICRO_BTN = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+const MICRO_BTN = "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const makeId = (kind: "u" | "a") => `sq-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 const nowTime = () => {
   const d = new Date()
@@ -155,8 +155,8 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <MessageSquareQuote className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">{t("sideQuestion.title")}</span>
-          <span className="hidden rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)] sm:inline-block">{t("sideQuestion.notSavedBadge")}</span>
+          <span className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{t("sideQuestion.title")}</span>
+          <span className="hidden rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] sm:inline-block">{t("sideQuestion.notSavedBadge")}</span>
         </div>
         {turns.length > 0 && <button type="button" onClick={handleClear} title={t("sideQuestion.clearTitle")} className={cn(MICRO_BTN, "shrink-0 py-1")}><Trash2 className="h-3 w-3" /><span>{t("sideQuestion.clear")}</span></button>}
       </div>
@@ -169,15 +169,15 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
             {turns.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center px-3 py-8 text-center">
                 <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-accent)]"><MessageSquareQuote className="h-4.5 w-4.5" /></div>
-                <div className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("sideQuestion.title")}</div>
-                <p className="mt-1.5 max-w-[310px] text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+                <div className="text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("sideQuestion.title")}</div>
+                <p className="mt-1.5 max-w-[310px] text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
                   {t("sideQuestion.emptyDescPrefix")}
-                  <kbd className="rounded border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-1 py-0.5 font-sans text-[10.5px] text-[var(--ai4j-text-secondary)]">{SIDE_QUESTION_SHORTCUT_LABEL}</kbd>
+                  <kbd className="rounded border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-1 py-0.5 font-sans text-[12px] text-[var(--ai4j-text-secondary)]">{SIDE_QUESTION_SHORTCUT_LABEL}</kbd>
                   {t("sideQuestion.emptyDescSuffix")}
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                   {[t("sideQuestion.sample1"), t("sideQuestion.sample2")].map((sample) => (
-                    <button key={sample} type="button" onClick={() => void submitQuestion(sample)} className="rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">{sample}</button>
+                    <button key={sample} type="button" onClick={() => void submitQuestion(sample)} className="rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">{sample}</button>
                   ))}
                 </div>
               </div>
@@ -188,7 +188,7 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
                     return (
                       <div key={turn.id} className="group flex flex-col items-end gap-1.5">
                         {turn.quote && <QuotedTurnCard quote={turn.quote} compact />}
-                        <div className="min-w-0 max-w-[86%] rounded-2xl bg-[var(--ai4j-surface-2)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--ai4j-text-primary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{turn.text}</div>
+                        <div className="min-w-0 max-w-[86%] rounded-2xl bg-[var(--ai4j-surface-2)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{turn.text}</div>
                         <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                           {renderCopyBtn(turn.id, turn.text, "h-3 w-3")}
                           <button type="button" onClick={() => handleEditTurn(turn.text)} className={MICRO_BTN}><Edit3 className="h-3 w-3" /><span>{t("sideQuestion.editResend")}</span></button>
@@ -200,27 +200,27 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
                   const isLatest = idx === turns.length - 1
                   if (turn.error) {
                     return (
-                      <div key={turn.id} className="flex items-center gap-2 text-[12.5px] text-[var(--ai4j-danger)]">
+                      <div key={turn.id} className="flex items-center gap-2 text-[12px] text-[var(--ai4j-danger)]">
                         <span className="leading-relaxed">{turn.error}</span>
-                        {prevUser && <button type="button" onClick={() => void submitQuestion(prevUser.text, prevUser.quote, { replaceTrailingAssistant: isLatest })} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ai4j-danger)] hover:opacity-85 cursor-pointer"><RotateCcw className="h-3 w-3" /><span>{t("sideQuestion.retry")}</span></button>}
+                        {prevUser && <button type="button" onClick={() => void submitQuestion(prevUser.text, prevUser.quote, { replaceTrailingAssistant: isLatest })} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-danger)] hover:opacity-85 cursor-pointer"><RotateCcw className="h-3 w-3" /><span>{t("sideQuestion.retry")}</span></button>}
                       </div>
                     )
                   }
                   return (
                     <div key={turn.id} className="group space-y-2">
                       {turn.text ? (
-                        <div className="text-[13.5px] text-[var(--ai4j-text-primary)]"><MarkdownRenderer content={turn.text} onOpenFile={onOpenFile} /></div>
+                        <div className="text-[14px] text-[var(--ai4j-text-primary)]"><MarkdownRenderer content={turn.text} onOpenFile={onOpenFile} /></div>
                       ) : turn.streaming ? (
-                        <div className="flex items-center gap-2 py-1 text-[13px] text-[var(--ai4j-text-muted)]"><Shimmer duration={1.8}>{t("sideQuestion.thinking")}</Shimmer></div>
+                        <div className="flex items-center gap-2 py-1 text-[14px] text-[var(--ai4j-text-muted)]"><Shimmer duration={1.8}>{t("sideQuestion.thinking")}</Shimmer></div>
                       ) : null}
                       {!turn.streaming && turn.text && (
-                        <div className={cn("flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--ai4j-text-dim)] transition-opacity", isLatest ? "opacity-100" : "opacity-70 group-hover:opacity-100")}>
+                        <div className={cn("flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[12px] text-[var(--ai4j-text-dim)] transition-opacity", isLatest ? "opacity-100" : "opacity-70 group-hover:opacity-100")}>
                           <div className="flex items-center gap-1">
                             {renderCopyBtn(turn.id, turn.text, "h-3.5 w-3.5", t("sideQuestion.copyReply"))}
                             {prevUser && isLatest && !loading && <button type="button" onClick={() => void submitQuestion(prevUser.text, prevUser.quote, { replaceTrailingAssistant: true })} title={t("sideQuestion.regenerate")} className={MICRO_BTN}><RefreshCw className="h-3 w-3" /><span>{t("sideQuestion.retry")}</span></button>}
                             <button type="button" onClick={() => onPromoteToMainChat(turn.text)} title={t("sideQuestion.promoteTitle")} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"><CornerDownLeft className="h-3 w-3" /><span>{t("sideQuestion.promote")}</span></button>
                           </div>
-                          <span className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{turn.model || activeModel || "side-chat"}{turn.durationMs ? ` · ${formatDuration(turn.durationMs)}` : ""}</span>
+                          <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{turn.model || activeModel || "side-chat"}{turn.durationMs ? ` ${formatDuration(turn.durationMs)}` : ""}</span>
                         </div>
                       )}
                     </div>
@@ -231,7 +231,7 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
           </div>
         </div>
         {!isPinned && turns.length > 0 && (
-          <button type="button" onClick={() => pinToBottom({ smooth: true })} title={t("sideQuestion.scrollToBottom")} className="absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ai4j-text-secondary)] shadow-md backdrop-blur-xs transition hover:text-[var(--ai4j-text-primary)] cursor-pointer"><ArrowDown className="h-3 w-3" /><span>{t("sideQuestion.scrollToBottom")}</span></button>
+          <button type="button" onClick={() => pinToBottom({ smooth: true })} title={t("sideQuestion.scrollToBottom")} className="absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)] shadow-md backdrop-blur-xs transition hover:text-[var(--ai4j-text-primary)] cursor-pointer"><ArrowDown className="h-3 w-3" /><span>{t("sideQuestion.scrollToBottom")}</span></button>
         )}
       </div>
 
@@ -243,12 +243,12 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
             onChange={(e) => setDraft(e.target.value === "\n" && draft === "" ? "" : e.target.value)}
             onKeyDown={handleTextareaKeyDown}
             placeholder={pendingQuote ? t("sideQuestion.placeholderQuoted") : t("sideQuestion.placeholderDefault")}
-            className="max-h-32 min-h-[24px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
+            className="max-h-32 min-h-[24px] w-full resize-none bg-transparent text-[14px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
           />
           <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2 text-[11px] text-[var(--ai4j-text-dim)]">
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">{t("sideQuestion.readOnlyBadge")}</span>
-              {activeModel && <span className="truncate font-mono text-[11px] text-[var(--ai4j-text-muted)]">{activeModel}</span>}
+            <div className="flex min-w-0 items-center gap-2 text-[12px] text-[var(--ai4j-text-dim)]">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t("sideQuestion.readOnlyBadge")}</span>
+              {activeModel && <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">{activeModel}</span>}
             </div>
             {loading ? (
               <button type="button" onClick={handleStopStreaming} title={t("sideQuestion.stopTitle")} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-500 text-white transition-colors hover:bg-rose-600 cursor-pointer"><Square className="h-3 w-3 fill-current" /></button>

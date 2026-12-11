@@ -235,7 +235,7 @@ export function KnowledgePipelineDrawer({
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <Sliders className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledge.pipeline.title")}
           </span>
         </div>
@@ -265,11 +265,11 @@ export function KnowledgePipelineDrawer({
         {/* Step 1: 4 Curated Human-Readable Presets */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+            <span className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
               {t("knowledge.pipeline.presetsHeading")}
             </span>
             {previewLoading && (
-              <span className="inline-flex items-center gap-1 text-[10.5px] text-[var(--ai4j-accent)]">
+              <span className="inline-flex items-center gap-1 text-[12px] text-[var(--ai4j-accent)]">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t("knowledge.pipeline.previewing")}
               </span>
@@ -297,7 +297,7 @@ export function KnowledgePipelineDrawer({
                     </span>
                     {active && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}
                   </div>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
                     {t(`knowledge.pipeline.presets.${pid}.desc`)}
                   </p>
                 </button>
@@ -329,17 +329,17 @@ export function KnowledgePipelineDrawer({
               {/* Ingestion Stage (Requires Shadow Rebuild) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[var(--ai4j-text-primary)]">
+                  <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                     {t("knowledge.pipeline.ingestionStage")}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--ai4j-warning)]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-warning)]">
                     <AlertCircle className="h-2.5 w-2.5" />
                     {t("knowledge.pipeline.ingestionTag")}
                   </span>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-[var(--ai4j-text-muted)]">
+                  <label className="mb-1 block text-[12px] text-[var(--ai4j-text-muted)]">
                     {t("knowledge.pipeline.chunkerLabel")}
                   </label>
                   <select
@@ -358,7 +358,7 @@ export function KnowledgePipelineDrawer({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ai4j-text-muted)]">
+                    <label className="mb-1 block text-[12px] text-[var(--ai4j-text-muted)]">
                       {t("knowledge.pipeline.chunkSizeLabel")}
                     </label>
                     <Input
@@ -374,7 +374,7 @@ export function KnowledgePipelineDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ai4j-text-muted)]">
+                    <label className="mb-1 block text-[12px] text-[var(--ai4j-text-muted)]">
                       {t("knowledge.pipeline.chunkOverlapLabel")}
                     </label>
                     <Input
@@ -391,7 +391,7 @@ export function KnowledgePipelineDrawer({
                   </div>
                 </div>
 
-                <label className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                <label className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span>{t("knowledge.pipeline.visionDescLabel")}</span>
                   <Switch
                     disabled={!writable}
@@ -400,7 +400,7 @@ export function KnowledgePipelineDrawer({
                   />
                 </label>
 
-                <label className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                <label className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span>{t("knowledge.pipeline.redactorLabel")}</span>
                   <Switch
                     disabled={!writable}
@@ -413,17 +413,17 @@ export function KnowledgePipelineDrawer({
               {/* Retrieval Stage (Hot Apply) */}
               <div className="space-y-2.5 border-t border-[var(--ai4j-border-subtle)] pt-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[var(--ai4j-text-primary)]">
+                  <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                     {t("knowledge.pipeline.retrievalStage")}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--ai4j-success)]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-success)]">
                     <Zap className="h-2.5 w-2.5" />
                     {t("knowledge.pipeline.retrievalTag")}
                   </span>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-[var(--ai4j-text-muted)]">
+                  <label className="mb-1 block text-[12px] text-[var(--ai4j-text-muted)]">
                     {t("knowledge.pipeline.retrievalModeLabel")}
                   </label>
                   <select
@@ -440,7 +440,7 @@ export function KnowledgePipelineDrawer({
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ai4j-text-muted)]">
+                    <label className="mb-1 block text-[12px] text-[var(--ai4j-text-muted)]">
                       {t("knowledge.pipeline.topKLabel")}
                     </label>
                     <Input
@@ -456,7 +456,7 @@ export function KnowledgePipelineDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] text-[var(--ai4j-text-muted)]">
+                    <label className="mb-1 block text-[12px] text-[var(--ai4j-text-muted)]">
                       {t("knowledge.pipeline.searchTopKLabel")}
                     </label>
                     <Input
@@ -474,7 +474,7 @@ export function KnowledgePipelineDrawer({
                 </div>
 
                 <div>
-                  <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--ai4j-text-muted)]">
+                  <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]">
                     <span>{t("knowledge.pipeline.hybridWeightLabel")}</span>
                     <span className="font-mono">{(draft.hybridVectorWeight ?? 0.6).toFixed(2)}</span>
                   </div>
@@ -491,7 +491,7 @@ export function KnowledgePipelineDrawer({
                 </div>
 
                 <div>
-                  <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--ai4j-text-muted)]">
+                  <div className="mb-1 flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]">
                     <span>{t("knowledge.pipeline.confidenceLabel")}</span>
                     <span className="font-mono">{(draft.confidenceThreshold ?? 0.25).toFixed(2)}</span>
                   </div>
@@ -507,7 +507,7 @@ export function KnowledgePipelineDrawer({
                   />
                 </div>
 
-                <label className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                <label className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span>{t("knowledge.pipeline.queryPlannerLabel")}</span>
                   <Switch
                     disabled={!writable}
@@ -516,7 +516,7 @@ export function KnowledgePipelineDrawer({
                   />
                 </label>
 
-                <label className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                <label className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span>{t("knowledge.pipeline.rerankerLabel")}</span>
                   <Switch
                     disabled={!writable}
@@ -525,7 +525,7 @@ export function KnowledgePipelineDrawer({
                   />
                 </label>
 
-                <label className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                <label className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span>{t("knowledge.pipeline.autoAbstainLabel")}</span>
                   <Switch
                     disabled={!writable}
@@ -544,7 +544,7 @@ export function KnowledgePipelineDrawer({
         {(validationError || applyError) && (
           <div
             role="alert"
-            className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-danger)]"
+            className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-danger)]"
           >
             {validationError || applyError}
           </div>

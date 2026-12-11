@@ -67,7 +67,7 @@ export function KnowledgeAutoTuneRunPanel({
           <HeartPulse className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
           <span>{t("knowledgeV3.autoTune.healthCheckTitle")}</span>
         </div>
-        <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+        <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
           {t("knowledgeV3.autoTune.healthCheckDesc")}
         </p>
         <Button
@@ -91,7 +91,7 @@ export function KnowledgeAutoTuneRunPanel({
         </Button>
       </div>
       <div className="space-y-2">
-        <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+        <div className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
           {t("knowledgeV2.autoTune.run.modeHeading")}
         </div>
         {[
@@ -130,11 +130,11 @@ export function KnowledgeAutoTuneRunPanel({
                   {opt.icon}
                   {opt.title}
                 </span>
-                <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10px] font-medium text-[var(--ai4j-text-secondary)]">
+                <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                   {opt.badge}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
+              <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
                 {opt.desc}
               </p>
             </button>
@@ -144,7 +144,7 @@ export function KnowledgeAutoTuneRunPanel({
 
       {/* Options */}
       <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3 space-y-2.5">
-        <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+        <label className="flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
           <span>{t("knowledgeV2.autoTune.run.useLlmJudgeLabel")}</span>
           <Switch
             disabled={running || estimate?.llmConfigured === false}
@@ -153,11 +153,11 @@ export function KnowledgeAutoTuneRunPanel({
           />
         </label>
         {estimate?.llmConfigured === false && (
-          <div className="text-[10.5px] text-[var(--ai4j-text-muted)]">
+          <div className="text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledgeV2.autoTune.run.useLlmJudgeNoModel")}
           </div>
         )}
-        <label className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+        <label className="flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
           <span>{t("knowledgeV2.autoTune.run.autoGenIfEmptyLabel")}</span>
           <Switch
             disabled={running}
@@ -173,7 +173,7 @@ export function KnowledgeAutoTuneRunPanel({
         data-testid="kb-autotune-estimate"
       >
         <div className="flex items-center justify-between">
-          <span className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+          <span className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
             {t("knowledgeV2.autoTune.run.estimateHeading")}
           </span>
           {estimateLoading && (
@@ -183,62 +183,62 @@ export function KnowledgeAutoTuneRunPanel({
         {estimateError && (
           <div
             role="alert"
-            className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11px] text-[var(--ai4j-danger)]"
+            className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-danger)]"
           >
             {estimateError}
           </div>
         )}
         {estimate && (
           <>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="grid grid-cols-2 gap-2 text-[12px]">
               <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2 py-1.5">
-                <div className="text-[10px] text-[var(--ai4j-text-muted)]">
+                <div className="text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.run.estVariants")}
                 </div>
-                <div className="font-mono text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+                <div className="font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                   {estimate.variantCount}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2 py-1.5">
-                <div className="text-[10px] text-[var(--ai4j-text-muted)]">
+                <div className="text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.run.estCases")}
                 </div>
-                <div className="font-mono text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+                <div className="font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                   {estimate.caseCount}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2 py-1.5">
-                <div className="text-[10px] text-[var(--ai4j-text-muted)]">
+                <div className="text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.run.estEmbeddingCalls")}
                 </div>
-                <div className="font-mono text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+                <div className="font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                   {estimate.estimatedEmbeddingCalls}
                 </div>
               </div>
               <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2 py-1.5">
-                <div className="text-[10px] text-[var(--ai4j-text-muted)]">
+                <div className="text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.run.estLlmCalls")}
                 </div>
-                <div className="font-mono text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+                <div className="font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                   {estimate.estimatedLlmCalls}
                 </div>
               </div>
             </div>
             {estimate.reindexedVariantCount > 0 && (
-              <div className="text-[11px] text-[var(--ai4j-warning)]">
+              <div className="text-[12px] text-[var(--ai4j-warning)]">
                 {t("knowledgeV2.autoTune.run.estReindexVariants")}:{" "}
                 <span className="font-mono font-semibold">{estimate.reindexedVariantCount}</span>
               </div>
             )}
             {estimate.candidateVariantNames.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                <span className="text-[10.5px] text-[var(--ai4j-text-muted)]">
+                <span className="text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.run.estCandidatesLabel")}
                 </span>
                 {estimate.candidateVariantNames.map((name) => (
                   <span
                     key={name}
-                    className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ai4j-text-secondary)]"
+                    className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]"
                   >
                     {name}
                   </span>
@@ -248,7 +248,7 @@ export function KnowledgeAutoTuneRunPanel({
             {estimate.warnings.map((w, idx) => (
               <div
                 key={idx}
-                className="flex items-start gap-1.5 rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[10.5px] text-[var(--ai4j-warning)]"
+                className="flex items-start gap-1.5 rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-warning)]"
               >
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                 <span>{w}</span>
@@ -264,7 +264,7 @@ export function KnowledgeAutoTuneRunPanel({
           className="rounded-xl border border-[var(--ai4j-accent)] bg-[var(--ai4j-surface-0)] p-3 space-y-2"
           data-testid="kb-autotune-progress"
         >
-          <div className="flex items-center justify-between text-[11px] text-[var(--ai4j-text-secondary)]">
+          <div className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
             <span className="truncate">
               {t("knowledgeV2.autoTune.run.progressLabel", {
                 stage: progress?.stage || "preparing",
@@ -283,7 +283,7 @@ export function KnowledgeAutoTuneRunPanel({
             />
           </div>
           {progress?.message && (
-            <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+            <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
               {progress.message}
             </div>
           )}
@@ -291,7 +291,7 @@ export function KnowledgeAutoTuneRunPanel({
       )}
 
       {cancelledNotice && !running && (
-        <div className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[11.5px] text-[var(--ai4j-warning)]">
+        <div className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]">
           {cancelledNotice}
         </div>
       )}
@@ -299,7 +299,7 @@ export function KnowledgeAutoTuneRunPanel({
       {runError && !running && (
         <div
           role="alert"
-          className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[11.5px] text-[var(--ai4j-danger)]"
+          className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
         >
           {runError}
         </div>

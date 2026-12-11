@@ -37,16 +37,16 @@ export function TerminalToolCard({ command, cwd, output, summary, status }: Term
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-start gap-2 font-mono text-[12px]">
             <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", status === "error" ? "bg-rose-500" : isActive ? "animate-pulse bg-[var(--ai4j-accent)]" : "bg-emerald-500")} />
-            {cwdBase && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] font-sans text-[11px] text-[var(--ai4j-text-muted)]">{cwdBase}</span>}
+            {cwdBase && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] font-sans text-[12px] text-[var(--ai4j-text-muted)]">{cwdBase}</span>}
             <span className="min-w-0 flex-1 break-all text-[var(--ai4j-text-primary)]">{cmdLines[0]}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {exitCode !== null && !isActive && (
-              <span data-testid="terminal-exit-code" className={cn("rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums", exitCode === 0 ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/15 text-rose-600 dark:text-rose-400")}>
+              <span data-testid="terminal-exit-code" className={cn("rounded px-1.5 py-0.5 font-mono text-[12px] font-medium tabular-nums", exitCode === 0 ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" : "bg-rose-500/15 text-rose-600 dark:text-rose-400")}>
                 {exitCode === 0 ? t("tools.exitCodeOk") : t("tools.exitCodeErr", { code: exitCode })}
               </span>
             )}
-            <button type="button" onClick={() => copyCmd(command)} className={cn(COPY_CLS, "text-[11px]")}>{copiedCmd ? t("common.copied") : t("tools.copyCommand")}</button>
+            <button type="button" onClick={() => copyCmd(command)} className={cn(COPY_CLS, "text-[12px]")}>{copiedCmd ? t("common.copied") : t("tools.copyCommand")}</button>
           </div>
         </div>
         {cmdLines.length > 1 && (
@@ -57,9 +57,9 @@ export function TerminalToolCard({ command, cwd, output, summary, status }: Term
       </div>
       {displayOutput && (
         <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-3.5 py-2.5">
-          <div className="mb-1.5 flex items-center justify-between gap-2 text-[10.5px] text-[var(--ai4j-text-dim)]">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-dim)]">
             {folded.hiddenCount > 0 ? <button type="button" onClick={() => setShowFullOutput((v) => !v)} className="cursor-pointer font-medium text-[var(--ai4j-accent)] hover:underline">{showFullOutput ? t("tools.collapseOutput") : t("tools.tailFoldHint", { hidden: folded.hiddenCount, total: folded.totalLines })}</button> : <span />}
-            <button type="button" onClick={() => copyOut(cleanFullOutput)} className={cn(COPY_CLS, "text-[10.5px]")}>{copiedOut ? t("common.copied") : t("tools.copyOutput")}</button>
+            <button type="button" onClick={() => copyOut(cleanFullOutput)} className={cn(COPY_CLS, "text-[12px]")}>{copiedOut ? t("common.copied") : t("tools.copyOutput")}</button>
           </div>
           <pre className={cn("max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.6]", status === "error" ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-secondary)]")}>{displayOutput}</pre>
         </div>

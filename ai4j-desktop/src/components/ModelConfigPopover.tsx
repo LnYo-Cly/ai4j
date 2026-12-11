@@ -30,7 +30,7 @@ const formatEffort = (e: string | null) => {
 const groupTitle = (provider: string, protocol?: string) => {
   const p = (provider || "openai").trim()
   const proto = (protocol || "chat").trim().toLowerCase()
-  return `${p.charAt(0).toUpperCase() + p.slice(1)} · ${proto === "anthropic" ? "Anthropic" : protocolLabel(proto)}`
+  return `${p.charAt(0).toUpperCase() + p.slice(1)} ${proto === "anthropic" ? "Anthropic" : protocolLabel(proto)}`
 }
 
 export function ModelConfigPopover({
@@ -131,7 +131,7 @@ export function ModelConfigPopover({
           <PopoverTrigger asChild>
             <button type="button" data-testid="model-config-trigger" className={cn("inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
               <span className="max-w-[160px] truncate font-medium text-[var(--ai4j-text-primary)] sm:max-w-[210px]">{model}</span>
-              {!reasoningUnsupported && effectiveEffort !== "off" && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
+              {!reasoningUnsupported && effectiveEffort !== "off" && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
               <ChevronUp className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform", !open && "rotate-180")} />
             </button>
           </PopoverTrigger>
@@ -140,22 +140,22 @@ export function ModelConfigPopover({
           <div className="flex max-h-[420px] flex-col">
             <div className="flex items-center gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
-              <input ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("modelConfig.searchModelsPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
+              <input ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("modelConfig.searchModelsPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
               {loadingCatalog && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-text-dim)]" />}
               <Tip content={t("modelConfig.manageModelsAndKeys")}><button type="button" aria-label={t("modelConfig.manageModelsAndKeys")} onClick={openModelsSettings} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><Settings2 className="h-3.5 w-3.5" /></button></Tip>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {groupedOptions.length === 0 ? <div className="px-3 py-6 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t("modelConfig.noMatchingModels")}</div> : groupedOptions.map(([group, opts]) => (
                 <div key={group} className="mb-1.5 last:mb-0">
-                  <div className="px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{group}</div>
+                  <div className="px-2.5 py-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{group}</div>
                   <div className="space-y-0.5">
                     {opts.map((opt) => {
                       const isActive = opt.model === model && opt.protocol === protocol
                       const ctxBadge = formatCtx(opt.contextWindow)
                       return (
-                        <button key={opt.key} type="button" disabled={switchingKey !== null} onClick={() => void handlePickModel(opt)} className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer", isActive ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
-                          <span className="min-w-0 flex-1 truncate"><span>{opt.displayName}</span>{opt.sourceLabel && <span className="ml-1.5 text-[11px] font-normal text-[var(--ai4j-text-dim)]">{opt.sourceLabel}</span>}</span>
-                          <span className="flex shrink-0 items-center gap-1">{ctxBadge && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[var(--ai4j-text-muted)]">{ctxBadge}</span>}{switchingKey === opt.key ? <Loader2 className="ml-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : isActive ? <Check className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /> : null}</span>
+                        <button key={opt.key} type="button" disabled={switchingKey !== null} onClick={() => void handlePickModel(opt)} className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer", isActive ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+                          <span className="min-w-0 flex-1 truncate"><span>{opt.displayName}</span>{opt.sourceLabel && <span className="ml-1.5 text-[12px] font-normal text-[var(--ai4j-text-dim)]">{opt.sourceLabel}</span>}</span>
+                          <span className="flex shrink-0 items-center gap-1">{ctxBadge && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-text-muted)]">{ctxBadge}</span>}{switchingKey === opt.key ? <Loader2 className="ml-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : isActive ? <Check className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /> : null}</span>
                         </button>
                       )
                     })}
@@ -165,7 +165,7 @@ export function ModelConfigPopover({
             </div>
             {!reasoningUnsupported && effortOptions.length > 0 && (
               <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
-                <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--ai4j-text-muted)]"><span>{t("modelConfig.reasoningEffortLabel")}</span><span className="font-mono text-[10px] text-[var(--ai4j-text-dim)]">{formatEffort(effectiveEffort)}</span></div>
+                <div className="mb-1.5 flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("modelConfig.reasoningEffortLabel")}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatEffort(effectiveEffort)}</span></div>
                 <SegmentedControl<string> size="sm" className="w-full" value={effectiveEffort} onValueChange={onSetReasoning} options={effortOptions.slice(0, 5)} />
               </div>
             )}

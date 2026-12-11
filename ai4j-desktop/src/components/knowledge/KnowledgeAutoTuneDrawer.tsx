@@ -322,7 +322,7 @@ export function KnowledgeAutoTuneDrawer({
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <Sparkles className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledgeV2.autoTune.title")}
           </span>
         </div>
@@ -365,7 +365,7 @@ export function KnowledgeAutoTuneDrawer({
                   guardEvalUnsaved(() => setTab(id))
                 }}
                 className={cn(
-                  "rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer",
+                  "rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer",
                   tab === id
                     ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
                     : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]",
@@ -373,7 +373,7 @@ export function KnowledgeAutoTuneDrawer({
               >
                 {label}
                 {id === "eval" && evalDataset && (
-                  <span className="ml-1 font-mono text-[10px] opacity-75">
+                  <span className="ml-1 font-mono text-[12px] opacity-75">
                     {evalDataset.cases.length}
                   </span>
                 )}

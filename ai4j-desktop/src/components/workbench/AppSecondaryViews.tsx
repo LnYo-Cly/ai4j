@@ -3,6 +3,7 @@ import { lazy, Suspense, useMemo, type Dispatch, type SetStateAction } from "rea
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
 import type { useConversationUtils } from "@/hooks/useConversationUtils"
@@ -35,7 +36,7 @@ export interface AppSecondaryViewsProps {
   actions: ReturnType<typeof useSessionActions>; chrome: ReturnType<typeof useShellChrome>; conv: ReturnType<typeof useConversationUtils>
   composer: ReturnType<typeof useComposerController>; fileTabs: ReturnType<typeof useWorkspaceFileTabs>; knowledge: ReturnType<typeof useKnowledgeState>
   iceberg: ReturnType<typeof useIcebergWorkbench>; navPage: NavPage; workbenchTab: WorkbenchTab; workspaceName: string; isMac: boolean
-  effectiveContextLimit: number; poolAlertCount: number; settingsInitialSection: string | null; updateCheckToken: number
+  effectiveContextLimit: number; poolAlertCount: number; settingsOpen?: boolean; settingsInitialSection: string | null; onCloseSettings?: () => void; updateCheckToken: number
   knowledgeFocus: KnowledgeFocusTarget | null; slotRegistry: UiSlotRegistry; sharedSlotProps: Record<string, unknown>
   setNavPage: Dispatch<SetStateAction<NavPage>>; setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   onConsumeUpdateCheckToken: () => void; onClearKnowledgeFocus: () => void; onRefreshSettings: () => Promise<void>
@@ -51,6 +52,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
   const ragModelsSettings = useMemo(() => extractRagModelsSettings(session.settings?.values), [session.settings?.values])
 
   const openControlPlane = () => {
+    p.onCloseSettings?.()
     setNavPage("harness")
     void daemon.refreshHarnessOverview()
   }
@@ -87,56 +89,75 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
   }
   const dispatchPrompt = (prompt?: string) => goWorkbench("chat", prompt ? () => composer.setComposerText(prompt, "end") : undefined)
 
+  const settingsModalVisible = Boolean(p.settingsOpen || navPage === "settings" || navPage === "models")
+  const closeSettings = () => {
+    p.onCloseSettings?.()
+    if (navPage === "settings" || navPage === "models") setNavPage("workbench")
+  }
+
+  const renderSettingsModal = () => (
+    <Dialog open={settingsModalVisible} onOpenChange={(open) => { if (!open) closeSettings() }}>
+      <DialogContent
+        hideClose
+        data-testid="settings-modal"
+        className="flex h-[min(86dvh,780px)] w-[min(94vw,980px)] max-w-[980px] flex-col overflow-hidden rounded-[var(--ai4j-radius-lg)] p-0"
+      >
+        <DialogTitle className="sr-only">{t("settings6.title")}</DialogTitle>
+        <DialogDescription className="sr-only">{t("settings6.groupGeneral")}</DialogDescription>
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[12px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+          <SettingsView
+            modal
+            onClose={closeSettings}
+            client={client} connected={daemon.connected} settings={session.settings} webConfig={session.webConfig} workspaceName={workspaceName}
+            activeSessionId={session.activeSessionId} desktopNotificationsEnabled={conv.desktopNotificationsEnabled} onToggleDesktopNotifications={conv.handleToggleDesktopNotifications}
+            teamCollaborationEnabled={session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void actions.handleToggleTeamCollaboration(next)}
+            onUpdateSection={chrome.handleUpdateSettingsSection} onOpenControlPlane={openControlPlane} poolAlertCount={p.poolAlertCount} onToast={showToast}
+            autoCheckUpdateToken={p.updateCheckToken} onConsumeUpdateCheckToken={p.onConsumeUpdateCheckToken}
+            initialSection={p.settingsInitialSection ?? (navPage === "models" ? SETTINGS_MODELS_ID : workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
+            modelsPanel={(
+              <ModelsAndRuntimesPanel
+                client={client} connected={daemon.connected} config={session.config} activeModel={session.model} activeProtocol={session.protocol}
+                activeEffort={session.reasoningEffort} onPoolChanged={() => void daemon.refreshHarnessOverview()} onToast={showToast}
+                onFetchModels={async (inp) => {
+                  const res = await client.fetchModels(inp)
+                  if (Array.isArray(res.items) && res.items.length > 0) set.setModelCatalog(res.items)
+                  return res
+                }}
+                onSelectModel={async (inp) => {
+                  const res = await client.saveProvider(inp)
+                  set.setConfig(res.config)
+                  applySnapshot(res.session, { syncBusy: false })
+                  const matched = findModelDescriptor(session.modelCatalog, inp.model)
+                  if (matched) set.setActiveModelMeta(matched)
+                  showToast(t("appWave3.modelSwitched", { model: inp.model }))
+                }}
+                ragModelsSection={(
+                  <RagModelsSection
+                    value={ragModelsSettings} kbV3Client={knowledge.kbV3Client} onRefreshDatasets={knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings} onToast={showToast}
+                    onSave={async (next) => {
+                      try {
+                        await chrome.handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
+                        await knowledge.refreshDatasets()
+                        showToast(t("ragModels.savedToast"))
+                      } catch (err) {
+                        showToast(t("ragModels.saveFailed", { message: err instanceof Error ? err.message : String(err) }))
+                        throw err
+                      }
+                    }}
+                  />
+                )}
+              />
+            )}
+            usagePanel={<StatsView stats={session.stats} model={session.model} sessions={session.sessions} activeSessionId={session.activeSessionId} workspaceName={workspaceName} contextLimit={p.effectiveContextLimit} compacting={session.compacting} fetchHeatmap={(days) => client.getStatsHeatmap(days)} onCompact={() => void actions.handleCompact()} onOpenTrajectory={() => { closeSettings(); goWorkbench("trajectory") }} onResumeSession={(sid) => { closeSettings(); void actions.handleResumeSession(sid) }} onRefreshModelMeta={() => void actions.handleRefreshModelMeta()} />}
+          />
+        </Suspense>
+      </DialogContent>
+    </Dialog>
+  )
+
   const renderContent = () => {
     if (navPage.startsWith("plugin:") && slotRegistry.getKeyed("main.panel", navPage.slice(7))) {
       return <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><SlotKeyedView entry={slotRegistry.getKeyed("main.panel", navPage.slice(7))} slotId="main.panel" props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} /></div>
-    }
-    if (navPage === "settings" || navPage === "models") {
-      return (
-        <SettingsView
-          client={client} connected={daemon.connected} settings={session.settings} webConfig={session.webConfig} workspaceName={workspaceName}
-          activeSessionId={session.activeSessionId} desktopNotificationsEnabled={conv.desktopNotificationsEnabled} onToggleDesktopNotifications={conv.handleToggleDesktopNotifications}
-          teamCollaborationEnabled={session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void actions.handleToggleTeamCollaboration(next)}
-          onUpdateSection={chrome.handleUpdateSettingsSection} onOpenControlPlane={openControlPlane} poolAlertCount={p.poolAlertCount} onToast={showToast}
-          autoCheckUpdateToken={p.updateCheckToken} onConsumeUpdateCheckToken={p.onConsumeUpdateCheckToken}
-          initialSection={p.settingsInitialSection ?? (navPage === "models" ? SETTINGS_MODELS_ID : workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
-          modelsPanel={(
-            <ModelsAndRuntimesPanel
-              client={client} connected={daemon.connected} config={session.config} activeModel={session.model} activeProtocol={session.protocol}
-              activeEffort={session.reasoningEffort} onPoolChanged={() => void daemon.refreshHarnessOverview()} onToast={showToast}
-              onFetchModels={async (inp) => {
-                const res = await client.fetchModels(inp)
-                if (Array.isArray(res.items) && res.items.length > 0) set.setModelCatalog(res.items)
-                return res
-              }}
-              onSelectModel={async (inp) => {
-                const res = await client.saveProvider(inp)
-                set.setConfig(res.config)
-                applySnapshot(res.session, { syncBusy: false })
-                const matched = findModelDescriptor(session.modelCatalog, inp.model)
-                if (matched) set.setActiveModelMeta(matched)
-                showToast(t("appWave3.modelSwitched", { model: inp.model }))
-              }}
-              ragModelsSection={(
-                <RagModelsSection
-                  value={ragModelsSettings} kbV3Client={knowledge.kbV3Client} onRefreshDatasets={knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings} onToast={showToast}
-                  onSave={async (next) => {
-                    try {
-                      await chrome.handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
-                      await knowledge.refreshDatasets()
-                      showToast(t("ragModels.savedToast"))
-                    } catch (err) {
-                      showToast(t("ragModels.saveFailed", { message: err instanceof Error ? err.message : String(err) }))
-                      throw err
-                    }
-                  }}
-                />
-              )}
-            />
-          )}
-          usagePanel={<StatsView stats={session.stats} model={session.model} sessions={session.sessions} activeSessionId={session.activeSessionId} workspaceName={workspaceName} contextLimit={p.effectiveContextLimit} compacting={session.compacting} fetchHeatmap={(days) => client.getStatsHeatmap(days)} onCompact={() => void actions.handleCompact()} onOpenTrajectory={() => goWorkbench("trajectory")} onResumeSession={(sid) => void actions.handleResumeSession(sid)} onRefreshModelMeta={() => void actions.handleRefreshModelMeta()} />}
-        />
-      )
     }
     if (navPage === "memory") return <MemoryView client={client} connected={daemon.connected} workspaceName={workspaceName} activeSessionId={session.activeSessionId} onToast={showToast} />
     if (navPage === "knowledge") {
@@ -207,5 +228,12 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     return p.children
   }
 
-  return <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[12.5px] text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>{renderContent()}</Suspense>
+  return (
+    <>
+      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[12px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+        {renderContent()}
+      </Suspense>
+      {settingsModalVisible && renderSettingsModal()}
+    </>
+  )
 }

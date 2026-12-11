@@ -85,13 +85,13 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
               {filteredPresets.length === 0 ? (
                 <EmptyState compact title={t(presets.length === 0 ? "harness.system.noPresets" : "harness.system.noMatchingPresets")} />
               ) : filteredPresets.map((pr) => (
-                <button key={pr.id} type="button" onClick={() => setSelectedPresetId(pr.id)} className={cn("w-full cursor-pointer border-l-2 px-3.5 py-2.5 text-left transition-colors", selectedPreset?.id === pr.id ? "border-l-blue-500 bg-blue-500/10" : "border-l-transparent hover:bg-[var(--ai4j-surface-elevated)]")}>
+                <button key={pr.id} type="button" onClick={() => setSelectedPresetId(pr.id)} className={cn("w-full cursor-pointer  px-3.5 py-2.5 text-left transition-colors", selectedPreset?.id === pr.id ? "border-l-blue-500 bg-blue-500/10" : "border-l-transparent hover:bg-[var(--ai4j-surface-elevated)]")}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">{pr.title}</span>
-                    <span className="shrink-0 font-mono text-[10px] text-[var(--ai4j-text-dim)]">v{pr.version}</span>
+                    <span className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{pr.title}</span>
+                    <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{pr.version}</span>
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
-                    <span className="truncate">{pr.id}</span><span>·</span>
+                  <div className="mt-1 flex items-center gap-1.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
+                    <span className="truncate">{pr.id}</span>
                     <span>{t(pr.kind === "process-action" ? "harness.system.kindAction" : "harness.system.kindTemplate")}</span>
                   </div>
                 </button>
@@ -107,25 +107,25 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="truncate text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{inspected?.title || selectedPreset.title}</h2>
                       <Badge variant="violet">{t((inspected?.presetKind || selectedPreset.kind) === "process-action" ? "harness.system.kindAction" : "harness.system.kindTemplate")}</Badge>
-                      <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">v{inspected?.version || selectedPreset.version}</span>
+                      <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{inspected?.version || selectedPreset.version}</span>
                     </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">
-                      {selectedPreset.id} · {inspected?.verticalId || selectedPreset.verticalId}
-                      {inspected?.outputShape || selectedPreset.outputShape ? ` · ${inspected?.outputShape || selectedPreset.outputShape}` : ""}
+                    <div className="mt-1 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">
+                      {selectedPreset.id} {inspected?.verticalId || selectedPreset.verticalId}
+                      {inspected?.outputShape || selectedPreset.outputShape ? ` ${inspected?.outputShape || selectedPreset.outputShape}` : ""}
                     </div>
                   </div>
                   <Button size="sm" variant="outline" className="shrink-0" onClick={() => onSwitchToHarnessChat(t("harness.prompts.applyPreset", { id: selectedPreset.id, title: selectedPreset.title }))}>
                     <Sparkles className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.system.applyPreset")}</span>
                   </Button>
                 </div>
-                {(inspected?.description || selectedPreset.description) && <p className="text-[13px] leading-relaxed text-[var(--ai4j-text-secondary)]">{inspected?.description || selectedPreset.description}</p>}
+                {(inspected?.description || selectedPreset.description) && <p className="text-[14px] leading-relaxed text-[var(--ai4j-text-secondary)]">{inspected?.description || selectedPreset.description}</p>}
                 {loading ? (
-                  <div className="flex items-center gap-2 py-4 text-[12.5px] text-[var(--ai4j-text-dim)]"><Loader2 className="h-4 w-4 animate-spin" /><span>{t("harness.system.loadingPreset")}</span></div>
+                  <div className="flex items-center gap-2 py-4 text-[12px] text-[var(--ai4j-text-dim)]"><Loader2 className="h-4 w-4 animate-spin" /><span>{t("harness.system.loadingPreset")}</span></div>
                 ) : (
                   <>
                     {inspected?.profiles && inspected.profiles.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11.5px] text-[var(--ai4j-text-dim)]">{t("harness.system.profilesLabel")}</span>
+                        <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("harness.system.profilesLabel")}</span>
                         {inspected.profiles.map((pf) => <Badge key={pf} variant="outline">{formatProfileChip(pf)}</Badge>)}
                       </div>
                     )}
@@ -134,14 +134,14 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap gap-1.5">
                             {inspected.templates.map((tpl, idx) => (
-                              <button key={tpl.name + idx} type="button" onClick={() => setActiveTplIdx(idx)} className={cn("cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11.5px]", activeTplIdx === idx ? "border-blue-500 bg-blue-500/12 font-medium text-blue-700 dark:text-blue-300" : "border-[var(--ai4j-border-default)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)]")}>{tpl.name}</button>
+                              <button key={tpl.name + idx} type="button" onClick={() => setActiveTplIdx(idx)} className={cn("cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[12px]", activeTplIdx === idx ? "border-blue-500 bg-blue-500/12 font-medium text-blue-700 dark:text-blue-300" : "border-[var(--ai4j-border-default)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)]")}>{tpl.name}</button>
                             ))}
                           </div>
                           {activeTemplate?.content && <CopyButton text={activeTemplate.content} label={t("harness.system.copyTemplate")} copiedLabel={t("common.copied")} />}
                         </div>
                         {activeTemplate?.content && (
-                          <div className="min-w-0 overflow-x-auto rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-[12.5px]">
-                            <div className="min-w-0 break-words [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-[15.5px] [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-[13.5px] [&_h2]:font-semibold [&_p]:my-1.5 [&_p]:text-[12.5px] [&_p]:leading-6 [&_li]:text-[12.5px] [&_code]:text-[11.5px]">
+                          <div className="min-w-0 overflow-x-auto rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-[12px]">
+                            <div className="min-w-0 break-words [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-[15.5px] [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-[14px] [&_h2]:font-semibold [&_p]:my-1.5 [&_p]:text-[12px] [&_p]:leading-6 [&_li]:text-[12px] [&_code]:text-[12px]">
                               <MarkdownRenderer content={activeTemplate.content} />
                             </div>
                           </div>
@@ -157,12 +157,12 @@ export function HarnessPresetsTab({ ctx }: { ctx: HarnessSubViewContext }) {
       ) : (
         <PageShell maxWidth="4xl" innerClassName="space-y-2.5">
           {verticals.map((v) => (
-            <div key={v.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12.5px]">
+            <div key={v.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12px]">
               <div className="flex flex-wrap items-center gap-2">
                 <Compass className="h-4 w-4 text-emerald-500" />
                 <span className="font-semibold text-[var(--ai4j-text-primary)]">{formatVerticalLabel(v.id)}</span>
-                <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{v.id}</span>
-                {v.version && <span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">v{v.version}</span>}
+                <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{v.id}</span>
+                {v.version && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{v.version}</span>}
                 {v.isDefault && <Badge variant="emerald">{t("harness.system.defaultDomain")}</Badge>}
               </div>
               <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.extendDomainSpec", { id: v.id }))}>{t("harness.system.extendSpec")}</Button>
@@ -222,7 +222,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
   return (
     <PageShell maxWidth="4xl" innerClassName="space-y-6">
       <SectionCard divide title={t("harness.system.workspacePolicyTitle")}>
-        <FieldRow horizontal label={t("harness.system.ledgerSource")} description={<span className="font-mono text-[11px]" title={overview?.scopeKey}>{`${t("harness.builtinLedger")} · ${overview?.scopeKey || "-"}`}</span>}><span /></FieldRow>
+        <FieldRow horizontal label={t("harness.system.ledgerSource")} description={<span className="font-mono text-[12px]" title={overview?.scopeKey}>{`${t("harness.builtinLedger")} ${overview?.scopeKey || "-"}`}</span>}><span /></FieldRow>
         <FieldRow horizontal label={<span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-4 w-4 text-emerald-500" />{t("harness.system.closeoutPolicy")}</span>} description={t("harness.system.closeoutPolicyDesc")}>
           <SegmentedControl<"standard" | "strict">
             size="sm" value={isStrict ? "strict" : "standard"} className="shrink-0"
@@ -242,35 +242,35 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
           <Switch checked={ambientEnabled} aria-label={t("harness.system.ambientToggle")} onCheckedChange={(enabled) => updateAmbient("ambient-enable", { enabled }, t("harness.system.ambientUpdatedToast"))} />
         </FieldRow>
         <FieldRow horizontal label={t("harness.system.ambientQuietHoursLabel")} description={t("harness.system.ambientQuietHoursDesc")}>
-          <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">
+          <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
             <input type="number" min={0} max={23} value={ambient?.quietHours?.startHour ?? 23} aria-label="Quiet start hour" onChange={(e) => updateAmbient("ambient-qh-start", { quietHours: { startHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) } })} className="w-8 bg-transparent text-center outline-none" />
             <span className="text-[var(--ai4j-text-dim)]">:00 –</span>
             <input type="number" min={0} max={23} value={ambient?.quietHours?.endHour ?? 8} aria-label="Quiet end hour" onChange={(e) => updateAmbient("ambient-qh-end", { quietHours: { endHour: Math.max(0, Math.min(23, Number(e.target.value) || 0)) } })} className="w-8 bg-transparent text-center outline-none" />
             <span className="text-[var(--ai4j-text-dim)]">:00</span>
           </div>
-          <label className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
             <span>{t("harness.system.ambientBypassCritical")}</span>
             <Switch checked={ambient?.quietHours?.bypassForCritical ?? true} onCheckedChange={(bypassForCritical) => updateAmbient("ambient-qh-bypass", { quietHours: { bypassForCritical } })} />
           </label>
           <Switch checked={ambient?.quietHours?.enabled ?? true} aria-label={t("harness.system.ambientQuietHoursLabel")} onCheckedChange={(enabled) => updateAmbient("ambient-qh-toggle", { quietHours: { enabled } })} />
         </FieldRow>
         {ambient?.lastSummary && (
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--ai4j-surface-1)] px-5 py-2.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--ai4j-surface-1)] px-5 py-2.5 text-[12px] text-[var(--ai4j-text-muted)]">
             <span className="truncate font-mono">{ambient.lastSummary}</span>
-            {ambient.lastTickAtEpochMs ? <span className="shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ambient.lastTickAtEpochMs)}</span> : null}
+            {ambient.lastTickAtEpochMs ? <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ambient.lastTickAtEpochMs)}</span> : null}
           </div>
         )}
         <FieldRow
           horizontal
           label={<span className="inline-flex flex-wrap items-center gap-2"><Radar className="h-3.5 w-3.5 text-emerald-500" /><span>{t("harness.system.sentinelTitle")}</span><Badge data-testid="sentinel-backend-badge" variant={sentinelBadge.variant}>{sentinelBadge.label}</Badge></span>}
-          description={<span className="font-mono text-[11px]">ticks={sys1?.totalTicks ?? 0} · alerts {sys1?.dailyAlertsUsed ?? 0}/{sys1?.dailyAlertBudget ?? 12}</span>}
+          description={<span className="font-mono text-[12px]">ticks={sys1?.totalTicks ?? 0} alerts {sys1?.dailyAlertsUsed ?? 0}/{sys1?.dailyAlertBudget ?? 12}</span>}
         >
           <Button size="sm" variant="outline" onClick={openSys1Modal}>{t("harness.system.sentinelConfigure")}</Button>
         </FieldRow>
         <FieldRow
           horizontal
           label={<span className="inline-flex flex-wrap items-center gap-2"><Brain className="h-3.5 w-3.5 text-violet-500" /><span>{t("harness.system.dreamTitle")}</span><Badge variant="violet">{dream?.memoryIndexPath || ".ai4j/memory/MEMORY.md"}</Badge></span>}
-          description={<div><div>{t("harness.system.dreamToggleDesc")}</div><div className="mt-1 font-mono text-[10.5px]">episodes={dream?.totalEpisodes ?? 0} · pending={dream?.pendingEpisodes ?? 0} · quarantined={dream?.quarantinedCount ?? 0} · proposals={dream?.pendingProposalCount ?? 0}</div></div>}
+          description={<div><div>{t("harness.system.dreamToggleDesc")}</div><div className="mt-1 font-mono text-[12px]">episodes={dream?.totalEpisodes ?? 0} pending={dream?.pendingEpisodes ?? 0} quarantined={dream?.quarantinedCount ?? 0} proposals={dream?.pendingProposalCount ?? 0}</div></div>}
         >
           <Button size="sm" variant="outline" disabled={busyAction === "sys-run-dream"} onClick={() => act("sys-run-dream", () => client.runDreamNow(), t("harness.overview.morningBriefDreamDone"))}>{t("harness.system.dreamRunNow")}</Button>
           <Button size="sm" variant="outline" disabled={busyAction === "sys-send-brief"} onClick={() => act("sys-send-brief", () => client.sendMorningBriefNow(), t("harness.overview.morningBriefSent"))}>{t("harness.system.dreamSendBrief")}</Button>
@@ -285,15 +285,15 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
           const isRpaDa = s.metadata?.actionType === "do-anything" || typeof s.metadata?.daTarget === "string"
           const daTarget = typeof s.metadata?.daTarget === "string" ? s.metadata.daTarget : null
           return (
-            <div key={s.scheduleId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12.5px]">
+            <div key={s.scheduleId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-[var(--ai4j-text-primary)]">{s.name}</span>
-                  {isRpaDa ? <Badge variant="emerald">RPA · da</Badge> : <Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge>}
-                  <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span>
+                  {isRpaDa ? <Badge variant="emerald">RPA / da</Badge> : <Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge>}
+                  <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span>
                 </div>
-                {daTarget && <div className="mt-0.5 truncate font-mono text-[11px] text-emerald-600/80 dark:text-emerald-400/80">{daTarget}</div>}
-                {s.lastRunSummary && <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</div>}
+                {daTarget && <div className="mt-0.5 truncate font-mono text-[12px] text-emerald-600/80 dark:text-emerald-400/80">{daTarget}</div>}
+                {s.lastRunSummary && <div className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</div>}
               </div>
               <div className="flex shrink-0 items-center gap-2.5">
                 <Button size="sm" variant="outline" disabled={busyAction === `sched-run-${s.scheduleId}`} onClick={() => act(`sched-run-${s.scheduleId}`, () => client.triggerHarnessSchedule(s.scheduleId), t("harness.system.scheduleRunToast"))}>
@@ -308,14 +308,14 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
 
       <SectionCard divide title={t("harness.system.channelsTitle")} count={channels.length > 0 ? channels.length : undefined} icon={<Bell className="h-4 w-4 text-[var(--ai4j-text-dim)]" />} actions={<Button size="sm" variant="outline" onClick={() => setChanModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("harness.system.addChannel")}</span></Button>}>
         {channels.length === 0 ? <EmptyState compact title={t("harness.system.noChannels")} /> : channels.map((ch) => (
-          <div key={ch.id} className="group flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12.5px]">
+          <div key={ch.id} className="group flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-[var(--ai4j-text-primary)]">{ch.displayName}</span>
                 <Badge variant="violet">{ch.type.toUpperCase()}</Badge>
                 {ch.enabled && <Badge variant="emerald">{t("common.online")}</Badge>}
               </div>
-              <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{ch.callbackPath || `/channels/${ch.id}/webhook`}{ch.defaultChatId ? ` · chat: ${ch.defaultChatId}` : ""}</div>
+              <div className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{ch.callbackPath || `/channels/${ch.id}/webhook`}{ch.defaultChatId ? ` chat: ${ch.defaultChatId}` : ""}</div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <Button size="sm" variant="outline" disabled={busyAction === `ch-test-${ch.id}`} onClick={() => act(`ch-test-${ch.id}`, () => client.testAmbientChannel(ch.id), t("harness.system.channelTestToast"))}><Send className="h-3 w-3" /><span>{t("harness.system.channelTestBtn")}</span></Button>
@@ -327,24 +327,24 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
 
       <SectionCard divide title={t("harness.system.nodesTitle")} icon={<Server className="h-4 w-4 text-[var(--ai4j-text-dim)]" />} actions={<Button size="sm" variant="outline" onClick={onOpenNodeModal}><Plus className="h-3.5 w-3.5" /><span>{t("harness.system.connectNode")}</span></Button>}>
         {(overview?.remoteNodes ?? []).map((n) => (
-          <div key={n.id} className="group flex items-center justify-between gap-3 px-5 py-3.5 text-[12.5px]">
+          <div key={n.id} className="group flex items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className={cn("h-2 w-2 shrink-0 rounded-full", healthDot(n.status))} />
                 <span className="font-medium text-[var(--ai4j-text-primary)]">{n.name}</span>
                 {n.isLocal && <Badge variant="emerald">{t("harness.system.localBadge")}</Badge>}
               </div>
-              <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{n.baseUrl || "local-daemon"}{n.latencyMs ? ` · ${n.latencyMs}ms` : ""}</div>
+              <div className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{n.baseUrl || "local-daemon"}{n.latencyMs ? ` ${n.latencyMs}ms` : ""}</div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {activeNodeId === n.id ? <span className="text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">{t("harness.system.currentConnected")}</span> : <Button size="sm" variant="outline" onClick={() => void onSwitchNode(n)}>{t("harness.system.switchNode")}</Button>}
+              {activeNodeId === n.id ? <span className="text-[12px] font-medium text-emerald-600 dark:text-emerald-400">{t("harness.system.currentConnected")}</span> : <Button size="sm" variant="outline" onClick={() => void onSwitchNode(n)}>{t("harness.system.switchNode")}</Button>}
               {!n.isLocal && <button type="button" title={t("harness.system.removeRemoteNode")} onClick={() => act(`rm-node-${n.id}`, () => client.removeRemoteNode(n.id), t("harness.system.removedNode", { name: n.name }))} className="cursor-pointer rounded-lg p-1.5 text-[var(--ai4j-text-dim)] opacity-0 hover:bg-rose-500/15 hover:text-rose-600 group-hover:opacity-100"><Trash2 className="h-3.5 w-3.5" /></button>}
             </div>
           </div>
         ))}
         {(overview?.fleetNodes ?? []).map((fn) => (
           <div key={fn.nodeId} className="flex items-center justify-between gap-3 px-5 py-3 text-[12px]">
-            <div className="font-mono text-[var(--ai4j-text-secondary)]">{fn.nodeId}{fn.tags?.length ? <span className="ml-2 text-[var(--ai4j-text-dim)]">{fn.tags.join(" · ")}</span> : null}</div>
+            <div className="font-mono text-[var(--ai4j-text-secondary)]">{fn.nodeId}{fn.tags?.length ? <span className="ml-2 text-[var(--ai4j-text-dim)]">{fn.tags.join(" / ")}</span> : null}</div>
             <Badge variant="emerald">{!fn.status || fn.status.toUpperCase() === "ONLINE" ? t("common.online") : fn.status}</Badge>
           </div>
         ))}

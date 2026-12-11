@@ -120,7 +120,7 @@ export function CommandPaletteModal({
     for (const s of sessions) {
       if (s.archived) continue
       const active = s.sessionId === activeSessionId
-      items.push({ id: `session:${s.sessionId}`, group: "session", title: sanitizeSessionTitle(s.summary, s.sessionId, t("paletteWave3.unnamedSession")), subtitle: [s.model, formatRelativeTime(s.updatedAt)].filter(Boolean).join(" · ") || s.sessionId.slice(0, 12), keywords: `${s.sessionId} ${s.model || ""} session`, badge: active ? currentTag : undefined, active, icon: ic(MessageSquare, "text-[var(--ai4j-text-dim)]"), run: () => onResumeSession(s.sessionId) })
+      items.push({ id: `session:${s.sessionId}`, group: "session", title: sanitizeSessionTitle(s.summary, s.sessionId, t("paletteWave3.unnamedSession")), subtitle: [s.model, formatRelativeTime(s.updatedAt)].filter(Boolean).join(" / ") || s.sessionId.slice(0, 12), keywords: `${s.sessionId} ${s.model || ""} session`, badge: active ? currentTag : undefined, active, icon: ic(MessageSquare, "text-[var(--ai4j-text-dim)]"), run: () => onResumeSession(s.sessionId) })
     }
     return items
   }, [activeModel, activeSessionId, activeWorkspacePath, currentTag, defaultWsLabel, mod, models, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenDistillKnowledge, onOpenPreview, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
@@ -174,19 +174,19 @@ export function CommandPaletteModal({
           <Kbd size="xs">Esc</Kbd>
         </div>
         <div className="ai4j-scroll-fade-y max-h-[56vh] overflow-y-auto p-2">
-          {grouped.flat.length === 0 ? <div className="py-10 text-center text-[13px] text-[var(--ai4j-text-muted)]">{t("paletteWave3.emptyResult", { query })}</div> : (
+          {grouped.flat.length === 0 ? <div className="py-10 text-center text-[14px] text-[var(--ai4j-text-muted)]">{t("paletteWave3.emptyResult", { query })}</div> : (
             <div className="space-y-3">
               {grouped.sections.map((section) => (
                 <div key={section.group}>
-                  <div className="px-2.5 pb-1 text-[11px] font-medium text-[var(--ai4j-text-dim)]">{section.label}</div>
+                  <div className="px-2.5 pb-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{section.label}</div>
                   <div className="space-y-0.5">
                     {section.items.map(({ item, flatIndex }) => (
                       <button key={item.id} ref={(el) => { itemRefs.current[flatIndex] = el }} type="button" onMouseEnter={() => setSelectedIndex(flatIndex)} onClick={() => executeItem(item)} className={cn("flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer", flatIndex === selectedIndex ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)]")}>
                         <div className="flex min-w-0 flex-1 items-center gap-2.5">
                           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)]">{item.icon}</span>
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2"><span className="truncate text-[13px] font-medium"><HighlightText text={item.title} query={query} /></span>{item.badge && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0 text-[10px] font-medium text-[var(--ai4j-accent)]">{item.active && <Check className="h-2.5 w-2.5" />}{item.badge}</span>}</div>
-                            {item.subtitle && <div className="truncate text-[11.5px] text-[var(--ai4j-text-dim)]"><HighlightText text={item.subtitle} query={query} /></div>}
+                            <div className="flex items-center gap-2"><span className="truncate text-[14px] font-medium"><HighlightText text={item.title} query={query} /></span>{item.badge && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0 text-[12px] font-medium text-[var(--ai4j-accent)]">{item.active && <Check className="h-2.5 w-2.5" />}{item.badge}</span>}</div>
+                            {item.subtitle && <div className="truncate text-[12px] text-[var(--ai4j-text-dim)]"><HighlightText text={item.subtitle} query={query} /></div>}
                           </div>
                         </div>
                         {item.shortcut && <Kbd size="xs">{item.shortcut}</Kbd>}
@@ -198,7 +198,7 @@ export function CommandPaletteModal({
             </div>
           )}
         </div>
-        <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2 text-[11px] text-[var(--ai4j-text-dim)]">
+        <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2 text-[12px] text-[var(--ai4j-text-dim)]">
           <div className="flex items-center gap-3">{([["↑↓", "paletteWave3.footerSelect"], ["↵", "paletteWave3.footerRun"], ["Esc", "paletteWave3.footerClose"]] as const).map(([k, labelKey]) => <span key={k} className="inline-flex items-center gap-1"><Kbd size="xs">{k}</Kbd><span>{t(labelKey)}</span></span>)}</div>
           <span className="font-mono tabular-nums">{grouped.flat.length}</span>
         </div>

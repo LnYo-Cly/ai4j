@@ -50,9 +50,9 @@ export function PublicHarnessBoardView({ board, refreshing = false, onRefresh, o
               <Badge variant="blue"><Globe className="mr-1 h-3 w-3" /><span>{t("publicBoard.badge")}</span></Badge>
               {board.tenantId && <Badge variant="outline">{t("publicBoard.tenantLabel", { tenant: board.tenantId })}</Badge>}
             </div>
-            <h2 data-testid="public-board-title" className="text-[19px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{board.title || t("publicBoard.defaultTitle")}</h2>
-            <p className="text-[12.5px] text-zinc-500 dark:text-zinc-400">{t("publicBoard.subtitle")}</p>
-            {board.generatedAtEpochMs && <div className="inline-flex items-center gap-1.5 font-mono text-[11px] text-zinc-400"><Clock className="h-3 w-3" /><span>{t("publicBoard.updatedAt", { time: formatEpoch(board.generatedAtEpochMs) })}</span></div>}
+            <h2 data-testid="public-board-title" className="text-[20px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{board.title || t("publicBoard.defaultTitle")}</h2>
+            <p className="text-[12px] text-zinc-500 dark:text-zinc-400">{t("publicBoard.subtitle")}</p>
+            {board.generatedAtEpochMs && <div className="inline-flex items-center gap-1.5 font-mono text-[12px] text-zinc-400"><Clock className="h-3 w-3" /><span>{t("publicBoard.updatedAt", { time: formatEpoch(board.generatedAtEpochMs) })}</span></div>}
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {onRefresh && (
@@ -68,8 +68,8 @@ export function PublicHarnessBoardView({ board, refreshing = false, onRefresh, o
         <div data-testid="public-board-summary" className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {kpis.map(([id, label, value, tone]) => (
             <div key={id} data-testid={`public-board-metric-${id}`} className={`rounded-xl border px-3.5 py-2.5 ${tone}`}>
-              <div className="text-[11.5px] opacity-80">{label}</div>
-              <div className="mt-1 font-mono text-[22px] font-semibold">{value}</div>
+              <div className="text-[12px] opacity-80">{label}</div>
+              <div className="mt-1 font-mono text-[20px] font-semibold">{value}</div>
             </div>
           ))}
         </div>
@@ -78,7 +78,7 @@ export function PublicHarnessBoardView({ board, refreshing = false, onRefresh, o
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <div data-testid="public-board-works" className={`space-y-2.5 p-4 lg:col-span-4 ${CP_CARD_CLASS}`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100"><FolderKanban className="h-4 w-4 text-blue-500" /><span>{t("publicBoard.worksTitle", { count: works.length })}</span></div>
+            <div className="flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900 dark:text-zinc-100"><FolderKanban className="h-4 w-4 text-blue-500" /><span>{t("publicBoard.worksTitle", { count: works.length })}</span></div>
             {selectedWorkId !== "ALL" && <Button size="sm" variant="ghost" onClick={() => setSelectedWorkId("ALL")}>{t("publicBoard.filter.allWorks")}</Button>}
           </div>
           {works.length === 0 ? <DashedEmpty className="py-6">{t("publicBoard.noWorks")}</DashedEmpty> : (
@@ -91,10 +91,10 @@ export function PublicHarnessBoardView({ board, refreshing = false, onRefresh, o
                     className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${active ? "border-blue-500 bg-blue-50/70 dark:border-blue-400 dark:bg-blue-500/15" : "border-zinc-200/80 bg-zinc-50/60 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950/60"}`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-[12.5px] font-semibold text-zinc-900 dark:text-zinc-100">{work.title || work.id}</span>
+                      <span className="text-[12px] font-semibold text-zinc-900 dark:text-zinc-100">{work.title || work.id}</span>
                       <Badge variant={badgeFromMap(STATUS_BADGE, work.status)}>{work.status}</Badge>
                     </div>
-                    <div className="mt-1 font-mono text-[11px] text-zinc-500">{work.id}</div>
+                    <div className="mt-1 font-mono text-[12px] text-zinc-500">{work.id}</div>
                   </button>
                 )
               })}
@@ -104,7 +104,7 @@ export function PublicHarnessBoardView({ board, refreshing = false, onRefresh, o
 
         <div data-testid="public-board-tasks" className={`space-y-3 p-4 lg:col-span-8 ${CP_CARD_CLASS}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-900 dark:text-zinc-100"><CheckCircle2 className="h-4 w-4 text-emerald-500" /><span>{t("publicBoard.tasksTitle", { count: filteredTasks.length })}</span></div>
+            <div className="flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900 dark:text-zinc-100"><CheckCircle2 className="h-4 w-4 text-emerald-500" /><span>{t("publicBoard.tasksTitle", { count: filteredTasks.length })}</span></div>
             <div data-testid="public-board-status-filter">
               <SegmentedControl<PublicStatusFilter>
                 value={statusFilter} onValueChange={setStatusFilter} testIdPrefix="public-board-filter"
@@ -123,18 +123,18 @@ export function PublicHarnessBoardView({ board, refreshing = false, onRefresh, o
                 <div key={task.id} data-testid={`public-board-task-${task.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/55 px-3.5 py-2.5 dark:border-zinc-800 dark:bg-zinc-950/60">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">{task.title || task.id}</span>
+                      <span className="text-[14px] font-medium text-zinc-900 dark:text-zinc-100">{task.title || task.id}</span>
                       <Badge variant={badgeFromMap(STATUS_BADGE, task.status)}>{task.status}</Badge>
                       {typeof task.priority === "number" && <Badge variant="outline">{t("publicBoard.priorityLabel", { priority: task.priority })}</Badge>}
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500"><span>{task.id}</span>{task.workId && <span>· {task.workId}</span>}</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[12px] text-zinc-500"><span>{task.id}</span>{task.workId && <span> {task.workId}</span>}</div>
                   </div>
-                  <div className="shrink-0 font-mono text-[11px] text-zinc-400">{formatEpoch(task.updatedAtEpochMs)}</div>
+                  <div className="shrink-0 font-mono text-[12px] text-zinc-400">{formatEpoch(task.updatedAtEpochMs)}</div>
                 </div>
               ))}
             </div>
           )}
-          <div className="flex items-center gap-1.5 pt-1 text-[11px] text-zinc-400"><ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /><span>{t("center.zeroCredentialNotice")}</span></div>
+          <div className="flex items-center gap-1.5 pt-1 text-[12px] text-zinc-400"><ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /><span>{t("center.zeroCredentialNotice")}</span></div>
         </div>
       </div>
     </PageShell>

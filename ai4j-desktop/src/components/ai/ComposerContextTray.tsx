@@ -60,7 +60,7 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] pb-2">
       {mountedDatasets.map((ds) => (
-        <div key={`kb:${ds.id}`} data-testid={`composer-mounted-dataset-${ds.id}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--ai4j-accent)]">
+        <div key={`kb:${ds.id}`} data-testid={`composer-mounted-dataset-${ds.id}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]">
           <button type="button" onClick={() => onOpenKnowledgeMount?.()} title={t("knowledge.chat.mountPopoverTitle")} className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer">
             <BookOpen className="h-3 w-3 shrink-0" />
             <span className="max-w-[140px] truncate">{ds.name}</span>
@@ -71,7 +71,7 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
       {selectedSkills.map((sk) => {
         const isMcp = sk.source === "mcp"
         return (
-          <div key={`skill:${sk.cmd}`} title={sk.desc ? `${sk.cmd} — ${sk.desc}` : sk.cmd} className={cn("group inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-[12.5px] font-medium transition-colors", isMcp ? "bg-violet-500/15 text-violet-700 dark:text-violet-200" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-primary)]")}>
+          <div key={`skill:${sk.cmd}`} title={sk.desc ? `${sk.cmd} — ${sk.desc}` : sk.cmd} className={cn("group inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-[12px] font-medium transition-colors", isMcp ? "bg-violet-500/15 text-violet-700 dark:text-violet-200" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-primary)]")}>
             <button type="button" onClick={() => sk.path && onOpenFile?.(sk.path)} className={cn("inline-flex min-w-0 items-center gap-1.5 text-left", sk.path ? "cursor-pointer" : "cursor-default")}>
               {isMcp ? <Server className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" /> : <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
               <span className="truncate">{sk.name}</span>
@@ -87,14 +87,14 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
         const basename = isMcp ? filePath : parts.pop() || filePath
         const dir = isMcp ? "" : parts.join("/")
         return (
-          <div key={`file:${filePath}`} className={cn("group inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] transition-colors", isMcp ? "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]")}>
+          <div key={`file:${filePath}`} className={cn("group inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] transition-colors", isMcp ? "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]")}>
             {isMcp ? (
-              <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-medium"><Server className="h-3.5 w-3.5 shrink-0 text-violet-500" /><span>@{basename}</span></span>
+              <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[12px] font-medium"><Server className="h-3.5 w-3.5 shrink-0 text-violet-500" /><span>@{basename}</span></span>
             ) : (
               <button type="button" onClick={() => onOpenFile?.(filePath)} title={`${t("composer.openFileRef")}: ${filePath}`} className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer">
                 <WorkspaceFileIcon fileName={basename} className="h-3.5 w-3.5 shrink-0" />
                 <span className="font-medium text-[var(--ai4j-text-primary)]">{basename}</span>
-                {dir && <span className="max-w-[120px] truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{dir}</span>}
+                {dir && <span className="max-w-[120px] truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{dir}</span>}
               </button>
             )}
             <RemoveChipBtn onClick={() => onRemoveMentionedFile(filePath)} label={t("composer.removeFileRef")} className={DIM_REMOVE} />
@@ -106,8 +106,8 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
         const singleLine = q.text.replace(/\s+/g, " ").trim()
         const preview = singleLine.length > 44 ? `${singleLine.slice(0, 44)}…` : singleLine
         return (
-          <HoverPreviewChip key={q.id} open={hoveredQuoteId === q.id} onEnter={() => setHoveredQuoteId(q.id)} onLeave={() => setHoveredQuoteId((cur) => (cur === q.id ? null : cur))} tooltipCls="pointer-events-none w-[360px] max-w-[min(420px,calc(100vw-48px))] text-[12.5px]" tooltip={<div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words">{q.text}</div>}>
-            <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-accent)] transition-colors">
+          <HoverPreviewChip key={q.id} open={hoveredQuoteId === q.id} onEnter={() => setHoveredQuoteId(q.id)} onLeave={() => setHoveredQuoteId((cur) => (cur === q.id ? null : cur))} tooltipCls="pointer-events-none w-[360px] max-w-[min(420px,calc(100vw-48px))] text-[12px]" tooltip={<div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words">{q.text}</div>}>
+            <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-2.5 py-1 text-[12px] text-[var(--ai4j-accent)] transition-colors">
               <span className="shrink-0 font-serif text-[14px] leading-none font-bold">“</span>
               <span className="min-w-0 max-w-[260px] truncate font-medium">{preview}</span>
               {onSendQuoteToSideQuestion && (
@@ -128,17 +128,17 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
           tooltipCls="w-[380px] max-w-[min(440px,calc(100vw-48px))] text-[12px]"
           tooltip={
             <>
-              <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--ai4j-text-dim)]">
+              <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-[var(--ai4j-text-dim)]">
                 <span>{t("composer.pastedTextChip", { count: chip.text.length })}</span>
                 <span>{chip.text.split(/\r?\n/).length} lines</span>
               </div>
-              <div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">
+              <div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
                 {chip.text.slice(0, 2400)}{chip.text.length > 2400 ? "\n…" : ""}
               </div>
             </>
           }
         >
-          <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[11.5px] text-indigo-700 transition-colors dark:text-indigo-300">
+          <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[12px] text-indigo-700 transition-colors dark:text-indigo-300">
             <button type="button" onClick={() => setPreviewPastedId((cur) => (cur === chip.id ? null : chip.id))} title={t("composer.pastedTextHint")} className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
               <ClipboardType className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
               <span>{t("composer.pastedTextChip", { count: chip.text.length })}</span>
@@ -163,13 +163,13 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
         const isVideo = att.type === "VIDEO" || Boolean(att.mimeType?.startsWith("video/"))
         const sizeLabel = formatFileSize(att.sizeBytes)
         return (
-          <div key={`att-${idx}`} title={att.path || att.name || att.type} className="inline-flex max-w-[230px] items-center gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-text-secondary)] shadow-2xs">
+          <div key={`att-${idx}`} title={att.path || att.name || att.type} className="inline-flex max-w-[230px] items-center gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-text-secondary)] shadow-2xs">
             <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg", isAudio ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : isVideo ? "bg-violet-500/15 text-violet-600 dark:text-violet-400" : "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]")}>
               {isAudio ? <FileAudio className="h-3.5 w-3.5" /> : isVideo ? <FileVideo className="h-3.5 w-3.5" /> : <WorkspaceFileIcon fileName={att.name || "file.txt"} className="h-3.5 w-3.5" />}
             </span>
             <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate font-medium text-[var(--ai4j-text-primary)]">{att.name || att.type}</div>
-              {sizeLabel && <div className="mt-0.5 font-mono text-[10px] text-[var(--ai4j-text-dim)]">{sizeLabel}</div>}
+              {sizeLabel && <div className="mt-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{sizeLabel}</div>}
             </div>
             <RemoveChipBtn onClick={() => onRemoveAttachment(idx)} label={t("common.remove")} className={DIM_REMOVE} />
           </div>

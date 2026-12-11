@@ -230,13 +230,13 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     return (
       <div className="relative w-full" onMouseOver={handleMouseOver} onMouseOut={(e) => !(e.relatedTarget as HTMLElement | null)?.closest?.('[data-inline-token="1"][data-token-kind="quote"], [data-quote-hover-card="1"]') && setHoveredQuote(null)}>
         {hoveredQuote && (
-          <div data-quote-hover-card="1" style={{ left: hoveredQuote.left }} onMouseLeave={() => setHoveredQuote(null)} className="absolute bottom-full z-[115] mb-2 w-[360px] max-w-[min(420px,calc(100vw-48px))] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3.5 text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md ai4j-popover-anim">
+          <div data-quote-hover-card="1" style={{ left: hoveredQuote.left }} onMouseLeave={() => setHoveredQuote(null)} className="absolute bottom-full z-[115] mb-2 w-[360px] max-w-[min(420px,calc(100vw-48px))] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3.5 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md ai4j-popover-anim">
             <div className="max-h-[200px] overflow-y-auto whitespace-pre-wrap break-words">{hoveredQuote.text}</div>
-            {onSendQuoteToSideQuestion && <div className="mt-2 flex justify-end border-t border-[var(--ai4j-border-subtle)] pt-2"><button type="button" onClick={handleSendHoveredQuote} className="rounded-md px-2 py-1 text-[11px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">{t("composer.quoteSendToSide")}</button></div>}
+            {onSendQuoteToSideQuestion && <div className="mt-2 flex justify-end border-t border-[var(--ai4j-border-subtle)] pt-2"><button type="button" onClick={handleSendHoveredQuote} className="rounded-md px-2 py-1 text-[12px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">{t("composer.quoteSendToSide")}</button></div>}
           </div>
         )}
         {isEmpty && !isComposing && (
-          <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate text-[14.5px] leading-relaxed text-[var(--ai4j-text-dim)]">{placeholder}</div>
+          <div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate text-[14px] leading-relaxed text-[var(--ai4j-text-dim)]">{placeholder}</div>
         )}
         <div
           ref={editorRef} role="textbox" aria-multiline="true" aria-label={placeholder}
@@ -263,7 +263,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           }}
           onBlur={resetIme} onKeyUp={saveSelection} onMouseUp={saveSelection}
           onKeyDown={handleKeyDown} onPaste={handlePaste} onClick={handleClick}
-          className={cn("w-full min-w-0 overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-[var(--ai4j-text-primary)] outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-h-[200px]", minRows >= 2 ? "min-h-[52px]" : "min-h-[26px]", disabled && "cursor-not-allowed opacity-60", className)}
+          className={cn("w-full min-w-0 overflow-y-auto bg-transparent text-[14px] leading-relaxed text-[var(--ai4j-text-primary)] outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-h-[200px]", minRows >= 2 ? "min-h-[52px]" : "min-h-[26px]", disabled && "cursor-not-allowed opacity-60", className)}
         />
       </div>
     )

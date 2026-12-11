@@ -47,7 +47,7 @@ export function SessionActionModals({
   teamDisableConfirmOpen, onCloseTeamDisable, onConfirmTeamDisable,
 }: SessionActionModalsProps) {
   const { t } = useTranslation()
-  const previewCls = "rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)] line-clamp-3"
+  const previewCls = "rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)] line-clamp-3"
   return (
     <>
       <ActionDialog open={Boolean(rewindDialogTarget)} busy={rewinding} icon={<Undo2 className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("chat.rewindDialogTitle")} desc={t("chat.rewindDialogDesc")}
@@ -62,8 +62,8 @@ export function SessionActionModals({
                     {rewindMode === val && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{t(titleKey)}</div>
-                    <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">{t(descKey)}</div>
+                    <div className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t(titleKey)}</div>
+                    <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{t(descKey)}</div>
                   </div>
                 </button>
               ))}
@@ -87,15 +87,15 @@ export function SessionActionModals({
             <label className="flex items-start gap-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 transition-colors hover:border-[var(--ai4j-border-strong)] cursor-pointer">
               <input type="checkbox" checked={forkCreateWorktree} onChange={(e) => onChangeForkWorktree(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-accent)] focus:ring-[var(--ai4j-accent)] cursor-pointer" />
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{t("chat.forkCreateWorktree")}</div>
-                <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("chat.forkCreateWorktreeDesc")}</div>
+                <div className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("chat.forkCreateWorktree")}</div>
+                <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("chat.forkCreateWorktreeDesc")}</div>
               </div>
             </label>
           </div>
         )}
       </ActionDialog>
       <ActionDialog open={teamDisableConfirmOpen} maxWidth="max-w-md" icon={<Users className="h-4 w-4 text-amber-500" />} title={t("sessionModalsWave3.teamDisableTitle")}
-        desc={<>{t("sessionModalsWave3.teamDisableDescPrefix")}<code className="font-mono text-[11.5px]">team_task_*</code>{t("sessionModalsWave3.teamDisableDescSuffix")}</>}
+        desc={<>{t("sessionModalsWave3.teamDisableDescPrefix")}<code className="font-mono text-[12px]">team_task_*</code>{t("sessionModalsWave3.teamDisableDescSuffix")}</>}
         cancelLabel={t("common.cancel")} submitLabel={t("sessionModalsWave3.teamDisableConfirm")} onClose={onCloseTeamDisable} onConfirm={onConfirmTeamDisable} />
     </>
   )

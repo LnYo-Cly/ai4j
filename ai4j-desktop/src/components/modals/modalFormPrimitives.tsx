@@ -10,7 +10,7 @@ export const MODAL_SECTION_CLS = "space-y-3 rounded-xl border border-[var(--ai4j
 export const COMPACT_INPUT_CLS = "h-8 flex-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)]"
 
 export const chipCls = (active: boolean, extra?: string) => cn(
-  "rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer",
+  "rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer",
   active ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]",
   extra,
 )
@@ -22,7 +22,7 @@ export function ModalField({ label, required, hint, mutedLabel, className, child
         {label}{required && <span className="text-[var(--ai4j-danger)]">*</span>}
       </label>
       {children}
-      {hint && <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-dim)]">{hint}</p>}
+      {hint && <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-dim)]">{hint}</p>}
     </div>
   )
 }
@@ -61,7 +61,7 @@ export function SearchBox({ value, onChange, placeholder, clearAriaLabel, classN
   return (
     <div className={cn("relative flex items-center", className)}>
       <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
-      <input type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={cn("h-9 w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-8 pl-9 text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none", inputClassName)} />
+      <input type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={cn("h-9 w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-8 pl-9 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none", inputClassName)} />
       {value && <button type="button" onClick={() => onChange("")} aria-label={clearAriaLabel} className="absolute right-2.5 rounded-md p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3.5 w-3.5" /></button>}
     </div>
   )
@@ -71,7 +71,7 @@ export function EmptyStateCard({ icon, title, description, clearLabel, onClear, 
   return (
     <div className={cn("flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-6 py-12 text-center", className)}>
       {icon}
-      <p className={cn("text-[13px] text-[var(--ai4j-text-muted)]", icon && "mt-2 text-[13.5px] font-medium text-[var(--ai4j-text-primary)]")}>{title}</p>
+      <p className={cn("text-[14px] text-[var(--ai4j-text-muted)]", icon && "mt-2 text-[14px] font-medium text-[var(--ai4j-text-primary)]")}>{title}</p>
       {description && <p className="mt-1 max-w-md text-[12px] text-[var(--ai4j-text-muted)]">{description}</p>}
       {clearLabel && onClear && <button type="button" onClick={onClear} className="mt-2 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">{clearLabel}</button>}
     </div>
@@ -88,7 +88,7 @@ export function PillTabBar<T extends string>({ items, value, onChange, role, tes
         <button key={item.id} type="button" role={role ? "tab" : undefined} aria-selected={role ? value === item.id : undefined} data-testid={testIdPrefix ? `${testIdPrefix}${item.id}` : undefined} onClick={() => onChange(item.id)}
           className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-lg transition-all cursor-pointer", btnCls, value === item.id ? activeCls : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
           {item.icon}<span>{item.label}</span>
-          {typeof item.count === "number" && <span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{item.count}</span>}
+          {typeof item.count === "number" && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{item.count}</span>}
         </button>
       ))}
     </div>
@@ -98,7 +98,7 @@ export function PillTabBar<T extends string>({ items, value, onChange, role, tes
 export function SectionList({ title, count, emptyText, children }: { title?: string; count: number; emptyText: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
-      {title && <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{title}</span><span className="font-mono text-[11px]">{count}</span></div>}
+      {title && <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{title}</span><span className="font-mono text-[12px]">{count}</span></div>}
       {count === 0 ? <EmptyStateCard title={emptyText} className="py-10" /> : <div className={LIST_CARD_CLS}>{children}</div>}
     </div>
   )

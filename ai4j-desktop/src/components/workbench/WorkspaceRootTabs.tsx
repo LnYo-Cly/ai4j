@@ -6,7 +6,7 @@ import { folderBasename } from "@/lib/workspaceFolders"
 import type { WorkspaceFolderItem } from "@/types"
 
 interface WorkspaceRootTabsProps { primaryPath?: string | null; primaryName?: string; additionalFolders: WorkspaceFolderItem[]; activeRoot: string; onSelectRoot: (rootPath: string) => void }
-const tabCls = (selected: boolean) => cn("inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer", selected ? "bg-blue-50 text-blue-700 ring-1 ring-blue-500/25 dark:bg-blue-500/18 dark:text-blue-300" : "text-zinc-600 hover:bg-zinc-200/70 dark:text-zinc-400 dark:hover:bg-zinc-800")
+const tabCls = (selected: boolean) => cn("inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium transition-colors cursor-pointer", selected ? "bg-blue-50 text-blue-700 ring-1 ring-blue-500/25 dark:bg-blue-500/18 dark:text-blue-300" : "text-zinc-600 hover:bg-zinc-200/70 dark:text-zinc-400 dark:hover:bg-zinc-800")
 
 export const WorkspaceRootTabs: React.FC<WorkspaceRootTabsProps> = ({ primaryPath, primaryName, additionalFolders, activeRoot, onSelectRoot }) => {
   const { t } = useTranslation()
@@ -16,7 +16,7 @@ export const WorkspaceRootTabs: React.FC<WorkspaceRootTabsProps> = ({ primaryPat
     <div className="flex items-center gap-1 overflow-x-auto border-b border-zinc-100 bg-zinc-50/60 px-2 py-1.5 dark:border-zinc-800/80 dark:bg-zinc-900/40">
       <button type="button" onClick={() => onSelectRoot("")} title={primaryPath || primaryLabel} className={tabCls(activeRoot === "")}>
         <Folder className="h-3 w-3 shrink-0" /><span className="max-w-[110px] truncate">{primaryLabel}</span>
-        <span className="rounded bg-blue-500/12 px-1 text-[9.5px] font-semibold text-blue-600 dark:text-blue-300">{t("workspaceFolders.primaryBadge")}</span>
+        <span className="rounded bg-blue-500/12 px-1 text-[12px] font-semibold text-blue-600 dark:text-blue-300">{t("workspaceFolders.primaryBadge")}</span>
       </button>
       {additionalFolders.map((folder) => {
         const label = folder.alias?.trim() || folderBasename(folder.path)

@@ -103,12 +103,12 @@ function CodePreviewBlock({
   }
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-code)]">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11.5px]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px]">
         <div className="flex min-w-0 items-center gap-1.5">
           <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
           <span className="truncate font-mono text-[var(--ai4j-text-primary)]">{filename || "snippet"}</span>
           {language && (
-            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
               {language}
             </span>
           )}
@@ -116,7 +116,7 @@ function CodePreviewBlock({
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
         >
           {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? t("chatModern.copied") : t("chatModern.copyFullText")}</span>
@@ -162,25 +162,24 @@ export function renderStudioComponent(
       const safeExternalUrl = isSafeA2uiUrl(sourceUri) ? sourceUri : ""
 
       return (
-        <div className="border-l-2 border-[var(--ai4j-accent)]/45 pl-3 py-0.5">
+        <div className="border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] rounded-[var(--ai4j-radius-md)] pl-3 py-0.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
               {citationId && (
-                <span className="font-mono text-[11px] font-semibold text-[var(--ai4j-accent)]">
+                <span className="font-mono text-[12px] font-semibold text-[var(--ai4j-accent)]">
                   [{citationId}]
                 </span>
               )}
-              <span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+              <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                 {sourceTitle}
               </span>
               {sectionTitle && (
-                <span className="truncate text-[11.5px] text-[var(--ai4j-text-muted)]">
-                  · {sectionTitle}
+                <span className="truncate text-[12px] text-[var(--ai4j-text-muted)]"> {sectionTitle}
                 </span>
               )}
               {scoreText && (
-                <span className="font-mono text-[10.5px] tabular-nums text-[var(--ai4j-text-dim)]">
+                <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">
                   {scoreText}
                 </span>
               )}
@@ -190,7 +189,7 @@ export function renderStudioComponent(
                 <button
                   type="button"
                   onClick={() => ctx.onOpenFile?.(sourcePath)}
-                  className="font-mono text-[11px] text-[var(--ai4j-accent)] hover:underline cursor-pointer"
+                  className="font-mono text-[12px] text-[var(--ai4j-accent)] hover:underline cursor-pointer"
                 >
                   {sourcePath}
                 </button>
@@ -200,7 +199,7 @@ export function renderStudioComponent(
                   href={safeExternalUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 text-[11px] text-[var(--ai4j-accent)] hover:underline"
+                  className="inline-flex items-center gap-1 text-[12px] text-[var(--ai4j-accent)] hover:underline"
                 >
                   <span>Open</span>
                   <ExternalLink className="h-3 w-3" />
@@ -256,17 +255,17 @@ export function renderStudioComponent(
 
       return (
         <div data-a2ui-metric-tone={toneStyle.toneKey} className="min-w-0 py-0.5">
-          <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
             {toneStyle.dotClass && (
               <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", toneStyle.dotClass)} />
             )}
             <span className="truncate">{label}</span>
           </div>
-          <div className="mt-1 font-mono text-[19px] leading-tight font-semibold tracking-tight tabular-nums text-[var(--ai4j-text-primary)]">
+          <div className="mt-1 font-mono text-[20px] leading-tight font-semibold tracking-tight tabular-nums text-[var(--ai4j-text-primary)]">
             {value}
           </div>
           {detail && (
-            <div className={cn("mt-1 text-[11.5px] leading-snug break-words", toneStyle.detailClass)}>
+            <div className={cn("mt-1 text-[12px] leading-snug break-words", toneStyle.detailClass)}>
               {detail}
             </div>
           )}

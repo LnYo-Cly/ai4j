@@ -76,14 +76,14 @@ export function LocalHubCard({ transport, initialStatus = null, onConnectLocalHu
   return (
     <ServiceCardShell
       prefix="local-hub" icon={<Server className="h-4 w-4 text-blue-500" />} title={t("localHub.title")} subtitle={t("localHub.subtitle")}
-      stateLabel={`${t(`localHub.state.${st}`)} · ${st}`} stateVariant={badgeFromMap(HUB_BADGE, st)}
+      stateLabel={`${t(`localHub.state.${st}`)} ${st}`} stateVariant={badgeFromMap(HUB_BADGE, st)}
       extraBadge={status?.localEdgeRegistered && <Badge data-testid="local-hub-edge-badge" variant="emerald">{t("localHub.meta.localEdgeRegistered")}</Badge>}
       busy={busy !== null} loading={busy === "load"} active={isRunning} configOpen={configOpen}
       refreshLabel={t("localHub.refreshAction")} configLabel={configOpen ? t("localHub.hideConfigAction") : t("localHub.configureAction")}
       toggleLabel={busy === "start" ? t("localHub.starting") : busy === "stop" ? t("localHub.stopping") : isRunning ? t("localHub.stopAction") : t("localHub.startAction")}
       onRefresh={() => void runOp("load")} onToggleConfig={() => setConfigOpen((v) => !v)} onToggleActive={() => void runOp(isRunning ? "stop" : "start")}
       unavailable={status !== null && (!status.installed || st === "UNAVAILABLE")} unavailableTitle={t("localHub.unavailableTitle")}
-      unavailableBody={<p className="mt-1 font-mono text-[11.5px] opacity-90">{status?.installGuidance || t("localHub.unavailableDefaultGuidance")}</p>}
+      unavailableBody={<p className="mt-1 font-mono text-[12px] opacity-90">{status?.installGuidance || t("localHub.unavailableDefaultGuidance")}</p>}
       error={error}
       metrics={[
         { id: "local-hub-port", label: t("localHub.meta.port"), value: String(port), title: String(port) },
@@ -94,10 +94,10 @@ export function LocalHubCard({ transport, initialStatus = null, onConnectLocalHu
     >
       {configOpen && (
         <div data-testid="local-hub-config-form" className="mt-3 grid grid-cols-1 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3 sm:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-950/50">
-          <label className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400"><span>{t("localHub.form.port")}</span><Input type="number" min={1} max={65535} value={cfg.port} onChange={(e) => setCfg((c) => ({ ...c, port: e.target.value }))} className="h-8 font-mono text-[12px]" /></label>
-          <label className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400"><span>{t("localHub.form.dataDir")}</span><Input value={cfg.dataDir} onChange={(e) => setCfg((c) => ({ ...c, dataDir: e.target.value }))} placeholder={t("localHub.form.dataDirPlaceholder")} className="h-8 font-mono text-[12px]" /></label>
+          <label className="space-y-1 text-[12px] text-zinc-600 dark:text-zinc-400"><span>{t("localHub.form.port")}</span><Input type="number" min={1} max={65535} value={cfg.port} onChange={(e) => setCfg((c) => ({ ...c, port: e.target.value }))} className="h-8 font-mono text-[12px]" /></label>
+          <label className="space-y-1 text-[12px] text-zinc-600 dark:text-zinc-400"><span>{t("localHub.form.dataDir")}</span><Input value={cfg.dataDir} onChange={(e) => setCfg((c) => ({ ...c, dataDir: e.target.value }))} placeholder={t("localHub.form.dataDirPlaceholder")} className="h-8 font-mono text-[12px]" /></label>
           {([["noUi", "localHub.form.noUi"], ["autoRegisterEdge", "localHub.form.autoRegisterEdge"]] as const).map(([field, key]) => (
-            <label key={field} className="flex items-center gap-2 text-[11.5px] text-zinc-700 dark:text-zinc-300">
+            <label key={field} className="flex items-center gap-2 text-[12px] text-zinc-700 dark:text-zinc-300">
               <input type="checkbox" checked={cfg[field]} onChange={(e) => setCfg((c) => ({ ...c, [field]: e.target.checked }))} className="h-3.5 w-3.5 rounded border-zinc-300" /><span>{t(key)}</span>
             </label>
           ))}
@@ -113,18 +113,18 @@ export function LocalHubCard({ transport, initialStatus = null, onConnectLocalHu
               <CopyActionButton testId="local-hub-copy-url" copied={copiedKey === "url"} label={t("localHub.copyUrl")} copiedLabel={t("common.copied")} onClick={() => void copy("url", lanUrl)} />
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-2 text-[11.5px] sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 text-[12px] sm:grid-cols-2">
             {([["local-hub-url", "localHub.hubUrlLabel", hubUrl], [undefined, "localHub.lanUrlLabel", lanUrl]] as const).map(([tid, key, val]) => (
-              <div key={key} className="rounded-lg bg-white/90 px-2.5 py-1.5 dark:bg-zinc-950/70"><div className="text-[10.5px] text-zinc-500">{t(key)}</div><div data-testid={tid} className="font-mono text-zinc-900 dark:text-zinc-100">{val}</div></div>
+              <div key={key} className="rounded-lg bg-white/90 px-2.5 py-1.5 dark:bg-zinc-950/70"><div className="text-[12px] text-zinc-500">{t(key)}</div><div data-testid={tid} className="font-mono text-zinc-900 dark:text-zinc-100">{val}</div></div>
             ))}
           </div>
           {status?.peerJoinCommand && (
             <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span>{t("localHub.peerGuideHint")}</span>
                 <CopyActionButton variant="ghost" testId="local-hub-copy-join-cmd" copied={copiedKey === "peerCmd"} label={t("localHub.copyCommand")} copiedLabel={t("common.copied")} onClick={() => void copy("peerCmd", status.peerJoinCommand!)} />
               </div>
-              <pre className="overflow-x-auto rounded-lg bg-zinc-950 px-3 py-2 font-mono text-[11.5px] text-emerald-300">{status.peerJoinCommand}</pre>
+              <pre className="overflow-x-auto rounded-lg bg-zinc-950 px-3 py-2 font-mono text-[12px] text-emerald-300">{status.peerJoinCommand}</pre>
             </div>
           )}
         </AlertBanner>

@@ -125,11 +125,11 @@ export function CreateScheduleModal({ open, onOpenChange, ctx }: { open: boolean
               value={form.daCredRefsText}
               onChange={(e) => patch({ daCredRefsText: e.target.value })}
               placeholder={"ERP_PASSWORD=credential:v1:erp-pass\nAPI_TOKEN=env:PROD_TOKEN"}
-              className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 font-mono text-[11.5px] text-[var(--ai4j-text-primary)] outline-none focus:border-[var(--ai4j-border-strong)]"
+              className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 font-mono text-[12px] text-[var(--ai4j-text-primary)] outline-none focus:border-[var(--ai4j-border-strong)]"
             />
           </FieldRow>
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[11.5px] text-[var(--ai4j-text-secondary)]">{t("harness.system.scheduleDaReportLabel")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-secondary)]">{t("harness.system.scheduleDaReportLabel")}</span>
             <Switch checked={form.daGenerateReport} aria-label={t("harness.system.scheduleDaReportLabel")} onCheckedChange={(v) => patch({ daGenerateReport: v })} />
           </div>
         </div>

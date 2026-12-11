@@ -115,6 +115,18 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 - Match surrounding style; do not do mechanical repo-wide reformatting
 - Favor targeted edits over wide churn across modules
 
+### Desktop UI Design Principles (`ai4j-desktop/`)
+
+- **Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.**
+- Never use middot (`·`) as a UI copy separator; communicate grouping via spacing, typography weight, or layout alignment.
+- Keep copy clear, concise, and professional for developer/operator workflows without colloquialisms or coined jargon.
+- Use the **Radix UI Colors** 12-step light/dark semantic color scale (`tokens.css` & `themeEngine.ts`) strictly following Radix step roles (1–2 backgrounds, 3–5 interactive surfaces, 6–8 borders, 9–10 solid fills, 11–12 accessible text).
+- Prefer optical alignment and **concentric border radii** (`innerRadius = outerRadius - padding`) for nested containers, with `0.5px` hairline borders.
+- Keep typography within **3–4 sizes** (`12px`, `14px`, `16px`, `20px`) with **`12px` as the minimum usable font size**; express hierarchy with weight, Radix contrast steps, and spacing.
+- Keep animations minimal; when a transition is necessary, default to `250ms ease-out` (and respect reduced-motion preferences).
+- Avoid gratuitous shadows, radii, and colored left-edge card accent bars; keep Settings in a popup modal dialog rather than replacing the active workspace.
+- Minimize unnecessary decision points; place choices only where the user already intends to act.
+
 ## Testing Notes
 
 - JUnit dependency baseline is `junit:junit:4.13.2`

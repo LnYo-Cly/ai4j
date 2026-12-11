@@ -55,8 +55,8 @@ export function formatShortId(rawId: string): string {
 }
 
 export function formatProfileChip(raw: string): string {
-  const parts = raw.split("·").map((p) => p.trim()).filter(Boolean)
-  return parts.length === 2 && parts[0].toLowerCase() === parts[1].toLowerCase() ? parts[0] : parts.join(" · ") || raw
+  const parts = raw.split(/[·/]/u).map((p) => p.trim()).filter(Boolean)
+  return parts.length === 2 && parts[0].toLowerCase() === parts[1].toLowerCase() ? parts[0] : parts.join(" / ") || raw
 }
 
 type StatusVariant = "default" | "blue" | "emerald" | "amber" | "rose" | "violet"

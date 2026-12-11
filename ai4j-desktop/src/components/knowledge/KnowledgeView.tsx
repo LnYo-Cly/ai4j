@@ -452,7 +452,7 @@ export function KnowledgeView({
             <button
               type="button" data-testid="knowledge-tree-toggle" onClick={() => setTreeOpen(false)}
               aria-label={t("sidebar.collapseSidebar")} title={t("sidebar.collapseSidebar")}
-              className="flex h-8 shrink-0 items-center justify-center gap-1.5 border-t border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              className="flex h-8 shrink-0 items-center justify-center gap-1.5 border-t border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
             >
               <PanelLeftClose className="h-3.5 w-3.5" /><span>{t("sidebar.collapseSidebar")}</span>
             </button>

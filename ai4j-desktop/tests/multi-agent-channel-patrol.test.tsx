@@ -208,7 +208,7 @@ describe("Phase 2: Worker/SubAgent clarity, unified channel & Rex patrol grid", 
           />
         </I18nextProvider>,
       )
-      expect(overviewHtml).toContain("Worker · Worktree")
+      expect(overviewHtml).toContain("Worker / Worktree")
       expect(overviewHtml).toContain("SubAgent")
       expect(overviewHtml).toContain("Squad")
       expect(/[\u4e00-\u9fff]/.test(overviewHtml)).toBe(false)

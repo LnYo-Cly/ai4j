@@ -58,10 +58,10 @@ export function KnowledgeSemanticUpgradeContent({
     <div className="space-y-3" data-testid="kb-upgrade-popover">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <div className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledgeV3.upgrade.title")}
           </div>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
             {t("knowledgeV3.upgrade.subtitle")}
           </p>
         </div>
@@ -78,19 +78,19 @@ export function KnowledgeSemanticUpgradeContent({
 
       {/* Plain-Language Current Mode Summary */}
       <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 space-y-1">
-        <div className="text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+        <div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">
           {t("knowledgeV3.upgrade.currentModeLabel")}
         </div>
         <div className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
           {t(`knowledgeV3.modes.${mode}`)}
         </div>
-        <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
+        <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
           {t(`knowledgeV3.modes.${mode}_DESC`)}
         </p>
       </div>
 
       {loading && !discovery && (
-        <div className="flex items-center gap-2 py-4 text-[11.5px] text-[var(--ai4j-text-muted)]">
+        <div className="flex items-center gap-2 py-4 text-[12px] text-[var(--ai4j-text-muted)]">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" />
           <span>{t("knowledgeV3.upgrade.discovering")}</span>
         </div>
@@ -99,7 +99,7 @@ export function KnowledgeSemanticUpgradeContent({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11px] text-[var(--ai4j-danger)]"
+          className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-danger)]"
         >
           {errorMsg}
         </div>
@@ -107,10 +107,10 @@ export function KnowledgeSemanticUpgradeContent({
 
       {reindexPrompt && onRequestReindex && (
         <div className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] p-2.5 space-y-2">
-          <div className="text-[11.5px] font-semibold text-[var(--ai4j-warning)]">
+          <div className="text-[12px] font-semibold text-[var(--ai4j-warning)]">
             {t("knowledgeV3.upgrade.reindexPromptTitle")}
           </div>
-          <p className="text-[11px] text-[var(--ai4j-text-secondary)]">
+          <p className="text-[12px] text-[var(--ai4j-text-secondary)]">
             {t("knowledgeV3.upgrade.reindexPromptDesc")}
           </p>
           <Button variant="primary" size="sm" className="w-full" onClick={onRequestReindex}>
@@ -124,15 +124,15 @@ export function KnowledgeSemanticUpgradeContent({
         <>
           {/* Reusable Chat Providers (never exposes raw API keys) */}
           <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ai4j-text-secondary)]">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
               <KeyRound className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
               <span>{t("knowledgeV3.upgrade.reusableProvidersHeading")}</span>
             </div>
-            <p className="text-[10.5px] text-[var(--ai4j-text-muted)]">
+            <p className="text-[12px] text-[var(--ai4j-text-muted)]">
               {t("knowledgeV3.upgrade.reusableProvidersHint")}
             </p>
             {providers.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-[var(--ai4j-border-default)] px-2.5 py-2 text-[11px] text-[var(--ai4j-text-muted)]">
+              <div className="rounded-lg border border-dashed border-[var(--ai4j-border-default)] px-2.5 py-2 text-[12px] text-[var(--ai4j-text-muted)]">
                 {t("knowledgeV3.upgrade.noReusableProviders")}
               </div>
             ) : (
@@ -162,18 +162,18 @@ export function KnowledgeSemanticUpgradeContent({
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[11.5px] font-semibold text-[var(--ai4j-text-primary)]">
+                          <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                             {opt.profileName || opt.provider}
                           </span>
                           {opt.active && (
-                            <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--ai4j-accent)]">
+                            <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]">
                               {t("knowledgeV3.upgrade.activeTag")}
                             </span>
                           )}
                         </div>
-                        <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                        <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                           {opt.recommendedModel}
-                          {opt.secretMasked ? ` · ${opt.secretMasked}` : ""}
+                          {opt.secretMasked ? ` ${opt.secretMasked}` : ""}
                         </div>
                       </div>
                       <Button
@@ -202,14 +202,14 @@ export function KnowledgeSemanticUpgradeContent({
 
           {/* Local Ollama Discovery */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--ai4j-text-secondary)]">
+            <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
               <span className="inline-flex items-center gap-1.5">
                 <Cpu className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
                 <span>{t("knowledgeV3.upgrade.ollamaHeading")}</span>
               </span>
               <span
                 className={cn(
-                  "font-mono text-[10px]",
+                  "font-mono text-[12px]",
                   ollama?.reachable
                     ? "text-[var(--ai4j-success)]"
                     : "text-[var(--ai4j-text-dim)]",
@@ -232,7 +232,7 @@ export function KnowledgeSemanticUpgradeContent({
                         data-testid={`kb-upgrade-ollama-${modelName}`}
                         className="flex items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2"
                       >
-                        <span className="truncate font-mono text-[11.5px] text-[var(--ai4j-text-primary)]">
+                        <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-primary)]">
                           {modelName}
                         </span>
                         <Button
@@ -255,7 +255,7 @@ export function KnowledgeSemanticUpgradeContent({
                   })}
                 </div>
               ) : (
-                <div className="rounded-lg border border-dashed border-[var(--ai4j-border-default)] px-2.5 py-2 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                <div className="rounded-lg border border-dashed border-[var(--ai4j-border-default)] px-2.5 py-2 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV3.upgrade.ollamaNoEmbedModels", {
                     model: ollama.recommendedModel || "nomic-embed-text",
                   })}
@@ -385,7 +385,7 @@ export function KnowledgeSemanticUpgradePopover({
       data-testid="kb-mode-badge"
       data-plain-mode={mode}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer",
+        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] font-medium transition-colors cursor-pointer",
         mode === "SEMANTIC_ENHANCED"
           ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
           : mode === "WIKI_INDEX"

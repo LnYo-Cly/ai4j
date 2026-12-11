@@ -28,8 +28,8 @@ export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, sear
               className="px-5 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
               title={<>
                 <span className={cn("h-2 w-2 shrink-0 rounded-full", !p.enabled ? "bg-[var(--ai4j-border-strong)]" : p.error ? "bg-rose-500" : p.status === "active" || p.status === "loaded" ? "bg-emerald-500" : "bg-amber-400")} />
-                <span className="truncate text-[13.5px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</span>
-                <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">v{p.version}</span>
+                <span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</span>
+                <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{p.version}</span>
               </>}
               sub={<p className="mt-0.5 truncate pl-4 text-[12px] text-[var(--ai4j-text-muted)]">{p.error ? <span className="text-[var(--ai4j-danger)]">{p.error}</span> : p.description || p.id}</p>}
               right={<>
@@ -43,7 +43,7 @@ export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, sear
           ))}
         </div>
       )}
-      <p className="px-1 font-mono text-[11px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installed.dirLabel", { dir: pluginsDir || "~/.ai4j/plugins" })}</p>
+      <p className="px-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installed.dirLabel", { dir: pluginsDir || "~/.ai4j/plugins" })}</p>
     </div>
   )
 }

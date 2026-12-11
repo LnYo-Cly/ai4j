@@ -98,7 +98,7 @@ function SparklineChart({ model }: { model: A2uiChartModel }) {
   return (
     <div data-a2ui-chart="sparkline" className="w-full min-w-0">
       <div className="mb-1 flex items-baseline justify-between gap-2">
-        <span className="truncate text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
+        <span className="truncate text-[12px] font-medium text-[var(--ai4j-text-muted)]">
           {model.title || s.name}
         </span>
         {activePt && (
@@ -170,7 +170,7 @@ function CartesianChart({ model }: { model: A2uiChartModel }) {
             {model.title}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--ai4j-text-muted)]">
           {model.series.length > 1 &&
             model.series.map((s, sIdx) => (
               <span key={`${s.name}-${sIdx}`} className="inline-flex items-center gap-1.5">
@@ -184,7 +184,7 @@ function CartesianChart({ model }: { model: A2uiChartModel }) {
           {hoverIdx !== null && (
             <span
               data-a2ui-chart-tooltip="true"
-              className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[11px] tabular-nums text-[var(--ai4j-text-primary)]"
+              className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-primary)]"
             >
               {model.labels[hoverIdx]}:{" "}
               {model.series
@@ -193,7 +193,7 @@ function CartesianChart({ model }: { model: A2uiChartModel }) {
                     ? `${s.name} ${formatTickValue(s.data[hoverIdx] ?? 0, model.yUnit)}`
                     : formatTickValue(s.data[hoverIdx] ?? 0, model.yUnit),
                 )
-                .join(" · ")}
+                .join(" / ")}
             </span>
           )}
         </div>

@@ -226,7 +226,7 @@ export function KnowledgeDistillBody({
       />
 
       {!hasTurns && (
-        <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11.5px] text-[var(--ai4j-text-muted)]">
+        <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-text-muted)]">
           {t("knowledgeV2.distill.noTurnsHint")}
         </div>
       )}
@@ -254,7 +254,7 @@ export function KnowledgeDistillBody({
         <div
           role="alert"
           data-testid="distill-validation-warning"
-          className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11.5px] text-[var(--ai4j-warning)]"
+          className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]"
         >
           {t("knowledgeV2.distill.validationMissingFields", { count: invalidSelectedCount })}
         </div>
@@ -263,7 +263,7 @@ export function KnowledgeDistillBody({
       {/* Candidate Approval List */}
       <div className="max-h-[46vh] space-y-3 overflow-y-auto pr-1">
         {previewMeta && (
-          <div className="text-[11px] text-[var(--ai4j-text-muted)]">
+          <div className="text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledgeV2.distill.analyzedMeta", {
               turns: previewMeta.analyzedTurnCount,
               count: candidates.length,
@@ -311,20 +311,20 @@ export function KnowledgeDistillBody({
                       className="h-4 w-4 rounded accent-[var(--ai4j-accent)]"
                     />
                     <span>
-                      #{idx + 1} · {cand.title || cand.candidateId}
+                      #{idx + 1} {cand.title || cand.candidateId}
                     </span>
                   </label>
 
                   <div className="flex items-center gap-1.5">
                     {typeof cand.confidence === "number" && (
-                      <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+                      <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                         {(cand.confidence * 100).toFixed(0)}%
                       </span>
                     )}
                     {isConflict ? (
                       <span
                         data-testid={`distill-badge-conflict-${cand.candidateId}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-danger-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ai4j-danger)]"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-danger-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--ai4j-danger)]"
                       >
                         <ShieldAlert className="h-3 w-3" />
                         {t("knowledgeV2.distill.statusConflict")}
@@ -332,13 +332,13 @@ export function KnowledgeDistillBody({
                     ) : isDuplicate ? (
                       <span
                         data-testid={`distill-badge-duplicate-${cand.candidateId}`}
-                        className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ai4j-warning)]"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] font-semibold text-[var(--ai4j-warning)]"
                       >
                         <AlertTriangle className="h-3 w-3" />
                         {t("knowledgeV2.distill.statusDuplicate")}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-success)]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-success)]">
                         <CheckCircle2 className="h-3 w-3" />
                         {t("knowledgeV2.distill.statusNone")}
                       </span>
@@ -351,7 +351,7 @@ export function KnowledgeDistillBody({
                   <div
                     data-testid={`distill-conflict-box-${cand.candidateId}`}
                     className={cn(
-                      "rounded-lg border p-2.5 text-[11px] space-y-1",
+                      "rounded-lg border p-2.5 text-[12px] space-y-1",
                       isConflict
                         ? "border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]"
                         : "border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-warning)]",
@@ -368,11 +368,11 @@ export function KnowledgeDistillBody({
                       <div className="text-[var(--ai4j-text-secondary)]">{cand.conflictReason}</div>
                     )}
                     {cand.matchedSnippet && (
-                      <blockquote className="rounded border-l-2 border-current bg-[var(--ai4j-surface-0)] px-2 py-1 font-mono text-[10.5px] text-[var(--ai4j-text-primary)]">
+                      <blockquote className="rounded border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1 font-mono text-[12px] text-[var(--ai4j-text-primary)]">
                         {cand.matchedSnippet}
                       </blockquote>
                     )}
-                    <div className="text-[10.5px] text-[var(--ai4j-text-muted)]">
+                    <div className="text-[12px] text-[var(--ai4j-text-muted)]">
                       {t("knowledgeV2.distill.conflictUncheckedHint")}
                     </div>
                   </div>
@@ -381,7 +381,7 @@ export function KnowledgeDistillBody({
                 {/* Editable Card Fields */}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                   <div className="sm:col-span-7">
-                    <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                    <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                       {t("knowledgeV2.distill.fieldTitle")}
                     </label>
                     <Input
@@ -393,7 +393,7 @@ export function KnowledgeDistillBody({
                     />
                   </div>
                   <div className="sm:col-span-5">
-                    <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                    <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                       {t("knowledgeV2.distill.fieldLayer")}
                     </label>
                     <select
@@ -409,7 +409,7 @@ export function KnowledgeDistillBody({
                 </div>
 
                 <div>
-                  <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                  <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                     {t("knowledgeV2.distill.fieldQuestion")}
                   </label>
                   <Input
@@ -422,7 +422,7 @@ export function KnowledgeDistillBody({
                 </div>
 
                 <div>
-                  <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                  <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                     {t("knowledgeV2.distill.fieldAnswer")}
                   </label>
                   <textarea
@@ -438,7 +438,7 @@ export function KnowledgeDistillBody({
                 </div>
 
                 <div>
-                  <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                  <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                     {t("knowledgeV2.distill.fieldEntities")}
                   </label>
                   <Input
@@ -458,7 +458,7 @@ export function KnowledgeDistillBody({
                       setEntitiesDrafts((prev) => ({ ...prev, [cand.candidateId]: parsed.join(", ") }))
                     }}
                     {...ime.compositionProps}
-                    className="h-7 text-[11.5px]"
+                    className="h-7 text-[12px]"
                   />
                 </div>
               </div>

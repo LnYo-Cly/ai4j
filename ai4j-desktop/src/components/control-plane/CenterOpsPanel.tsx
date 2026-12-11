@@ -174,7 +174,7 @@ export function CenterOpsPanel({
                   { value: "dispatch", label: t("centerDispatch.tabLabel") }, { value: "peers", label: t("centerPeers.tabLabel") },
                 ]} />
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ai4j-text-muted)] sm:gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)] sm:gap-2">
                 <span data-testid="center-sse-badge" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-0.5">
                   <span className={`h-2 w-2 rounded-full ${sseDot}`} /><Radio className="h-3 w-3 text-[var(--ai4j-accent)]" />
                   <span className="hidden sm:inline">{t(`center.sse.${state.sseStatus}`)}</span><span className="font-mono text-[var(--ai4j-text-dim)]">{t("center.sse.seqLabel", { seq: state.lastEventSeq })}</span>

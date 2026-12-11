@@ -179,8 +179,8 @@ export function AppModalsHost(p: AppModalsHostProps) {
           <DialogContent data-testid="iceberg-secret-entry-card">
             <DialogHeader><DialogTitle className="flex items-center gap-1.5"><KeyRound className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /><span>{t("iceberg.secretCardTitle")}</span></DialogTitle><DialogDescription>{t("iceberg.secretCardDesc")}</DialogDescription></DialogHeader>
             <div className="space-y-2.5 pt-2">
-              {secretUi.err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11.5px] text-rose-600 dark:text-rose-300">{secretUi.err}</div>}
-              <div className="flex items-center gap-1.5">{(["runtime", "provider"] as const).map((tgt) => <button key={tgt} type="button" onClick={() => patchSecret({ target: tgt })} className={cn("cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium", secret.target === tgt ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] text-[var(--ai4j-text-muted)]")}>{tgt === "runtime" ? "Runtime Vault" : "Provider"}</button>)}</div>
+              {secretUi.err && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[12px] text-rose-600 dark:text-rose-300">{secretUi.err}</div>}
+              <div className="flex items-center gap-1.5">{(["runtime", "provider"] as const).map((tgt) => <button key={tgt} type="button" onClick={() => patchSecret({ target: tgt })} className={cn("cursor-pointer rounded-md border px-2 py-0.5 text-[12px] font-medium", secret.target === tgt ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] text-[var(--ai4j-text-muted)]")}>{tgt === "runtime" ? "Runtime Vault" : "Provider"}</button>)}</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Input data-testid="secret-vault-name" value={secret.name} onChange={(e) => patchSecret({ name: e.target.value })} placeholder={t("iceberg.secretNamePlaceholder")} autoComplete="off" className="h-8 text-[12px]" />
                 <Input data-testid="secret-vault-value" type="password" value={secret.value} onChange={(e) => patchSecret({ value: e.target.value })} onKeyDown={(e) => {
@@ -192,7 +192,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
                 <Input value={secret.baseUrl} onChange={(e) => patchSecret({ baseUrl: e.target.value })} placeholder="Base URL (optional)" autoComplete="off" className="h-8 text-[12px]" />
                 <Input value={secret.model} onChange={(e) => patchSecret({ model: e.target.value })} placeholder="Model (optional)" autoComplete="off" className="h-8 text-[12px]" />
               </div>
-              {secretUi.saved && <span data-testid="secret-vault-saved" className="inline-flex items-center gap-1 text-[11.5px] text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{t("iceberg.secretSavedNotice")}</span>}
+              {secretUi.saved && <span data-testid="secret-vault-saved" className="inline-flex items-center gap-1 text-[12px] text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{t("iceberg.secretSavedNotice")}</span>}
             </div>
             <DialogFooter>
               <Button variant="outline" size="sm" onClick={() => iceberg.setShowSecretEntryCard(false)}>{t("common.close")}</Button>
@@ -201,7 +201,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
           </DialogContent>
         </Dialog>
       )}
-      <Toaster position="bottom-right" theme={chrome.theme} richColors toastOptions={{ className: "text-[12.5px] font-sans" }} />
+      <Toaster position="bottom-right" theme={chrome.theme} richColors toastOptions={{ className: "text-[12px] font-sans" }} />
     </>
   )
 }

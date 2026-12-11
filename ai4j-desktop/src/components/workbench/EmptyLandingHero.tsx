@@ -39,12 +39,12 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
       <div className="ai4j-reveal-up flex w-full max-w-[740px] flex-col items-center">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-[var(--ai4j-shadow-sm)]"><BrandMark className="h-6 w-6 shrink-0" /></div>
-          <h2 className="text-[22px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("chat.heroTitle")}</h2>
+          <h2 className="text-[20px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("chat.heroTitle")}</h2>
         </div>
         {brief && !isNoProject && (
           <button type="button" onClick={p.onOpenHarnessBrief} className="mb-5 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3.5 py-1.5 text-[12px] text-[var(--ai4j-accent)] shadow-2xs transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer">
             <Sparkles className="h-3.5 w-3.5 shrink-0" /><span className="font-medium">{t("chat.morningBriefPill", { date: brief.date })}</span>
-            <span className="truncate font-mono text-[11px] tabular-nums opacity-80">{t("chat.morningBriefStats", { facts: brief.activeFactsCount ?? 0, review: brief.inReviewTasks ?? 0 })}</span>
+            <span className="truncate font-mono text-[12px] tabular-nums opacity-80">{t("chat.morningBriefStats", { facts: brief.activeFactsCount ?? 0, review: brief.inReviewTasks ?? 0 })}</span>
             <ArrowRight className="h-3 w-3 shrink-0 opacity-70" />
           </button>
         )}
@@ -52,13 +52,13 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <WorkspacePickerPopover workspaceName={p.workspaceName} activeWorkspacePath={p.activeWorkspacePath} workspaces={p.workspaces ?? []} switchingWorkspacePath={p.switchingWorkspacePath ?? null} bordered side="bottom" align="start" onSwitchWorkspace={(path) => p.onSwitchWorkspace?.(path)} onSelectNoProject={() => p.onSelectNoProject?.()} onOpenCreateWorkspace={() => p.onOpenCreateWorkspace?.()} />
             {!isNoProject && p.branchSlot ? p.branchSlot : !isNoProject && p.activeWorkspaceBranch && (
-              <span className="hidden items-center gap-1 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-1 font-mono text-[11px] text-[var(--ai4j-text-muted)] sm:inline-flex">
+              <span className="hidden items-center gap-1 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-1 font-mono text-[12px] text-[var(--ai4j-text-muted)] sm:inline-flex">
                 <GitBranch className="h-3 w-3 opacity-70" /><span className="max-w-[120px] truncate">{p.activeWorkspaceBranch}</span>
-                {p.gitChangedFilesCount > 0 && <span className="ml-0.5 rounded bg-amber-500/15 px-1 text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{p.gitChangedFilesCount}</span>}
+                {p.gitChangedFilesCount > 0 && <span className="ml-0.5 rounded bg-amber-500/15 px-1 text-[12px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{p.gitChangedFilesCount}</span>}
               </span>
             )}
           </div>
-          {!isNoProject && <button type="button" onClick={p.onOpenRightWorkspaceFiles} className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelRight className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t("chat.openRightWorkspace")}</span></button>}
+          {!isNoProject && <button type="button" onClick={p.onOpenRightWorkspaceFiles} className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelRight className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t("chat.openRightWorkspace")}</span></button>}
         </div>
         {p.canRedo && (
           <div className="mb-2.5 flex justify-center">
@@ -69,7 +69,7 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           {starterPrompts.map((prompt) => <button key={prompt} type="button" onClick={() => p.onSelectStarterPrompt(prompt)} className="ai4j-interactive rounded-xl border border-[var(--ai4j-border-subtle)] bg-transparent px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)] hover:-translate-y-[1px] hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] hover:shadow-[var(--ai4j-shadow-sm)] active:translate-y-0 cursor-pointer">{prompt}</button>)}
         </div>
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--ai4j-text-dim)]">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--ai4j-text-dim)]">
           {hints.map(([kbd, key]) => <span key={key} className="inline-flex items-center gap-1.5"><Kbd size="xs">{kbd}</Kbd><span>{t(key)}</span></span>)}
         </div>
       </div>

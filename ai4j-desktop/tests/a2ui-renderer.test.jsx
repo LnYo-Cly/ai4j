@@ -464,7 +464,7 @@ test("Slice B: renders DataTable, ProgressBar, StatusBadge, streaming anchor ske
   expect(collapsedHtml).toContain('data-a2ui-collapsed="true"')
   expect(collapsedHtml).toContain('aria-expanded="false"')
   expect(collapsedHtml).toContain("Repo Gate Summary")
-  expect(collapsedHtml).toContain("1 table · 1 progress")
+  expect(collapsedHtml).toContain("1 table / 1 progress")
   expect(collapsedHtml).toContain("Archived")
   expect(collapsedHtml).not.toContain('data-a2ui-table="true"')
 

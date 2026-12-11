@@ -12,7 +12,7 @@ const LazyWebHostedHubShell = lazy(() =>
 const Splash = () => (
   <div
     role="status"
-    className="flex h-[100dvh] w-screen items-center justify-center bg-[var(--ai4j-surface-0)] text-[13px] text-[var(--ai4j-text-muted)]"
+    className="flex h-[100dvh] w-screen items-center justify-center bg-[var(--ai4j-surface-0)] text-[14px] text-[var(--ai4j-text-muted)]"
   >
     AI4J Studio…
   </div>
@@ -27,21 +27,21 @@ export function WebHostedWorkbenchReturnPill({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="fixed top-[calc(0.5rem+env(safe-area-inset-top))] left-1/2 z-[var(--ai4j-z-floating-toolbar,95)] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
-      {nodeLabel && (
-        <span className="hidden max-w-[140px] truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)] sm:inline">
-          {t("webHub.connectedNodeBanner", { node: nodeLabel })}
-        </span>
-      )}
+    <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 text-[12px] text-[var(--ai4j-text-primary)]">
       <button
         type="button"
         data-testid="web-hub-return-console"
         onClick={onReturnToHub}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-medium text-[var(--ai4j-accent)] transition-colors hover:opacity-90"
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-[var(--ai4j-radius-sm)] bg-[var(--radix-blue-3)] px-2.5 py-1 font-medium text-[var(--radix-blue-11)] transition-colors duration-250 ease-out hover:opacity-90"
       >
-        <ArrowLeft className="h-3 w-3" />
+        <ArrowLeft className="h-3.5 w-3.5" />
         <span>{t("webHub.backToHubConsole")}</span>
       </button>
+      {nodeLabel && (
+        <span className="min-w-0 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
+          {t("webHub.connectedNodeBanner", { node: nodeLabel })}
+        </span>
+      )}
     </div>
   )
 }
@@ -78,17 +78,24 @@ export function AppEntryGate() {
       </Suspense>
     )
   }
-  return (
-    <>
-      <Suspense fallback={<Splash />}>
-        <LazyStudioApp />
-      </Suspense>
-      {forceWorkbench && probe?.isHubHost && (
+  if (forceWorkbench && probe?.isHubHost) {
+    return (
+      <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         <WebHostedWorkbenchReturnPill
           nodeLabel={selectedHubNode?.displayName || selectedHubNode?.nodeId || null}
           onReturnToHub={() => setForceWorkbench(false)}
         />
-      )}
-    </>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <Suspense fallback={<Splash />}>
+            <LazyStudioApp />
+          </Suspense>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <Suspense fallback={<Splash />}>
+      <LazyStudioApp />
+    </Suspense>
   )
 }

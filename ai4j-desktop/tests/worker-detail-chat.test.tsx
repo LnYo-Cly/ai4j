@@ -893,14 +893,14 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
         expect(lockedModelBtn).not.toBeNull()
         expect(lockedModelBtn!.disabled).toBe(true)
         expect(lockedModelBtn!.getAttribute("aria-disabled")).toBe("true")
-        expect(lockedModelBtn!.textContent).toContain("claude-sonnet-4 · pool-alpha")
+        expect(lockedModelBtn!.textContent).toContain("claude-sonnet-4 pool-alpha")
         expect(getReactProps(lockedModelBtn!).onClick).toBeUndefined()
 
         // Clicking locked model must not open any menu or change text
         lockedModelBtn!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
         expect(container.querySelector('[role="menu"]')).toBeNull()
         expect(container.querySelector('[role="listbox"]')).toBeNull()
-        expect(lockedModelBtn!.textContent).toContain("claude-sonnet-4 · pool-alpha")
+        expect(lockedModelBtn!.textContent).toContain("claude-sonnet-4 pool-alpha")
 
         // 2) Reused InlineTokenComposer is active for running Worker; send button disabled until text typed
         const editor = container.querySelector('[role="textbox"]')
@@ -953,7 +953,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
         expect(container.querySelector('[data-testid="worker-steer-send-btn"]')!.disabled).toBe(true)
         const doneLocked = container.querySelector('[data-testid="worker-locked-model"]')
         expect(doneLocked!.disabled).toBe(true)
-        expect(doneLocked!.textContent).toContain("gpt-4.1 · sdk-default")
+        expect(doneLocked!.textContent).toContain("gpt-4.1 sdk-default")
 
         const followBtn = container
           .querySelectorAll("button")
@@ -974,7 +974,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
           [],
           "gpt-5",
         ).label,
-      ).toBe("gpt-5 · sdk-default")
+      ).toBe("gpt-5 / sdk-default")
     } finally {
       await i18n.changeLanguage(prevLang)
     }

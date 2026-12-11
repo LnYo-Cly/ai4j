@@ -192,7 +192,7 @@ export function renderSlotOutput(raw: ReactNode | DeclarativeSlotNode | null | u
   if (raw == null) return null
   if (!isDeclarativeSlotNode(raw)) return raw as ReactNode
   if (raw.kind === "pill") {
-    const cls = cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium bg-zinc-100/80 dark:bg-zinc-800/80", PILL_TONES[raw.tone ?? ""] ?? "text-zinc-500 dark:text-zinc-400")
+    const cls = cn("inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] font-medium bg-zinc-100/80 dark:bg-zinc-800/80", PILL_TONES[raw.tone ?? ""] ?? "text-zinc-500 dark:text-zinc-400")
     return <span title={raw.title} className={cls}>{raw.text}</span>
   }
   if (raw.kind === "text") return <span className="text-xs text-zinc-600 dark:text-zinc-300">{raw.text}</span>
@@ -204,13 +204,13 @@ export function renderSlotOutput(raw: ReactNode | DeclarativeSlotNode | null | u
         {raw.heading && (
           <div>
             <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">{raw.heading}</div>
-            {raw.subtitle && <div className="mt-0.5 text-[11px] text-zinc-500">{raw.subtitle}</div>}
+            {raw.subtitle && <div className="mt-0.5 text-[12px] text-zinc-500">{raw.subtitle}</div>}
           </div>
         )}
         <div className="grid grid-cols-1 gap-2">
           {raw.items.map((item, idx) => (
             <div key={`${item.label}-${idx}`} className="flex items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/60">
-              <span className="text-[11px] text-zinc-500">{item.label}</span>
+              <span className="text-[12px] text-zinc-500">{item.label}</span>
               <span className="font-mono text-xs font-medium text-zinc-800 dark:text-zinc-100">{item.value}</span>
             </div>
           ))}
@@ -227,9 +227,9 @@ export function renderSlotOutput(raw: ReactNode | DeclarativeSlotNode | null | u
             <div key={`${item.title}-${idx}`} className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-2.5 py-1.5 text-xs dark:border-zinc-800">
               <div className="min-w-0">
                 <div className="truncate font-medium text-zinc-800 dark:text-zinc-100">{item.title}</div>
-                {item.subtitle && <div className="truncate text-[11px] text-zinc-500">{item.subtitle}</div>}
+                {item.subtitle && <div className="truncate text-[12px] text-zinc-500">{item.subtitle}</div>}
               </div>
-              {item.badge && <span className="ml-2 shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{item.badge}</span>}
+              {item.badge && <span className="ml-2 shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[12px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{item.badge}</span>}
             </div>
           ))}
         </div>
@@ -258,7 +258,7 @@ export class SlotErrorBoundary extends Component<SlotBoundaryProps, { hasError: 
     const pluginId = ownerId.startsWith("plugin:") ? ownerId.slice(7) : null
     if (compact) {
       return (
-        <span title={`${slotId} (${ownerId}): ${this.state.errorMessage}`} className="inline-flex items-center gap-1 rounded-md border border-rose-200/80 bg-rose-50/80 px-1.5 py-0.5 text-[10.5px] text-rose-700 dark:border-rose-900/70 dark:bg-rose-500/15 dark:text-rose-300">
+        <span title={`${slotId} (${ownerId}): ${this.state.errorMessage}`} className="inline-flex items-center gap-1 rounded-md border border-rose-200/80 bg-rose-50/80 px-1.5 py-0.5 text-[12px] text-rose-700 dark:border-rose-900/70 dark:bg-rose-500/15 dark:text-rose-300">
           <AlertTriangle className="h-3 w-3 shrink-0" />
           <span className="max-w-[120px] truncate">{pluginId || ownerId}</span>
           {pluginId && onDisablePlugin && <button type="button" onClick={() => onDisablePlugin(pluginId)} className="ml-0.5 underline hover:text-rose-900 dark:hover:text-rose-100 cursor-pointer">停用</button>}
@@ -267,17 +267,17 @@ export class SlotErrorBoundary extends Component<SlotBoundaryProps, { hasError: 
     }
     return (
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/85 bg-rose-50/70 px-3 py-2 text-[11.5px] text-rose-800 dark:border-rose-900/70 dark:bg-rose-500/12 dark:text-rose-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/85 bg-rose-50/70 px-3 py-2 text-[12px] text-rose-800 dark:border-rose-900/70 dark:bg-rose-500/12 dark:text-rose-200">
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
             <div className="min-w-0">
-              <div className="truncate font-medium">插件插槽异常 · <span className="font-mono">{slotId}</span></div>
-              <div className="truncate text-[10.5px] opacity-80">{pluginId || ownerId}: {this.state.errorMessage}</div>
+              <div className="truncate font-medium">插件插槽异常 <span className="font-mono">{slotId}</span></div>
+              <div className="truncate text-[12px] opacity-80">{pluginId || ownerId}: {this.state.errorMessage}</div>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <button type="button" onClick={() => this.setState({ hasError: false, errorMessage: "" })} className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-zinc-900 dark:text-rose-300 cursor-pointer">重试</button>
-            {pluginId && onDisablePlugin && <button type="button" onClick={() => onDisablePlugin(pluginId)} className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-700 cursor-pointer">停用插件</button>}
+            <button type="button" onClick={() => this.setState({ hasError: false, errorMessage: "" })} className="rounded-md border border-rose-200 bg-white px-2 py-0.5 text-[12px] font-medium text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:bg-zinc-900 dark:text-rose-300 cursor-pointer">重试</button>
+            {pluginId && onDisablePlugin && <button type="button" onClick={() => onDisablePlugin(pluginId)} className="rounded-md bg-rose-600 px-2 py-0.5 text-[12px] font-medium text-white hover:bg-rose-700 cursor-pointer">停用插件</button>}
           </div>
         </div>
         {fallback ?? null}

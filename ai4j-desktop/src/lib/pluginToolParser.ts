@@ -167,5 +167,5 @@ export function formatPluginCollapsedSubtitle(tool: PluginToolLike): string {
   const a2ui = extractPluginA2uiSurface({ toolId: tool.id, pluginId: cls.pluginId, pluginTool: cls.pluginTool, rawOutput: tool.rawOutput || tool.summary })
   return [cls.pluginId && cls.pluginTool ? `${cls.pluginId} / ${cls.pluginTool}` : tool.target || "", argHint, a2ui.headerSummary || ""]
     .filter(Boolean)
-    .join(" · ")
+    .join(" / ")
 }

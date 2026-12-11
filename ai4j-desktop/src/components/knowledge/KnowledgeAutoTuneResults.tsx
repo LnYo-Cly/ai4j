@@ -67,10 +67,10 @@ export function KnowledgeAutoTuneResults({
     return (
       <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-5 text-center space-y-2.5">
         <Sparkles className="mx-auto h-5 w-5 text-[var(--ai4j-accent)]" />
-        <div className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+        <div className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
           {t("knowledgeV2.autoTune.results.emptyTitle")}
         </div>
-        <p className="text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+        <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
           {t("knowledgeV2.autoTune.results.emptyDesc")}
         </p>
         <Button variant="primary" size="sm" onClick={onGoToRun}>
@@ -108,10 +108,10 @@ export function KnowledgeAutoTuneResults({
           data-testid="kb-autotune-plain-summary"
           className="rounded-xl border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-2.5 space-y-1"
         >
-          <div className="text-[11px] font-semibold text-[var(--ai4j-accent)]">
+          <div className="text-[12px] font-semibold text-[var(--ai4j-accent)]">
             {t("knowledgeV3.autoTune.plainSummaryTitle")}
           </div>
-          <p className="text-[11.5px] leading-relaxed text-[var(--ai4j-text-primary)]">
+          <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-primary)]">
             {plainSummary}
           </p>
         </div>
@@ -119,11 +119,11 @@ export function KnowledgeAutoTuneResults({
       {/* Summary Header Card */}
       <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ai4j-accent)]">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--ai4j-accent)]">
             <Sparkles className="h-3 w-3" />
             {t("knowledgeV2.autoTune.results.recommendedBadge")}: {report.recommendedVariantName}
           </span>
-          <span className="font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+          <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledgeV2.autoTune.results.elapsedMeta", {
               ms: report.elapsedMs ?? 0,
               cases: report.caseCount ?? 0,
@@ -132,12 +132,12 @@ export function KnowledgeAutoTuneResults({
           </span>
         </div>
         {summaryText && (
-          <p className="text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+          <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
             {summaryText}
           </p>
         )}
         {report.restrictedToLexicalOnly && (
-          <div className="rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[10.5px] text-[var(--ai4j-warning)]">
+          <div className="rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-warning)]">
             {t("knowledgeV2.autoTune.run.lexicalOnlyNote")}
           </div>
         )}
@@ -182,13 +182,13 @@ export function KnowledgeAutoTuneResults({
               key={kpi.label}
               className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2.5 py-2"
             >
-              <div className="text-[10px] font-medium text-[var(--ai4j-text-muted)]">
+              <div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                 {kpi.label}
               </div>
               <div className="mt-0.5 font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                 {kpi.value}
               </div>
-              <div className={cn("font-mono text-[10.5px]", kpi.tone)}>{kpi.delta}</div>
+              <div className={cn("font-mono text-[12px]", kpi.tone)}>{kpi.delta}</div>
             </div>
           ))}
         </div>
@@ -196,7 +196,7 @@ export function KnowledgeAutoTuneResults({
 
       {/* Ranked Variant List */}
       <div className="space-y-1.5">
-        <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+        <div className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
           {t("knowledgeV2.autoTune.results.variantsHeading")}
         </div>
         <div className="space-y-1.5">
@@ -217,7 +217,7 @@ export function KnowledgeAutoTuneResults({
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-mono text-[11px] font-semibold text-[var(--ai4j-text-muted)]">
+                    <span className="font-mono text-[12px] font-semibold text-[var(--ai4j-text-muted)]">
                       #{v.rank}
                     </span>
                     <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
@@ -226,18 +226,18 @@ export function KnowledgeAutoTuneResults({
                   </div>
                   <div className="flex items-center gap-1">
                     {v.recommended && (
-                      <span className="rounded-full bg-[var(--ai4j-accent)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--ai4j-accent-fg)]">
+                      <span className="rounded-full bg-[var(--ai4j-accent)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--ai4j-accent-fg)]">
                         {t("knowledgeV2.autoTune.results.recommendedBadge")}
                       </span>
                     )}
                     {v.baseline && (
-                      <span className="rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--ai4j-text-muted)]">
+                      <span className="rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                         {t("knowledgeV2.autoTune.results.baselineBadge")}
                       </span>
                     )}
                     <span
                       className={cn(
-                        "rounded-full px-1.5 py-0.5 text-[9.5px] font-medium",
+                        "rounded-full px-1.5 py-0.5 text-[12px] font-medium",
                         v.requiresReindex
                           ? "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-warning)]"
                           : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-success)]",
@@ -249,7 +249,7 @@ export function KnowledgeAutoTuneResults({
                     </span>
                   </div>
                 </div>
-                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-secondary)]">
+                <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span>Recall {formatRatioPercent(v.metrics.avgRecallAtK)}</span>
                   <span>MRR {formatRatioPercent(v.metrics.avgMrr)}</span>
                   <span>nDCG {formatRatioPercent(v.metrics.avgNdcg)}</span>
@@ -266,7 +266,7 @@ export function KnowledgeAutoTuneResults({
         className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3 space-y-2"
         data-testid="kb-autotune-attributions"
       >
-        <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+        <div className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
           {t("knowledgeV2.autoTune.results.attributionHeading")}
         </div>
         {attributionEntries.length > 0 ? (
@@ -274,7 +274,7 @@ export function KnowledgeAutoTuneResults({
             {attributionEntries.map(([cause, count]) => (
               <span
                 key={cause}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-primary)]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-primary)]"
               >
                 <AlertCircle className="h-3 w-3 text-[var(--ai4j-warning)]" />
                 <span>{cause}</span>
@@ -283,18 +283,18 @@ export function KnowledgeAutoTuneResults({
             ))}
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--ai4j-success)]">
+          <div className="flex items-center gap-1.5 text-[12px] text-[var(--ai4j-success)]">
             <CheckCircle2 className="h-3.5 w-3.5" />
             <span>{t("knowledgeV2.autoTune.results.attributionEmpty")}</span>
           </div>
         )}
         {selectedVariant?.attributionExplanation && (
-          <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
             {selectedVariant.attributionExplanation}
           </p>
         )}
         {(report.attributionInsights || []).length > 0 && (
-          <ul className="space-y-1 text-[11px] text-[var(--ai4j-text-secondary)]">
+          <ul className="space-y-1 text-[12px] text-[var(--ai4j-text-secondary)]">
             {report.attributionInsights.map((insight, idx) => (
               <li key={idx} className="leading-relaxed">
                 • {insight}
@@ -309,11 +309,11 @@ export function KnowledgeAutoTuneResults({
         className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3 space-y-2"
         data-testid="kb-autotune-param-diff"
       >
-        <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+        <div className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
           {t("knowledgeV2.autoTune.results.paramDiffHeading")}
         </div>
         {diffEntries.length === 0 ? (
-          <div className="text-[11px] text-[var(--ai4j-text-muted)]">
+          <div className="text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledgeV2.autoTune.results.paramDiffEmpty")}
           </div>
         ) : (
@@ -321,7 +321,7 @@ export function KnowledgeAutoTuneResults({
             {diffEntries.map((d) => (
               <div
                 key={String(d.field)}
-                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--ai4j-surface-1)] px-2 py-1 text-[11px]"
+                className="flex items-center justify-between gap-2 rounded-lg bg-[var(--ai4j-surface-1)] px-2 py-1 text-[12px]"
               >
                 <span className="font-mono text-[var(--ai4j-text-secondary)]">{String(d.field)}</span>
                 <div className="flex items-center gap-1.5 font-mono">
@@ -329,7 +329,7 @@ export function KnowledgeAutoTuneResults({
                   <span className="text-[var(--ai4j-text-dim)]">→</span>
                   <span className="font-semibold text-[var(--ai4j-accent)]">{d.candidate}</span>
                   {d.requiresReindex && (
-                    <span className="rounded bg-[var(--ai4j-surface-2)] px-1 text-[9.5px] text-[var(--ai4j-warning)]">
+                    <span className="rounded bg-[var(--ai4j-surface-2)] px-1 text-[12px] text-[var(--ai4j-warning)]">
                       {t("knowledgeV2.autoTune.results.reindexBadge")}
                     </span>
                   )}
@@ -343,7 +343,7 @@ export function KnowledgeAutoTuneResults({
       {applyError && (
         <div
           role="alert"
-          className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[11.5px] text-[var(--ai4j-danger)]"
+          className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
         >
           {applyError}
         </div>

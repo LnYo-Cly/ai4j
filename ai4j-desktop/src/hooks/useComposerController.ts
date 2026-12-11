@@ -40,7 +40,7 @@ const OFFLINE_PREVIEW_REPLY =
 const filterMcpServers = (servers: McpGatewaySnapshot["servers"] | undefined, q: string) =>
   (servers ?? [])
     .filter((s) => (s.connected || s.enabled) && (!q || s.name.toLowerCase().includes(q) || `mcp:${s.name.toLowerCase()}`.includes(q)))
-    .map((s) => ({ name: s.name, desc: s.toolCount > 0 ? `${s.toolCount} tools · ${s.transport}` : s.transport || "MCP" }))
+    .map((s) => ({ name: s.name, desc: s.toolCount > 0 ? `${s.toolCount} tools ${s.transport}` : s.transport || "MCP" }))
 
 const readFileDataUrl = (file: File) =>
   new Promise<string>((resolve) => {
