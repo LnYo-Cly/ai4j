@@ -21,60 +21,69 @@
   --color-accent-hover: var(--ai4j-accent-hover);
   --color-accent-fg: var(--ai4j-accent-fg);
 
-  /* Remap Tailwind utility palettes to official Radix UI Colors */
+  /* Remap Tailwind utility palettes to official Radix UI Colors (WCAG AA solid fills + step-11 text) */
   --color-blue-50: var(--radix-blue-3);
+  --color-blue-200: var(--radix-blue-6);
   --color-blue-300: var(--radix-blue-7);
-  --color-blue-400: var(--radix-blue-10);
+  --color-blue-400: var(--radix-blue-11);
   --color-blue-500: var(--radix-blue-9);
-  --color-blue-600: var(--radix-blue-11);
-  --color-blue-700: var(--radix-blue-11);
+  --color-blue-600: var(--radix-blue-solid);
+  --color-blue-700: var(--radix-blue-solid-hover);
 
   --color-emerald-50: var(--radix-green-3);
   --color-emerald-200: var(--radix-green-6);
   --color-emerald-300: var(--radix-green-11);
   --color-emerald-400: var(--radix-green-11);
   --color-emerald-500: var(--radix-green-9);
-  --color-emerald-600: var(--radix-green-11);
-  --color-emerald-700: var(--radix-green-11);
+  --color-emerald-600: var(--radix-green-solid);
+  --color-emerald-700: var(--radix-green-solid-hover);
 
   --color-amber-50: var(--radix-amber-3);
-  --color-amber-200: var(--radix-amber-11);
+  --color-amber-200: var(--radix-amber-6);
   --color-amber-300: var(--radix-amber-11);
   --color-amber-400: var(--radix-amber-11);
   --color-amber-500: var(--radix-amber-9);
-  --color-amber-600: var(--radix-amber-11);
-  --color-amber-700: var(--radix-amber-11);
-  --color-amber-800: var(--radix-amber-11);
+  --color-amber-600: var(--radix-amber-solid);
+  --color-amber-700: var(--radix-amber-solid-hover);
+  --color-amber-800: var(--radix-amber-solid-hover);
 
   --color-rose-50: var(--radix-red-3);
+  --color-rose-200: var(--radix-red-6);
   --color-rose-300: var(--radix-red-11);
   --color-rose-400: var(--radix-red-11);
   --color-rose-500: var(--radix-red-9);
-  --color-rose-600: var(--radix-red-11);
-  --color-rose-700: var(--radix-red-11);
+  --color-rose-600: var(--radix-red-solid);
+  --color-rose-700: var(--radix-red-solid-hover);
 
   --color-violet-50: var(--radix-violet-3);
+  --color-violet-200: var(--radix-violet-6);
   --color-violet-300: var(--radix-violet-11);
   --color-violet-400: var(--radix-violet-11);
   --color-violet-500: var(--radix-violet-9);
-  --color-violet-600: var(--radix-violet-11);
-  --color-violet-700: var(--radix-violet-11);
+  --color-violet-600: var(--radix-violet-solid);
+  --color-violet-700: var(--radix-violet-solid-hover);
 
   --color-sky-50: var(--radix-cyan-3);
   --color-sky-300: var(--radix-cyan-11);
   --color-sky-500: var(--radix-cyan-11);
-  --color-sky-700: var(--radix-cyan-11);
+  --color-sky-600: var(--radix-cyan-solid);
+  --color-sky-700: var(--radix-cyan-solid);
 
   --color-teal-50: var(--radix-teal-3);
   --color-teal-300: var(--radix-teal-11);
   --color-teal-500: var(--radix-teal-11);
-  --color-teal-700: var(--radix-teal-11);
+  --color-teal-600: var(--radix-teal-solid);
+  --color-teal-700: var(--radix-teal-solid);
 
   --color-zinc-400: var(--radix-gray-9);
   --color-zinc-500: var(--radix-gray-11);
 }
 
 @layer base {
+  html, body, #root {
+    height: 100%;
+  }
+
   :root {
     font-family: var(--ai4j-font-sans);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -108,17 +117,54 @@
   }
 }
 
-/* Global 0.5px hairline border discipline */
+/* Global 0.5px hairline border discipline preserving Tailwind v4 cascade order
+   (shorthand -> explicit widths -> axis -> side -> side widths -> responsive) */
 @layer utilities {
   .border { border-width: var(--ai4j-hairline, 0.5px); }
+  .border-0 { border-width: 0px; }
+  .border-2 { border-width: 2px; }
+  .border-4 { border-width: 4px; }
+  .border-x { border-inline-width: var(--ai4j-hairline, 0.5px); }
+  .border-x-0 { border-inline-width: 0px; }
+  .border-y { border-block-width: var(--ai4j-hairline, 0.5px); }
+  .border-y-0 { border-block-width: 0px; }
   .border-t { border-top-width: var(--ai4j-hairline, 0.5px); }
-  .border-b { border-bottom-width: var(--ai4j-hairline, 0.5px); }
-  .border-l { border-left-width: var(--ai4j-hairline, 0.5px); }
+  .border-t-0 { border-top-width: 0px; }
+  .border-t-2 { border-top-width: 2px; }
   .border-r { border-right-width: var(--ai4j-hairline, 0.5px); }
-  .border-x { border-left-width: var(--ai4j-hairline, 0.5px); border-right-width: var(--ai4j-hairline, 0.5px); }
-  .border-y { border-top-width: var(--ai4j-hairline, 0.5px); border-bottom-width: var(--ai4j-hairline, 0.5px); }
+  .border-r-0 { border-right-width: 0px; }
+  .border-r-2 { border-right-width: 2px; }
+  .border-b { border-bottom-width: var(--ai4j-hairline, 0.5px); }
+  .border-b-0 { border-bottom-width: 0px; }
+  .border-b-2 { border-bottom-width: 2px; }
+  .border-l { border-left-width: var(--ai4j-hairline, 0.5px); }
+  .border-l-0 { border-left-width: 0px; }
+  .border-l-2 { border-left-width: 2px; }
   .divide-y > :not(:last-child) { border-bottom-width: var(--ai4j-hairline, 0.5px); }
   .divide-x > :not(:last-child) { border-right-width: var(--ai4j-hairline, 0.5px); }
+  @media (width >= 40rem) {
+    .sm\:border-0 { border-width: 0px; }
+    .sm\:border-x-0 { border-inline-width: 0px; }
+    .sm\:border-y-0 { border-block-width: 0px; }
+    .sm\:border-t { border-top-width: var(--ai4j-hairline, 0.5px); }
+    .sm\:border-t-0 { border-top-width: 0px; }
+    .sm\:border-r { border-right-width: var(--ai4j-hairline, 0.5px); }
+    .sm\:border-r-0 { border-right-width: 0px; }
+    .sm\:border-b { border-bottom-width: var(--ai4j-hairline, 0.5px); }
+    .sm\:border-b-0 { border-bottom-width: 0px; }
+    .sm\:border-l { border-left-width: var(--ai4j-hairline, 0.5px); }
+    .sm\:border-l-0 { border-left-width: 0px; }
+  }
+  @media (width >= 48rem) {
+    .md\:border-0 { border-width: 0px; }
+    .md\:border-b-0 { border-bottom-width: 0px; }
+    .md\:border-r-0 { border-right-width: 0px; }
+  }
+  @media (width >= 64rem) {
+    .lg\:border-0 { border-width: 0px; }
+    .lg\:border-b-0 { border-bottom-width: 0px; }
+    .lg\:border-r-0 { border-right-width: 0px; }
+  }
 }
 
 /* Smooth text Shimmer sweep using Radix Gray/Blue scale */

@@ -126,6 +126,7 @@ export function useShellChrome(p: UseShellChromeParams) {
     }
     if (e.key === "Escape") {
       if (cur.commandPaletteOpen || cur.shortcutsModalOpen) return run(() => (cur.commandPaletteOpen ? cur.setCommandPaletteOpen(false) : cur.setShortcutsModalOpen(false)))
+      if (cur.hasBlockingModalOpen) return
       if (!cur.busy) return
       const now = Date.now()
       if (now - lastEscAtRef.current < 1200) {

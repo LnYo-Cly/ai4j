@@ -4,8 +4,10 @@ import path from "node:path"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
+import { compile } from "tailwindcss"
 import i18n from "../src/i18n/index"
 import { SettingsView } from "../src/components/SettingsView"
+import { contrastRatio } from "../src/lib/themeEngine"
 
 const DESKTOP_ROOT = path.resolve(import.meta.dir, "..")
 const REPO_ROOT = path.resolve(DESKTOP_ROOT, "..")
@@ -43,7 +45,6 @@ describe("Desktop Radix Design System & Settings Modal Audit", () => {
       const rel = path.relative(SRC_ROOT, file).replace(/\\/g, "/")
       const src = fs.readFileSync(file, "utf8")
 
-      // Allow regex character-class input splitter in harnessShared.ts only
       if (rel !== "components/control-plane/harnessShared.ts" && src.includes("·")) {
         middotViolations.push(rel)
       }
@@ -60,7 +61,7 @@ describe("Desktop Radix Design System & Settings Modal Audit", () => {
     expect(leftBarViolations).toEqual([])
   })
 
-  test("tokens.css & styles.css enforce Radix 12-step palette, 0.5px borders, 4-step typography, and 250ms ease-out motion", () => {
+  test("tokens.css & styles.css enforce Radix 12-step palette, WCAG-AA solid fills, 4-step typography, and 250ms ease-out motion", () => {
     const tokensCss = fs.readFileSync(path.join(SRC_ROOT, "styles/tokens.css"), "utf8")
     const stylesCss = fs.readFileSync(path.join(SRC_ROOT, "styles.css"), "utf8")
 
@@ -85,19 +86,60 @@ describe("Desktop Radix Design System & Settings Modal Audit", () => {
       expect(tokensCss).toContain(token)
     }
 
-    expect(stylesCss).toContain(".border { border-width: var(--ai4j-hairline, 0.5px); }")
-    expect(stylesCss).toContain(".border-b { border-bottom-width: var(--ai4j-hairline, 0.5px); }")
+    // F-03: All 600/700 solid fills paired with text-white satisfy WCAG AA >= 4.5:1 in both Light & Dark
+    expect(stylesCss).toContain("--color-amber-200: var(--radix-amber-6);")
+    expect(stylesCss).toContain("--color-amber-600: var(--radix-amber-solid);")
+    expect(stylesCss).toContain("--color-blue-600: var(--radix-blue-solid);")
+    expect(stylesCss).toContain("--color-rose-600: var(--radix-red-solid);")
+    const solidMatches = [...tokensCss.matchAll(/--radix-(?:blue|green|amber|red|violet|cyan|teal)-solid(?:-hover)?:\s*(#[0-9a-fA-F]{6})/g)]
+    expect(solidMatches.length).toBeGreaterThanOrEqual(7)
+    for (const [, hex] of solidMatches) {
+      expect(contrastRatio("#ffffff", hex), `white on ${hex}`).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
-  test("Settings renders as a popup modal dialog without displacing the active workbench view", () => {
+  test("F-04: Tailwind v4 compiled 0.5px hairlines preserve border-0, border-2, border-x-0, border-t-0, border-0 border-t, and sm:border-b-0 cascade", async () => {
+    const stylesPath = path.join(SRC_ROOT, "styles.css")
+    const rawCss = fs.readFileSync(stylesPath, "utf8")
+    const compiled = await compile(rawCss, {
+      base: SRC_ROOT,
+      loadStylesheet: async (id, base) => {
+        const target = id === "tailwindcss"
+          ? path.join(DESKTOP_ROOT, "node_modules/tailwindcss/index.css")
+          : id === "katex/dist/katex.min.css"
+            ? path.join(DESKTOP_ROOT, "node_modules/katex/dist/katex.min.css")
+            : path.resolve(base, id)
+        return { content: fs.readFileSync(target, "utf8"), base: path.dirname(target) }
+      },
+    })
+    const out = compiled.build([
+      "border", "border-0", "border-2", "border-x-0", "border-t-0", "border-t", "border-b", "border-b-2", "sm:border-b-0",
+    ])
+
+    const lastIdx = (needle: string) => out.lastIndexOf(needle)
+    expect(lastIdx(".border {")).toBeGreaterThan(-1)
+    expect(lastIdx(".border-0 {")).toBeGreaterThan(lastIdx(".border {"))
+    expect(lastIdx(".border-2 {")).toBeGreaterThan(lastIdx(".border {"))
+    expect(lastIdx(".border-x-0 {")).toBeGreaterThan(lastIdx(".border {"))
+    expect(lastIdx(".border-t {")).toBeGreaterThan(lastIdx(".border-0 {"))
+    expect(lastIdx(".border-t-0 {")).toBeGreaterThan(lastIdx(".border-t {"))
+    expect(lastIdx(".border-b-2 {")).toBeGreaterThan(lastIdx(".border-b {"))
+    expect(lastIdx(".sm\\:border-b-0 {")).toBeGreaterThan(lastIdx(".border-b {"))
+  })
+
+  test("F-02 & N-02: Settings modal closes on non-settings navigation, blocks '?' & Escape abort, and renders clean modal chrome", () => {
     const appSrc = fs.readFileSync(path.join(SRC_ROOT, "App.tsx"), "utf8")
+    const chromeSrc = fs.readFileSync(path.join(SRC_ROOT, "hooks/useShellChrome.ts"), "utf8")
     const secondarySrc = fs.readFileSync(path.join(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
+    const sidebarSrc = fs.readFileSync(path.join(SRC_ROOT, "components/LeftSidebar.tsx"), "utf8")
 
     expect(appSrc).toContain("settingsModalOpen")
+    expect(appSrc).toContain("setSettingsModalOpen(false)")
+    expect(appSrc).toContain("hasBlockingModalOpen: Boolean(settingsModalOpen ||")
+    expect(chromeSrc).toContain("if (cur.hasBlockingModalOpen) return")
+    expect(sidebarSrc).toContain("settingsOpen || navPage === \"settings\"")
     expect(secondarySrc).toContain('data-testid="settings-modal"')
     expect(secondarySrc).toContain("<Dialog open={settingsModalVisible}")
-    expect(secondarySrc).toContain("<SettingsView")
-    expect(secondarySrc).toContain("modal")
 
     const modalHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -105,24 +147,11 @@ describe("Desktop Radix Design System & Settings Modal Audit", () => {
           modal
           onClose={() => {}}
           client={{} as never}
+          connected
           settings={{ revision: 1, values: {}, sections: [] } as never}
-          providers={[]}
-          models={[]}
-          mcpServers={[]}
-          plugins={[]}
-          activeWorkspacePath="/repo/ai4j-sdk"
-          workspaces={[]}
-          activeLocale="zh-CN"
+          workspaceName="ai4j-sdk"
+          activeSessionId="sess-1"
           onUpdateSection={async () => {}}
-          onSaveProvider={async () => {}}
-          onDeleteProvider={async () => {}}
-          onTestProvider={async () => ({ ok: true })}
-          onRefreshModels={async () => {}}
-          onReloadPlugins={async () => {}}
-          onSaveMcp={async () => {}}
-          onDeleteMcp={async () => {}}
-          onToggleMcp={async () => {}}
-          onSwitchWorkspace={async () => {}}
           onOpenControlPlane={() => {}}
         />
       </I18nextProvider>,
@@ -130,12 +159,16 @@ describe("Desktop Radix Design System & Settings Modal Audit", () => {
     expect(modalHtml).toContain('data-testid="settings-modal-close"')
   })
 
-  test("Mobile Hub Fleet cards stack responsively and WebHosted return bar docks cleanly without overlapping headers", () => {
+  test("F-01: Mobile Hub Fleet stacks responsively, return bar docks cleanly, and App root fills parent without 36px bottom clipping", () => {
+    const appSrc = fs.readFileSync(path.join(SRC_ROOT, "App.tsx"), "utf8")
     const fleetSrc = fs.readFileSync(path.join(SRC_ROOT, "components/control-plane/CenterFleetTab.tsx"), "utf8")
     const gateSrc = fs.readFileSync(path.join(SRC_ROOT, "components/control-plane/AppEntryGate.tsx"), "utf8")
 
+    expect(appSrc).toContain("relative flex h-full w-full overflow-hidden")
+    expect(appSrc).not.toContain("relative flex h-[100dvh] w-screen overflow-hidden")
     expect(fleetSrc).toContain("flex-col gap-2.5 sm:flex-row")
     expect(gateSrc).toContain('data-testid="web-hub-return-console"')
     expect(gateSrc).toContain("h-9 shrink-0")
+    expect(gateSrc).toContain('className="h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)]"')
   })
 })

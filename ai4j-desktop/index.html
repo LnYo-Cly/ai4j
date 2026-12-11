@@ -39,14 +39,14 @@
             canReuseBootColors && typeof boot.bg === "string" && /^#[0-9a-fA-F]{6}$/.test(boot.bg)
               ? boot.bg
               : resolved === "dark"
-                ? "#0c0c0e"
-                : "#ffffff";
+                ? "#111111"
+                : "#fcfcfc";
           var fg =
             canReuseBootColors && typeof boot.fg === "string" && /^#[0-9a-fA-F]{6}$/.test(boot.fg)
               ? boot.fg
               : resolved === "dark"
-                ? "#f4f4f5"
-                : "#111113";
+                ? "#eeeeee"
+                : "#202020";
           root.style.setProperty("--ai4j-surface-0", bg);
           root.style.setProperty("--ai4j-text-primary", fg);
           root.style.backgroundColor = bg;

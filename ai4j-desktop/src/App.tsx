@@ -103,6 +103,8 @@ export default function App() {
       setSettingsModalOpen(true)
       return
     }
+    setSettingsModalOpen(false)
+    setSettingsInitialSection(null)
     setRawNavPage(resolved)
   }, [])
   const closeSettingsModal = useCallback(() => {
@@ -205,7 +207,7 @@ export default function App() {
   const chrome = useShellChrome({
     client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, settings: session.settings, setSettings: session.set.setSettings,
     commandPaletteOpen: modals.palette, setCommandPaletteOpen, shortcutsModalOpen: modals.shortcuts, setShortcutsModalOpen,
-    hasBlockingModalOpen: Boolean(modals.createWs || modals.teamDisable || actions.rewindDialogTarget || actions.forkDialogTarget || lightboxImage),
+    hasBlockingModalOpen: Boolean(settingsModalOpen || modals.createWs || modals.teamDisable || actions.rewindDialogTarget || actions.forkDialogTarget || lightboxImage),
     setNavPage, setRightDockOpen, setRightDockTab, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionFocusSignal: conv.setSideQuestionFocusSignal,
     chatScrollRef: conv.chatScrollRef, composerRef, handleNewSessionRef, flushAllStreamingToTurns: session.flushAllStreamingToTurns, showToast,
   })
@@ -364,7 +366,7 @@ export default function App() {
       open={isMobile ? true : sidebarOpen} width={isMobile ? 272 : chrome.leftSidebarPane.size} dragging={chrome.leftSidebarPane.dragging}
       onToggleOpen={() => (isMobile ? chrome.setMobileDrawerOpen(false) : setSidebarOpen((v) => !v))}
       brandSlot={<SlotSingleView registry={slotRegistry} slotId="sidebar.brand" props={sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} fallback={<div className="flex min-w-0 items-center gap-2"><BrandMark /><span className="truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">AI4J Studio</span></div>} />}
-      brandMarkOnly={<BrandMark />} navPage={navPage} workbenchTab={workbenchTab} onSelectNav={handleNavigate}
+      brandMarkOnly={<BrandMark />} navPage={navPage} settingsOpen={settingsModalOpen} workbenchTab={workbenchTab} onSelectNav={handleNavigate}
       onOpenCommandPalette={() => {
         closeMobile()
         setModal("palette", true)
@@ -395,7 +397,7 @@ export default function App() {
   return (
     <GitHubPreviewProvider client={client} workspace={session.activeWorkspacePath}>
       <SlotHocView registry={slotRegistry} slotId="app.shell" props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin}>
-        <div className="relative flex h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
+        <div className="relative flex h-full w-full overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
           <WindowControls />
           {daemon.appBooting && (
             <div role="status" aria-live="polite" className="fixed inset-0 z-[var(--ai4j-z-splash,100)] flex flex-col items-center justify-center bg-[var(--ai4j-surface-overlay)] backdrop-blur-xs transition-opacity">

@@ -94,8 +94,10 @@ export function AppEntryGate() {
     )
   }
   return (
-    <Suspense fallback={<Splash />}>
-      <LazyStudioApp />
-    </Suspense>
+    <div className="h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)]">
+      <Suspense fallback={<Splash />}>
+        <LazyStudioApp />
+      </Suspense>
+    </div>
   )
 }

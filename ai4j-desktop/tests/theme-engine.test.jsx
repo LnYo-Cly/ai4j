@@ -336,9 +336,9 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     })
     expect(flippedToDark.root.dataset.mode).toBe("dark")
     expect(flippedToDark.classes.has("dark")).toBe(true)
-    expect(flippedToDark.root.style.backgroundColor).toBe("#0c0c0e")
-    expect(flippedToDark.root.style.color).toBe("#f4f4f5")
-    expect(flippedToDark.cssProps["--ai4j-surface-0"]).toBe("#0c0c0e")
+    expect(flippedToDark.root.style.backgroundColor).toBe("#111111")
+    expect(flippedToDark.root.style.color).toBe("#eeeeee")
+    expect(flippedToDark.cssProps["--ai4j-surface-0"]).toBe("#111111")
 
     // System mode + stale dark cache + OS now light => must NOT paint stale #151412
     const flippedToLight = runBootScript({
@@ -357,8 +357,8 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     })
     expect(flippedToLight.root.dataset.mode).toBe("light")
     expect(flippedToLight.classes.has("dark")).toBe(false)
-    expect(flippedToLight.root.style.backgroundColor).toBe("#ffffff")
-    expect(flippedToLight.root.style.color).toBe("#111113")
+    expect(flippedToLight.root.style.backgroundColor).toBe("#fcfcfc")
+    expect(flippedToLight.root.style.color).toBe("#202020")
     expect(flippedToLight.root.dataset.density).toBe("comfortable")
 
     // Matching polarity preserves custom skin surface color on cold start

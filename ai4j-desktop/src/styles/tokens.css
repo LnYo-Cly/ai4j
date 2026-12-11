@@ -43,6 +43,20 @@
   --radix-red-3: #feebec;
   --radix-red-6: #fdbdbe;
   --radix-red-9: #e5484d;
+
+  /* Radix WCAG AA White-Safe Solid Button Fills (>= 4.8:1 with #ffffff in both light & dark) */
+  --radix-blue-solid: #0d74ce;
+  --radix-blue-solid-hover: #0a5ea8;
+  --radix-green-solid: #218358;
+  --radix-green-solid-hover: #196946;
+  --radix-amber-solid: #9e5800;
+  --radix-amber-solid-hover: #824700;
+  --radix-red-solid: #ce2c31;
+  --radix-red-solid-hover: #b02328;
+  --radix-violet-solid: #654dc4;
+  --radix-violet-solid-hover: #523ca8;
+  --radix-cyan-solid: #0d7490;
+  --radix-teal-solid: #0d7a6e;
   --radix-red-11: #ce2c31;
 
   --radix-violet-3: #f4f0fe;
