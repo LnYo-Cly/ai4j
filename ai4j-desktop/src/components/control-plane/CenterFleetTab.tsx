@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Cpu, KeyRound, PauseCircle, RefreshCw, ShieldAlert, ShieldOff } from "lucide-react"
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Cpu, KeyRound, PauseCircle, RefreshCw, ShieldAlert, ShieldOff } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { CenterFleetNodeRecord, CenterNodeApproveResponse, CenterNodeInviteResponse } from "@/api/centerTypes"
@@ -17,6 +17,7 @@ export interface CenterFleetTabProps {
   onIssueInvite: (opts: { preboundNodeId?: string, ttlMillis?: number }) => Promise<CenterNodeInviteResponse | null>
   onApproveNode: (nodeId: string) => Promise<CenterNodeApproveResponse | null>
   onDrainNode: (nodeId: string, reason?: string) => Promise<void>, onRevokeNode: (nodeId: string, reason?: string) => Promise<void>
+  onOpenNodeWorkbench?: (node: CenterFleetNodeRecord) => void
   onToast: (msg: string) => void
 }
 
@@ -29,7 +30,7 @@ const FILTERS: ReadonlyArray<[NodeStatusFilter, string]> = [
 
 export function CenterFleetTab({
   nodes, busyAction, meshTransport, hideLocalMesh = false,
-  onRefreshNodes, onIssueInvite, onApproveNode, onDrainNode, onRevokeNode, onToast,
+  onRefreshNodes, onIssueInvite, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench, onToast,
 }: CenterFleetTabProps) {
   const { t } = useTranslation()
   const [statusFilter, setStatusFilter] = useState<NodeStatusFilter>("ALL")
@@ -70,7 +71,7 @@ export function CenterFleetTab({
   ].filter(Boolean) as Array<{ key: string, title: string, value: string, tone: "amber" | "emerald" }>
 
   return (
-    <div data-testid="center-fleet-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+    <div data-testid="center-fleet-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5 sm:p-5">
       {!hideLocalMesh && <CenterMeshCard transport={meshTransport} onToast={onToast} />}
 
       <div className={`${CP_CARD_CLASS} p-4`}>
@@ -99,27 +100,35 @@ export function CenterFleetTab({
       </div>
 
       <div className="space-y-3">
-        <SegmentedControl<NodeStatusFilter> value={statusFilter} onValueChange={setStatusFilter} options={FILTERS.map(([value, key]) => ({ value, label: t(key), count: value === "ALL" ? nodes.length : nodes.filter((n) => n.status === value).length }))} />
+        <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
+          <SegmentedControl<NodeStatusFilter> value={statusFilter} onValueChange={setStatusFilter} options={FILTERS.map(([value, key]) => ({ value, label: t(key), count: value === "ALL" ? nodes.length : nodes.filter((n) => n.status === value).length }))} />
+        </div>
         {filteredNodes.length === 0 ? <DashedEmpty className="rounded-2xl p-8 text-[12.5px]">{t("center.fleet.noNodes")}</DashedEmpty> : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {filteredNodes.map((node) => {
               const status = (node.status || "").toUpperCase()
               return (
-                <div key={node.nodeId} data-testid={`center-fleet-node-${node.nodeId}`} className={`${CP_CARD_CLASS} p-4`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                <div key={node.nodeId} data-testid={`center-fleet-node-${node.nodeId}`} className={`${CP_CARD_CLASS} p-3.5 sm:p-4`}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Cpu className="h-4 w-4 text-blue-500" /><span className="truncate font-mono text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{node.displayName || node.nodeId}</span>
+                        <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate font-mono text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{node.displayName || node.nodeId}</span>
                         <Badge variant={badgeFromMap(NODE_BADGE, status)}>{status}</Badge>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
                         <span>{node.nodeId}</span>
                         {node.protocolVersion && <span>{t("center.fleet.protocolVer", { ver: node.protocolVersion })}</span>}
                         <span>{t("center.fleet.activeSlots", { active: node.activeExecutions ?? 0, max: node.maxConcurrentExecutions ?? 4 })}</span>
                         {typeof node.writerEpochAtJoin === "number" && node.writerEpochAtJoin > 0 && <span>epoch #{node.writerEpochAtJoin}</span>}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {status === "ACTIVE" && onOpenNodeWorkbench && (
+                        <Button size="sm" variant="primary" data-testid={`center-fleet-open-workbench-${node.nodeId}`} title={t("center.fleet.openWorkbenchTip")} onClick={() => onOpenNodeWorkbench(node)}>
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                          <span>{t("center.fleet.openWorkbenchBtn")}</span>
+                        </Button>
+                      )}
                       {status === "PENDING_APPROVAL" && <Button size="sm" variant="primary" data-testid={`center-fleet-approve-${node.nodeId}`} disabled={busyAction === `approve:${node.nodeId}`} onClick={() => void handleApprove(node.nodeId)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("center.fleet.approveBtn")}</span></Button>}
                       {status === "ACTIVE" && <Button size="sm" variant="outline" disabled={busyAction === `drain:${node.nodeId}`} onClick={() => setConfirm({ kind: "drain", nodeId: node.nodeId, reason: "" })}><PauseCircle className="h-3.5 w-3.5" /><span>{t("center.fleet.drainBtn")}</span></Button>}
                       {status !== "REVOKED" && <Button size="sm" variant="destructive" disabled={busyAction === `revoke:${node.nodeId}`} onClick={() => setConfirm({ kind: "revoke", nodeId: node.nodeId, reason: "" })}><ShieldOff className="h-3.5 w-3.5" /><span>{t("center.fleet.revokeBtn")}</span></Button>}

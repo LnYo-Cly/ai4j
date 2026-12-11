@@ -74,5 +74,8 @@ export const { zh: localHubZh, en: localHubEn } = expandDotNamespaces({
     brandTitle: ["AI4J Harness Hub", "AI4J Harness Hub"],
     sameOriginTag: ["同源控制面", "Same-Origin Console"],
     openLocalWorkbench: ["切换完整工作台", "Open Full Workbench"],
+    openWorkbenchShort: ["工作台", "Workbench"],
+    backToHubConsole: ["返回 Hub 控制面", "Back to Hub Console"],
+    connectedNodeBanner: ["已连接节点：{{node}}", "Connected node: {{node}}"],
   },
 })

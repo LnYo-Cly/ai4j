@@ -1,18 +1,18 @@
-import { Globe, Languages, Moon, Sun } from "lucide-react"
+import { Globe, Languages, MessageSquare, Moon, Sun } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { AuthMethodsDiscoveryResponse, PublicHarnessBoardResponse } from "@/api/centerTypes"
+import type { AuthMethodsDiscoveryResponse, CenterFleetNodeRecord, PublicHarnessBoardResponse } from "@/api/centerTypes"
 import { CenterOpsPanel } from "@/components/control-plane/CenterOpsPanel"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { toggleAppLanguage } from "@/i18n"
 
-export { AppEntryGate } from "@/components/control-plane/AppEntryGate"
+export { AppEntryGate, WebHostedWorkbenchReturnPill } from "@/components/control-plane/AppEntryGate"
 
 export interface WebHostedHubShellProps {
   initialAuthDiscovery?: AuthMethodsDiscoveryResponse | null
   initialPublicBoard?: PublicHarnessBoardResponse | null
-  onSwitchToWorkbench?: () => void
+  onSwitchToWorkbench?: (node?: CenterFleetNodeRecord) => void
 }
 
 export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBoard = null, onSwitchToWorkbench }: WebHostedHubShellProps) {
@@ -41,15 +41,21 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
   }
 
   return (
-    <div data-testid="web-hosted-hub-shell" className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#FAFAFB] text-zinc-900 dark:bg-[#0B0B0D] dark:text-zinc-100">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/85 bg-white px-5 dark:border-zinc-800/85 dark:bg-[#111113]">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Globe className="h-4 w-4 shrink-0 text-blue-500" />
-          <span className="truncate text-[14px] font-semibold tracking-tight">{t("webHub.brandTitle")}</span>
-          <Badge variant="blue">{t("webHub.sameOriginTag")}</Badge>
+    <div data-testid="web-hosted-hub-shell" className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 sm:gap-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Globe className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
+          <span className="truncate text-[13.5px] font-semibold tracking-tight sm:text-[14px]">{t("webHub.brandTitle")}</span>
+          <Badge variant="blue" className="hidden sm:inline-flex">{t("webHub.sameOriginTag")}</Badge>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {onSwitchToWorkbench && <Button size="sm" variant="ghost" onClick={onSwitchToWorkbench}><span>{t("webHub.openLocalWorkbench")}</span></Button>}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {onSwitchToWorkbench && (
+            <Button size="sm" variant="outline" data-testid="web-hub-open-workbench" onClick={() => onSwitchToWorkbench()}>
+              <MessageSquare className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+              <span className="hidden sm:inline">{t("webHub.openLocalWorkbench")}</span>
+              <span className="sm:hidden">{t("webHub.openWorkbenchShort")}</span>
+            </Button>
+          )}
           <Button size="sm" variant="ghost" aria-label={t("common.switchLanguage")} onClick={() => toggleAppLanguage()}>
             <Languages className="h-3.5 w-3.5" />
             <span className="font-mono text-[11px]">{i18n.language?.startsWith("en") ? "EN" : "中"}</span>
@@ -59,9 +65,15 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
           </Button>
         </div>
       </header>
-      <CenterOpsPanel webHostedMode initialAuthDiscovery={initialAuthDiscovery} initialPublicBoard={initialPublicBoard} onToast={setToast} />
+      <CenterOpsPanel
+        webHostedMode
+        initialAuthDiscovery={initialAuthDiscovery}
+        initialPublicBoard={initialPublicBoard}
+        onOpenNodeWorkbench={onSwitchToWorkbench ? (node) => onSwitchToWorkbench(node) : undefined}
+        onToast={setToast}
+      />
       {toast && (
-        <div role="status" data-testid="web-hosted-hub-toast" className="fixed right-5 bottom-5 z-50 rounded-xl border border-zinc-200/90 bg-zinc-900 px-3.5 py-2 text-[12px] text-white shadow-lg dark:border-zinc-700 dark:bg-zinc-100 dark:text-zinc-900">
+        <div role="status" data-testid="web-hosted-hub-toast" className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-50 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-text-primary)] px-3.5 py-2 text-[12px] text-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-md)]">
           {toast}
         </div>
       )}
