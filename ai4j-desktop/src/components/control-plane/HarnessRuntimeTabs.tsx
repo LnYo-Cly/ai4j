@@ -61,7 +61,7 @@ export function HarnessLiveFloorTab({ ctx }: { ctx: HarnessSubViewContext }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-4 py-2.5 sm:px-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--ai4j-surface-0)] px-5 pt-3 pb-1 sm:px-6">
         <SegmentedControl<"grid" | "canvas" | "sessions">
           size="md" value={viewMode} onValueChange={setViewMode}
           options={[

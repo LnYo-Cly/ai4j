@@ -216,7 +216,7 @@ export function LeftSidebar({
   ]
 
   return (
-    <aside data-window-chrome="true" data-collapsed={!open ? "true" : "false"} style={{ width: open ? width : getCollapsedSidebarWidth() }} className={cn("flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]", !dragging && "transition-[width] duration-200 ease-out")}>
+    <aside data-window-chrome="true" data-collapsed={!open ? "true" : "false"} style={{ width: open ? width : getCollapsedSidebarWidth() }} className={cn("flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]", !dragging && "transition-[width] duration-200 ease-out")}>
       {macTauri && <div data-macos-titlebar-inset="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className="h-9 w-full shrink-0 select-none" />}
       <div data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center transition-[padding] duration-200", macTauri ? "h-10" : "h-12", open ? "justify-between px-3.5" : "justify-center px-2")}>
         {open ? (
@@ -236,7 +236,7 @@ export function LeftSidebar({
 
       <div className={cn("shrink-0 pb-1.5", open ? "px-3" : "flex flex-col items-center px-2")}>
         <Tip content={t("sidebar.newSession")} shortcut={newShortcut} side="right" disabled={open}>
-          <button type="button" onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[14px] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-0)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
+          <button type="button" onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg bg-[var(--ai4j-alpha-soft)] text-[14px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-medium)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
             <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)] transition-transform group-hover:scale-105" />{open && <span>{t("sidebar.newSession")}</span>}</span>
             {open && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
           </button>
@@ -250,7 +250,7 @@ export function LeftSidebar({
             <button type="button" data-testid={testId} aria-label={label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
               <Icon className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
               {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>}
-              {open && shortcut && <kbd className="shrink-0 rounded border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-1.5 py-0.5 font-mono text-[12px] leading-none text-[var(--ai4j-text-dim)]">{shortcut}</kbd>}
+              {open && shortcut && <kbd className="shrink-0 font-mono text-[12px] leading-none text-[var(--ai4j-text-dim)]">{shortcut}</kbd>}
               {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500", !open && "absolute top-1.5 right-1.5")} />}
             </button>
           </Tip>
@@ -261,7 +261,7 @@ export function LeftSidebar({
       </nav>
 
       {open && (
-        <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--ai4j-border-subtle)] pt-2.5">
+        <div className="mt-1 flex min-h-0 flex-1 flex-col pt-2">
           <div className="flex items-center justify-between gap-1 px-[var(--ai4j-space-md)] pb-1.5">
             {ui.searchOpen ? (
               <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] px-2">
@@ -332,7 +332,7 @@ export function LeftSidebar({
         </div>
       )}
 
-      <div className={cn("flex shrink-0 flex-col border-t border-[var(--ai4j-border-subtle)]", open ? "gap-1 px-2.5 py-2" : "items-center gap-1 px-2 py-2")}>
+      <div className={cn("flex shrink-0 flex-col", open ? "gap-1 px-2.5 py-2.5" : "items-center gap-1 px-2 py-2")}>
         {open && !connected && <div data-testid="sidebar-daemon-disconnected" className="flex items-center gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[12px] font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonReconnecting")}</span></div>}
         <Tip content={!connected ? t("sidebar.daemonReconnecting") : t("iceberg.navSettings")} side="right" disabled={open}>
           <button type="button" data-testid="nav-utility-settings" aria-label={t("iceberg.navSettings")} onClick={() => onSelectNav("settings")} className={navRowCls(open, settingsOpen || navPage === "settings")}>
