@@ -26,8 +26,10 @@ const NOOP_ASYNC = async () => {}
 
 function matchSelector(n: MockNode, selector: string): boolean {
   if (n.nodeType !== 1) return false
-  const av = /^\[([a-zA-Z0-9_-]+)="([^"]+)"\]$/.exec(selector.trim())
-  return av ? n.getAttribute(av[1]) === av[2] : n.tagName?.toLowerCase() === selector.trim().toLowerCase()
+  if (selector.includes(",")) return selector.split(",").some((part) => matchSelector(n, part))
+  const s = selector.trim()
+  const av = /^\[([a-zA-Z0-9_-]+)(?:="([^"]+)")?\]$/.exec(s)
+  return av ? (av[2] !== undefined ? n.getAttribute(av[1]) === av[2] : n.attrs.has(av[1])) : n.tagName?.toLowerCase() === s.toLowerCase()
 }
 
 class MockNode {
@@ -231,11 +233,11 @@ const SESSIONS: SessionListItem[] = [
 ]
 const AGENTS: AgentsSnapshot = {
   subagentTotal: 0, subagentRunning: 0, teamTotal: 0, teamRunning: 0, workerTotal: 1, workerRunning: 1,
-  activities: [{ id: "worker-m206", kind: "worker", category: "worker", label: "Mobile QA Worker", role: "verifier", status: "running", taskId: "task_m206", executionId: "exec_m206", runtimeType: "ai4j-sdk", model: "claude-sonnet-4", durationMs: 4200, summary: "Verify D30 mobile workbench", liveOutput: "Checking 390px layout..." }],
+  activities: [{ id: "worker-m206", kind: "worker", category: "worker", label: "Mobile QA Worker", role: "verifier", status: "running", taskId: "task_m206", executionId: "exec_m206", primarySessionId: "sess-1", runtimeType: "ai4j-sdk", model: "claude-sonnet-4", durationMs: 4200, summary: "Verify D30 mobile workbench", liveOutput: "Checking 390px layout..." }],
 }
 const DELIVERABLES: DeliverableItem[] = [{ id: "d-html", title: "Mobile Report", path: "reports/mobile.html", kind: "html", extension: "html" } as DeliverableItem]
 const MODIFIED_FILES = [{ path: "ai4j-desktop/src/App.tsx", added: 18, removed: 540 }]
-const PENDING_ITEMS: IcebergInboxItem[] = [{ id: "local::ws::approval::sub-m206", category: "approval", source: "local", workspacePath: "/ws/ai4j-sdk", workspaceName: "ai4j-sdk", taskId: "task_m206", submissionId: "sub-m206", title: "Approve TP-M2-06 mobile workbench", status: "IN_REVIEW", updatedAtEpochMs: Date.now() - 5_000 }]
+const PENDING_ITEMS: IcebergInboxItem[] = [{ id: "local::ws::approval::sub-m206", category: "approval", source: "local", workspacePath: "/ws/ai4j-sdk", workspaceName: "ai4j-sdk", taskId: "task_m206", submissionId: "sub-m206", primarySessionId: "sess-1", title: "Approve TP-M2-06 mobile workbench", status: "IN_REVIEW", updatedAtEpochMs: Date.now() - 5_000 }]
 const HARNESS_OVERVIEW = {
   scopeKey: "ws:ai4j-sdk", tasks: [{ taskId: "task_m206", title: "TP-M2-06", status: "ACTIVE", lastExecutionId: "exec_m206" }],
   executions: [{ executionId: "exec_m206", taskId: "task_m206", status: "RUNNING", version: 2 }],
@@ -262,6 +264,7 @@ function MobileWorkbenchHarness({ initialPage = "workbench" as NavPage }: { init
       open width={isMobile ? 272 : 252} onToggleOpen={closeMobile} brandSlot={<span>AI4J Studio</span>} brandMarkOnly={<span>A</span>}
       navPage={st.navPage} workbenchTab="chat" pluginMainPanels={[]} connected activeSessionId={st.activeSess} activeSessionBusy={false}
       activePendingApprovalCount={0} activePendingQuestionCount={0} workspacePath={st.activeWs} workspaces={WORKSPACES} sessions={SESSIONS}
+      harnessOverview={HARNESS_OVERVIEW} agentsSnapshot={AGENTS} pendingDecisions={PENDING_ITEMS}
       workspaceName={st.activeWs.endsWith("remote-hub") ? "remote-hub" : "ai4j-sdk"}
       onSelectNav={(navPage) => patch({ navPage, drawer: isMobile ? false : st.drawer })}
       onSwitchWorkspace={(activeWs) => patch({ activeWs, drawer: isMobile ? false : st.drawer })}
@@ -566,5 +569,22 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
       expect(countMatches(html, "context-window-trigger")).toBe(1)
       expect(html.includes('data-testid="composer-integrated-controls"')).toBe(isMobile)
     }
+  })
+
+  test("h) LeftSidebar enforces at most one status signal per row and hides workspace dot while expanded", async () => {
+    await withResponsiveDom(1440, async ({ container, mount }) => {
+      await mount(<MobileWorkbenchHarness />)
+      // Expanded active workspace must not duplicate child status with a glowing folder dot
+      expect(container.querySelector('[data-workspace-attention]')).toBeNull()
+      // Active session has BOTH a running worker and a pending decision: only single highest-priority ● renders (no stacked ◐)
+      const pendingBadge = container.querySelector('[data-testid="session-route-pending-sess-1"]')
+      const runningBadge = container.querySelector('[data-testid="session-route-running-sess-1"]')
+      expect(pendingBadge?.textContent).toBe("●")
+      expect(runningBadge).toBeNull()
+      // Active row has no redundant left-side blue selection dot
+      const activeRow = container.querySelector('[data-active="true"]')
+      expect(activeRow).not.toBeNull()
+      expect(activeRow!.querySelectorAll('[data-session-route], [data-attention-level]')).toHaveLength(1)
+    })
   })
 })

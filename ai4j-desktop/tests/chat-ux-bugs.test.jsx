@@ -426,7 +426,7 @@ test("Bug 5: resolveSnapshotSessionId clears stale activeSessionId even when NON
   expect(resolveSnapshotSessionId({}, "sess-intro")).toBe("sess-intro")
 })
 
-test("Bug 5: LeftSidebar removes active highlight and blue dot when activeSessionId becomes null", () => {
+test("Bug 5: LeftSidebar removes active highlight when activeSessionId becomes null without redundant blue dot", () => {
   const asyncNoop = async () => {}
   const baseProps = {
     open: true,
@@ -466,7 +466,7 @@ test("Bug 5: LeftSidebar removes active highlight and blue dot when activeSessio
     onCopySessionId: noop,
   }
 
-  // Positive control: selected session shows active background and blue dot
+  // Positive control: selected session shows active background pill without redundant blue dot
   const selectedHtml = renderToStaticMarkup(
     <TooltipProvider>
       <LeftSidebar {...baseProps} activeSessionId="sess-intro" />
@@ -475,7 +475,7 @@ test("Bug 5: LeftSidebar removes active highlight and blue dot when activeSessio
   expect(selectedHtml).toContain("请求介绍项目")
   expect(selectedHtml).toContain('data-active="true"')
   expect(selectedHtml).toContain("bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]")
-  expect(selectedHtml).toContain("bg-blue-500")
+  expect(selectedHtml).not.toContain("bg-blue-500")
 
   // After clicking new conversation (activeSessionId === null), no session row stays selected
   const clearedHtml = renderToStaticMarkup(

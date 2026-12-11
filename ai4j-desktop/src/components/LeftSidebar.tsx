@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { HighlightText } from "@/components/ui/marker"
 import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
-import { SessionAttentionDot, SessionAttentionMeta, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
+import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
@@ -161,8 +161,8 @@ export function LeftSidebar({
       <DropdownMenuItem variant={variant} onSelect={onSelect}><Icon className={cn("h-3.5 w-3.5", cls)} /><span>{t(key)}</span></DropdownMenuItem>
     )
     return (
-      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex items-center gap-1.5 rounded-lg px-2 py-[6px] text-[12.5px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
-        <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"><SessionAttentionDot level={level} isForked={depth > 0 || Boolean(s.parentSessionId)} pinned={s.pinned} archived={s.archived} isActiveNav={isActiveNav} /></span>
+      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex items-center gap-1.5 rounded-lg px-2.5 py-[6px] text-[12.5px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
+        <SessionStructureIcon isForked={depth > 0 || Boolean(s.parentSessionId)} pinned={s.pinned} archived={s.archived} />
         {isRenaming ? (
           <input type="text" autoFocus value={ui.rename!.draft} onChange={(e) => patchUi({ rename: { id: s.sessionId, draft: e.target.value } })} {...renameIme.compositionProps} onBlur={() => void submitRename()} onKeyDown={(e) => {
             if (renameIme.shouldIgnoreKeyDown(e)) return
@@ -179,13 +179,7 @@ export function LeftSidebar({
               startRename()
             }} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer">
               <span className="min-w-0 flex-1 truncate"><HighlightText text={title} query={ui.searchQuery} /></span>
-              {(route?.hasPendingDecision || route?.hasRunningWorker) && (
-                <span className="inline-flex shrink-0 items-center gap-1">
-                  {route.hasPendingDecision && <span data-testid={`session-route-pending-${s.sessionId}`} data-session-route="pending" title={t("overviewPanel.sessionNeedsYou", { count: route.pendingCount })} aria-label={t("overviewPanel.sessionNeedsYou", { count: route.pendingCount })} className="text-[11px] leading-none text-amber-500">●</span>}
-                  {route.hasRunningWorker && <span data-testid={`session-route-running-${s.sessionId}`} data-session-route="running" title={t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })} aria-label={t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })} className="inline-block animate-spin text-[11px] leading-none text-emerald-600 dark:text-emerald-400">◐</span>}
-                </span>
-              )}
-              <SessionAttentionMeta level={level} updatedAt={s.updatedAt} />
+              <SessionRowStatus sessionId={s.sessionId} level={level} route={route} updatedAt={s.updatedAt} />
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.sessionActions")} onClick={(e) => e.stopPropagation()} className="hidden shrink-0 rounded-md p-0.5 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex data-[state=open]:inline-flex data-[state=open]:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><MoreHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger>
@@ -313,7 +307,7 @@ export function LeftSidebar({
                       {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
                       <WsIcon className={cn("h-3.5 w-3.5 shrink-0", meta ? meta.iconCls : expanded ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
                       <span className="truncate">{displayName}</span>
-                      <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} />
+                      <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>
                     <WorkspaceRowActions workspace={w} displayName={displayName} active={active} onNewSession={onNewSession} onEditWorkspace={onEditWorkspace} onRequestRemove={(target) => patchUi({ confirm: { kind: "removeWorkspace", ...target } })} />
