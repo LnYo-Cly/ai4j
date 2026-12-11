@@ -100,7 +100,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
       <DialogContent
         hideClose
         data-testid="settings-modal"
-        className="flex h-[min(86dvh,780px)] w-[min(94vw,980px)] max-w-[980px] flex-col overflow-hidden rounded-[var(--ai4j-radius-lg)] p-0"
+        className="flex h-[min(82dvh,640px)] w-[min(92vw,860px)] max-w-[860px] flex-col overflow-hidden rounded-2xl p-0 shadow-[var(--ai4j-shadow-lg)] ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
       >
         <DialogTitle className="sr-only">{t("settings6.title")}</DialogTitle>
         <DialogDescription className="sr-only">{t("settings6.groupGeneral")}</DialogDescription>

@@ -47,7 +47,7 @@ const NAV_ACTIVE = "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-tex
 const NAV_IDLE = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
 const TB_BTN = "rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const LINK_BTN = "w-full rounded-lg px-2.5 py-1 text-left text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
-const navRowCls = (open: boolean, active: boolean) => cn("relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer", open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center", active ? NAV_ACTIVE : NAV_IDLE)
+const navRowCls = (open: boolean, active: boolean) => cn("relative flex items-center overflow-hidden rounded-lg text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer", open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center", active ? NAV_ACTIVE : NAV_IDLE)
 const CLOUD_META = { Icon: Cloud, iconCls: "text-sky-500", tagCls: "bg-sky-500/12 text-[12px] font-medium text-sky-600 dark:text-sky-400", labelKey: "center.remoteCenterBadge" }
 const SOURCE_META: Record<string, { Icon: typeof Server; iconCls: string; tagCls: string; labelKey?: string; literal?: string }> = {
   ssh: { Icon: Server, iconCls: "text-emerald-500", tagCls: "bg-emerald-500/12 font-mono text-[12px] font-semibold text-emerald-600 dark:text-emerald-400", literal: "SSH" },
@@ -236,7 +236,7 @@ export function LeftSidebar({
 
       <div className={cn("shrink-0 pb-1.5", open ? "px-3" : "flex flex-col items-center px-2")}>
         <Tip content={t("sidebar.newSession")} shortcut={newShortcut} side="right" disabled={open}>
-          <button type="button" onClick={onNewSession} className={cn("group flex h-9 items-center overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[14px] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-all hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-0)] active:scale-[0.98] cursor-pointer", open ? "w-full justify-between px-3" : "w-9 justify-center px-0")}>
+          <button type="button" onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[14px] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-0)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
             <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)] transition-transform group-hover:scale-105" />{open && <span>{t("sidebar.newSession")}</span>}</span>
             {open && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
           </button>

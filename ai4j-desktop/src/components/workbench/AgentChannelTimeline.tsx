@@ -92,14 +92,14 @@ export function AgentChannelTimeline({
 
   return (
     <div data-testid="agent-channel-timeline" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-3 py-2 [scrollbar-width:none]">
+      <div className="ai4j-scroll-fade-x flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/50 px-3 py-2 [scrollbar-width:none]">
         <button
           type="button"
           onClick={() => setFilterWorkerId("all")}
           className={cn(
-            "shrink-0 cursor-pointer rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors",
+            "shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[12px] font-medium transition-all duration-150",
             filterWorkerId === "all"
-              ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
+              ? "bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-default)]"
               : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
           )}
         >
@@ -116,9 +116,9 @@ export function AgentChannelTimeline({
                 setTargetWorkerId(act.id)
               }}
               className={cn(
-                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] transition-colors",
+                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-all duration-150",
                 filterWorkerId === act.id
-                  ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]"
+                  ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-default)]"
                   : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
               )}
             >
@@ -129,7 +129,7 @@ export function AgentChannelTimeline({
         })}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
+      <div className="min-h-0 flex-1 divide-y divide-[var(--ai4j-border-subtle)] overflow-y-auto">
         {visibleFeed.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-10 text-center text-[12px] text-[var(--ai4j-text-dim)]">
             <MessagesSquare className="h-5 w-5 opacity-60" />
@@ -144,33 +144,33 @@ export function AgentChannelTimeline({
                 key={msg.id}
                 data-testid={`channel-msg-${msg.kind}`}
                 className={cn(
-                  "rounded-xl border px-3 py-2 text-[12px]",
+                  "group px-3.5 py-2.5 text-[12px] transition-colors",
                   isOutbound
-                    ? "ml-4 border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)]"
+                    ? "bg-[var(--ai4j-accent-soft)]/50 hover:bg-[var(--ai4j-accent-soft)]/70"
                     : msg.kind === "escalation"
-                      ? "border-amber-500/35 bg-amber-500/10"
-                      : "mr-4 border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
+                      ? "bg-[var(--radix-amber-3)]/55 hover:bg-[var(--radix-amber-3)]/75"
+                      : "hover:bg-[var(--ai4j-alpha-subtle)]",
                 )}
               >
-                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[12px]">
-                  <div className="flex min-w-0 items-center gap-1 font-medium text-[var(--ai4j-text-primary)]">
-                    {msg.kind === "escalation" ? <AlertTriangle className="h-3 w-3 shrink-0 text-amber-500" /> : msg.kind === "steer" ? <MessageSquarePlus className="h-3 w-3 shrink-0 text-[var(--ai4j-accent)]" /> : null}
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <div className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--ai4j-text-primary)]">
+                    {msg.kind === "escalation" ? <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-warning)]" /> : msg.kind === "steer" ? <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /> : null}
                     <span className="truncate">{msg.sender}</span>
-                    <ArrowRight className="h-2.5 w-2.5 shrink-0 text-[var(--ai4j-text-dim)]" />
-                    <span className="truncate text-[var(--ai4j-text-secondary)]">{msg.recipient}</span>
+                    <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
+                    <span className="truncate font-normal text-[var(--ai4j-text-muted)]">{msg.recipient}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     <Badge variant={badge.variant} className="text-[12px]">{t(badge.key)}</Badge>
-                    {msg.timestamp && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{msg.timestamp}</span>}
+                    {msg.timestamp && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{msg.timestamp}</span>}
                   </div>
                 </div>
                 <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed text-[var(--ai4j-text-secondary)]">{msg.text}</p>
                 {msg.workerId && (
-                  <div className="mt-1.5 flex justify-end">
+                  <div className="mt-1 flex justify-end">
                     <button
                       type="button"
                       onClick={() => onSelectWorker(msg.workerId!)}
-                      className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline"
+                      className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-text-dim)] opacity-0 transition-all hover:text-[var(--ai4j-accent)] group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       {t("overviewPanel.workerViewDetail")} →
                     </button>

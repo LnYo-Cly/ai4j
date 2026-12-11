@@ -107,4 +107,16 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(gateSrc).toContain("h-9 shrink-0")
     expect(gateSrc).toContain('className="h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)]"')
   })
+
+  test("Craft pass: HarnessView eliminates double-sidebar with unified top nav, Settings modal uses balanced 860x640 proportions, and Channel timeline uses clean dividers", () => {
+    const harnessSrc = fs.readFileSync(path.join(SRC_ROOT, "components/HarnessView.tsx"), "utf8")
+    const secondarySrc = fs.readFileSync(path.join(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
+    const channelSrc = fs.readFileSync(path.join(SRC_ROOT, "components/workbench/AgentChannelTimeline.tsx"), "utf8")
+
+    expect(harnessSrc).toContain('data-testid="harness-top-nav"')
+    expect(harnessSrc).not.toContain("<aside")
+    expect(secondarySrc).toContain("h-[min(82dvh,640px)] w-[min(92vw,860px)]")
+    expect(channelSrc).toContain("divide-y divide-[var(--ai4j-border-subtle)]")
+    expect(channelSrc).toContain("ai4j-scroll-fade-x")
+  })
 })
