@@ -82,12 +82,12 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <button type="button" onClick={() => p.onSelectWorkbenchTab("chat")} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ArrowLeft className="h-3.5 w-3.5" /><span>{t("header.backToChat")}</span></button>
               <span className="text-[var(--ai4j-border-strong)]">/</span>
-              <h1 className="min-w-0 truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{subTitle}</h1>
+              <h1 className="min-w-0 truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{subTitle}</h1>
             </div>
           ) : hasContextSlots ? (
             isMobileViewport ? (
               <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
-                <h1 className="truncate text-[14px] leading-tight font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{trimmedTitle || singleTitle}</h1>
+                <h1 className="truncate text-[14px] leading-tight font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle || singleTitle}</h1>
                 <div className="mt-0.5 flex min-w-0 items-center gap-0.5 overflow-hidden">
                   {p.workspaceSlot}
                   {!isNoProject && p.branchSlot && (
@@ -99,7 +99,7 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
                 </div>
               </div>
             ) : (
-              <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] tracking-tight sm:gap-1.5 sm:text-[14px]">
+              <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] sm:gap-1.5 sm:text-[14px]">
                 <div className="shrink-0">{p.workspaceSlot}</div>
                 {trimmedTitle && trimmedTitle !== workspaceName && (
                   <>
@@ -111,9 +111,9 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
               </div>
             )
           ) : showBreadcrumb ? (
-            <h1 data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] tracking-tight sm:gap-1.5 sm:text-[14px]"><span className="max-w-[96px] shrink truncate font-normal text-[var(--ai4j-text-muted)] sm:max-w-[180px] sm:shrink-0">{workspaceName}</span><span className="shrink-0 text-[var(--ai4j-text-dim)]">/</span><span className="min-w-0 flex-1 truncate font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle}</span></h1>
+            <h1 data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] sm:gap-1.5 sm:text-[14px]"><span className="max-w-[96px] shrink truncate font-normal text-[var(--ai4j-text-muted)] sm:max-w-[180px] sm:shrink-0">{workspaceName}</span><span className="shrink-0 text-[var(--ai4j-text-dim)]">/</span><span className="min-w-0 flex-1 truncate font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle}</span></h1>
           ) : (
-            <h1 data-testid="header-breadcrumb" title={navPage === "knowledge" ? t("knowledge.navTooltip") : undefined} className="min-w-0 truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{singleTitle}</h1>
+            <h1 data-testid="header-breadcrumb" title={navPage === "knowledge" ? t("knowledge.navTooltip") : undefined} className="min-w-0 truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{singleTitle}</h1>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">

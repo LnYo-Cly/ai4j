@@ -210,19 +210,19 @@ export function deriveThemeTokens(spec: {
   const cf = contrast / 100
   const isDark = spec.variant === "dark"
   const pick = <T,>(d: T, l: T) => (isDark ? d : l)
-  const surface0 = normalizeHexColor(spec.surface) ?? pick("#111111", "#fcfcfc")
-  const ink = normalizeHexColor(spec.ink) ?? pick("#eeeeee", "#202020")
+  const surface0 = normalizeHexColor(spec.surface) ?? pick("#141415", "#fafafa")
+  const ink = normalizeHexColor(spec.ink) ?? pick("#ededed", "#171717")
   const accent = normalizeHexColor(spec.accent) ?? pick("#3b9eff", "#0d74ce")
   const isDefaultRadix =
     contrast === 50 &&
-    ((isDark && surface0 === "#111111" && ink === "#eeeeee" && accent === "#3b9eff") ||
-      (!isDark && surface0 === "#fcfcfc" && ink === "#202020" && accent === "#0d74ce"))
+    ((isDark && surface0 === "#141415" && ink === "#ededed" && accent === "#3b9eff") ||
+      (!isDark && surface0 === "#fafafa" && ink === "#171717" && accent === "#0d74ce"))
   const stepTarget = isDark ? mixHex("#ffffff", ink, 0.45) : mixHex("#000000", ink, 0.55)
   const scale = 0.7 + cf * 0.65
   const alphaBase = pick("#ffffff", ink)
   const step = (d: number, l: number) => mixHex(surface0, stepTarget, pick(d, l) * scale)
   const tone = (d: number, l: number) => rgba(alphaBase, pick(d, l) * scale)
-  const surface3 = isDefaultRadix ? pick("#2a2a2a", "#e8e8e8") : step(0.115, 0.095)
+  const surface3 = isDefaultRadix ? pick("#28282c", "#e4e4e7") : step(0.115, 0.095)
   const defSem = defaultSemantic(isDark)
   const diffAdded = normalizeHexColor(spec.semanticColors?.diffAdded) ?? defSem.diffAdded
   const diffRemoved = normalizeHexColor(spec.semanticColors?.diffRemoved) ?? defSem.diffRemoved
@@ -232,15 +232,15 @@ export function deriveThemeTokens(spec: {
     variant: spec.variant,
     contrast,
     surface0,
-    surface1: isDefaultRadix ? pick("#191919", "#f5f5f6") : step(0.038, 0.028),
-    surface2: isDefaultRadix ? pick("#222222", "#ededef") : step(0.072, 0.056),
+    surface1: isDefaultRadix ? pick("#19191b", "#f4f4f5") : step(0.038, 0.028),
+    surface2: isDefaultRadix ? pick("#202023", "#ebebee") : step(0.072, 0.056),
     surface3,
-    surfaceElevated: isDefaultRadix ? pick("#191919", "#ffffff") : isDark ? surface3 : mixHex(surface0, "#ffffff", 0.6),
-    surfaceOverlay: isDefaultRadix ? pick("rgba(25, 25, 25, 0.96)", "rgba(252, 252, 252, 0.97)") : rgba(isDark ? surface3 : "#ffffff", pick(0.96, 0.98)),
+    surfaceElevated: isDefaultRadix ? pick("#1c1c1f", "#ffffff") : isDark ? surface3 : mixHex(surface0, "#ffffff", 0.6),
+    surfaceOverlay: isDefaultRadix ? pick("rgba(28, 28, 31, 0.96)", "rgba(250, 250, 250, 0.97)") : rgba(isDark ? surface3 : "#ffffff", pick(0.96, 0.98)),
     textPrimary: ink,
-    textSecondary: isDefaultRadix ? pick("#d4d4d4", "#3a3a3a") : ensureMinContrast(mixHex(ink, surface0, 0.24 - cf * 0.1), surface0, ink, 7.0),
-    textMuted: isDefaultRadix ? pick("#b4b4b4", "#646464") : ensureMinContrast(mixHex(ink, surface0, 0.44 - cf * 0.12), surface0, ink, 4.5),
-    textDim: isDefaultRadix ? pick("#7b7b7b", "#838383") : ensureMinContrast(mixHex(ink, surface0, 0.58 - cf * 0.1), surface0, ink, 3.2),
+    textSecondary: isDefaultRadix ? pick("#c8c8cd", "#404045") : ensureMinContrast(mixHex(ink, surface0, 0.24 - cf * 0.1), surface0, ink, 7.0),
+    textMuted: isDefaultRadix ? pick("#98989f", "#646469") : ensureMinContrast(mixHex(ink, surface0, 0.44 - cf * 0.12), surface0, ink, 4.5),
+    textDim: isDefaultRadix ? pick("#7a7a82", "#7e7e84") : ensureMinContrast(mixHex(ink, surface0, 0.58 - cf * 0.1), surface0, ink, 3.2),
     alphaSubtle: tone(0.035, 0.025), alphaSoft: tone(0.065, 0.055), alphaMedium: tone(0.11, 0.095), alphaStrong: tone(0.18, 0.16),
     borderSubtle: isDefaultRadix ? pick("rgba(255, 255, 255, 0.06)", "rgba(0, 0, 0, 0.055)") : tone(0.055, 0.055),
     borderDefault: isDefaultRadix ? pick("rgba(255, 255, 255, 0.10)", "rgba(0, 0, 0, 0.09)") : tone(0.09, 0.095),

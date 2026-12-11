@@ -65,13 +65,15 @@ void i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false },
 })
 
+const toHtmlLang = (loc: AppLocale) => (loc === "en" ? "en" : "zh-Hans")
+
 if (typeof document !== "undefined") {
-  document.documentElement.lang = initialLocale
+  document.documentElement.lang = toHtmlLang(initialLocale)
 }
 
 i18n.on("languageChanged", (lng) => {
   const normalized: AppLocale = lng.startsWith("en") ? "en" : "zh-CN"
-  if (typeof document !== "undefined") document.documentElement.lang = normalized
+  if (typeof document !== "undefined") document.documentElement.lang = toHtmlLang(normalized)
   try {
     window.localStorage.setItem(STORAGE_KEY, normalized)
   } catch {

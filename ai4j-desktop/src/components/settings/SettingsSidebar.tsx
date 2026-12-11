@@ -58,7 +58,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
 
   return (
     <aside data-testid="settings-stage-sidebar" style={{ ["--settings-rail-w" as string]: `${width}px` }} className="flex shrink-0 flex-col border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] select-none sm:h-full sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0">
-      <div className="flex h-12 shrink-0 items-center px-4"><span className="text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("settings.title")}</span></div>
+      <div className="flex h-12 shrink-0 items-center px-4"><span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("settings.title")}</span></div>
       <div className="px-3 pb-2.5">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ai4j-text-dim)]" />

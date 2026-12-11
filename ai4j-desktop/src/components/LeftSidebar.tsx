@@ -48,12 +48,12 @@ const NAV_IDLE = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-s
 const TB_BTN = "rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const LINK_BTN = "w-full rounded-lg px-2.5 py-1 text-left text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const navRowCls = (open: boolean, active: boolean) => cn("relative flex items-center overflow-hidden rounded-lg text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer", open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center", active ? NAV_ACTIVE : NAV_IDLE)
-const CLOUD_META = { Icon: Cloud, iconCls: "text-sky-500", tagCls: "bg-sky-500/12 text-[12px] font-medium text-sky-600 dark:text-sky-400", labelKey: "center.remoteCenterBadge" }
+const CLOUD_META = { Icon: Cloud, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[12px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "center.remoteCenterBadge" }
 const SOURCE_META: Record<string, { Icon: typeof Server; iconCls: string; tagCls: string; labelKey?: string; literal?: string }> = {
-  ssh: { Icon: Server, iconCls: "text-emerald-500", tagCls: "bg-emerald-500/12 font-mono text-[12px] font-semibold text-emerald-600 dark:text-emerald-400", literal: "SSH" },
-  github: { Icon: GitBranch, iconCls: "text-violet-500", tagCls: "bg-violet-500/12 text-[12px] font-medium text-violet-600 dark:text-violet-400", labelKey: "sidebar.tagGit" },
+  ssh: { Icon: Server, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] font-mono text-[12px] font-medium text-[var(--ai4j-text-muted)]", literal: "SSH" },
+  github: { Icon: GitBranch, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[12px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagGit" },
   cloud: { ...CLOUD_META, labelKey: "sidebar.tagCloud" },
-  upload: { Icon: Upload, iconCls: "text-amber-500", tagCls: "bg-amber-500/12 text-[12px] font-medium text-amber-600 dark:text-amber-400", labelKey: "sidebar.tagUpload" },
+  upload: { Icon: Upload, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[12px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagUpload" },
   center: CLOUD_META, remote: CLOUD_META,
 }
 
@@ -161,7 +161,7 @@ export function LeftSidebar({
       <DropdownMenuItem variant={variant} onSelect={onSelect}><Icon className={cn("h-3.5 w-3.5", cls)} /><span>{t(key)}</span></DropdownMenuItem>
     )
     return (
-      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex items-center gap-1.5 rounded-lg px-2.5 py-[6px] text-[12px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
+      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
         <SessionStructureIcon isForked={depth > 0 || Boolean(s.parentSessionId)} pinned={s.pinned} archived={s.archived} />
         {isRenaming ? (
           <input type="text" autoFocus value={ui.rename!.draft} onChange={(e) => patchUi({ rename: { id: s.sessionId, draft: e.target.value } })} {...renameIme.compositionProps} onBlur={() => void submitRename()} onKeyDown={(e) => {
@@ -256,7 +256,7 @@ export function LeftSidebar({
           </Tip>
         ))}
         {open && pluginMainPanels.map((panel) => (
-          <button key={`plugin-nav:${panel.key}`} type="button" onClick={() => onSelectNav(`plugin:${panel.key}`)} className={navRowCls(true, navPage === `plugin:${panel.key}`)}><Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /><span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{panel.title}</span></button>
+          <button key={`plugin-nav:${panel.key}`} type="button" onClick={() => onSelectNav(`plugin:${panel.key}`)} className={navRowCls(true, navPage === `plugin:${panel.key}`)}><Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{panel.title}</span></button>
         ))}
       </nav>
 
@@ -296,7 +296,7 @@ export function LeftSidebar({
               const WsIcon = meta?.Icon ?? (expanded ? FolderOpen : Folder)
               return (
                 <div key={w.workspace || displayName}>
-                  <div className={cn("group flex items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] transition-colors", active ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+                  <div className={cn("group flex min-h-8 items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] transition-colors", active ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
                     <button type="button" disabled={Boolean(switchingWorkspacePath)} title={w.sourceUrl || w.workspace || displayName} onClick={() => {
                       if (active) setUi((p) => ({ ...p, wsExpanded: !p.wsExpanded }))
                       else if (w.workspace) {
@@ -305,7 +305,7 @@ export function LeftSidebar({
                       }
                     }} className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:opacity-65 cursor-pointer">
                       {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
-                      <WsIcon className={cn("h-3.5 w-3.5 shrink-0", meta ? meta.iconCls : expanded ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
+                      <WsIcon className={cn("h-3.5 w-3.5 shrink-0", meta ? meta.iconCls : expanded ? "text-[var(--ai4j-text-secondary)]" : "text-[var(--ai4j-text-dim)]")} />
                       <span className="truncate">{displayName}</span>
                       <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
