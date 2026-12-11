@@ -11,6 +11,7 @@ import { TooltipProvider } from "../src/components/ui/tooltip"
 import { FloatingComposerCard } from "../src/components/workbench/FloatingComposerCard"
 import { KnowledgeMountPill } from "../src/components/workbench/KnowledgeMountPill"
 import { MobileSidebarDrawer } from "../src/components/workbench/MobileWorkbenchOverlays"
+import { WorkspaceAttentionIndicator } from "../src/components/workbench/SessionAttentionBadge"
 import { SessionOverviewCard } from "../src/components/workbench/SessionOverviewCard"
 import { SidePanelHost, type SidePanelTarget } from "../src/components/workbench/SidePanelHost"
 import { useMobileViewport } from "../src/components/workbench/useMobileViewport"
@@ -571,19 +572,20 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
     }
   })
 
-  test("h) LeftSidebar enforces at most one status signal per row and hides workspace dot while expanded", async () => {
+  test("h) LeftSidebar enforces at most one hoverable status signal per row and hides workspace dot only while expanded", async () => {
+    const expandedWsHtml = renderToStaticMarkup(<I18nextProvider i18n={i18n}><WorkspaceAttentionIndicator fallbackRunning expanded /></I18nextProvider>)
+    const collapsedWsHtml = renderToStaticMarkup(<I18nextProvider i18n={i18n}><WorkspaceAttentionIndicator fallbackRunning expanded={false} /></I18nextProvider>)
+    expect(expandedWsHtml).toBe("")
+    expect(collapsedWsHtml).toContain('data-workspace-attention="running"')
     await withResponsiveDom(1440, async ({ container, mount }) => {
       await mount(<MobileWorkbenchHarness />)
-      // Expanded active workspace must not duplicate child status with a glowing folder dot
       expect(container.querySelector('[data-workspace-attention]')).toBeNull()
-      // Active session has BOTH a running worker and a pending decision: only single highest-priority ● renders (no stacked ◐)
       const pendingBadge = container.querySelector('[data-testid="session-route-pending-sess-1"]')
-      const runningBadge = container.querySelector('[data-testid="session-route-running-sess-1"]')
       expect(pendingBadge?.textContent).toBe("●")
-      expect(runningBadge).toBeNull()
-      // Active row has no redundant left-side blue selection dot
+      expect(pendingBadge?.getAttribute("title")).toContain("·")
+      expect(pendingBadge?.className ?? "").not.toContain("group-hover:hidden")
+      expect(container.querySelector('[data-testid="session-route-running-sess-1"]')).toBeNull()
       const activeRow = container.querySelector('[data-active="true"]')
-      expect(activeRow).not.toBeNull()
       expect(activeRow!.querySelectorAll('[data-session-route], [data-attention-level]')).toHaveLength(1)
     })
   })

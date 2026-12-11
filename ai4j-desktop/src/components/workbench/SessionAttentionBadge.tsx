@@ -25,7 +25,7 @@ export function SessionRowStatus({
     const pendingLabel = route?.hasPendingDecision
       ? t("overviewPanel.sessionNeedsYou", { count: route.pendingCount })
       : t(level === "awaiting_approval" ? "sessionAttention.awaitingApproval" : "sessionAttention.awaitingQuestion")
-    const title = route?.hasPendingDecision && route.hasRunningWorker
+    const title = route?.hasRunningWorker
       ? `${pendingLabel} · ${t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })}`
       : pendingLabel
     return (
@@ -35,7 +35,7 @@ export function SessionRowStatus({
         data-attention-level={!route?.hasPendingDecision ? level : undefined}
         title={title}
         aria-label={title}
-        className="shrink-0 text-[10px] leading-none text-amber-500 group-hover:hidden"
+        className="shrink-0 text-[10px] leading-none text-amber-500"
       >
         ●
       </span>
@@ -52,7 +52,7 @@ export function SessionRowStatus({
         data-attention-level={!route?.hasRunningWorker ? "running" : undefined}
         title={label}
         aria-label={label}
-        className="inline-block shrink-0 animate-spin text-[11px] leading-none text-emerald-600 group-hover:hidden dark:text-emerald-400"
+        className="inline-block shrink-0 animate-spin text-[11px] leading-none text-emerald-600 dark:text-emerald-400"
       >
         ◐
       </span>
@@ -65,7 +65,7 @@ export function SessionRowStatus({
         data-attention-level="completed_unread"
         title={label}
         aria-label={label}
-        className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500/85 group-hover:hidden dark:bg-sky-400"
+        className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500/85 dark:bg-sky-400"
       />
     )
   }
