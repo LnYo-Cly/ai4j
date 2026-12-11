@@ -1,5 +1,5 @@
 import { ArrowUp, Compass, Edit3, PauseCircle, PlayCircle, Square, Target, Trash2, X } from "lucide-react"
-import { useRef, type MutableRefObject } from "react"
+import { useMemo, useRef, useState, type MutableRefObject } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, SlashCommandPopup } from "@/components/ai/ComposerParts"
@@ -46,9 +46,14 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   const { client, daemon, session, actions, composer, composerDrop, knowledge, fileTabs, conv, composerRef, goal, onOpenKnowledgeWorkspace, showToast } = p
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const navHistRef = useRef(false)
+  const [kbMountOpen, setKbMountOpen] = useState(false)
   const goalIme = useImeGuard()
   const historyRef = session.refs.promptHistoryStateRef
   const atPopupLen = composer.atFiles.length + composer.atMcpResources.length
+  const mountedDatasets = useMemo(() => {
+    const ids = new Set(knowledge.sessionMount.mountedDatasetIds || [])
+    return knowledge.datasets.filter((d) => ids.has(d.id)).map((d) => ({ id: d.id, name: d.name }))
+  }, [knowledge.datasets, knowledge.sessionMount.mountedDatasetIds])
 
   const syncModelMeta = (items: typeof session.modelCatalog, modelId: string) => {
     const matched = findModelDescriptor(items, modelId)
@@ -122,8 +127,12 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
       {composer.hashMatch !== null && composer.hashDatasets.length > 0 && <KnowledgeMentionPopup query={composer.hashMatch.query} datasets={composer.hashDatasets} mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.hashDatasets.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickKnowledgeDataset} />}
 
       <ComposerContextTray
+        mountedDatasets={mountedDatasets}
         selectedSkills={composer.selectedSkills} mentionedFiles={composer.mentionedFiles} quotes={composer.quotedSnippets} pastedTexts={composer.pastedTexts}
-        attachments={composer.attachments} onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onSendQuoteToSideQuestion={handleSendQuoteToSide}
+        attachments={composer.attachments}
+        onOpenKnowledgeMount={() => setKbMountOpen(true)}
+        onRemoveKnowledgeDataset={(id) => void knowledge.toggleDatasetMount(id)}
+        onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onSendQuoteToSideQuestion={handleSendQuoteToSide}
         onRemoveSkill={(cmd) => composer.setSelectedSkills((prev) => prev.filter((it) => it.cmd !== cmd))}
         onRemoveMentionedFile={(fp) => composer.setMentionedFiles((prev) => prev.filter((it) => it !== fp))}
         onRemoveQuote={(id) => composer.setQuotedSnippets((prev) => prev.filter((q) => q.id !== id))}
@@ -150,8 +159,9 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
             void composer.handleFilePick(e.target.files)
             e.target.value = ""
           }} />
-          <ComposerPlusMenu planMode={session.planMode} onAttachClick={() => fileInputRef.current?.click()} onTogglePlanMode={() => void actions.handleTogglePlanMode(!session.planMode)} onOpenSecretVault={p.onOpenSecretVault} onOpenRightDock={p.onOpenRightDockFiles} />
-          <KnowledgeMountPill datasets={knowledge.datasets} mount={knowledge.sessionMount} connected={daemon.connected} saving={knowledge.mountSaving} onToggleDataset={knowledge.toggleDatasetMount} onChangeMode={knowledge.setRetrievalMode} onOpenKnowledgeWorkspace={onOpenKnowledgeWorkspace} />
+          <KnowledgeMountPill triggerMode="anchor" open={kbMountOpen} onOpenChange={setKbMountOpen} datasets={knowledge.datasets} mount={knowledge.sessionMount} connected={daemon.connected} saving={knowledge.mountSaving} onToggleDataset={knowledge.toggleDatasetMount} onChangeMode={knowledge.setRetrievalMode} onOpenKnowledgeWorkspace={onOpenKnowledgeWorkspace}>
+            <ComposerPlusMenu planMode={session.planMode} mountedKnowledgeCount={mountedDatasets.length} knowledgeDisabled={!daemon.connected} onAttachClick={() => fileInputRef.current?.click()} onOpenKnowledgeMount={() => setKbMountOpen(true)} onTogglePlanMode={() => void actions.handleTogglePlanMode(!session.planMode)} onOpenSecretVault={p.onOpenSecretVault} onOpenRightDock={p.onOpenRightDockFiles} />
+          </KnowledgeMountPill>
           {session.planMode && (
             <button type="button" onClick={() => void actions.handleTogglePlanMode(false)} title={t("composer.planActiveTooltip")} className="group inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-[11.5px] font-medium text-[var(--ai4j-accent)] hover:opacity-90">
               <Compass className="h-3 w-3 group-hover:hidden" /><X className="hidden h-3 w-3 group-hover:inline" /><span>{t("composer.planActiveChip")}</span>

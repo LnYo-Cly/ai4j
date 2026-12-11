@@ -1,7 +1,7 @@
 import { BookOpen, Check, ExternalLink, Lock } from "lucide-react"
-import { useMemo, useState } from "react"
+import { type ReactNode, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { DatasetScopeIcon } from "@/components/workbench/workbenchLeafParts"
 import { cn } from "@/lib/utils"
@@ -12,15 +12,24 @@ export interface KnowledgeMountPillProps {
   mount: SessionMountConfig
   connected: boolean
   saving?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  triggerMode?: "pill" | "anchor"
+  children?: ReactNode
   onToggleDataset: (datasetId: string) => Promise<void>
   onChangeMode: (mode: SessionRetrievalMode) => Promise<void>
   onOpenKnowledgeWorkspace: () => void
 }
 const SCOPE_META: ReadonlyArray<readonly [DatasetScope, string]> = [["PERSONAL", "knowledge.groups.personal"], ["WORKSPACE", "knowledge.groups.workspace"], ["REMOTE", "knowledge.groups.remote"]]
 
-export function KnowledgeMountPill({ datasets, mount, connected, saving = false, onToggleDataset, onChangeMode, onOpenKnowledgeWorkspace }: KnowledgeMountPillProps) {
+export function KnowledgeMountPill({ datasets, mount, connected, saving = false, open: controlledOpen, onOpenChange, triggerMode = "pill", children, onToggleDataset, onChangeMode, onOpenKnowledgeWorkspace }: KnowledgeMountPillProps) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next)
+    onOpenChange?.(next)
+  }
   const mountedSet = useMemo(() => new Set(mount.mountedDatasetIds || []), [mount.mountedDatasetIds])
   const activeMountedCount = useMemo(() => datasets.filter((d) => mountedSet.has(d.id)).length, [datasets, mountedSet])
   const grouped = useMemo(() => {
@@ -35,13 +44,19 @@ export function KnowledgeMountPill({ datasets, mount, connected, saving = false,
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button type="button" disabled={!connected} data-testid="knowledge-mount-pill" title={t("knowledge.chat.mountPopoverTitle")} className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors disabled:opacity-45 cursor-pointer", activeMountedCount > 0 ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-subtle)] bg-transparent text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
-          <BookOpen className="h-3.5 w-3.5 shrink-0" />
-          <span className="max-w-[120px] sm:max-w-none truncate">{activeMountedCount > 0 ? t("knowledge.chat.mountButtonCount", { count: activeMountedCount }) : t("knowledge.chat.mountButtonLabel")}</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" side="top" className="w-[320px] max-w-[calc(100vw-24px)] overflow-hidden p-0">
+      {triggerMode === "anchor" ? (
+        <PopoverAnchor asChild>
+          <span className="inline-flex">{children}</span>
+        </PopoverAnchor>
+      ) : (
+        <PopoverTrigger asChild>
+          <button type="button" disabled={!connected} data-testid="knowledge-mount-pill" title={t("knowledge.chat.mountPopoverTitle")} className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors disabled:opacity-45 cursor-pointer", activeMountedCount > 0 ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-subtle)] bg-transparent text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+            <span className="max-w-[120px] sm:max-w-none truncate">{activeMountedCount > 0 ? t("knowledge.chat.mountButtonCount", { count: activeMountedCount }) : t("knowledge.chat.mountButtonLabel")}</span>
+          </button>
+        </PopoverTrigger>
+      )}
+      <PopoverContent data-testid="knowledge-mount-popover" align="start" side="top" sideOffset={8} className="w-[320px] max-w-[calc(100vw-24px)] overflow-hidden p-0">
         <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5">
           <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{t("knowledge.chat.mountPopoverTitle")}</span>
           <button type="button" onClick={openWorkspace} className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer"><span>{t("knowledge.navTitle")}</span><ExternalLink className="h-3 w-3" /></button>

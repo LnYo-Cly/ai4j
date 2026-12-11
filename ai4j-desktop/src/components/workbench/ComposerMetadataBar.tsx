@@ -29,16 +29,27 @@ export function ComposerMetadataBar({
   onSelectApprovalMode, onSelectMode, onDisablePlugin, ...telemetry
 }: ComposerMetadataBarProps) {
   return (
-    <div data-slot-rev={slotRevision} className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11.5px] text-[var(--ai4j-text-muted)] select-none">
-      <div className="flex min-w-0 flex-wrap items-center gap-1">
-        <WorkspacePickerPopover workspaceName={workspaceName} activeWorkspacePath={activeWorkspacePath} workspaces={workspaces} switchingWorkspacePath={switchingWorkspacePath} compact side="top" align="start" onSwitchWorkspace={onSwitchWorkspace} onSelectNoProject={onSelectNoProject} onOpenCreateWorkspace={onOpenCreateWorkspace} />
-        {!isNoProjectWorkspace(activeWorkspacePath) && branchSlot}
-        <PermissionDropdownButton approvalMode={approvalMode} onSelectApprovalMode={onSelectApprovalMode} />
-        <ModeDropdownButton mode={mode} switching={modeSwitching} side="top" onSelectMode={onSelectMode} />
-        <SlotListView registry={slotRegistry} slotId="composer.dock" props={sharedSlotProps} compact onDisablePlugin={onDisablePlugin} />
+    <div data-slot-rev={slotRevision} className="flex flex-col gap-0.5 px-1 text-[11px] text-[var(--ai4j-text-muted)] select-none sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:text-[11.5px]">
+      <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1">
+        <div className="flex min-w-0 items-center justify-between gap-1 sm:justify-start">
+          <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+            <WorkspacePickerPopover workspaceName={workspaceName} activeWorkspacePath={activeWorkspacePath} workspaces={workspaces} switchingWorkspacePath={switchingWorkspacePath} compact side="top" align="start" onSwitchWorkspace={onSwitchWorkspace} onSelectNoProject={onSelectNoProject} onOpenCreateWorkspace={onOpenCreateWorkspace} />
+            {!isNoProjectWorkspace(activeWorkspacePath) && branchSlot}
+          </div>
+          {showTelemetryFooter && (
+            <div className="flex shrink-0 items-center sm:hidden">
+              <TelemetryPopovers {...telemetry} compactContextOnly contextTokens={telemetry.stats.contextTokens} />
+            </div>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-0.5 sm:gap-1">
+          <PermissionDropdownButton approvalMode={approvalMode} onSelectApprovalMode={onSelectApprovalMode} />
+          <ModeDropdownButton mode={mode} switching={modeSwitching} side="top" onSelectMode={onSelectMode} />
+          <SlotListView registry={slotRegistry} slotId="composer.dock" props={sharedSlotProps} compact onDisablePlugin={onDisablePlugin} />
+        </div>
       </div>
       {showTelemetryFooter && (
-        <div className="flex shrink-0 items-center">
+        <div className="hidden shrink-0 items-center sm:flex">
           <TelemetryPopovers {...telemetry} compactContextOnly contextTokens={telemetry.stats.contextTokens} />
         </div>
       )}

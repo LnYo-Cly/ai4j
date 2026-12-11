@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import React, { act, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
+import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
+import { ComposerContextTray } from "../src/components/ai/ComposerContextTray"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
+import { KnowledgeMountPill } from "../src/components/workbench/KnowledgeMountPill"
 import { MobileSidebarDrawer } from "../src/components/workbench/MobileWorkbenchOverlays"
 import { SessionOverviewCard } from "../src/components/workbench/SessionOverviewCard"
 import { SidePanelHost, type SidePanelTarget } from "../src/components/workbench/SidePanelHost"
@@ -361,7 +366,11 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
       expect(panel?.getAttribute("data-mobile-sheet")).toBe("true")
       expectIds(container, ["side-panel-mobile-back", "worker-detail-pane", "worker-steer-send-btn"])
       expect(byId(container, "side-panel-wide-toggle")).toBeNull()
+      expect(byId(container, "side-panel-close-btn")).toBeNull()
       expect(panel?.querySelector('[role="separator"]')).toBeNull()
+      const headerEl = panel?.querySelector('[data-side-panel-header="true"]')
+      expect(headerEl?.querySelectorAll('[role="tab"]')).toHaveLength(3)
+      expect(byId(container, "worker-detail-pane")?.querySelector('[role="tablist"]')).toBeNull()
 
       const lockedModel = byId(container, "worker-locked-model")
       expect(lockedModel?.disabled).toBe(true)
@@ -385,5 +394,44 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
       for (const id of ["mobile-sidebar-drawer", "mobile-overview-sheet", "mobile-sidebar-trigger"]) expect(byId(container, id)).toBeNull()
       expect(byId(container, "desktop-persistent-sidebar")).not.toBeNull()
     })
+  })
+
+  test("f) Composer removes standalone knowledge capsule, routes mount into + menu, and surfaces active datasets in ComposerContextTray", () => {
+    const composerSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/FloatingComposerCard.tsx"), "utf8")
+    expect(composerSrc).toContain('triggerMode="anchor"')
+    expect(composerSrc).toContain("onOpenKnowledgeMount")
+
+    const anchorHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <KnowledgeMountPill
+          triggerMode="anchor"
+          datasets={[]}
+          mount={{ sessionId: "sess-1", mountedDatasetIds: [], retrievalMode: "TOOL_AUTO" }}
+          connected={true}
+          onToggleDataset={NOOP_ASYNC}
+          onChangeMode={NOOP_ASYNC}
+          onOpenKnowledgeWorkspace={NOOP}
+        >
+          <button type="button" data-testid="composer-plus-trigger">+</button>
+        </KnowledgeMountPill>
+      </I18nextProvider>,
+    )
+    expect(anchorHtml).toContain('data-testid="composer-plus-trigger"')
+    expect(anchorHtml).not.toContain('data-testid="knowledge-mount-pill"')
+
+    const emptyTray = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ComposerContextTray mountedDatasets={[]} mentionedFiles={[]} quotes={[]} attachments={[]} onRemoveMentionedFile={NOOP} onRemoveQuote={NOOP} onRemoveAttachment={NOOP} />
+      </I18nextProvider>,
+    )
+    expect(emptyTray).toBe("")
+
+    const mountedTray = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ComposerContextTray mountedDatasets={[{ id: "ds-1", name: "Architecture Docs" }]} mentionedFiles={[]} quotes={[]} attachments={[]} onOpenKnowledgeMount={NOOP} onRemoveKnowledgeDataset={NOOP} onRemoveMentionedFile={NOOP} onRemoveQuote={NOOP} onRemoveAttachment={NOOP} />
+      </I18nextProvider>,
+    )
+    expect(mountedTray).toContain('data-testid="composer-mounted-dataset-ds-1"')
+    expect(mountedTray).toContain("Architecture Docs")
   })
 })
