@@ -74,15 +74,15 @@ export function CenterFleetTab({
     <div data-testid="center-fleet-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5 sm:p-5">
       {!hideLocalMesh && <CenterMeshCard transport={meshTransport} onToast={onToast} />}
 
-      <div className={`${CP_CARD_CLASS} p-4`}>
+      <div className="rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("center.fleet.issueInviteTitle")}</h3>
           <Button size="sm" variant="ghost" onClick={() => void onRefreshNodes()}><RefreshCw className="h-3.5 w-3.5" /><span>{t("common.refresh")}</span></Button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Input value={inviteForm.nodeId} onChange={(e) => setInviteForm((f) => ({ ...f, nodeId: e.target.value }))} placeholder={t("center.fleet.preboundNodePlaceholder")} className="h-8 max-w-xs font-mono text-[12px]" />
-          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("center.fleet.ttlMinutesLabel")}</span><Input type="number" min={1} max={1440} value={inviteForm.ttl} onChange={(e) => setInviteForm((f) => ({ ...f, ttl: e.target.value }))} className="h-8 w-20 font-mono text-[12px]" /></label>
-          <Button size="sm" variant="primary" disabled={busyAction === "issue-invite"} onClick={() => void handleIssueInvite()}><KeyRound className="h-3.5 w-3.5" /><span>{busyAction === "issue-invite" ? t("center.fleet.issuingInvite") : t("center.fleet.issueInviteBtn")}</span></Button>
+          <Input value={inviteForm.nodeId} onChange={(e) => setInviteForm((f) => ({ ...f, nodeId: e.target.value }))} placeholder={t("center.fleet.preboundNodePlaceholder")} className="h-8 max-w-xs bg-[var(--ai4j-surface-elevated)] font-mono text-[12px]" />
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("center.fleet.ttlMinutesLabel")}</span><Input type="number" min={1} max={1440} value={inviteForm.ttl} onChange={(e) => setInviteForm((f) => ({ ...f, ttl: e.target.value }))} className="h-8 w-20 bg-[var(--ai4j-surface-elevated)] font-mono tabular-nums text-[12px]" /></label>
+          <Button size="sm" variant="secondary" disabled={busyAction === "issue-invite"} onClick={() => void handleIssueInvite()}><KeyRound className="h-3.5 w-3.5" /><span>{busyAction === "issue-invite" ? t("center.fleet.issuingInvite") : t("center.fleet.issueInviteBtn")}</span></Button>
         </div>
         {secrets.map((sec) => (
           <AlertBanner key={sec.key} tone={sec.tone} className="mt-3 p-3">
@@ -105,14 +105,14 @@ export function CenterFleetTab({
             {filteredNodes.map((node) => {
               const status = (node.status || "").toUpperCase()
               return (
-                <div key={node.nodeId} data-testid={`center-fleet-node-${node.nodeId}`} className={`${CP_CARD_CLASS} p-3.5 sm:p-4`}>
+                <div key={node.nodeId} data-testid={`center-fleet-node-${node.nodeId}`} className="rounded-2xl bg-[var(--ai4j-surface-elevated)] p-3.5 shadow-[var(--ai4j-shadow-sm)] ring-1 ring-black/[0.05] sm:p-4 dark:ring-white/[0.06]">
                   <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{node.displayName || node.nodeId}</span>
+                        <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="truncate font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{node.displayName || node.nodeId}</span>
                         <Badge variant={badgeFromMap(NODE_BADGE, status)}>{status}</Badge>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
                         <span>{node.nodeId}</span>
                         {node.protocolVersion && <span>{t("center.fleet.protocolVer", { ver: node.protocolVersion })}</span>}
                         <span>{t("center.fleet.activeSlots", { active: node.activeExecutions ?? 0, max: node.maxConcurrentExecutions ?? 4 })}</span>
@@ -121,13 +121,13 @@ export function CenterFleetTab({
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {status === "ACTIVE" && onOpenNodeWorkbench && (
-                        <Button size="sm" variant="primary" data-testid={`center-fleet-open-workbench-${node.nodeId}`} title={t("center.fleet.openWorkbenchTip")} onClick={() => onOpenNodeWorkbench(node)}>
+                        <Button size="sm" variant="secondary" data-testid={`center-fleet-open-workbench-${node.nodeId}`} title={t("center.fleet.openWorkbenchTip")} onClick={() => onOpenNodeWorkbench(node)}>
                           <ArrowUpRight className="h-3.5 w-3.5" />
                           <span>{t("center.fleet.openWorkbenchBtn")}</span>
                         </Button>
                       )}
                       {status === "PENDING_APPROVAL" && <Button size="sm" variant="primary" data-testid={`center-fleet-approve-${node.nodeId}`} disabled={busyAction === `approve:${node.nodeId}`} onClick={() => void handleApprove(node.nodeId)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("center.fleet.approveBtn")}</span></Button>}
-                      {status === "ACTIVE" && <Button size="sm" variant="outline" disabled={busyAction === `drain:${node.nodeId}`} onClick={() => setConfirm({ kind: "drain", nodeId: node.nodeId, reason: "" })}><PauseCircle className="h-3.5 w-3.5" /><span>{t("center.fleet.drainBtn")}</span></Button>}
+                      {status === "ACTIVE" && <Button size="sm" variant="ghost" disabled={busyAction === `drain:${node.nodeId}`} onClick={() => setConfirm({ kind: "drain", nodeId: node.nodeId, reason: "" })}><PauseCircle className="h-3.5 w-3.5" /><span>{t("center.fleet.drainBtn")}</span></Button>}
                       {status !== "REVOKED" && <Button size="sm" variant="destructive" disabled={busyAction === `revoke:${node.nodeId}`} onClick={() => setConfirm({ kind: "revoke", nodeId: node.nodeId, reason: "" })}><ShieldOff className="h-3.5 w-3.5" /><span>{t("center.fleet.revokeBtn")}</span></Button>}
                     </div>
                   </div>

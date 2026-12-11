@@ -1,4 +1,4 @@
-import { Brain, Clock, GitBranch, Layers, MessageSquare, Sparkles, Wrench } from "lucide-react"
+import { Brain, Clock, GitBranch, Layers, MessageSquare, Wrench } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { splitContextInjections } from "@/components/ai/AgentBlocks"
@@ -231,7 +231,7 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
                       <div key={entry.id} style={normalizedEntries.length <= 28 ? { flexGrow: weight, flexBasis: 0, minWidth: "18px" } : { width: `${widthPx}px`, flexShrink: 0 }} className={cn("flex items-stretch", isNewTurn && "ml-1.5 border-l border-[var(--ai4j-border-strong)] pl-1.5")}>
                         <button type="button" title={`${meta.label} ${entry.source}${dur > 0 ? ` ${formatDuration(dur)}` : ""} ${summary}`} onClick={() => selectEntry(entry.id, true)} className="group flex w-full cursor-pointer flex-col justify-between gap-[4px] py-0 focus:outline-none">
                           {lanes.map((lane) => (
-                            <span key={lane.id} className={cn("block h-[9px] w-full rounded-[3px] transition-all", lane.id === meta.lane ? cn(meta.barClass, isSel ? "opacity-100 ring-2 ring-[var(--ai4j-text-primary)] ring-offset-1 ring-offset-[var(--ai4j-surface-1)] shadow-xs" : selectedEntry ? "opacity-45 group-hover:opacity-90" : "opacity-85 group-hover:opacity-100") : "bg-transparent")} />
+                            <span key={lane.id} className={cn("block h-[9px] w-full rounded-[3px] transition-[opacity,box-shadow]", lane.id === meta.lane ? cn(meta.barClass, isSel ? "opacity-100 ring-2 ring-[var(--ai4j-text-primary)] ring-offset-1 ring-offset-[var(--ai4j-surface-1)] shadow-xs" : selectedEntry ? "opacity-45 group-hover:opacity-90" : "opacity-85 group-hover:opacity-100") : "bg-transparent")} />
                           ))}
                         </button>
                       </div>
@@ -248,7 +248,7 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
         <div className="min-w-0 flex-1 overflow-y-auto px-3 py-2">
           {filtered.length === 0 ? (
             <div className="flex h-48 flex-col items-center justify-center gap-1 text-[14px] text-[var(--ai4j-text-dim)]">
-              <Sparkles className="h-5 w-5 opacity-60" />
+              <GitBranch className="h-5 w-5 opacity-60" />
               <span>{t("trajectoryView.emptyFiltered")}</span>
             </div>
           ) : (
@@ -269,7 +269,7 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
                     ref={(el) => { rowRefs.current[entry.id] = el }}
                     type="button"
                     onClick={() => selectEntry(entry.id)}
-                    className={cn("group flex w-full cursor-pointer items-center gap-2 rounded-lg  px-2 py-[6px] text-left transition-colors", isSelected ? "border-l-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-l-transparent hover:bg-[var(--ai4j-alpha-subtle)]")}
+                    className={cn("group flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors", isSelected ? "border-l-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-l-transparent hover:bg-[var(--ai4j-alpha-subtle)]")}
                   >
                     <span className="flex w-[64px] shrink-0 items-center justify-end">
                       {entry.requestNumber && isSelected ? (
@@ -295,7 +295,7 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
                           <span className="text-[var(--ai4j-text-muted)]">{entry.summary.replace(entry.toolName, "").trim() || entry.target || ""}</span>
                         </>
                       ) : entry.toolCallOnly ? (
-                        <span className="italic text-[var(--ai4j-text-dim)]">{t("trajectoryView.toolCallOnly")}</span>
+                        <span className="text-[var(--ai4j-text-dim)]">{t("trajectoryView.toolCallOnly")}</span>
                       ) : entry.kind === "user" ? cleanUserSummary(entry) : (entry.summary || entry.source)}
                     </span>
                     {showDuration && entry.durationMs > 0 && <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatDuration(entry.durationMs)}</span>}

@@ -154,7 +154,7 @@ export function CenterOpsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {!showingPublicBoard && (
-        <div className="shrink-0 space-y-2.5 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 sm:space-y-3 sm:px-5 sm:py-3.5">
+        <div className="shrink-0 space-y-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 py-2.5 sm:px-5 sm:py-3">
           {!state.principal && ui.publicBoard?.enabled && <div className="flex justify-end"><Button size="sm" variant="ghost" data-testid="center-back-to-public-board" onClick={() => patchUi({ showAuthShell: false })}><ArrowLeft className="h-3.5 w-3.5" /><span>{t("publicBoard.backToBoard")}</span></Button></div>}
           <CenterAuthShell
             profiles={profState.profiles} activeProfile={activeProfile} discovery={state.authDiscovery} discovering={ui.discovering} signingIn={ui.signingIn} principal={state.principal} departments={state.departments}
@@ -175,11 +175,11 @@ export function CenterOpsPanel({
                 ]} />
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)] sm:gap-2">
-                <span data-testid="center-sse-badge" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-0.5">
-                  <span className={`h-2 w-2 rounded-full ${sseDot}`} /><Radio className="h-3 w-3 text-[var(--ai4j-accent)]" />
-                  <span className="hidden sm:inline">{t(`center.sse.${state.sseStatus}`)}</span><span className="font-mono text-[var(--ai4j-text-dim)]">{t("center.sse.seqLabel", { seq: state.lastEventSeq })}</span>
+                <span data-testid="center-sse-badge" className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ai4j-surface-1)] px-2.5 py-0.5">
+                  <span className={`h-1.5 w-1.5 rounded-full ${sseDot}`} /><Radio className="h-3 w-3 text-[var(--ai4j-text-muted)]" />
+                  <span className="hidden sm:inline">{t(`center.sse.${state.sseStatus}`)}</span><span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{t("center.sse.seqLabel", { seq: state.lastEventSeq })}</span>
                 </span>
-                <Button size="sm" variant="outline" data-testid="center-refresh-btn" onClick={() => void loadInitialPages()} disabled={ui.loadingPage}><RefreshCw className={`h-3.5 w-3.5 ${ui.loadingPage ? "animate-spin" : ""}`} /><span className="hidden sm:inline">{t("common.refresh")}</span></Button>
+                <Button size="sm" variant="ghost" data-testid="center-refresh-btn" onClick={() => void loadInitialPages()} disabled={ui.loadingPage}><RefreshCw className={`h-3.5 w-3.5 ${ui.loadingPage ? "animate-spin" : ""}`} /><span className="hidden sm:inline">{t("common.refresh")}</span></Button>
               </div>
             </div>
           )}

@@ -1,6 +1,6 @@
 import {
-  Activity, AlertCircle, CalendarClock, CheckCircle2, GitBranch, Layers,
-  ListTodo, Loader2, MessageSquare, Moon, Send, ShieldCheck, Sparkles,
+  Activity, AlertCircle, BookOpen, CalendarClock, CheckCircle2, GitBranch, Layers,
+  ListTodo, Loader2, MessageSquare, Moon, Pin, Send, ShieldCheck,
 } from "lucide-react"
 import { useMemo } from "react"
 import { useTranslation } from "react-i18next"
@@ -84,7 +84,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
       <SectionCard
         padded
         title={t("harness.overview.morningBriefTitle")}
-        icon={<Sparkles className="h-3.5 w-3.5 text-blue-500" />}
+        icon={<BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
         badge={
           sys1 && (
             <StatusPill mono variant="outline">
@@ -96,11 +96,11 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
         actions={
           <>
             <Button size="sm" variant="outline" disabled={busyAction === "ov-run-dream"} onClick={() => void runAction("ov-run-dream", async () => { await client.runDreamNow() }, t("harness.overview.morningBriefDreamDone"))}>
-              {busyAction === "ov-run-dream" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Moon className="h-3.5 w-3.5 text-violet-500" />}
+              {busyAction === "ov-run-dream" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Moon className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
               <span>{t("harness.overview.morningBriefRunDream")}</span>
             </Button>
             <Button size="sm" variant="outline" disabled={busyAction === "ov-send-brief"} onClick={() => void runAction("ov-send-brief", async () => { await client.sendMorningBriefNow() }, t("harness.overview.morningBriefSent"))}>
-              <Send className="h-3.5 w-3.5 text-blue-500" />
+              <Send className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
               <span>{t("harness.overview.morningBriefPush")}</span>
             </Button>
           </>
@@ -150,7 +150,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
       </SectionCard>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <SectionCard divide className="flex min-h-[210px] flex-col" title={t("harness.overview.currentExecution")} icon={<Activity className="h-3.5 w-3.5 text-blue-500" />} headerLink={{ label: t("harness.overview.openCanvas"), onClick: () => onNavigate("live") }}>
+        <SectionCard divide className="flex min-h-[210px] flex-col" title={t("harness.overview.currentExecution")} icon={<Activity className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} headerLink={{ label: t("harness.overview.openCanvas"), onClick: () => onNavigate("live") }}>
           {runningActivities.length === 0 && activeTasks.length === 0 ? (
             <EmptyState compact title={t("harness.overview.noActiveWork")} action={<Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat()}><MessageSquare className="h-3.5 w-3.5" /><span>{t("harness.overview.startGoalInChat")}</span></Button>} />
           ) : (
@@ -171,7 +171,10 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
               {activeTasks.slice(0, 5).map((item) => (
                 <button key={item.taskId} type="button" onClick={() => onNavigate("work", { taskId: item.taskId })} className={ROW_BTN}>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-[var(--ai4j-text-primary)]">{item.pinned ? "📌 " : ""}{item.title}</div>
+                    <div className="flex items-center gap-1.5 truncate font-medium text-[var(--ai4j-text-primary)]">
+                      {item.pinned && <Pin className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />}
+                      <span className="truncate">{item.title}</span>
+                    </div>
                     <div className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-dim)]" title={item.goal || item.taskId}>{item.blockedReason || item.goal || formatShortId(item.taskId)}</div>
                   </div>
                   <Badge variant={statusMeta(item.status).variant}>{statusMeta(item.status).label}</Badge>
@@ -211,7 +214,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
           )}
         </SectionCard>
 
-        <SectionCard divide className="flex min-h-[210px] flex-col" title={t("harness.overview.workflows")} count={works.length} icon={<Layers className="h-3.5 w-3.5 text-blue-500" />} headerLink={{ label: t("harness.overview.allWorks"), onClick: () => onNavigate("work", { workSubTab: "works" }) }}>
+        <SectionCard divide className="flex min-h-[210px] flex-col" title={t("harness.overview.workflows")} count={works.length} icon={<Layers className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} headerLink={{ label: t("harness.overview.allWorks"), onClick: () => onNavigate("work", { workSubTab: "works" }) }}>
           {works.length === 0 ? <EmptyState compact title={t("harness.overview.noWorks")} /> : works.slice(0, 5).map((w) => {
             const prog = overview?.workProgress?.[w.workId]
             const done = prog?.doneTasks ?? 0
@@ -228,7 +231,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
           })}
         </SectionCard>
 
-        <SectionCard divide className="flex min-h-[210px] flex-col" title={t("harness.overview.todos")} count={openTodos.length} icon={<ListTodo className="h-3.5 w-3.5 text-emerald-500" />} headerLink={{ label: t("harness.overview.allTodos"), onClick: () => onNavigate("work", { workSubTab: "todos" }) }}>
+        <SectionCard divide className="flex min-h-[210px] flex-col" title={t("harness.overview.todos")} count={openTodos.length} icon={<ListTodo className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} headerLink={{ label: t("harness.overview.allTodos"), onClick: () => onNavigate("work", { workSubTab: "todos" }) }}>
           {openTodos.length === 0 ? <EmptyState compact title={t("harness.overview.noTodos")} /> : openTodos.slice(0, 5).map((td) => (
             <div key={td.todoId} className="flex items-center justify-between gap-3 px-5 py-3 text-[12px]">
               <div className="min-w-0 flex-1">
@@ -244,7 +247,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
       </div>
 
       {recentProgressDays.length > 0 && (
-        <SectionCard divide title={t("harness.overview.recentProgress")} icon={<CalendarClock className="h-3.5 w-3.5 text-emerald-500" />} headerLink={{ label: t("harness.overview.allProgress"), onClick: () => onNavigate("work", { workSubTab: "progress" }) }}>
+        <SectionCard divide title={t("harness.overview.recentProgress")} icon={<CalendarClock className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} headerLink={{ label: t("harness.overview.allProgress"), onClick: () => onNavigate("work", { workSubTab: "progress" }) }}>
           {recentProgressDays.map((day) => (
             <div key={day.dayKey} className="px-5 py-3">
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px]">

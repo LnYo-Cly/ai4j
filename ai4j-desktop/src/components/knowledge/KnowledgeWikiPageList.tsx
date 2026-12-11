@@ -35,7 +35,7 @@ export function KnowledgeWikiPageList({
         <span className="font-mono text-[12px] opacity-75">{pages.length}</span>
       </button>
 
-      <div className="pt-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--ai4j-text-muted)]">
+      <div className="pt-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
         {t("knowledgeV3.wiki.pagesHeading", { count: pages.length })}
       </div>
 

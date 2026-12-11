@@ -151,7 +151,7 @@ export function ConversationMinimap({ turnPairs, activeTurnId, compactedBeforeTu
           const sizeCls = isCompactedPill ? "h-[16px] w-[4px]" : isPill ? "h-[14px] w-[4px]" : isDotHighlight ? "h-[6px] w-[6px]" : "h-[10px] w-[3px]"
           return (
             <button key={node.key} type="button" aria-label={ariaLabel} onMouseEnter={(e) => handleNodeEnter(node.key, e.currentTarget)} onFocus={(e) => handleNodeEnter(node.key, e.currentTarget)} onBlur={scheduleClose} onClick={() => onJumpToTurn(primaryTurn.id, primaryTurn.index)} className={cn("group flex w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai4j-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--ai4j-page-bg,var(--ai4j-surface-0))] cursor-pointer", isPill ? "h-5" : "h-3.5")}>
-              <span className={cn("rounded-full transition-all duration-150", sizeCls, getIndicatorTone(hasError, isCompactedPill, isDotHighlight, isActive, isHovered))} />
+              <span className={cn("rounded-full transition-[background-color,opacity,transform] duration-150", sizeCls, getIndicatorTone(hasError, isCompactedPill, isDotHighlight, isActive, isHovered))} />
             </button>
           )
         })}

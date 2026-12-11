@@ -403,8 +403,8 @@ export default function App() {
             <div role="status" aria-live="polite" className="fixed inset-0 z-[var(--ai4j-z-splash,100)] flex flex-col items-center justify-center bg-[var(--ai4j-surface-overlay)] backdrop-blur-xs transition-opacity">
               <div data-splash-drag-region="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className="absolute inset-x-0 top-0 h-12 select-none" />
               <div className="flex flex-col items-center gap-4">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs"><BrandMark className="h-8 w-8 animate-pulse" /></div>
-                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">AI4J Studio</span><div className="flex items-center gap-2 text-[12px] text-zinc-500 dark:text-zinc-400"><Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" /><span>{t("chat.syncingWorkspace")}</span></div></div>
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs"><BrandMark className="h-8 w-8" /></div>
+                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</span><div className="flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-text-dim)]" /><span>{t("chat.syncingWorkspace")}</span></div></div>
               </div>
             </div>
           )}
@@ -418,7 +418,7 @@ export default function App() {
           {isMobile && <MobileSidebarDrawer open={chrome.mobileDrawerOpen} onClose={() => chrome.setMobileDrawerOpen(false)}>{leftSidebarElement}</MobileSidebarDrawer>}
 
           <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-            {actions.switchingWorkspacePath && <div role="status" aria-label={t("chat.syncingWorkspace")} className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] overflow-hidden bg-blue-500/15"><div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-blue-500 to-transparent" /></div>}
+            {actions.switchingWorkspacePath && <div role="status" aria-label={t("chat.syncingWorkspace")} className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] overflow-hidden bg-[var(--ai4j-accent)]/15"><div className="h-full w-1/2 rounded-full bg-[var(--ai4j-accent)]/70" /></div>}
 
             <WorkbenchHeader
               navPage={navPage} workbenchTab={workbenchTab} showWorkbenchTabs={showWorkbenchTabs} isEmptyLanding={isEmptyLanding} isMobileViewport={isMobile} isMac={isMac}

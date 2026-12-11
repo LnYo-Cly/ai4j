@@ -42,16 +42,16 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
 
   return (
     <div data-testid="web-hosted-hub-shell" className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 sm:gap-3 sm:px-5">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 sm:gap-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2">
-          <Globe className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-          <span className="truncate text-[14px] font-semibold tracking-tight sm:text-[14px]">{t("webHub.brandTitle")}</span>
-          <Badge variant="blue" className="hidden sm:inline-flex">{t("webHub.sameOriginTag")}</Badge>
+          <Globe className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
+          <span className="truncate text-[14px] font-semibold">{t("webHub.brandTitle")}</span>
+          <Badge variant="default" className="hidden sm:inline-flex">{t("webHub.sameOriginTag")}</Badge>
         </div>
         <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           {onSwitchToWorkbench && (
             <Button size="sm" variant="outline" data-testid="web-hub-open-workbench" onClick={() => onSwitchToWorkbench()}>
-              <MessageSquare className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+              <MessageSquare className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
               <span className="hidden sm:inline">{t("webHub.openLocalWorkbench")}</span>
               <span className="sm:hidden">{t("webHub.openWorkbenchShort")}</span>
             </Button>

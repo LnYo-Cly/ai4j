@@ -1,6 +1,6 @@
 import {
   Activity, AlertCircle, CheckCircle2, ChevronDown, ChevronRight,
-  GitBranch, HelpCircle, Loader2, ShieldCheck, Sparkles, XCircle,
+  GitBranch, HelpCircle, Loader2, ShieldCheck, XCircle,
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -53,12 +53,12 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
     <PageShell maxWidth="4xl" innerClassName="space-y-6">
       {openEscalations.length > 0 && (
         <section className="space-y-2.5">
-          <SectionHeader icon={<AlertCircle className="h-3.5 w-3.5 text-amber-600" />} title={`${t("harness.governance.openQuestions")} (${openEscalations.length})`} className="px-1" />
+          <SectionHeader icon={<AlertCircle className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("harness.governance.openQuestions")} count={openEscalations.length} className="px-1" />
           <div className="space-y-2">
             {openEscalations.map((esc) => (
-              <div key={esc.escalationId} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/85 bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12px] dark:border-amber-900/60">
+              <div key={esc.escalationId} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[var(--ai4j-surface-elevated)] px-5 py-4 text-[12px] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--radix-amber-6)]/60">
                 <div className="flex min-w-0 flex-1 items-start gap-2">
-                  <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
                   <div className="min-w-0">
                     <div className="font-medium text-[var(--ai4j-text-primary)]">{esc.question}</div>
                     {esc.reason && <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-dim)]">{esc.reason}</div>}
@@ -74,7 +74,7 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
                         submitEscalationReply(esc.escalationId)
                       }
                     }}
-                    className="w-56 rounded-xl text-[12px] focus:border-amber-400 focus:ring-amber-500/15"
+                    className="w-56 rounded-xl text-[12px]"
                   />
                   <Button size="sm" variant="primary" disabled={busyAction === `esc-${esc.escalationId}`} onClick={() => submitEscalationReply(esc.escalationId)}>{t("harness.governance.replyAction")}</Button>
                 </div>
@@ -85,7 +85,7 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
       )}
 
       {proposedDecisions.length > 0 && (
-        <SectionCard divide title={`${t("harness.governance.pendingDecisions")} (${proposedDecisions.length})`} icon={<GitBranch className="h-3.5 w-3.5 text-amber-500" />}>
+        <SectionCard divide title={t("harness.governance.pendingDecisions")} count={proposedDecisions.length} icon={<GitBranch className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}>
           {proposedDecisions.map((d) => (
             <div key={d.decisionId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12px]">
               <div className="min-w-0 flex-1">
@@ -102,7 +102,7 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
       )}
 
       {inReviewTasks.length > 0 && (
-        <SectionCard divide title={`${t("harness.governance.pendingTasks")} (${inReviewTasks.length})`} icon={<ShieldCheck className="h-3.5 w-3.5 text-amber-500" />}>
+        <SectionCard divide title={t("harness.governance.pendingTasks")} count={inReviewTasks.length} icon={<ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}>
           {inReviewTasks.map((item) => {
             const sub = item.submissionId ? (overview?.submissions ?? []).find((s) => s.submissionId === item.submissionId) : null
             return (
@@ -115,7 +115,7 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
                   <Button size="sm" variant="outline" onClick={() => onNavigate("work", { taskId: item.taskId })}>{t("harness.governance.viewDetail")}</Button>
                   {sub && (
                     <Button size="sm" variant="primary" disabled={busyAction === `complete-${item.taskId}`} onClick={() => act(`complete-${item.taskId}`, () => approveAndCompleteTaskAsOwner(client, { taskId: item.taskId, submissionId: sub.submissionId, submissionDigest: sub.submissionDigest, rationale: "Approved by human owner" }), t("harness.work.approveDone"))}>
-                      {busyAction === `complete-${item.taskId}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}<span>{t("harness.work.approveCloseout")}</span>
+                      {busyAction === `complete-${item.taskId}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}<span>{t("harness.work.approveCloseout")}</span>
                     </Button>
                   )}
                 </div>
@@ -163,7 +163,7 @@ export function HarnessLedgerTab({ ctx }: { ctx: HarnessSubViewContext }) {
   return (
     <PageShell maxWidth="4xl" innerClassName="space-y-6">
       <SectionCard
-        divide title={`${t("harness.governance.decisionsTitle")} (${decisions.length})`}
+        divide title={t("harness.governance.decisionsTitle")} count={decisions.length}
         actions={
           <SegmentedControl size="sm" value={decFilter} onValueChange={setDecFilter} options={[
             { value: "all", label: t("common.all") }, { value: "PROPOSED", label: t("harness.governance.filterPending") },
@@ -204,7 +204,7 @@ export function HarnessLedgerTab({ ctx }: { ctx: HarnessSubViewContext }) {
         })}
       </SectionCard>
 
-      <SectionCard title={`${t("harness.governance.factsTitle")} (${facts.length})`} actions={facts.length > 0 ? <SearchField value={factQuery} onChange={setFactQuery} placeholder={t("harness.governance.searchFactsPlaceholder")} className="w-56" inputClassName="h-7 text-[12px]" /> : undefined}>
+      <SectionCard title={t("harness.governance.factsTitle")} count={facts.length} actions={facts.length > 0 ? <SearchField value={factQuery} onChange={setFactQuery} placeholder={t("harness.governance.searchFactsPlaceholder")} className="w-56" inputClassName="h-7 text-[12px]" /> : undefined}>
         {facts.length === 0 ? (
           <EmptyState compact title={t("harness.governance.noFacts")} action={<button type="button" onClick={() => onNavigate("work")} className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline">{t("harness.governance.goToBoard")}</button>} />
         ) : filteredFacts.length === 0 ? <EmptyState compact title={t("harness.governance.noMatchingFacts")} /> : (

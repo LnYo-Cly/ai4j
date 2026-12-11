@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, Cpu, Layers, Lock, Play, Plus, RefreshCw, RotateCcw, Shield, Trash2, Zap } from "lucide-react"
+import { Activity, AlertTriangle, Cpu, Layers, Lock, Play, Plus, RefreshCw, RotateCcw, Shield, Trash2 } from "lucide-react"
 import type React from "react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -209,7 +209,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
   return (
     <div data-testid="models-runtimes-panel" className="space-y-5">
       <SettingsSectionHeader
-        icon={<Cpu className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.title")}
+        icon={<Cpu className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("modelsRuntimes.title")}
         actions={
           <>
             <Button variant="outline" size="sm" disabled={gridUi.refreshing || !connected} onClick={() => void loadPoolData(false)}><RefreshCw className={cn("h-3.5 w-3.5", gridUi.refreshing && "animate-spin")} /><span>{t("computePool.refresh")}</span></Button>
@@ -247,8 +247,8 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
           <div className="flex min-w-0 flex-1 items-center gap-2 text-[var(--ai4j-text-secondary)]"><Shield className={cn("h-3.5 w-3.5 shrink-0", wlCount > 0 ? "text-emerald-500" : "text-[var(--ai4j-text-dim)]")} /><span>{wlCount > 0 ? t("modelsRuntimes.whitelistActiveBanner", { count: wlCount }) : t("modelsRuntimes.whitelistFallbackBanner")}</span></div>
           {failoverModels.length > 0 && <Badge variant="emerald" data-testid="failover-pools-summary">{t("modelsRuntimes.failoverPoolSummary", { models: failoverModels.join(", ") })}</Badge>}
         </div>
-        <SettingsRow testId="machine-max-concurrent-control" icon={<Layers className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.machineCapTitle")} badge={<span className="font-mono text-[12px] font-normal text-[var(--ai4j-text-muted)]">{t("modelsRuntimes.machineCapLive", { active: pool?.machineActiveWorkers ?? pool?.totalInFlight ?? 0, max: machineMax, queued: pool?.machineQueuedWorkers ?? 0 })}</span>} control={<SelectMenu size="sm" className="w-20" disabled={busyKey === "policy" || !connected} value={String(machineMax)} options={CONC_OPTS} onValueChange={handleMachineCapChange} />} />
-        <SettingsRow testId="compute-autoclaim-card" icon={<Zap className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("computePool.autoClaimTitle")} description={<span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{t("computePool.autoClaimStats", { claimed: autoClaim.totalClaimed ?? autoClaim.claimedCount ?? 0, skipped: autoClaim.skippedConflictCount ?? autoClaim.conflictSkippedCount ?? 0 })}</span>} control={
+        <SettingsRow testId="machine-max-concurrent-control" icon={<Layers className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("modelsRuntimes.machineCapTitle")} badge={<span className="font-mono text-[12px] font-normal tabular-nums text-[var(--ai4j-text-muted)]">{t("modelsRuntimes.machineCapLive", { active: pool?.machineActiveWorkers ?? pool?.totalInFlight ?? 0, max: machineMax, queued: pool?.machineQueuedWorkers ?? 0 })}</span>} control={<SelectMenu size="sm" className="w-20" disabled={busyKey === "policy" || !connected} value={String(machineMax)} options={CONC_OPTS} onValueChange={handleMachineCapChange} />} />
+        <SettingsRow testId="compute-autoclaim-card" icon={<Activity className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("computePool.autoClaimTitle")} description={<span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{t("computePool.autoClaimStats", { claimed: autoClaim.totalClaimed ?? autoClaim.claimedCount ?? 0, skipped: autoClaim.skippedConflictCount ?? autoClaim.conflictSkippedCount ?? 0 })}</span>} control={
           <>
             <SelectMenu size="sm" className="w-16" disabled={busyKey === "autoclaim" || !connected} value={String(acMax)} options={CONC_OPTS.slice(0, 6)} onValueChange={(v) => void handleAutoClaim({ enabled: autoClaim.enabled, maxConcurrent: Number.parseInt(v, 10) || 2 })} />
             <Button variant="outline" size="sm" data-testid="compute-autoclaim-trigger" disabled={busyKey === "autoclaim-run" || !connected} onClick={() => void handleAutoClaim()}><Play className="h-3 w-3" /><span>{t("computePool.autoClaimRunNow")}</span></Button>
@@ -276,11 +276,11 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
 
       {providers.length > 0 && (
         <section className={SETTINGS_CARD_CLS}>
-          <SettingsRow testId="project-channel-restriction-card" icon={<Lock className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />} title={t("modelsRuntimes.projectChannelTitle")} description={t("modelsRuntimes.projectChannelDesc")} badge={<Badge variant={allowedProfiles.length > 0 ? "amber" : "default"}>{allowedProfiles.length > 0 ? t("modelsRuntimes.projectChannelRestricted", { count: allowedProfiles.length }) : t("modelsRuntimes.projectChannelUnrestricted")}</Badge>} control={allowedProfiles.length > 0 ? <Button variant="ghost" size="sm" disabled={busyKey === "policy"} onClick={() => void handleUpdatePolicy({ allowedProfiles: [] })}>{t("modelsRuntimes.projectChannelClear")}</Button> : undefined}>
-            <div className="mt-3 flex flex-wrap gap-2">
+          <SettingsRow testId="project-channel-restriction-card" icon={<Lock className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("modelsRuntimes.projectChannelTitle")} badge={<Badge variant={allowedProfiles.length > 0 ? "amber" : "default"}>{allowedProfiles.length > 0 ? t("modelsRuntimes.projectChannelRestricted", { count: allowedProfiles.length }) : t("modelsRuntimes.projectChannelUnrestricted")}</Badge>} control={allowedProfiles.length > 0 ? <Button variant="ghost" size="sm" disabled={busyKey === "policy"} onClick={() => void handleUpdatePolicy({ allowedProfiles: [] })}>{t("modelsRuntimes.projectChannelClear")}</Button> : undefined}>
+            <div className="mt-2.5 flex flex-wrap gap-2">
               {providers.map((g) => {
                 const selected = allowedProfiles.includes(g.title)
-                return <button key={g.id} type="button" data-testid={`project-channel-toggle-${g.title}`} disabled={busyKey === "policy" || !connected} onClick={() => void handleUpdatePolicy({ allowedProfiles: selected ? allowedProfiles.filter((p) => p !== g.title) : [...allowedProfiles, g.title] })} className={cn("inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer", selected ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]")}><span>{g.title}</span><span className="font-mono text-[12px] opacity-70">{protocolLabel(g.protocol)}</span></button>
+                return <button key={g.id} type="button" data-testid={`project-channel-toggle-${g.title}`} disabled={busyKey === "policy" || !connected} onClick={() => void handleUpdatePolicy({ allowedProfiles: selected ? allowedProfiles.filter((p) => p !== g.title) : [...allowedProfiles, g.title] })} className={cn("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] transition-colors cursor-pointer", selected ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)] ring-1 ring-[var(--ai4j-accent-border)]" : "bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-sm)] hover:bg-[var(--ai4j-surface-2)]")}><span>{g.title}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{protocolLabel(g.protocol)}</span></button>
               })}
             </div>
           </SettingsRow>
@@ -288,7 +288,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
       )}
 
       <section className="space-y-2.5">
-        <SettingsSectionHeader title={t("modelsRuntimes.externalRuntimesTitle")} subtitle={t("modelsRuntimes.externalRuntimesDesc")} actions={<Button variant="outline" size="sm" data-testid="add-external-runtime-btn" onClick={() => setExt({ ...EMPTY_EXT, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("modelsRuntimes.addExternalBtn")}</span></Button>} />
+        <SettingsSectionHeader title={t("modelsRuntimes.externalRuntimesTitle")} actions={<Button variant="outline" size="sm" data-testid="add-external-runtime-btn" onClick={() => setExt({ ...EMPTY_EXT, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("modelsRuntimes.addExternalBtn")}</span></Button>} />
         {runtimes.length === 0 ? <EmptyDashedBox className="rounded-2xl">{t("modelsRuntimes.externalEmpty")}</EmptyDashedBox> : (
           <div className={cn(SETTINGS_DIVIDE_CARD_CLS, "overflow-hidden")}>
             {runtimes.map((item) => {

@@ -157,8 +157,8 @@ export function BuiltInToolDetailCard({ tool, filePath, startLine, language = "t
     <CardShell className="text-[12px]">
       {kvArgs.length > 0 && (
         <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">
-            <Icon className={cn("h-3.5 w-3.5", Icon === Layers ? "text-[var(--ai4j-text-muted)]" : "text-[var(--ai4j-accent)]")} />
+          <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-dim)]">
+            <Icon className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
             <span>{classification.mcpServer ? `MCP / ${classification.mcpServer} / ${classification.mcpTool}` : t("tools.arguments")}</span>
           </div>
           <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
@@ -173,7 +173,7 @@ export function BuiltInToolDetailCard({ tool, filePath, startLine, language = "t
       )}
       {cleanOutput && (
         <div className="px-3 py-2">
-          <div className="mb-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{t("tools.result")}</div>
+          <div className="mb-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("tools.result")}</div>
           <pre className={cn("max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed", tool.status === "error" ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-secondary)]")}>{cleanOutput}</pre>
         </div>
       )}

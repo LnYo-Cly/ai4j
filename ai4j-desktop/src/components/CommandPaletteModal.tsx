@@ -1,7 +1,7 @@
 import {
   BarChart3, Brain, Check, Cpu, Database, Download, Folder, FolderX, GitBranch, Globe, Inbox,
   KeyRound, Keyboard, Languages, MessageSquare, Minimize2, Moon, PanelLeft, PanelRight, Plus, Puzzle,
-  Search, Settings, ShieldCheck, Sparkles, Sun, Undo2,
+  Search, Settings, ShieldCheck, Sun, Undo2,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -33,7 +33,6 @@ const GROUP_ORDER: GroupId[] = ["quick", "workspace", "model", "nav", "session"]
 const GROUP_LABEL_KEYS: Record<GroupId, string> = { quick: "palette.groupActions", workspace: "palette.groupWorkspaces", model: "palette.groupModels", nav: "palette.groupNav", session: "palette.groupSessions" }
 const DEFAULT_CAPS: Partial<Record<GroupId, number>> = { session: 6, workspace: 5, model: 4 }
 const ic = (Icon: typeof Plus, cls = "text-[var(--ai4j-text-muted)]") => <Icon className={cn("h-4 w-4", cls)} />
-const ACC = "text-[var(--ai4j-accent)]"
 
 function fuzzyScore(text: string, query: string): number {
   const target = text.toLowerCase()
@@ -83,25 +82,25 @@ export function CommandPaletteModal({
       id, group, title: t(titleKey), subtitle: subKey ? t(subKey) : undefined, keywords, shortcut, badge: badgeKey ? t(badgeKey) : undefined, icon, run,
     })
     const items: PaletteItem[] = [
-      mk("quick:language", "quick", "palette.switchLanguage", () => toggleAppLanguage(), ic(Languages, ACC), "paletteWave3.switchLangSub", "language locale i18n english chinese", undefined, "paletteWave3.langBadge"),
-      mk("quick:new", "quick", "sidebar.newSession", onNewSession, ic(Plus, ACC), "paletteWave3.newSessionSub", "new session clear chat", `${mod}Shift+N`),
-      mk("quick:compact", "quick", "paletteWave3.compactTitle", onCompact, ic(Minimize2, "text-amber-500"), "paletteWave3.compactSub", "compact context memory", "/compact"),
+      mk("quick:language", "quick", "palette.switchLanguage", () => toggleAppLanguage(), ic(Languages), "paletteWave3.switchLangSub", "language locale i18n english chinese", undefined, "paletteWave3.langBadge"),
+      mk("quick:new", "quick", "sidebar.newSession", onNewSession, ic(Plus), "paletteWave3.newSessionSub", "new session clear chat", `${mod}Shift+N`),
+      mk("quick:compact", "quick", "paletteWave3.compactTitle", onCompact, ic(Minimize2), "paletteWave3.compactSub", "compact context memory", "/compact"),
       mk("quick:undo", "quick", "header.undoRecent", onUndo, ic(Undo2), "paletteWave3.undoSub", "undo revert checkpoint", "/undo"),
-      mk("quick:export", "quick", "paletteWave3.exportTitle", onExportMarkdown, ic(Download, "text-emerald-500"), "paletteWave3.exportSub", "export markdown download", "/export"),
-      ...(onOpenDistillKnowledge ? [mk("quick:distill-kb", "quick", "knowledgeV2.palette.distillTitle", onOpenDistillKnowledge, ic(Sparkles, ACC), "knowledgeV2.palette.distillSubtitle", "distill knowledge card kb")] : []),
-      ...(onOpenSecretVault ? [{ id: "quick:secret-vault", group: "quick" as const, title: t("iceberg.openSecretVault"), subtitle: t("iceberg.slashSecretDesc"), keywords: "secret vault token api key password credential local", shortcut: "/secret", icon: ic(KeyRound, "text-emerald-500"), run: onOpenSecretVault }] : []),
-      mk("quick:theme", "quick", "paletteWave3.themeTitle", onToggleTheme, theme === "light" ? ic(Moon) : ic(Sun, "text-amber-400"), theme === "light" ? "paletteWave3.themeToDark" : "paletteWave3.themeToLight", "theme dark light appearance"),
+      mk("quick:export", "quick", "paletteWave3.exportTitle", onExportMarkdown, ic(Download), "paletteWave3.exportSub", "export markdown download", "/export"),
+      ...(onOpenDistillKnowledge ? [mk("quick:distill-kb", "quick", "knowledgeV2.palette.distillTitle", onOpenDistillKnowledge, ic(Database), "knowledgeV2.palette.distillSubtitle", "distill knowledge card kb")] : []),
+      ...(onOpenSecretVault ? [{ id: "quick:secret-vault", group: "quick" as const, title: t("iceberg.openSecretVault"), subtitle: t("iceberg.slashSecretDesc"), keywords: "secret vault token api key password credential local", shortcut: "/secret", icon: ic(KeyRound), run: onOpenSecretVault }] : []),
+      mk("quick:theme", "quick", "paletteWave3.themeTitle", onToggleTheme, theme === "light" ? ic(Moon) : ic(Sun), theme === "light" ? "paletteWave3.themeToDark" : "paletteWave3.themeToLight", "theme dark light appearance"),
       mk("quick:sidebar", "quick", "paletteWave3.sidebarTitle", onToggleSidebar, ic(PanelLeft), sidebarOpen ? "paletteWave3.sidebarCollapse" : "paletteWave3.sidebarExpand", "sidebar left panel"),
       mk("quick:dock", "quick", "paletteWave3.dockTitle", onToggleRightDock, ic(PanelRight), "paletteWave3.dockSub", "right dock files changes preview jobs", `${mod}B`),
-      mk("quick:preview", "quick", "paletteWave3.previewTitle", onOpenPreview, ic(Globe, ACC), "paletteWave3.previewSub", "preview live web html iframe localhost report", "/preview"),
+      mk("quick:preview", "quick", "paletteWave3.previewTitle", onOpenPreview, ic(Globe), "paletteWave3.previewSub", "preview live web html iframe localhost report", "/preview"),
       mk("quick:shortcuts", "quick", "paletteWave3.shortcutsTitle", onOpenShortcuts, ic(Keyboard), "paletteWave3.shortcutsSub", "shortcuts keys help", `${mod}/`),
-      { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: "inbox approvals escalations decisions rulings", icon: ic(Inbox, ACC), run: () => onNavigate("inbox") },
+      { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: "inbox approvals escalations decisions rulings", icon: ic(Inbox), run: () => onNavigate("inbox") },
       mk("nav:chat", "nav", "paletteWave3.navChat", () => onNavigate("workbench", "chat"), ic(MessageSquare), undefined, "chat workbench conversation"),
       mk("nav:trajectory", "nav", "header.trajectoryTitle", () => onNavigate("workbench", "trajectory"), ic(GitBranch), "paletteWave3.navTrajectorySub", "trajectory trace timeline"),
       mk("nav:stats", "nav", "settingsNav.usageAndCost", () => onNavigate("workbench", "stats"), ic(BarChart3), "paletteWave3.navStatsSub", "stats usage tokens cache"),
-      { id: "nav:harness", group: "nav", title: t("iceberg.openControlPlane"), subtitle: t("paletteWave3.navHarness"), keywords: "harness control plane governance advanced", icon: ic(ShieldCheck, "text-emerald-500"), run: () => onNavigate("harness") },
-      mk("nav:knowledge", "nav", "knowledge.pageTitle", () => onNavigate("knowledge"), ic(Database, ACC), "knowledge.chat.paletteSubtitle", "knowledge kb rag wiki dataset docs"),
-      mk("nav:memory", "nav", "sidebar.memoryExplorer", () => onNavigate("memory"), ic(Brain, "text-violet-500"), undefined, "memory brain claude"),
+      { id: "nav:harness", group: "nav", title: t("iceberg.openControlPlane"), subtitle: t("paletteWave3.navHarness"), keywords: "harness control plane governance advanced", icon: ic(ShieldCheck), run: () => onNavigate("harness") },
+      mk("nav:knowledge", "nav", "knowledge.pageTitle", () => onNavigate("knowledge"), ic(Database), "knowledge.chat.paletteSubtitle", "knowledge kb rag wiki dataset docs"),
+      mk("nav:memory", "nav", "sidebar.memoryExplorer", () => onNavigate("memory"), ic(Brain), undefined, "memory brain claude"),
       mk("nav:plugins", "nav", "paletteWave3.navPlugins", () => onNavigate("plugins"), ic(Puzzle), undefined, "plugins mcp marketplace skills"),
       mk("nav:models", "nav", "paletteWave3.navModels", () => onNavigate("models"), ic(Cpu), undefined, "models provider api key"),
       mk("nav:settings", "nav", "sidebar.settings", () => onNavigate("settings"), ic(Settings), undefined, "settings preferences config"),
@@ -113,10 +112,10 @@ export function CommandPaletteModal({
         if (isNoProjectWorkspace(ws.workspace)) continue
         const active = ws.workspace === activeWorkspacePath
         const name = resolveDisplayWorkspaceName(ws.workspaceName, defaultWsLabel)
-        items.push({ id: `ws:${ws.workspace}`, group: "workspace", title: name || ws.workspace, subtitle: ws.workspace, keywords: `workspace project repo ${name} ${ws.workspace}`, active, badge: active ? currentTag : undefined, icon: ic(Folder, ACC), run: () => onSelectWorkspace(ws.workspace) })
+        items.push({ id: `ws:${ws.workspace}`, group: "workspace", title: name || ws.workspace, subtitle: ws.workspace, keywords: `workspace project repo ${name} ${ws.workspace}`, active, badge: active ? currentTag : undefined, icon: ic(Folder), run: () => onSelectWorkspace(ws.workspace) })
       }
     }
-    if (onSelectModel) for (const m of models) items.push({ id: `model:${m}`, group: "model", title: m, keywords: `model llm ${m}`, active: m === activeModel, badge: m === activeModel ? currentTag : undefined, icon: ic(Cpu, ACC), run: () => onSelectModel(m) })
+    if (onSelectModel) for (const m of models) items.push({ id: `model:${m}`, group: "model", title: m, keywords: `model llm ${m}`, active: m === activeModel, badge: m === activeModel ? currentTag : undefined, icon: ic(Cpu), run: () => onSelectModel(m) })
     for (const s of sessions) {
       if (s.archived) continue
       const active = s.sessionId === activeSessionId

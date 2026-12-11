@@ -311,7 +311,7 @@ export function KnowledgeCitationDockPane({
                 data-testid="kb-dock-highlighted-passage"
                 className="my-2 rounded-lg border-l-[3px] border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-2 text-[var(--ai4j-text-primary)]"
               >
-                <div className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--ai4j-accent)]">
+                <div className="mb-1 text-[12px] font-medium text-[var(--ai4j-accent)]">
                   {t("knowledge.chat.citationHighlightBadge")} {citation.citationId}
                 </div>
                 {splitText.match}

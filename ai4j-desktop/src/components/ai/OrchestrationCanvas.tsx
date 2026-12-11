@@ -210,7 +210,7 @@ export function OrchestrationCanvas({ agents, blueprints = [], squadRuns = [], a
                   else if ((node.kind === "blueprint" || node.kind === "member") && onInspectAgent) onInspectAgent(node.title)
                 }}
                 style={{ left: node.x, top: node.y, width: node.width, minHeight: node.height }}
-                className={cn("absolute flex cursor-pointer flex-col justify-between rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-3 py-2.5 text-left shadow-[var(--ai4j-shadow-sm)] transition-all hover:-translate-y-0.5 hover:shadow-[var(--ai4j-shadow-md)]", accent.ring, effectiveSelectedId === node.id && "border-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-accent)]/70")}
+                className={cn("absolute flex cursor-pointer flex-col justify-between rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-3 py-2.5 text-left shadow-[var(--ai4j-shadow-sm)] transition-[box-shadow,border-color] duration-150 hover:shadow-[var(--ai4j-shadow-md)]", accent.ring, effectiveSelectedId === node.id && "border-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-accent)]/70")}
               >
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="flex min-w-0 items-center gap-1.5">{accent.icon}<span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{node.title}</span></div>

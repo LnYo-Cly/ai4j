@@ -142,21 +142,21 @@ export function CenterPeerInboxTab({ m2Client, defaultActorId = "", recentEvents
 
   return (
     <div data-testid="center-peers-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
-      <div className={`${CP_CARD_CLASS} p-4`}>
+      <div className="rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ai4j-text-primary)]"><Inbox className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{t("centerPeers.compose.title")}</span></h3>
+          <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ai4j-text-primary)]"><Inbox className="h-4 w-4 text-[var(--ai4j-text-muted)]" /><span>{t("centerPeers.compose.title")}</span></h3>
           {inbox.sseSynced && <Badge data-testid="peers-sse-sync-badge" variant="emerald">{t("centerPeers.list.sseRefreshHint")}</Badge>}
         </div>
         <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-3">
-          {COMPOSE_FIELDS.map(([key, testId, ph, mono]) => <Input key={key} data-testid={testId} value={compose[key]} onChange={(e) => setCompose((c) => ({ ...c, [key]: e.target.value }))} placeholder={t(ph)} className={`h-8 text-[12px] ${mono ? "font-mono" : ""}`} />)}
+          {COMPOSE_FIELDS.map(([key, testId, ph, mono]) => <Input key={key} data-testid={testId} value={compose[key]} onChange={(e) => setCompose((c) => ({ ...c, [key]: e.target.value }))} placeholder={t(ph)} className={`h-8 bg-[var(--ai4j-surface-elevated)] text-[12px] ${mono ? "font-mono" : ""}`} />)}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Input data-testid="peers-send-body" value={compose.body} onChange={(e) => setCompose((c) => ({ ...c, body: e.target.value }))} placeholder={t("centerPeers.compose.bodyPlaceholder")} className="h-8 min-w-[200px] flex-1 text-[12px]" />
+          <Input data-testid="peers-send-body" value={compose.body} onChange={(e) => setCompose((c) => ({ ...c, body: e.target.value }))} placeholder={t("centerPeers.compose.bodyPlaceholder")} className="h-8 min-w-[200px] flex-1 bg-[var(--ai4j-surface-elevated)] text-[12px]" />
           <Button size="sm" variant="primary" data-testid="peers-send-btn" disabled={busyKey === "send" || !compose.recipient.trim() || !compose.body.trim()} onClick={handleSend}><Send className="h-3.5 w-3.5" /><span>{busyKey === "send" ? t("centerPeers.compose.sending") : t("centerPeers.compose.sendBtn")}</span></Button>
         </div>
       </div>
 
-      <div className={`${CP_CARD_CLASS} p-4`}>
+      <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Input data-testid="peers-filter-recipient" value={filter.recipient} onChange={(e) => setFilter((f) => ({ ...f, recipient: e.target.value }))} placeholder={t("centerPeers.filters.recipientPlaceholder")} className="h-8 w-full font-mono text-[12px] sm:w-52" />
           <SelectBox testId="peers-filter-status" value={filter.status} onChange={(status) => setFilter((f) => ({ ...f, status }))} options={STATUS_KEYS.map(([value, key]) => ({ value, label: t(key) }))} />
@@ -165,34 +165,36 @@ export function CenterPeerInboxTab({ m2Client, defaultActorId = "", recentEvents
             <input type="checkbox" data-testid="peers-filter-expired" checked={filter.includeExpired} onChange={(e) => setFilter((f) => ({ ...f, includeExpired: e.target.checked }))} /><span>{t("centerPeers.filters.includeExpired")}</span>
           </label>
           <Button size="sm" variant="outline" data-testid="peers-refresh-btn" disabled={inbox.loading} onClick={() => void loadInbox({ append: false })}><RefreshCw className={`h-3.5 w-3.5 ${inbox.loading ? "animate-spin" : ""}`} /><span>{t("centerPeers.filters.applyBtn")}</span></Button>
-          <span className="ml-auto text-[12px] text-[var(--ai4j-text-dim)]">{t("centerPeers.list.loadedCount", { count: inbox.items.length })}</span>
+          <span className="ml-auto font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{t("centerPeers.list.loadedCount", { count: inbox.items.length })}</span>
         </div>
-        <div data-testid="peers-message-list" className="mt-3 space-y-3">
+        <div data-testid="peers-message-list" className="space-y-3">
           {inbox.items.length === 0 ? <DashedEmpty className="p-6 text-[12px]">{t("centerPeers.list.empty")}</DashedEmpty> : threadGroups.map((group) => (
-            <div key={group.key} data-testid={`peers-thread-${group.key}`} className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]/70 p-2.5 sm:p-3">
+            <div key={group.key} data-testid={`peers-thread-${group.key}`} className="rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-[var(--ai4j-text-dim)]">
                 <span className="inline-flex items-center gap-1 font-mono font-medium text-[var(--ai4j-text-secondary)]">
-                  <Hash className="h-3 w-3 text-[var(--ai4j-accent)]" />
+                  <Hash className="h-3 w-3 text-[var(--ai4j-text-dim)]" />
                   <span>{group.label || t("centerPeers.list.directThread")}</span>
                 </span>
-                <span className="font-mono text-[12px]">{t("centerPeers.list.threadCount", { count: group.messages.length })}</span>
+                <span className="font-mono text-[12px] tabular-nums">{t("centerPeers.list.threadCount", { count: group.messages.length })}</span>
               </div>
-              <div className="space-y-2  pl-2.5 sm:pl-3">
+              <div className="space-y-2">
                 {group.messages.map((msg) => {
                   const status = (msg.status || "UNREAD").toUpperCase()
                   const replying = reply.targetId === msg.messageId
-                  const initial = (msg.senderActorId || "?").replace(/^(agent|human|node):/i, "").slice(0, 2).toUpperCase()
+                  const sender = msg.senderActorId || (msg as { sender?: string }).sender || "agent"
+                  const recipient = msg.recipientActorId || (msg as { recipient?: string }).recipient || ""
+                  const initial = sender.replace(/^(agent|human|node|edge):/i, "").slice(0, 2).toUpperCase() || "AG"
                   return (
-                    <div key={msg.messageId} data-testid={`peers-message-${msg.messageId}`} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-3 shadow-[var(--ai4j-shadow-sm)]">
+                    <div key={msg.messageId} data-testid={`peers-message-${msg.messageId}`} className="rounded-xl bg-[var(--ai4j-surface-elevated)] p-3 shadow-[var(--ai4j-shadow-sm)] ring-1 ring-black/[0.04] dark:ring-white/[0.06]">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                          <span aria-hidden="true" className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--ai4j-accent-soft)] font-mono text-[12px] font-semibold text-[var(--ai4j-accent)]">{initial}</span>
+                          <span aria-hidden="true" className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--ai4j-surface-2)] font-mono text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{initial}</span>
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-                              <span className="font-mono font-semibold text-[var(--ai4j-text-primary)]">{t("centerPeers.list.fromTo", { sender: msg.senderActorId, recipient: msg.recipientActorId })}</span>
+                              <span className="font-mono font-medium text-[var(--ai4j-text-primary)]">{t("centerPeers.list.fromTo", { sender, recipient })}</span>
                               <Badge variant={badgeFromMap(PEER_BADGE, status)}>{status}</Badge>
                               {msg.topic && <Badge variant="outline">{msg.topic}</Badge>}
-                              {msg.correlationId && <Badge variant="sky">{msg.correlationId}</Badge>}
+                              {msg.correlationId && <Badge variant="default">{msg.correlationId}</Badge>}
                               {msg.replyToMessageId && <Badge variant="default">{t("centerPeers.list.replyToBadge", { id: msg.replyToMessageId })}</Badge>}
                             </div>
                             <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{msg.body || JSON.stringify(msg.payload || {})}</p>

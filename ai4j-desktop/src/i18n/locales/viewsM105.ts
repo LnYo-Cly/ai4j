@@ -68,7 +68,7 @@ export const { zh: m105Zh, en: m105En } = expandLocalePairs({
     failoverPoolBadge: ["自动熔断 ×{{count}}", "Failover ×{{count}}"],
     failoverPoolSummary: ["同模型多供应商故障转移池：{{models}}", "Same-model multi-provider failover pools: {{models}}"],
     whitelistActiveBanner: ["严格白名单已启用（已授权 {{count}} 项） 切换主对话模型不会影响 Worker 调度", "Strict Worker whitelist active ({{count}} authorized) Switching chat model will never route Workers to unauthorized profiles"],
-    whitelistFallbackBanner: ["零配置兜底模式，未勾选任何白名单项时，Worker 默认使用内置 sdk-default", "Zero-config fallback With 0 whitelist entries checked, Workers fall back cleanly to built-in sdk-default"],
+    whitelistFallbackBanner: ["Worker 默认兜底 sdk-default（未勾选白名单时）", "Worker fallback: built-in sdk-default"],
     machineCapTitle: ["本机全局并发上限", "Machine Global Concurrency Cap"],
     machineCapDesc: ["跨本机所有本地与远端项目共享的 Worker 最大并发数，超额派发自动排队。", "Global max concurrent Workers shared across all local and remote projects on this machine; excess runs queue automatically."],
     machineCapLive: ["运行中 {{active}}/{{max}} 排队 {{queued}}", "Active {{active}}/{{max}} Queued {{queued}}"],
