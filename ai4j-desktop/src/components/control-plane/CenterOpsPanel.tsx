@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
 import { HarnessCenterM2Client } from "@/api/centerM2Client"
-import type { AuthMethodsDiscoveryResponse, CenterAgendaItem, CenterAuthPrincipal, CenterLoginPayload, CenterProfile, PublicHarnessBoardResponse } from "@/api/centerTypes"
+import type { AuthMethodsDiscoveryResponse, CenterAgendaItem, CenterAuthPrincipal, CenterFleetNodeRecord, CenterLoginPayload, CenterProfile, PublicHarnessBoardResponse } from "@/api/centerTypes"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { CenterDispatchTab } from "@/components/control-plane/CenterDispatchTab"
@@ -22,11 +22,12 @@ export interface CenterOpsPanelProps {
   daemonClient?: MeshHttpTransport, projectKey?: string | null, onToast: (msg: string) => void
   initialProfiles?: CenterProfile[], webHostedMode?: boolean
   initialAuthDiscovery?: AuthMethodsDiscoveryResponse | null, initialPublicBoard?: PublicHarnessBoardResponse | null
+  onOpenNodeWorkbench?: (node: CenterFleetNodeRecord) => void
 }
 
 export function CenterOpsPanel({
   daemonClient, projectKey = null, onToast, initialProfiles,
-  webHostedMode = false, initialAuthDiscovery = null, initialPublicBoard = null,
+  webHostedMode = false, initialAuthDiscovery = null, initialPublicBoard = null, onOpenNodeWorkbench,
 }: CenterOpsPanelProps) {
   const { t } = useTranslation()
   const boundScope = (projectKey || "").trim()
@@ -153,7 +154,7 @@ export function CenterOpsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {!showingPublicBoard && (
-        <div className="shrink-0 space-y-3 border-b border-zinc-200/80 bg-[#FAFAFB] px-5 py-3.5 dark:border-zinc-800/80 dark:bg-[#0D0D10]">
+        <div className="shrink-0 space-y-2.5 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 sm:space-y-3 sm:px-5 sm:py-3.5">
           {!state.principal && ui.publicBoard?.enabled && <div className="flex justify-end"><Button size="sm" variant="ghost" data-testid="center-back-to-public-board" onClick={() => patchUi({ showAuthShell: false })}><ArrowLeft className="h-3.5 w-3.5" /><span>{t("publicBoard.backToBoard")}</span></Button></div>}
           <CenterAuthShell
             profiles={profState.profiles} activeProfile={activeProfile} discovery={state.authDiscovery} discovering={ui.discovering} signingIn={ui.signingIn} principal={state.principal} departments={state.departments}
@@ -167,18 +168,18 @@ export function CenterOpsPanel({
           <CenterConflictBanners conflicts={state.conflicts} onRefresh={() => void loadInitialPages()} onDismiss={(id) => setState((p) => dismissCenterConflict(p, id))} />
           {state.principal && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div data-testid="center-subtabs">
+              <div data-testid="center-subtabs" className="max-w-full overflow-x-auto [scrollbar-width:none]">
                 <SegmentedControl<"ledger" | "fleet" | "dispatch" | "peers"> value={ui.subTab} onValueChange={(subTab) => patchUi({ subTab })} testIdPrefix="center-subtab" options={[
                   { value: "ledger", label: t("center.tabs.ledger"), count: scoped.tasks.length }, { value: "fleet", label: t("center.tabs.fleet"), count: state.nodes.length },
                   { value: "dispatch", label: t("centerDispatch.tabLabel") }, { value: "peers", label: t("centerPeers.tabLabel") },
                 ]} />
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-zinc-500">
-                <span data-testid="center-sse-badge" className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 dark:border-zinc-800 dark:bg-zinc-900">
-                  <span className={`h-2 w-2 rounded-full ${sseDot}`} /><Radio className="h-3 w-3 text-blue-500" />
-                  <span>{t(`center.sse.${state.sseStatus}`)}</span><span className="font-mono text-zinc-400">{t("center.sse.seqLabel", { seq: state.lastEventSeq })}</span>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ai4j-text-muted)] sm:gap-2">
+                <span data-testid="center-sse-badge" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-0.5">
+                  <span className={`h-2 w-2 rounded-full ${sseDot}`} /><Radio className="h-3 w-3 text-[var(--ai4j-accent)]" />
+                  <span className="hidden sm:inline">{t(`center.sse.${state.sseStatus}`)}</span><span className="font-mono text-[var(--ai4j-text-dim)]">{t("center.sse.seqLabel", { seq: state.lastEventSeq })}</span>
                 </span>
-                <Button size="sm" variant="outline" data-testid="center-refresh-btn" onClick={() => void loadInitialPages()} disabled={ui.loadingPage}><RefreshCw className={`h-3.5 w-3.5 ${ui.loadingPage ? "animate-spin" : ""}`} /><span>{t("common.refresh")}</span></Button>
+                <Button size="sm" variant="outline" data-testid="center-refresh-btn" onClick={() => void loadInitialPages()} disabled={ui.loadingPage}><RefreshCw className={`h-3.5 w-3.5 ${ui.loadingPage ? "animate-spin" : ""}`} /><span className="hidden sm:inline">{t("common.refresh")}</span></Button>
               </div>
             </div>
           )}
@@ -192,7 +193,7 @@ export function CenterOpsPanel({
         </div>
       ) : ui.subTab === "fleet" ? (
         <CenterFleetTab
-          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} onToast={onToast}
+          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
           onRefreshNodes={() => runVoid("refresh-nodes", null, () => client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))), undefined, false)}
           onIssueInvite={(opts) => runAction("issue-invite", opts.preboundNodeId ?? null, () => client.issueNodeInvite(opts), (r) => t("center.fleet.inviteIssuedToast", { nodeId: r.nodeId }), true)}
           onApproveNode={(nodeId) => runAction(`approve:${nodeId}`, nodeId, () => client.approveNode(nodeId), () => t("center.fleet.approvedToast", { nodeId }), true)}

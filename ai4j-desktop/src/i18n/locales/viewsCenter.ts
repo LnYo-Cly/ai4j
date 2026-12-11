@@ -117,5 +117,7 @@ export const { zh: centerZh, en: centerEn } = expandDotNamespaces({
     "fleet.activeStatus": ["活跃", "Active"],
     "fleet.drainingStatus": ["排空中", "Draining"],
     "fleet.revokedStatus": ["已吊销", "Revoked"],
+    "fleet.openWorkbenchBtn": ["进入工作台", "Open Workbench"],
+    "fleet.openWorkbenchTip": ["切换到该在线节点的对话与巡检工作台", "Open chat & inspection workbench for this active node"],
   },
 })
