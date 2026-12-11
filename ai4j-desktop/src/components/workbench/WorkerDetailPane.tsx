@@ -111,10 +111,16 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   const handleChannelDirectSteer = async (target: AgentActivityItem, text: string) => {
     const exec = resolveWorkerExecution(target, p.harnessOverview ?? null)
     if (!exec.executionId) return
-    await p.client.steerExecution(exec.executionId, text, exec.version)
-    setSentSteers((prev) => ({ ...prev, [target.id]: [...(prev[target.id] ?? []), { id: `steer-${Date.now()}`, text, timestamp: clockHHMM() }] }))
-    p.onToast?.(t("overviewPanel.workerSteerSent"))
-    p.onRefreshAgents?.()
+    try {
+      await p.client.steerExecution(exec.executionId, text, exec.version)
+      setSentSteers((prev) => ({ ...prev, [target.id]: [...(prev[target.id] ?? []), { id: `steer-${Date.now()}`, text, timestamp: clockHHMM() }] }))
+      p.onToast?.(t("overviewPanel.workerSteerSent"))
+      p.onRefreshAgents?.()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      p.onToast?.(msg)
+      throw err
+    }
   }
 
   const counts = { all: activities.length, running: 0, completed: 0, failed: 0 }
@@ -157,7 +163,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               return (
                 <button key={act.id} type="button" data-testid={`worker-list-item-${act.id}`} onClick={() => selectWorker(act.id)} className={cn("w-full cursor-pointer rounded-xl border p-2.5 text-left transition-colors", worker?.id === act.id ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]/40" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] hover:border-[var(--ai4j-border-strong)]")}>
                   <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5">{catIcon(act.category)}<span className="truncate text-[12.5px] font-medium">{act.label || act.id}</span></span><StatusBadge status={normalizeWorkerStatus(act.status)} /></div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]"><span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.2 text-[9.5px] text-[var(--ai4j-text-secondary)]">{kind.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(kind.labelKey)}</span></span><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]"><span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--ai4j-text-secondary)]">{kind.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(kind.labelKey)}</span></span><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
                   {(act.outputPreview || act.summary) && <p className="mt-1 line-clamp-2 text-[11.5px] text-[var(--ai4j-text-muted)]">{act.outputPreview || act.summary}</p>}
                 </button>
               )

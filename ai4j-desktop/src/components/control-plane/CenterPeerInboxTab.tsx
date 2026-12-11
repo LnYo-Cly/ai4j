@@ -26,6 +26,49 @@ const COMPOSE_FIELDS = [
   ["correlation", "peers-send-correlation", "centerPeers.compose.correlationPlaceholder", true],
 ] as const
 
+export interface PeerThreadGroup {
+  key: string
+  label: string
+  isDirect: boolean
+  messages: PeerMessageRecord[]
+}
+
+export function groupPeerInboxThreads(items: PeerMessageRecord[]): PeerThreadGroup[] {
+  const byId = new Map<string, PeerMessageRecord>()
+  for (const m of items) byId.set(m.messageId, m)
+
+  const resolveThreadKey = (msg: PeerMessageRecord): { key: string; isDirect: boolean; corr: string } => {
+    const directCorr = (msg.correlationId || "").trim()
+    if (directCorr) return { key: directCorr, isDirect: false, corr: directCorr }
+    let cur: PeerMessageRecord = msg
+    const visited = new Set<string>([cur.messageId])
+    while (cur.replyToMessageId) {
+      const parent = byId.get(cur.replyToMessageId)
+      if (!parent) return { key: cur.replyToMessageId, isDirect: true, corr: "" }
+      if (visited.has(parent.messageId)) break
+      visited.add(parent.messageId)
+      const parentCorr = (parent.correlationId || "").trim()
+      if (parentCorr) return { key: parentCorr, isDirect: false, corr: parentCorr }
+      cur = parent
+    }
+    return { key: cur.messageId, isDirect: true, corr: "" }
+  }
+
+  const groups = new Map<string, PeerThreadGroup>()
+  for (const msg of items) {
+    const { key, isDirect, corr } = resolveThreadKey(msg)
+    const existing = groups.get(key)
+    const candidateLabel = corr || (msg.topic || "").trim()
+    if (existing) {
+      existing.messages.push(msg)
+      if (!existing.label && candidateLabel) existing.label = candidateLabel
+    } else {
+      groups.set(key, { key, label: candidateLabel, isDirect, messages: [msg] })
+    }
+  }
+  return Array.from(groups.values())
+}
+
 export function CenterPeerInboxTab({ m2Client, defaultActorId = "", recentEvents = [], onError, onToast }: CenterPeerInboxTabProps) {
   const { t } = useTranslation()
   const [filter, setFilter] = useState({ recipient: defaultActorId, status: "", correlation: "", includeExpired: false })
@@ -95,17 +138,7 @@ export function CenterPeerInboxTab({ m2Client, defaultActorId = "", recentEvents
     })
   }
 
-  const threadGroups = useMemo(() => {
-    const groups = new Map<string, { key: string; label: string; isDirect: boolean; messages: PeerMessageRecord[] }>()
-    for (const msg of inbox.items) {
-      const corr = (msg.correlationId || "").trim()
-      const key = corr || msg.replyToMessageId || msg.messageId
-      const existing = groups.get(key)
-      if (existing) existing.messages.push(msg)
-      else groups.set(key, { key, label: corr || msg.topic || "", isDirect: !corr, messages: [msg] })
-    }
-    return Array.from(groups.values())
-  }, [inbox.items])
+  const threadGroups = useMemo(() => groupPeerInboxThreads(inbox.items), [inbox.items])
 
   return (
     <div data-testid="center-peers-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">

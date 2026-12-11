@@ -14,7 +14,20 @@ import {
   resolveWorkerLockedModel,
   type UnifiedActivityState,
 } from "@/lib/workerRouting"
-import type { AgentActivityItem, HarnessOverview } from "@/types"
+import type { AgentActivityItem, HarnessOverview, RuntimeInstanceItem } from "@/types"
+
+export function resolveActivityRuntime(
+  act: AgentActivityItem,
+  runtimes: RuntimeInstanceItem[],
+): RuntimeInstanceItem | null {
+  const instanceId = (act.runtimeInstanceId || "").trim()
+  if (instanceId) {
+    const byInstance = runtimes.find((r) => r.id === instanceId || r.name === instanceId)
+    if (byInstance) return byInstance
+  }
+  const rtType = (act.runtimeType || "").trim()
+  return rtType ? runtimes.find((r) => r.runtimeType === rtType) ?? null : null
+}
 
 export interface LiveFloorPatrolGridProps {
   client: Pick<DesktopDaemonClient, "steerExecution">
@@ -59,7 +72,7 @@ export function LiveFloorPatrolGrid({
         entity: resolveAgentEntityKind(act),
         exec: resolveWorkerExecution(act, overview),
         locked: resolveWorkerLockedModel(act, runtimes, activeModel),
-        runtime: runtimes.find((r) => r.id === act.runtimeInstanceId || r.runtimeType === act.runtimeType) ?? null,
+        runtime: resolveActivityRuntime(act, runtimes),
       })),
     [activities, overview, runtimes, activeModel],
   )

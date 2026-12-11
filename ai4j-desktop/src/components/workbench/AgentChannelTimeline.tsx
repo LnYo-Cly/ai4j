@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, ArrowUp, Bot, Cpu, Loader2, MessageSquarePlus, MessagesSquare, Users } from "lucide-react"
+import { AlertCircle, AlertTriangle, ArrowRight, ArrowUp, Bot, Cpu, Loader2, MessageSquarePlus, MessagesSquare, Users } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
@@ -41,6 +41,7 @@ export function AgentChannelTimeline({
   const [targetWorkerId, setTargetWorkerId] = useState<string>(() => selectedWorkerId || "")
   const [draft, setDraft] = useState("")
   const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
 
   const steerableWorkers = useMemo(
     () =>
@@ -60,24 +61,30 @@ export function AgentChannelTimeline({
         activities,
         sentSteers,
         overview: harnessOverview,
-        youLabel: t("common.you", { defaultValue: "You" }),
+        youLabel: t("overviewPanel.channelYou"),
         leadLabel: t("overviewPanel.mainSessionNode"),
       }),
     [activities, sentSteers, harnessOverview, t],
   )
 
-  const visibleFeed = useMemo(
-    () => (filterWorkerId === "all" ? feed : feed.filter((item) => item.workerId === filterWorkerId)),
-    [feed, filterWorkerId],
-  )
+  const visibleFeed = useMemo(() => {
+    if (filterWorkerId === "all") return feed
+    const filterAct = activities.find((a) => a.id === filterWorkerId)
+    return feed.filter(
+      (item) => item.workerId === filterWorkerId || Boolean(filterAct?.taskId && item.taskId === filterAct.taskId),
+    )
+  }, [feed, filterWorkerId, activities])
 
   const handleSubmit = async () => {
     const clean = draft.trim()
     if (!resolvedTarget || !clean || sending) return
     setSending(true)
+    setSendError(null)
     try {
       await onSendDirectSteer(resolvedTarget, clean)
       setDraft("")
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : String(err))
     } finally {
       setSending(false)
     }
@@ -175,7 +182,13 @@ export function AgentChannelTimeline({
         )}
       </div>
 
-      <div className="shrink-0 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5">
+      <div className="shrink-0 space-y-1.5 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5">
+        {sendError && (
+          <div data-testid="channel-steer-error" role="alert" className="flex items-start gap-1.5 rounded-xl border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-danger)]">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{sendError}</span>
+          </div>
+        )}
         {resolvedTarget ? (
           <div className="flex items-center gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1.5 focus-within:border-[var(--ai4j-accent)]">
             {steerableWorkers.length > 1 ? (
@@ -199,7 +212,10 @@ export function AgentChannelTimeline({
               data-testid="channel-steer-input"
               value={draft}
               disabled={sending}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                if (sendError) setSendError(null)
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault()

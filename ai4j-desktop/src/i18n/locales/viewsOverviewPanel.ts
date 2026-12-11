@@ -68,6 +68,7 @@ export const { zh: overviewPanelZh, en: overviewPanelEn } = expandLocalePairs({
     channelTitle: ["多智能体协作流", "Multi-Agent Channel"],
     channelEmpty: ["暂无跨 Agent 交接、纠偏或协作消息。", "No cross-agent handoffs, steers, or channel messages yet."],
     channelAllTargets: ["全部成员", "All"],
+    channelYou: ["你", "You"],
     channelPlaceholder: ["向 @{{target}} 发送实时指令…", "Message @{{target}} with live instructions…"],
     channelReadonlyHint: ["选择运行中的 Worker 以发送 @实时纠偏指令", "Select a running Worker to send @live steer instructions"],
     channelSendBtn: ["发送", "Send"],

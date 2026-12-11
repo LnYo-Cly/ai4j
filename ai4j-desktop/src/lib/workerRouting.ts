@@ -149,12 +149,20 @@ export function buildCollaborationChannelFeed(input: {
   for (const esc of overview?.escalations ?? []) {
     if ((esc.status || "").toUpperCase() !== "OPEN") continue
     if (activeTaskIds.size > 0 && esc.taskId && !activeTaskIds.has(esc.taskId)) continue
+    const escExecId = ((esc as { executionId?: string | null }).executionId || "").trim()
+    const owner =
+      (escExecId
+        ? activities.find((a) => a.executionId === escExecId || a.refId === escExecId)
+        : undefined) ??
+      (esc.taskId ? activities.find((a) => a.taskId === esc.taskId) : undefined) ??
+      null
     items.push({
       id: `esc:${esc.escalationId}`,
-      sender: esc.taskId || leadLabel,
+      sender: owner ? (owner.label || owner.role || owner.id) : (esc.taskId || leadLabel),
       recipient: youLabel,
       kind: "escalation",
       text: esc.question || esc.reason || esc.escalationId,
+      workerId: owner?.id ?? null,
       taskId: esc.taskId,
     })
   }
