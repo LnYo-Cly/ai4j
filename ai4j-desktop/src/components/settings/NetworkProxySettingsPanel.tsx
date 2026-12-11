@@ -22,7 +22,7 @@ export function formatSystemProxyLabel({ status, statusError, refreshing, connec
 }
 
 const EMPTY_DRAFT = { name: "", protocol: "http" as "http" | "socks5", address: "127.0.0.1:7890" }
-const GHOST_BTN = "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-45 cursor-pointer"
+const GHOST_BTN = "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-45 cursor-pointer"
 
 export function NetworkProxySettingsPanel({ client, connected, settings, activeLocale, onUpdateSection, onToast }: NetworkProxySettingsPanelProps) {
   const isEn = activeLocale === "en"
@@ -95,7 +95,7 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
     { label: L("App Updates", "应用更新"), mode: config.appUpdateMode, proxyId: config.appUpdateProxyId, modeKey: "appUpdateMode" as const, proxyKey: "appUpdateProxyId" as const },
   ]
   const renderCustomSelect = (selectedId: string, onChangeId: (id: string) => void) => config.savedProxies.length === 0
-    ? <div className="mt-2 text-[11.5px] text-[var(--ai4j-text-muted)]">{L("Add a saved proxy below to select it here.", "请先在下方代理列表点击「添加代理」。")}</div>
+    ? <div className="mt-2 text-[12px] text-[var(--ai4j-text-muted)]">{L("Add a saved proxy below to select it here.", "请先在下方代理列表点击「添加代理」。")}</div>
     : <select value={selectedId || config.savedProxies[0]?.id || ""} disabled={st.saving} onChange={(e) => onChangeId(e.target.value)} className={cn(SETTINGS_INPUT_CLS, "mt-2 font-mono")}>{config.savedProxies.map((p) => <option key={p.id} value={p.id}>{p.name === p.url ? p.url : `${p.name} (${p.url})`}</option>)}</select>
 
   const proxyStatusText = config.mode === "auto" ? formatSystemProxyLabel({ status: st.status, statusError: st.statusError, refreshing: st.refreshing, connected, isEn }) : config.mode === "off" ? L("Direct connection (proxy disabled)", "已关闭代理（直连）") : activeCustomUrl ? L(`Custom proxy: ${activeCustomUrl}`, `自定义代理: ${activeCustomUrl}`) : L("Custom proxy (not selected)", "自定义代理（未选择）")
@@ -106,7 +106,7 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
       <div className={SETTINGS_DIVIDE_CARD_CLS}>
         <SettingsRow title={L("Proxy", "代理")} description={
           <div className="flex items-center gap-1.5">
-            <span data-testid="network-proxy-system-status" className="font-mono text-[11.5px]">{proxyStatusText}</span>
+            <span data-testid="network-proxy-system-status" className="font-mono text-[12px]">{proxyStatusText}</span>
             {config.mode === "auto" && <button type="button" data-testid="network-proxy-refresh-btn" disabled={st.refreshing || !connected} onClick={() => void loadStatus()} title={L("Re-detect system proxy", "重新探测系统代理")} className="rounded p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><RefreshCw className={cn("h-3 w-3", st.refreshing && "animate-spin")} /></button>}
           </div>
         } control={
@@ -117,9 +117,9 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
         }>
           {config.mode === "custom" && renderCustomSelect(config.customProxyId, (customProxyId) => void patchNetwork({ customProxyId }))}
           {st.testResult && (
-            <div data-testid="network-proxy-test-result" className={cn("mt-2.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px]", st.testResult.ok ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]")}>
+            <div data-testid="network-proxy-test-result" className={cn("mt-2.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]", st.testResult.ok ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]")}>
               {st.testResult.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
-              <span className="truncate font-mono">{st.testResult.message}{st.testResult.effectiveProxy ? ` · ${st.testResult.effectiveProxy}` : ""}</span>
+              <span className="truncate font-mono">{st.testResult.message}{st.testResult.effectiveProxy ? ` ${st.testResult.effectiveProxy}` : ""}</span>
             </div>
           )}
         </SettingsRow>
@@ -133,7 +133,7 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
             if (e.key !== "Enter") return
             e.preventDefault()
             e.currentTarget.blur()
-          }} className={cn(SETTINGS_INPUT_CLS, "w-60 font-mono text-[11.5px]")} />
+          }} className={cn(SETTINGS_INPUT_CLS, "w-60 font-mono text-[12px]")} />
         } />
       </div>
 
@@ -142,7 +142,7 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
         <div className={SETTINGS_DIVIDE_CARD_CLS}>
           {config.savedProxies.map((entry) => (
             <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-3">
-              <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium text-[var(--ai4j-text-primary)]">{entry.name}</div><div className="truncate font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{entry.url}</div></div>
+              <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{entry.name}</div><div className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{entry.url}</div></div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button type="button" disabled={!connected || st.testingKey !== null} onClick={() => void runProxyTest(entry.id, { proxyUrl: entry.url })} className={GHOST_BTN}>{st.testingKey === entry.id && <Loader2 className="h-3 w-3 animate-spin" />}<span>{L("Test", "测试")}</span></button>
                 <button type="button" disabled={st.saving} onClick={() => void handleDeleteProxy(entry.id)} title={L("Remove proxy", "删除代理")} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>

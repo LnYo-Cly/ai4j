@@ -68,8 +68,8 @@ export const WorkspaceUploadSourceForm: React.FC<WorkspaceUploadSourceFormProps>
         className={cn("flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition", isDragging ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-1)] hover:border-[var(--ai4j-accent)]/60")}
       >
         <Upload className="mb-2 h-6 w-6 text-[var(--ai4j-accent)]" />
-        <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{t("createWorkspace.upload.dropTitle")}</div>
-        <div className="mt-1 text-[11.5px] text-[var(--ai4j-text-dim)]">{t("createWorkspace.upload.dropDescPrefix")}<code className="font-mono">~/.ai4j/workspaces/</code>{t("createWorkspace.upload.dropDescSuffix")}</div>
+        <div className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("createWorkspace.upload.dropTitle")}</div>
+        <div className="mt-1 text-[12px] text-[var(--ai4j-text-dim)]">{t("createWorkspace.upload.dropDescPrefix")}<code className="font-mono">~/.ai4j/workspaces/</code>{t("createWorkspace.upload.dropDescSuffix")}</div>
         <div className="mt-3 flex items-center gap-2">
           <button type="button" onClick={() => fileInputRef.current?.click()} className={PICK_BTN_CLS}>{t("createWorkspace.upload.pickFiles")}</button>
           <button type="button" onClick={() => folderInputRef.current?.click()} className={PICK_BTN_CLS}>{t("createWorkspace.upload.pickFolder")}</button>
@@ -79,18 +79,18 @@ export const WorkspaceUploadSourceForm: React.FC<WorkspaceUploadSourceFormProps>
       </div>
       {uploadFiles.length > 0 && (
         <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-2.5">
-          <div className="mb-1.5 flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+          <div className="mb-1.5 flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
             <span>{t("createWorkspace.upload.selectedCount", { count: uploadFiles.length, size: formatWorkspaceBytes(totalBytes) })}</span>
             <button type="button" onClick={onClearFiles} className="flex items-center gap-1 text-[var(--ai4j-danger)] hover:underline cursor-pointer"><Trash2 className="h-3 w-3" />{t("createWorkspace.upload.clearAll")}</button>
           </div>
           <div className="max-h-[104px] space-y-1 overflow-y-auto pr-1">
             {uploadFiles.slice(0, 30).map((f) => (
-              <div key={f.relativePath} className="flex items-center justify-between rounded-md bg-[var(--ai4j-surface-2)] px-2 py-1 text-[11.5px]">
+              <div key={f.relativePath} className="flex items-center justify-between rounded-md bg-[var(--ai4j-surface-2)] px-2 py-1 text-[12px]">
                 <span className="truncate font-mono text-[var(--ai4j-text-primary)]">{f.relativePath}</span>
-                <span className="ml-2 shrink-0 text-[10.5px] text-[var(--ai4j-text-dim)]">{formatWorkspaceBytes(f.size)}</span>
+                <span className="ml-2 shrink-0 text-[12px] text-[var(--ai4j-text-dim)]">{formatWorkspaceBytes(f.size)}</span>
               </div>
             ))}
-            {uploadFiles.length > 30 && <div className="px-2 py-0.5 text-[11px] text-[var(--ai4j-text-dim)]">{t("createWorkspace.upload.moreFiles", { count: uploadFiles.length - 30 })}</div>}
+            {uploadFiles.length > 30 && <div className="px-2 py-0.5 text-[12px] text-[var(--ai4j-text-dim)]">{t("createWorkspace.upload.moreFiles", { count: uploadFiles.length - 30 })}</div>}
           </div>
         </div>
       )}

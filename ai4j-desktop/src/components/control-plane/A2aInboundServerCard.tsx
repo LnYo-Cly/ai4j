@@ -42,11 +42,11 @@ export function A2aInboundServerCard({ status, busyAction, onStart, onStop }: A2
           <Radio className={running ? "h-3.5 w-3.5 text-emerald-500" : "h-3.5 w-3.5 text-zinc-400"} />
           <span className="font-semibold text-zinc-900 dark:text-zinc-100">{t("a2aInbound.title")}</span>
           <Badge variant={running ? "emerald" : "outline"} data-testid="a2a-inbound-status">{running ? t("a2aInbound.running") : t("a2aInbound.stopped")}</Badge>
-          <Badge variant="outline" className="font-mono text-[10.5px]">{status?.protocol || "a2a/1.0"}</Badge>
+          <Badge variant="outline" className="font-mono text-[12px]">{status?.protocol || "a2a/1.0"}</Badge>
           {running && (
             <>
-              <Badge variant="blue" className="font-mono text-[10.5px]">{t("a2aInbound.authLabel")}: {status?.authMode || "none"}</Badge>
-              <span className="font-mono text-[11px] text-zinc-500">{t("a2aInbound.requests", { count: status?.requestCount ?? 0 })}</span>
+              <Badge variant="blue" className="font-mono text-[12px]">{t("a2aInbound.authLabel")}: {status?.authMode || "none"}</Badge>
+              <span className="font-mono text-[12px] text-zinc-500">{t("a2aInbound.requests", { count: status?.requestCount ?? 0 })}</span>
             </>
           )}
         </div>
@@ -64,22 +64,22 @@ export function A2aInboundServerCard({ status, busyAction, onStart, onStop }: A2
       </div>
       {running && cardUrl ? (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/70 pt-2 dark:border-zinc-800/70">
-          <div className="flex min-w-0 items-center gap-2 text-[11.5px]">
+          <div className="flex min-w-0 items-center gap-2 text-[12px]">
             <span className="shrink-0 text-zinc-400">{t("a2aInbound.cardUrl")}:</span>
-            <code data-testid="a2a-inbound-card-url" className="truncate rounded bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-800 ring-1 ring-zinc-200/80 dark:bg-zinc-950 dark:text-zinc-200 dark:ring-zinc-800">{cardUrl}</code>
+            <code data-testid="a2a-inbound-card-url" className="truncate rounded bg-white px-2 py-0.5 font-mono text-[12px] text-zinc-800 ring-1 ring-zinc-200/80 dark:bg-zinc-950 dark:text-zinc-200 dark:ring-zinc-800">{cardUrl}</code>
             <CopyButton text={cardUrl} title={t("common.copy")} className="shrink-0 p-1" />
           </div>
           {skills.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
-              {skills.slice(0, 4).map((s, idx) => <span key={s.id || s.name || idx} title={s.description || s.name} className="rounded-md border border-blue-200/80 bg-blue-50/50 px-1.5 py-0.5 font-mono text-[10.5px] text-blue-700 dark:border-blue-900/60 dark:bg-blue-500/10 dark:text-blue-300">{s.name || s.id}</span>)}
+              {skills.slice(0, 4).map((s, idx) => <span key={s.id || s.name || idx} title={s.description || s.name} className="rounded-md border border-blue-200/80 bg-blue-50/50 px-1.5 py-0.5 font-mono text-[12px] text-blue-700 dark:border-blue-900/60 dark:bg-blue-500/10 dark:text-blue-300">{s.name || s.id}</span>)}
             </div>
           )}
         </div>
-      ) : <div className="mt-1 text-[11.5px] text-zinc-500 dark:text-zinc-400">{t("a2aInbound.subtitle")}</div>}
+      ) : <div className="mt-1 text-[12px] text-zinc-500 dark:text-zinc-400">{t("a2aInbound.subtitle")}</div>}
       {!running && configOpen && (
         <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-zinc-200/70 pt-2.5 sm:grid-cols-3 dark:border-zinc-800/70">
           {fields.map(([key, testId, label, placeholder, type]) => (
-            <div key={key}><div className="mb-1 text-[11px] text-zinc-400">{label}</div><Input data-testid={testId} type={type} value={cfg[key]} onChange={(e) => setCfg((p) => ({ ...p, [key]: e.target.value }))} placeholder={placeholder} /></div>
+            <div key={key}><div className="mb-1 text-[12px] text-zinc-400">{label}</div><Input data-testid={testId} type={type} value={cfg[key]} onChange={(e) => setCfg((p) => ({ ...p, [key]: e.target.value }))} placeholder={placeholder} /></div>
           ))}
         </div>
       )}

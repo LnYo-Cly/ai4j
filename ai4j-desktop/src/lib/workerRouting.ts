@@ -199,12 +199,12 @@ export function resolveWorkerLockedModel(
   const modelName = (activity.model || matchedRt?.model || "").trim() || null
   const runtimeName = (matchedRt?.name || rtId || activity.runtimeType || "").trim() || null
   if (modelName && runtimeName && modelName.toLowerCase() !== runtimeName.toLowerCase()) {
-    return { label: `${modelName} · ${runtimeName}`, runtimeName, modelName }
+    return { label: `${modelName} ${runtimeName}`, runtimeName, modelName }
   }
   if (modelName) return { label: modelName, runtimeName, modelName }
   if (runtimeName) {
     return runtimeName === "sdk-default" && fb
-      ? { label: `${fb} · sdk-default`, runtimeName, modelName: fb }
+      ? { label: `${fb} / sdk-default`, runtimeName, modelName: fb }
       : { label: runtimeName, runtimeName, modelName: null }
   }
   return { label: fb || "ai4j-sdk", runtimeName: null, modelName: fb || null }

@@ -100,12 +100,12 @@ function TokenCalendarHeatmapCard({ fetchHeatmap }: { fetchHeatmap?: (days?: num
         <div className="inline-flex min-w-full flex-col gap-1.5">
           <div className="grid grid-cols-[26px_1fr] items-center gap-2">
             <div />
-            <div className="relative h-4 text-[10.5px] text-[var(--ai4j-text-dim)]">
+            <div className="relative h-4 text-[12px] text-[var(--ai4j-text-dim)]">
               {monthLabels.map((m) => <span key={`${m.weekIdx}-${m.label}`} style={{ left: `${(m.weekIdx / 26) * 100}%` }} className="absolute top-0 whitespace-nowrap">{m.label}</span>)}
             </div>
           </div>
           <div className="grid grid-cols-[26px_1fr] items-start gap-2">
-            <div className="grid grid-rows-7 gap-[3px] text-[10px] leading-[12px] text-[var(--ai4j-text-dim)] select-none">
+            <div className="grid grid-rows-7 gap-[3px] text-[12px] leading-[12px] text-[var(--ai4j-text-dim)] select-none">
               {["", isEn ? "Mon" : "一", "", isEn ? "Wed" : "三", "", isEn ? "Fri" : "五", ""].map((d, i) => <span key={i}>{d}</span>)}
             </div>
             <div className="grid gap-[3px]" style={{ gridTemplateColumns: "repeat(26, minmax(11px, 1fr))" }}>
@@ -120,7 +120,7 @@ function TokenCalendarHeatmapCard({ fetchHeatmap }: { fetchHeatmap?: (days?: num
           </div>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-[11.5px]">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-[12px]">
         <div className="flex min-h-[20px] flex-wrap items-center gap-x-3 gap-y-1 text-[var(--ai4j-text-muted)]">
           {hovered ? (hasHi && hi ? (
             <>
@@ -131,10 +131,10 @@ function TokenCalendarHeatmapCard({ fetchHeatmap }: { fetchHeatmap?: (days?: num
               {hi.topModel && <span>{t("statsView.heatmap.tooltipTopModel")}: <strong className="font-mono text-[var(--ai4j-accent)]">{hi.topModel}</strong></span>}
             </>
           ) : <span><strong className="font-mono font-medium text-[var(--ai4j-text-primary)]">{hovered.date}</strong> {t("statsView.heatmap.noActivity")}</span>) : (
-            <span className="text-[11px] text-[var(--ai4j-text-dim)]">{data.totalTokens30d > 0 ? t("statsView.heatmap.total30dPill", { tokens: formatTokens(data.totalTokens30d) }) : t("statsView.heatmap.noActivity")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-dim)]">{data.totalTokens30d > 0 ? t("statsView.heatmap.total30dPill", { tokens: formatTokens(data.totalTokens30d) }) : t("statsView.heatmap.noActivity")}</span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--ai4j-text-dim)]">
+        <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-[var(--ai4j-text-dim)]">
           <span>{t("statsView.heatmap.less")}</span>
           {([0, 1, 2, 3, 4] as const).map((lvl) => <span key={lvl} className={cn("h-2.5 w-2.5 rounded-[2.5px]", SWATCHES[lvl])} />)}
           <span>{t("statsView.heatmap.more")}</span>
@@ -194,10 +194,10 @@ export function StatsView(props: StatsViewProps) {
     <PageShell maxWidth="4xl" className="bg-[var(--ai4j-surface-0)]" innerClassName="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("statsView.header.title")}</h2>
-          <p className="mt-0.5 flex items-center gap-2 text-[12.5px] text-[var(--ai4j-text-muted)]">
-            <span>{t("statsView.header.activeModel")}<span className="font-mono text-[var(--ai4j-text-primary)]">{model}</span><span className="ml-1.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-secondary)]">{compactLimit(effectiveLimit)}</span></span>
-            {onRefreshModelMeta && <button type="button" onClick={onRefreshModelMeta} title={t("statsView.header.syncMetaTitle")} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3 w-3" /><span>{t("statsView.header.syncMeta")}</span></button>}
+          <h2 className="text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("statsView.header.title")}</h2>
+          <p className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
+            <span>{t("statsView.header.activeModel")}<span className="font-mono text-[var(--ai4j-text-primary)]">{model}</span><span className="ml-1.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{compactLimit(effectiveLimit)}</span></span>
+            {onRefreshModelMeta && <button type="button" onClick={onRefreshModelMeta} title={t("statsView.header.syncMetaTitle")} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3 w-3" /><span>{t("statsView.header.syncMeta")}</span></button>}
           </p>
         </div>
         {onOpenTrajectory && <Button variant="outline" size="sm" onClick={onOpenTrajectory}><GitBranch className="h-3.5 w-3.5" /><span>{t("statsView.header.viewTrajectory")}</span></Button>}
@@ -210,7 +210,7 @@ export function StatsView(props: StatsViewProps) {
         className={ctxTone === "rose" ? "border-rose-300/90 dark:border-rose-900/70" : ctxTone === "amber" ? "border-amber-300/90 dark:border-amber-900/70" : undefined}
         title={t("statsView.contextBar.title")}
         icon={<Cpu className={cn("h-4 w-4", ctxTone === "rose" ? "text-rose-500" : ctxTone === "amber" ? "text-amber-500" : "text-blue-500")} />}
-        badge={<><StatusPill mono variant={ctxTone === "blue" ? "default" : ctxTone}>{formatTokens(stats.contextTokens)} / {compactLimit(effectiveLimit)}</StatusPill>{ctxPct >= 75 && <span className={cn("text-[11.5px] font-normal", ctxTone === "rose" ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400")}>{t(ctxPct >= 90 ? "statsView.contextBar.warnCritical" : "statsView.contextBar.warnHigh")}</span>}</>}
+        badge={<><StatusPill mono variant={ctxTone === "blue" ? "default" : ctxTone}>{formatTokens(stats.contextTokens)} / {compactLimit(effectiveLimit)}</StatusPill>{ctxPct >= 75 && <span className={cn("text-[12px] font-normal", ctxTone === "rose" ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400")}>{t(ctxPct >= 90 ? "statsView.contextBar.warnCritical" : "statsView.contextBar.warnHigh")}</span>}</>}
         actions={onCompact && <Button variant={ctxPct >= 75 ? "primary" : "outline"} size="sm" disabled={compacting} onClick={onCompact}>{compacting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Minimize2 className="h-3.5 w-3.5" />}<span>{t(compacting ? "statsView.contextBar.compacting" : "statsView.contextBar.compact")}</span></Button>}
       >
         <div className="h-2 overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">
@@ -229,7 +229,7 @@ export function StatsView(props: StatsViewProps) {
         <SectionCard
           title={t("statsView.sessions.title")}
           count={filteredSessions.length}
-          subtitle={`${t("statsView.sessions.footerTotal", { tokens: formatTokens(totalSessionTok) })} · ${t("statsView.sessions.footerSortedByUpdated")}`}
+          subtitle={`${t("statsView.sessions.footerTotal", { tokens: formatTokens(totalSessionTok) })} ${t("statsView.sessions.footerSortedByUpdated")}`}
           icon={<MessageSquare className="h-4 w-4 text-[var(--ai4j-text-dim)]" />}
           actions={
             <>
@@ -254,7 +254,7 @@ export function StatsView(props: StatsViewProps) {
                 <div className="flex min-w-0 items-center gap-2">
                   <span className={cn("h-2 w-2 shrink-0 rounded-full", s.sessionId === activeSessionId || s.isCurrent ? "bg-blue-500" : s.status === "running" ? "animate-pulse bg-emerald-500" : "bg-[var(--ai4j-border-strong)]")} />
                   <span className="max-w-[240px] truncate font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={s.summary || t("statsView.sessions.untitled")} query={sessionQuery} /></span>
-                  <span className="shrink-0 font-mono text-[10px] text-[var(--ai4j-text-dim)]">{s.sessionId.slice(0, 7)}</span>
+                  <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{s.sessionId.slice(0, 7)}</span>
                 </div>
               ) },
               { id: "tags", header: t("statsView.sessions.colWorkspaceModel"), render: (s) => (
@@ -266,7 +266,7 @@ export function StatsView(props: StatsViewProps) {
               ) },
               { id: "tokens", header: t("statsView.sessions.colContextTokens"), align: "right", render: (s) => {
                 const { tok, lim } = metricsOf(s)
-                return <span className="font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">{tok > 0 ? `${formatTokens(tok)} / ${compactLimit(lim)}` : `— / ${compactLimit(lim)}`}</span>
+                return <span className="font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{tok > 0 ? `${formatTokens(tok)} / ${compactLimit(lim)}` : `— / ${compactLimit(lim)}`}</span>
               } },
             ]}
           />
@@ -295,8 +295,8 @@ export function StatsView(props: StatsViewProps) {
             <div className="space-y-2.5">
               {toolEntries.map(([name, count]) => (
                 <div key={name} className="flex items-center justify-between rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
-                  <span className="font-mono text-[12.5px] text-[var(--ai4j-text-primary)]">{name}</span>
-                  <span className="rounded-md bg-[var(--ai4j-surface-elevated)] px-2 py-0.5 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)] shadow-2xs">{t("statsView.toolBreakdown.countUnit", { count })}</span>
+                  <span className="font-mono text-[12px] text-[var(--ai4j-text-primary)]">{name}</span>
+                  <span className="rounded-md bg-[var(--ai4j-surface-elevated)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)] shadow-2xs">{t("statsView.toolBreakdown.countUnit", { count })}</span>
                 </div>
               ))}
             </div>

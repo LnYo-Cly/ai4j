@@ -129,7 +129,7 @@ function openSourceTarget(src: CitationSource, onOpenFile?: (path: string) => vo
 function SourceIdentity({ src, isWeb, domainClass }: { src: CitationSource; isWeb: boolean; domainClass: string }) {
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded bg-[var(--ai4j-surface-2)] px-1 font-mono text-[10px] font-semibold text-[var(--ai4j-text-secondary)]">{src.index}</span>
+      <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded bg-[var(--ai4j-surface-2)] px-1 font-mono text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">{src.index}</span>
       {isWeb ? <Globe className="h-3 w-3 shrink-0 text-[var(--ai4j-accent)]" /> : <FileText className="h-3 w-3 shrink-0 text-emerald-500" />}
       <span className={domainClass}>{src.domain}</span>
     </div>
@@ -161,19 +161,19 @@ export function InlineCitationPill({ sources, label, onOpenFile }: { sources: Ci
               if (sources.length === 1 && (active.url || active.path)) openSourceTarget(active, onOpenFile)
               else setOpen((v) => !v)
             }}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] align-middle font-mono text-[10.5px] font-medium leading-[1.35] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] align-middle font-mono text-[12px] font-medium leading-[1.35] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
           >
             <span>{displayLabel}</span>
           </button>
         </PopoverTrigger>
       </span>
       <PopoverContent side="top" align="center" sideOffset={6} collisionPadding={12} onOpenAutoFocus={(e) => e.preventDefault()} onMouseEnter={cancelTimers} onMouseLeave={scheduleClose} className="w-[308px] max-w-[calc(100vw-32px)] rounded-xl border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3 text-left shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
-        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--ai4j-text-muted)]">
-          <SourceIdentity src={active} isWeb={active.kind === "web"} domainClass="truncate font-mono text-[11px] text-[var(--ai4j-text-muted)]" />
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
+          <SourceIdentity src={active} isWeb={active.kind === "web"} domainClass="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]" />
           {sources.length > 1 && (
             <div className="flex shrink-0 items-center gap-1">
               <button type="button" onClick={(e) => step(e, -1)} aria-label={t("knowledge.chat.prevCitation")} className={NAV_BTN}><ChevronLeft className="h-3 w-3" /></button>
-              <span className="font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{safeIdx + 1}/{sources.length}</span>
+              <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{safeIdx + 1}/{sources.length}</span>
               <button type="button" onClick={(e) => step(e, 1)} aria-label={t("knowledge.chat.nextCitation")} className={NAV_BTN}><ChevronRight className="h-3 w-3" /></button>
             </div>
           )}
@@ -185,11 +185,11 @@ export function InlineCitationPill({ sources, label, onOpenFile }: { sources: Ci
             openSourceTarget(active, onOpenFile)
           }}
         >
-          <span className="line-clamp-2 text-[12.5px] font-semibold leading-snug text-[var(--ai4j-text-primary)] group-hover/link:text-[var(--ai4j-accent)]">{active.title}</span>
+          <span className="line-clamp-2 text-[12px] font-semibold leading-snug text-[var(--ai4j-text-primary)] group-hover/link:text-[var(--ai4j-accent)]">{active.title}</span>
           <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] group-hover/link:text-[var(--ai4j-accent)]" />
         </button>
-        {active.snippet && <p className="mt-1.5 line-clamp-3 text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">{active.snippet}</p>}
-        {(active.url || active.path) && <div className="mt-1.5 truncate font-mono text-[10px] text-[var(--ai4j-text-dim)]">{active.url || active.path}</div>}
+        {active.snippet && <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{active.snippet}</p>}
+        {(active.url || active.path) && <div className="mt-1.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{active.url || active.path}</div>}
       </PopoverContent>
     </Popover>
   )
@@ -203,13 +203,13 @@ export function SourcesBlock({ sources, onOpenFile }: { sources: CitationSource[
 
   return (
     <div className="pt-1.5">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
         <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
         <span className="font-medium">{t("knowledge.chat.sourcesHeading")}</span>
-        <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{sources.length}</span>
+        <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{sources.length}</span>
         {uniqueDomains.length > 0 && (
-          <span className="hidden sm:inline-flex items-center gap-1 border-l border-[var(--ai4j-border-subtle)] pl-2 text-[10.5px] text-[var(--ai4j-text-muted)]">
-            {uniqueDomains.map((d) => <span key={d} className="max-w-[96px] truncate rounded bg-[var(--ai4j-surface-0)] px-1.5 py-[1px] font-mono text-[10px] text-[var(--ai4j-text-muted)] ring-1 ring-[var(--ai4j-border-subtle)]">{d}</span>)}
+          <span className="hidden sm:inline-flex items-center gap-1 border-l border-[var(--ai4j-border-subtle)] pl-2 text-[12px] text-[var(--ai4j-text-muted)]">
+            {uniqueDomains.map((d) => <span key={d} className="max-w-[96px] truncate rounded bg-[var(--ai4j-surface-0)] px-1.5 py-[1px] font-mono text-[12px] text-[var(--ai4j-text-muted)] ring-1 ring-[var(--ai4j-border-subtle)]">{d}</span>)}
           </span>
         )}
         {open ? <ChevronUp className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /> : <ChevronDown className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />}
@@ -219,11 +219,11 @@ export function SourcesBlock({ sources, onOpenFile }: { sources: CitationSource[
           {sources.map((src) => (
             <button key={src.id} type="button" onClick={() => openSourceTarget(src, onOpenFile)} className="group flex flex-col gap-1 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 text-left transition-colors hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] cursor-pointer">
               <div className="flex items-center justify-between gap-2">
-                <SourceIdentity src={src} isWeb={Boolean(src.url)} domainClass="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]" />
+                <SourceIdentity src={src} isWeb={Boolean(src.url)} domainClass="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]" />
                 <ExternalLink className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] opacity-0 transition-opacity group-hover:opacity-100" />
               </div>
               <div className="line-clamp-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] group-hover:text-[var(--ai4j-accent)]">{src.title}</div>
-              {src.snippet && <div className="line-clamp-2 text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">{src.snippet}</div>}
+              {src.snippet && <div className="line-clamp-2 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{src.snippet}</div>}
             </button>
           ))}
         </div>

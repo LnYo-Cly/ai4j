@@ -32,10 +32,10 @@ export function KnowledgeWikiPageList({
         )}
       >
         <span className="truncate">{t("knowledgeV3.wiki.indexTitle")}</span>
-        <span className="font-mono text-[10.5px] opacity-75">{pages.length}</span>
+        <span className="font-mono text-[12px] opacity-75">{pages.length}</span>
       </button>
 
-      <div className="pt-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--ai4j-text-muted)]">
+      <div className="pt-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--ai4j-text-muted)]">
         {t("knowledgeV3.wiki.pagesHeading", { count: pages.length })}
       </div>
 
@@ -62,14 +62,14 @@ export function KnowledgeWikiPageList({
                 {p.humanEdited && (
                   <span
                     title={t("knowledgeV3.wiki.humanEditedTip")}
-                    className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--ai4j-success)]"
+                    className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-semibold text-[var(--ai4j-success)]"
                   >
                     <ShieldCheck className="mr-0.5 inline h-2.5 w-2.5" />
                     {t("knowledgeV3.wiki.humanShortBadge")}
                   </span>
                 )}
               </div>
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-[var(--ai4j-text-muted)]">
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
                 {p.conflictCount > 0 && (
                   <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--ai4j-warning)]">
                     <AlertTriangle className="h-2.5 w-2.5" />

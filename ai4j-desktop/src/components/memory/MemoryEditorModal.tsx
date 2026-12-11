@@ -53,7 +53,7 @@ export function MemoryEditorModal({
           </div>
           <ModalField label={t("memory.fieldBody")}>
             <textarea rows={7} value={draftBody} onChange={(e) => onChangeBody(e.target.value)} placeholder={t("memory.fieldBodyPlaceholder")}
-              className="w-full resize-y rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[13px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]" />
+              className="w-full resize-y rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]" />
           </ModalField>
         </div>
         <DialogFooter>

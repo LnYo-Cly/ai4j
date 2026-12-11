@@ -40,15 +40,15 @@ export function MemoryEntryCard({
             <Badge variant={TYPE_VARIANT[item.type] || "default"}>{item.type}</Badge>
             <Badge variant={isGlobal ? "sky" : "outline"}>{isGlobal ? <Globe className="h-2.5 w-2.5" /> : <Folder className="h-2.5 w-2.5" />}<span>{t(isGlobal ? "memory.scopeGlobal" : "memory.scopeProject")}</span></Badge>
             {item.originSessionId && (
-              <span title={`${t("memory.originSession")}: ${item.originSessionId}`} className="inline-flex items-center gap-1 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+              <span title={`${t("memory.originSession")}: ${item.originSessionId}`} className="inline-flex items-center gap-1 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                 <Hash className="h-2.5 w-2.5 opacity-70" /><span>{item.originSessionId.slice(0, 12)}</span>
               </span>
             )}
           </div>
-          {item.description && <p className="text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">{item.description}</p>}
+          {item.description && <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{item.description}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {relTime && <span title={item.modified} className="mr-1 inline-flex items-center gap-1 text-[11px] text-[var(--ai4j-text-dim)]"><Clock className="h-3 w-3" /><span>{relTime}</span></span>}
+          {relTime && <span title={item.modified} className="mr-1 inline-flex items-center gap-1 text-[12px] text-[var(--ai4j-text-dim)]"><Clock className="h-3 w-3" /><span>{relTime}</span></span>}
           <Button variant="ghost" size="sm" onClick={onEdit} disabled={!connected}><Edit3 className="h-3.5 w-3.5" /><span>{t("memory.edit")}</span></Button>
           {isConfirmingDelete ? (
             <div className="flex items-center gap-1">
@@ -65,13 +65,13 @@ export function MemoryEntryCard({
 
       {bodyTrimmed && (
         <div className="mt-2.5 border-t border-[var(--ai4j-border-subtle)] pt-2.5">
-          <div className={cn("rounded-lg bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)] whitespace-pre-wrap", !expanded && "line-clamp-2")}>{bodyTrimmed}</div>
+          <div className={cn("rounded-lg bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)] whitespace-pre-wrap", !expanded && "line-clamp-2")}>{bodyTrimmed}</div>
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-            <button type="button" onClick={onToggleExpand} className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">
+            <button type="button" onClick={onToggleExpand} className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}<span>{t(expanded ? "memory.collapseBody" : "memory.expandBody")}</span>
             </button>
             {expanded && (item.path || item.provenance) && (
-              <div className="flex flex-wrap items-center gap-3 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                 {item.provenance && <span>provenance: {item.provenance}</span>}
                 {item.path && <span className="inline-flex max-w-[360px] items-center gap-1 truncate" title={item.path}><FileText className="h-3 w-3 shrink-0" /><span className="truncate">{item.path}</span></span>}
               </div>

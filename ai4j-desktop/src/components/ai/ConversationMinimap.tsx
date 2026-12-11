@@ -161,29 +161,29 @@ export function ConversationMinimap({ turnPairs, activeTurnId, compactedBeforeTu
         <div onMouseEnter={clearLeaveTimer} onMouseLeave={scheduleClose} style={{ top: `${hovered.topPx}px` }} className={cn("absolute right-7 z-30 -translate-y-1/2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md", hoveredNode.kind === "single" ? "w-[270px] p-3" : "w-[310px] overflow-hidden")}>
           {hoveredNode.kind === "single" ? (
             <button type="button" onClick={() => onJumpToTurn(hoveredNode.pair.id, hoveredNode.pair.index)} className="block w-full text-left cursor-pointer">
-              <div className="line-clamp-2 text-[12.5px] leading-snug font-medium text-[var(--ai4j-text-primary)]">
+              <div className="line-clamp-2 text-[12px] leading-snug font-medium text-[var(--ai4j-text-primary)]">
                 {hoveredNode.pair.userText || t("minimapWave3.emptyInput")}
                 {(hoveredNode.pair.attachmentCount ?? 0) > 0 && <span className="font-normal text-[var(--ai4j-text-dim)]"> {t("minimapWave3.attachmentsCount", { count: hoveredNode.pair.attachmentCount })}</span>}
               </div>
-              <div className="mt-1 line-clamp-3 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">{hoveredNode.pair.assistantPreview || t("minimapWave3.waitingAssistant")}</div>
-              <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--ai4j-border-subtle)] pt-1.5 text-[11px] text-[var(--ai4j-text-dim)]">
+              <div className="mt-1 line-clamp-3 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{hoveredNode.pair.assistantPreview || t("minimapWave3.waitingAssistant")}</div>
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--ai4j-border-subtle)] pt-1.5 text-[12px] text-[var(--ai4j-text-dim)]">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="font-mono text-[var(--ai4j-text-muted)]">{hoveredNode.pair.index + 1} / {turnPairs.length}</span>
-                  {hoveredNode.pair.toolCount > 0 && <span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ai4j-text-secondary)]"><Wrench className="h-2.5 w-2.5" />{t("minimapWave3.toolsCount", { count: hoveredNode.pair.toolCount })}</span>}
-                  {hoveredNode.pair.hasError && <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-600 dark:text-rose-400">{t("minimapWave3.errorBadge")}</span>}
+                  {hoveredNode.pair.toolCount > 0 && <span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]"><Wrench className="h-2.5 w-2.5" />{t("minimapWave3.toolsCount", { count: hoveredNode.pair.toolCount })}</span>}
+                  {hoveredNode.pair.hasError && <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[12px] font-medium text-rose-600 dark:text-rose-400">{t("minimapWave3.errorBadge")}</span>}
                 </div>
-                {hoveredNode.pair.timestamp && <span className="shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{hoveredNode.pair.timestamp}</span>}
+                {hoveredNode.pair.timestamp && <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{hoveredNode.pair.timestamp}</span>}
               </div>
             </button>
           ) : (
             <div>
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11.5px]">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px]">
                 <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ai4j-text-primary)]">
                   {hoveredNode.kind === "group" && hoveredNode.isCompacted && <span className="h-2 w-2 shrink-0 rounded-full bg-teal-500 dark:bg-teal-400" />}
                   <span className="truncate">{hoveredNode.kind === "group" ? hoveredNode.title : t("minimapWave3.steeredTitle", { index: hoveredNode.pair.index + 1 })}</span>
                 </span>
-                <span className="shrink-0 truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
-                  {hoveredNode.timeRange ? `${hoveredNode.timeRange} · ` : ""}
+                <span className="shrink-0 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">
+                  {hoveredNode.timeRange ? `${hoveredNode.timeRange} ` : ""}
                   {hoveredNode.kind === "group" ? t("minimapWave3.turnsCount", { count: hoveredNode.turns.length }) : t("minimapWave3.messagesCount", { count: hoveredNode.rows.length })}
                 </span>
               </div>
@@ -198,8 +198,8 @@ export function ConversationMinimap({ turnPairs, activeTurnId, compactedBeforeTu
                     }}
                     className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer", activeTurnId === row.turnId && !row.isSteer ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)]")}
                   >
-                    <span className="w-9 shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{row.timestamp || `#${row.turnIndex + 1}`}</span>
-                    {row.isSteer && <span className="shrink-0 rounded bg-[var(--ai4j-accent-soft)] px-1 py-0.5 text-[9.5px] font-medium text-[var(--ai4j-accent)]">{t("minimapWave3.steerBadge")}</span>}
+                    <span className="w-9 shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{row.timestamp || `#${row.turnIndex + 1}`}</span>
+                    {row.isSteer && <span className="shrink-0 rounded bg-[var(--ai4j-accent-soft)] px-1 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]">{t("minimapWave3.steerBadge")}</span>}
                     <span className="min-w-0 flex-1 truncate text-[12px] leading-snug">{row.text}</span>
                   </button>
                 ))}

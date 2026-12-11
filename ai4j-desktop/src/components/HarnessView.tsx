@@ -185,7 +185,7 @@ export function HarnessView(props: HarnessViewProps) {
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-[var(--ai4j-surface-0)]">
       <aside style={{ width: sidebarPane.size }} className="flex shrink-0 flex-col border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">
         <div data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("space-y-2 border-b border-[var(--ai4j-border-subtle)] p-3 select-none", isMacTauriDesktop() && "pt-9")}>
-          <button type="button" onClick={() => (props.onBackToChat ? props.onBackToChat() : props.onSwitchToHarnessChat())} className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98]">
+          <button type="button" onClick={() => (props.onBackToChat ? props.onBackToChat() : props.onSwitchToHarnessChat())} className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98]">
             <ArrowLeft className="h-3.5 w-3.5" /><span>{t("harness.backToChat")}</span>
           </button>
           <DropdownMenu>
@@ -210,7 +210,7 @@ export function HarnessView(props: HarnessViewProps) {
               })}
             </DropdownMenuContent>
           </DropdownMenu>
-          <div className="px-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{t("harness.builtinLedger")}</div>
+          <div className="px-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{t("harness.builtinLedger")}</div>
         </div>
 
         <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
@@ -221,19 +221,19 @@ export function HarnessView(props: HarnessViewProps) {
             return (
               <div key={grp.id}>
                 {isSystem ? (
-                  <button type="button" onClick={() => setSystemNavExpanded((v) => !v)} className="flex w-full cursor-pointer items-center justify-between px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase hover:text-[var(--ai4j-text-primary)]">
+                  <button type="button" onClick={() => setSystemNavExpanded((v) => !v)} className="flex w-full cursor-pointer items-center justify-between px-2.5 pb-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase hover:text-[var(--ai4j-text-primary)]">
                     <span>{groupLabel}</span><ChevronDown className={cn("h-3 w-3 transition-transform", !groupOpen && "-rotate-90")} />
                   </button>
-                ) : <div className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{groupLabel}</div>}
+                ) : <div className="px-2.5 pb-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{groupLabel}</div>}
                 {groupOpen && (
                   <div className="space-y-0.5">
                     {grp.items.map((item) => {
                       const Icon = item.icon
                       const active = nav === item.id
                       return (
-                        <button key={item.id} type="button" data-testid={`harness-nav-${item.id}`} onClick={() => setNav(item.id, { ...(item.id === "work" ? { taskId: null } : {}), ...(item.id === "agentSquad" ? { agentId: null } : {}) })} className={cn("flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12.5px] transition-colors active:scale-[0.99]", active ? "bg-[var(--ai4j-surface-elevated)] font-semibold text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-default)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+                        <button key={item.id} type="button" data-testid={`harness-nav-${item.id}`} onClick={() => setNav(item.id, { ...(item.id === "work" ? { taskId: null } : {}), ...(item.id === "agentSquad" ? { agentId: null } : {}) })} className={cn("flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12px] transition-colors active:scale-[0.99]", active ? "bg-[var(--ai4j-surface-elevated)] font-semibold text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-default)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
                           <span className="flex min-w-0 items-center gap-2"><Icon className={cn("h-3.5 w-3.5 shrink-0", active ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} /><span className="truncate">{item.label}</span></span>
-                          {typeof item.count === "number" && item.count > 0 && <span className={cn("shrink-0 font-mono text-[10.5px]", item.alert ? "rounded-full bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300" : "text-[var(--ai4j-text-dim)]")}>{item.count}</span>}
+                          {typeof item.count === "number" && item.count > 0 && <span className={cn("shrink-0 font-mono text-[12px]", item.alert ? "rounded-full bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300" : "text-[var(--ai4j-text-dim)]")}>{item.count}</span>}
                         </button>
                       )
                     })}
@@ -244,9 +244,9 @@ export function HarnessView(props: HarnessViewProps) {
           })}
         </nav>
 
-        <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] px-2.5 py-2 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] px-2.5 py-2 text-[12px] text-[var(--ai4j-text-muted)]">
           <Tip content={t("harness.policyTip")}>
-            <button type="button" onClick={() => setNav("system")} className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[10.5px] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+            <button type="button" onClick={() => setNav("system")} className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[12px] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
               <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isStrict ? "bg-amber-500" : "bg-emerald-500")} />
               <span className="truncate">{isStrict ? t("harness.policyStrict") : t("harness.policyStandard")}</span>
             </button>
@@ -254,7 +254,7 @@ export function HarnessView(props: HarnessViewProps) {
           <div className="flex shrink-0 items-center gap-0.5">
             {props.onOpenSettings && <Tip content={t("sidebar.settings")}><button type="button" onClick={props.onOpenSettings} aria-label={t("sidebar.settings")} className={ICON_BTN}><Settings className="h-3.5 w-3.5" /></button></Tip>}
             <Tip content={t("common.switchLanguage")}>
-              <button type="button" onClick={() => toggleAppLanguage()} aria-label={t("common.switchLanguage")} className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+              <button type="button" onClick={() => toggleAppLanguage()} aria-label={t("common.switchLanguage")} className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-1 font-mono text-[12px] text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
                 <Languages className="h-3 w-3" /><span>{isEn ? "EN" : "中"}</span>
               </button>
             </Tip>
@@ -266,14 +266,13 @@ export function HarnessView(props: HarnessViewProps) {
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         <header data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-6", hasOverlayWindowControls() && "pr-[148px]")}>
-          <div className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t(`harness.nav.${nav}.title`)}</h1>
-            <span className="hidden truncate text-[12px] text-[var(--ai4j-text-dim)] md:inline">{t(`harness.nav.${nav}.subtitle`)}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t(`harness.nav.${nav}.title`)}</h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {props.onOpenCommandPalette && (
               <Tip content={t("harness.commandPaletteTip")} shortcut="Ctrl+K">
-                <button type="button" onClick={props.onOpenCommandPalette} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[11px] text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
+                <button type="button" onClick={props.onOpenCommandPalette} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[12px] text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
               </Tip>
             )}
             <Tip content={t("harness.refreshTip")}>
@@ -324,7 +323,7 @@ export function HarnessView(props: HarnessViewProps) {
           <>
             <SegmentedControl<"acp" | "a2a" | "ai4j-sdk"> value={rt.type} onValueChange={(type) => patchRt({ type })} fullWidth className="font-mono" options={[{ value: "acp", label: "acp" }, { value: "a2a", label: "a2a" }, { value: "ai4j-sdk", label: "ai4j-sdk" }]} />
             {rt.type === "acp" && acpPresets.length > 0 && <AcpPresetPicker presets={acpPresets} detectedInstallations={overview?.detectedInstallations} currentCommand={rt.command} onPick={(p) => patchRt({ name: p.name, command: p.command, args: p.args })} />}
-            <Input type="text" value={rt.name} onChange={(e) => patchRt({ name: e.target.value })} placeholder={t("harness.modals.instanceNamePlaceholder")} className="h-9 rounded-xl text-[12.5px]" />
+            <Input type="text" value={rt.name} onChange={(e) => patchRt({ name: e.target.value })} placeholder={t("harness.modals.instanceNamePlaceholder")} className="h-9 rounded-xl text-[12px]" />
             {rt.type === "acp" ? (
               <div className="grid grid-cols-2 gap-2">
                 <Input type="text" value={rt.command} onChange={(e) => patchRt({ command: e.target.value })} placeholder={t("harness.modals.commandPlaceholder")} className={MODAL_INP} />
@@ -335,7 +334,7 @@ export function HarnessView(props: HarnessViewProps) {
         ) : (
           <>
             <SegmentedControl<"remote" | "edge"> value={node.kind} onValueChange={(kind) => patchNode({ kind })} fullWidth options={[{ value: "remote", label: t("harness.modals.remoteDaemon") }, { value: "edge", label: t("harness.modals.edgeNode") }]} />
-            {nodeFields.map(([k, ph, type, mono]) => <Input key={k} type={type ?? "text"} value={node[k]} onChange={(e) => patchNode({ [k]: e.target.value })} placeholder={ph} className={mono ? MODAL_INP : "h-9 rounded-xl text-[12.5px]"} />)}
+            {nodeFields.map(([k, ph, type, mono]) => <Input key={k} type={type ?? "text"} value={node[k]} onChange={(e) => patchNode({ [k]: e.target.value })} placeholder={ph} className={mono ? MODAL_INP : "h-9 rounded-xl text-[12px]"} />)}
           </>
         )}
       </CompactModal>

@@ -260,7 +260,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
         }}
       />,
     )
-    expect(doctorReadyHtml).toContain("READY · da 0.3.0")
+    expect(doctorReadyHtml).toContain("READY da 0.3.0")
     expect(doctorReadyHtml).toContain("browser")
     expect(doctorReadyHtml).toContain("redis")
 
@@ -300,7 +300,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     )
     expect(replayHtml).toContain("0-Token Replayed")
     expect(replayHtml).toContain("AI-Healed")
-    expect(replayHtml).toContain("5 0-token · 1 healed")
+    expect(replayHtml).toContain("5 0-token 1 healed")
   })
 
   test("degrades gracefully on plain text, pure JSON without summary, malformed args, and preserves MCP card", () => {
@@ -361,7 +361,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
         }}
       />,
     )
-    expect(mcpHtml).toContain("MCP · github / list_prs")
+    expect(mcpHtml).toContain("MCP / github / list_prs")
     expect(mcpHtml).not.toContain("data-plugin-tool-card=")
 
     expect(
@@ -372,6 +372,6 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
         arguments: '{"action":"replay","casePath":"cases/erp.yaml"}',
         rawOutput: 'JSON: {"ok":true,"action":"replay","replayedSteps":5,"healedSteps":1,"sessionAlive":true}',
       }),
-    ).toContain("5 0-token · 1 healed")
+    ).toContain("5 0-token 1 healed")
   })
 })

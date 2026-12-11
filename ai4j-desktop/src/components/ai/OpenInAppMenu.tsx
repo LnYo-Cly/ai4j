@@ -32,7 +32,7 @@ export function OpenInAppMenu({ path, line, onOpenInApp, compact = false, classN
           className={cn(
             compact
               ? "inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-              : "inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer",
+              : "inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-1.5 py-0.5 text-[12px] font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer",
             className,
           )}
         >

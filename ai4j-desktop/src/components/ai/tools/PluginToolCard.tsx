@@ -45,11 +45,11 @@ export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile }: Plugi
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <Puzzle className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
-            <span className="shrink-0 rounded-md bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[var(--ai4j-accent)]">{t("tools.pluginBadge")}</span>
-            <span className="truncate font-mono text-[11.5px] font-medium text-[var(--ai4j-text-primary)]">{pluginId && pluginTool ? `${pluginId} / ${pluginTool}` : tool.rawName || tool.verb}</span>
+            <span className="shrink-0 rounded-md bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[12px] font-semibold tracking-wide text-[var(--ai4j-accent)]">{t("tools.pluginBadge")}</span>
+            <span className="truncate font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{pluginId && pluginTool ? `${pluginId} / ${pluginTool}` : tool.rawName || tool.verb}</span>
           </div>
           {a2uiResult.headerSummary && (
-            <span className={cn("shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-medium", VERDICT_TONES[a2uiResult.verdictTone ?? ""] ?? "bg-[var(--ai4j-alpha-subtle)] text-[var(--ai4j-text-muted)]")}>
+            <span className={cn("shrink-0 rounded-full px-2 py-0.5 font-mono text-[12px] font-medium", VERDICT_TONES[a2uiResult.verdictTone ?? ""] ?? "bg-[var(--ai4j-alpha-subtle)] text-[var(--ai4j-text-muted)]")}>
               {a2uiResult.headerSummary}
             </span>
           )}
@@ -59,7 +59,7 @@ export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile }: Plugi
             {argPills.map((pill) => {
               const isExpanded = expandedArgKey === pill.key
               const inner = <><span className="shrink-0 text-[var(--ai4j-text-dim)]">{pill.key}</span><span className="truncate text-[var(--ai4j-text-primary)]">{pill.display}</span></>
-              const cls = "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px]"
+              const cls = "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[12px]"
               return pill.isLong ? (
                 <button key={pill.key} type="button" title={pill.fullValue} onClick={() => setExpandedArgKey(isExpanded ? null : pill.key)} className={cn(cls, "cursor-pointer transition-colors", isExpanded ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] hover:border-[var(--ai4j-border-default)]")}>{inner}</button>
               ) : (
@@ -68,7 +68,7 @@ export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile }: Plugi
             })}
           </div>
         )}
-        {expandedPill && <pre className="max-h-36 overflow-auto rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap break-words text-[var(--ai4j-text-secondary)]">{expandedPill.fullValue}</pre>}
+        {expandedPill && <pre className="max-h-36 overflow-auto rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1.5 font-mono text-[12px] whitespace-pre-wrap break-words text-[var(--ai4j-text-secondary)]">{expandedPill.fullValue}</pre>}
       </div>
       {a2uiResult.surface ? (
         <div className="p-2.5" data-plugin-a2ui="true">
@@ -76,18 +76,18 @@ export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile }: Plugi
         </div>
       ) : parsedOutput.cleanText ? (
         <div className="px-3 py-2">
-          <pre className={cn("max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed", tool.status === "error" ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-secondary)]")}>{parsedOutput.cleanText}</pre>
+          <pre className={cn("max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed", tool.status === "error" ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-secondary)]")}>{parsedOutput.cleanText}</pre>
         </div>
       ) : null}
       {parsedOutput.rawJsonText && (
         <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/45 px-3 py-1.5">
           <div className="flex items-center justify-between gap-2">
-            <button type="button" data-plugin-raw-json-toggle="true" aria-expanded={showRawJson} onClick={() => setShowRawJson((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:text-[var(--ai4j-text-primary)]">
+            <button type="button" data-plugin-raw-json-toggle="true" aria-expanded={showRawJson} onClick={() => setShowRawJson((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:text-[var(--ai4j-text-primary)]">
               <JsonChevron className="h-3 w-3 shrink-0" /><Code2 className="h-3 w-3 shrink-0" /><span>{showRawJson ? t("tools.hideRawJson") : t("tools.showRawJson")}</span>
             </button>
-            <span className="text-[10.5px] text-[var(--ai4j-text-dim)]">{t("tools.rawJsonHint")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("tools.rawJsonHint")}</span>
           </div>
-          {showRawJson && <pre data-plugin-raw-json-body="true" className="mt-1.5 max-h-48 overflow-auto rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-2 font-mono text-[11px] whitespace-pre-wrap break-words text-[var(--ai4j-text-muted)]">{parsedOutput.rawJsonText}</pre>}
+          {showRawJson && <pre data-plugin-raw-json-body="true" className="mt-1.5 max-h-48 overflow-auto rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-2 font-mono text-[12px] whitespace-pre-wrap break-words text-[var(--ai4j-text-muted)]">{parsedOutput.rawJsonText}</pre>}
         </div>
       )}
     </div>

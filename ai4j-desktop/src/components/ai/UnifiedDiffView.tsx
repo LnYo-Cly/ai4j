@@ -50,14 +50,14 @@ export function UnifiedDiffView({ file, patch, onOpenInDock }: { file?: string; 
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-sm)]">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
         <div className="flex min-w-0 items-center gap-1.5">
           <WorkspaceFileIcon fileName={parsedFile?.basename} lang={lang} className="h-3.5 w-3.5" />
           <span className="truncate font-mono text-[var(--ai4j-text-primary)]">{file || lang}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {onOpenInDock && (
-            <button type="button" onClick={onOpenInDock} title={t("agentBlocks.reviewInDockTip")} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+            <button type="button" onClick={onOpenInDock} title={t("agentBlocks.reviewInDockTip")} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
               <ExternalLink className="h-3 w-3" /><span>{t("agentBlocks.reviewLabel")}</span>
             </button>
           )}
@@ -115,15 +115,15 @@ export function ExpandedAgentRosterCard({ rows }: { rows: RosterRow[] }) {
   const { t } = useTranslation()
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">
-      <div className="border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2 text-[11.5px] font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.callResult")}</div>
+      <div className="border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.callResult")}</div>
       <div className="max-h-72 divide-y divide-[var(--ai4j-border-subtle)] overflow-auto">
         {rows.map((r, i) => {
           const meta = ROSTER_STATUS_META[r.status]
           return (
             <div key={`${r.subtitle}-${i}`} className="flex items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-3.5 py-2.5">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium text-[var(--ai4j-text-primary)]">{r.title}</div>
-                {r.subtitle && r.subtitle !== r.title && <div className="mt-0.5 truncate font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{r.subtitle}</div>}
+                <div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{r.title}</div>
+                {r.subtitle && r.subtitle !== r.title && <div className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{r.subtitle}</div>}
               </div>
               <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium", meta.textCls)}>
                 <span className={cn("h-1.5 w-1.5 rounded-full", meta.dotCls)} /><span>{t(meta.labelKey)}</span>

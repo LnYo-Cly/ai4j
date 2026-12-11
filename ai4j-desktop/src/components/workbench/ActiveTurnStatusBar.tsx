@@ -24,7 +24,7 @@ export function ActiveTurnStatusBarView({ phase, busyElapsedSec, activeToolLabel
   const elapsed = safeSec >= 60 ? t("chatStream.elapsedMinutesSeconds", { minutes: Math.floor(safeSec / 60), seconds: safeSec % 60 }) : t("chatStream.elapsedSeconds", { seconds: safeSec })
   const label = phase === "executing-tool" && activeToolLabel ? `${activeToolLabel} (${elapsed})` : t(PHASE_KEYS[phase] ?? "chatStream.waiting", { elapsed })
   return (
-    <div data-testid="active-turn-status-bar" data-phase={phase} className="flex items-center gap-2 pt-1.5 text-[12.5px] font-medium text-[var(--ai4j-accent)]">
+    <div data-testid="active-turn-status-bar" data-phase={phase} className="flex items-center gap-2 pt-1.5 text-[12px] font-medium text-[var(--ai4j-accent)]">
       {phase === "executing-tool" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse" />}
       <Shimmer variant="blue" duration={2.1}>{label}</Shimmer>
     </div>

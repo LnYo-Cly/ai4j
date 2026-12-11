@@ -34,7 +34,7 @@ export function KnowledgeDistillFooter({
 
   return (
     <div className="mt-4 space-y-2.5 border-t border-[var(--ai4j-border-subtle)] pt-3">
-      <label className="flex items-center gap-2 text-[11.5px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+      <label className="flex items-center gap-2 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
         <input
           type="checkbox"
           data-testid="kb-distill-merge-wiki-toggle"
@@ -47,7 +47,7 @@ export function KnowledgeDistillFooter({
       </label>
 
       <DialogFooter className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11.5px] text-[var(--ai4j-text-muted)]">
+        <span className="text-[12px] text-[var(--ai4j-text-muted)]">
           {candidateCount > 0
             ? t("knowledgeV2.distill.selectedSummary", {
                 selected: selectedCount,

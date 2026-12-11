@@ -17,21 +17,21 @@ function CatalogPluginCard({ id, name, version, description, badge, author, tags
       <div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="text-[13.5px] font-medium text-[var(--ai4j-text-primary)]">{name}</span>
-            <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">v{version}</span>
+            <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{name}</span>
+            <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{version}</span>
           </div>
-          {badge && <span className="shrink-0 rounded-full border border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]">{badge}</span>}
+          {badge && <span className="shrink-0 rounded-full border border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]">{badge}</span>}
         </div>
         {description && <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{description}</p>}
         {(author || (tags && tags.length > 0)) && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            {author && <span className="text-[11px] text-[var(--ai4j-text-dim)]">{t("pluginsView.registries.authorLabel", { author })}</span>}
-            {(tags ?? []).slice(0, 4).map((tag) => <span key={tag} className="inline-flex items-center gap-0.5 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)]"><Tag className="h-2.5 w-2.5 opacity-60" /><span>{tag}</span></span>)}
+            {author && <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.registries.authorLabel", { author })}</span>}
+            {(tags ?? []).slice(0, 4).map((tag) => <span key={tag} className="inline-flex items-center gap-0.5 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]"><Tag className="h-2.5 w-2.5 opacity-60" /><span>{tag}</span></span>)}
           </div>
         )}
       </div>
       <div className="mt-4 flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{id}</span>
+        <span className="min-w-0 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{id}</span>
         <Button variant={installed ? "ghost" : "outline"} size="sm" disabled={installed || busy || !canInstall} onClick={onInstall}>
           {installed ? <><Check className="h-3.5 w-3.5 text-emerald-500" /><span>{t("pluginsView.market.installed")}</span></> : t(busy ? "pluginsView.actions.installing" : "pluginsView.actions.install")}
         </Button>
@@ -87,8 +87,8 @@ export function PluginsRegistriesTab({
     <div className="space-y-4">
       <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-3">
-          <div className="flex items-center gap-2"><Globe className="h-4 w-4 text-[var(--ai4j-accent)]" /><span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{t("pluginsView.registries.sourcesTitle")}</span></div>
-          <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">{t("pluginsView.registries.sourcesCount", { count: registrySources.length })}</span>
+          <div className="flex items-center gap-2"><Globe className="h-4 w-4 text-[var(--ai4j-accent)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("pluginsView.registries.sourcesTitle")}</span></div>
+          <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{t("pluginsView.registries.sourcesCount", { count: registrySources.length })}</span>
         </div>
         <div className="flex flex-col gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-3 sm:flex-row sm:items-center">
           <Input type="url" value={urlDraft} onChange={(e) => setUrlDraft(e.target.value)} onKeyDown={onEnterAdd} placeholder={t("pluginsView.registries.addUrlPlaceholder")} className="h-8.5 min-w-0 flex-1 rounded-xl font-mono text-[12px]" />
@@ -105,11 +105,11 @@ export function PluginsRegistriesTab({
             {registrySources.map((src) => (
               <ListRow key={src.id}
                 title={<>
-                  <span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{src.name || src.id}</span>
-                  {typeof src.pluginCount === "number" && <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{t("pluginsView.registries.pluginCount", { count: src.pluginCount })}</span>}
-                  {src.lastRefreshedAtEpochMs && <span className="text-[11px] text-[var(--ai4j-text-dim)]">{t("pluginsView.registries.lastRefreshed", { time: formatRelativeTime(src.lastRefreshedAtEpochMs) })}</span>}
+                  <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{src.name || src.id}</span>
+                  {typeof src.pluginCount === "number" && <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{t("pluginsView.registries.pluginCount", { count: src.pluginCount })}</span>}
+                  {src.lastRefreshedAtEpochMs && <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.registries.lastRefreshed", { time: formatRelativeTime(src.lastRefreshedAtEpochMs) })}</span>}
                 </>}
-                sub={<><p className="mt-0.5 truncate font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{src.url}</p>{src.error && <p className="mt-0.5 truncate text-[11.5px] text-[var(--ai4j-danger)]">{src.error}</p>}</>}
+                sub={<><p className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{src.url}</p>{src.error && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-danger)]">{src.error}</p>}</>}
                 right={<div className="flex items-center gap-1">
                   {onRefreshRegistries && <button type="button" disabled={registryBusy !== null} onClick={() => void onRegistryAction(`refresh:${src.id}`, () => onRefreshRegistries(src.id))} title={t("pluginsView.registries.refreshSource")} className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"><RefreshCw className={cn("h-3.5 w-3.5", registryBusy === `refresh:${src.id}` && "animate-spin")} /></button>}
                   {onRemoveRegistry && <button type="button" disabled={registryBusy !== null} onClick={() => void onRegistryAction(`remove:${src.id}`, () => onRemoveRegistry(src.id))} title={t("pluginsView.registries.removeSource")} className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] disabled:opacity-40 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>}
@@ -120,7 +120,7 @@ export function PluginsRegistriesTab({
       </div>
 
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{t("pluginsView.registries.catalogTitle")}</span><span className="font-mono text-[11px]">{filteredRegistryCatalog.length}</span></div>
+        <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{t("pluginsView.registries.catalogTitle")}</span><span className="font-mono text-[12px]">{filteredRegistryCatalog.length}</span></div>
         {filteredRegistryCatalog.length === 0 ? (
           <EmptyStateCard title={normalizedQuery ? t("pluginsView.registries.catalogNoMatch", { query: searchQuery }) : t("pluginsView.registries.catalogEmpty")} clearLabel={normalizedQuery ? t("pluginsView.search.clearFilter") : undefined} onClear={onClearSearch} />
         ) : (

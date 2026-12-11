@@ -37,14 +37,14 @@ export function KnowledgeWikiCompileBar({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+              <div className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                 {t("knowledgeV3.wiki.estimateTitle")}
               </div>
-              <p className="text-[11px] text-[var(--ai4j-text-muted)]">
+              <p className="text-[12px] text-[var(--ai4j-text-muted)]">
                 {t("knowledgeV3.wiki.estimateDesc")}
               </p>
             </div>
-            <label className="inline-flex items-center gap-2 text-[11px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+            <label className="inline-flex items-center gap-2 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
               {estimating && (
                 <Loader2
                   data-testid="kb-wiki-estimate-loading"
@@ -60,7 +60,7 @@ export function KnowledgeWikiCompileBar({
             </label>
           </div>
 
-          <div className="flex flex-wrap gap-3 text-[11.5px] text-[var(--ai4j-text-secondary)]">
+          <div className="flex flex-wrap gap-3 text-[12px] text-[var(--ai4j-text-secondary)]">
             <span>
               {t("knowledgeV3.wiki.estimateDocs", {
                 toProcess: estimate.docsToProcess,
@@ -85,7 +85,7 @@ export function KnowledgeWikiCompileBar({
           {!estimate.llmAvailable && (
             <div
               role="alert"
-              className="rounded-lg border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-0)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-warning)]"
+              className="rounded-lg border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-0)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-warning)]"
             >
               {t("knowledgeV3.wiki.estimateNoLlm")}
             </div>
@@ -114,7 +114,7 @@ export function KnowledgeWikiCompileBar({
           data-testid="kb-wiki-compile-progress"
           className="rounded-xl border border-[var(--ai4j-accent)] bg-[var(--ai4j-surface-1)] p-3 space-y-2"
         >
-          <div className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+          <div className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
             <span className="truncate">
               {t("knowledgeV3.wiki.compileProgress", {
                 phase: progress?.phase || "PLANNING",
@@ -133,7 +133,7 @@ export function KnowledgeWikiCompileBar({
             />
           </div>
           {progress?.message && (
-            <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+            <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
               {progress.message}
             </div>
           )}

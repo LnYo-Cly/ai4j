@@ -158,7 +158,7 @@ export function KnowledgeTreeSidebar({
               <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
             )}
             <span className="min-w-0 flex-1 truncate">{node.name}</span>
-            <span className="shrink-0 font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+            <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
               {doc.chunkCount}
             </span>
           </button>
@@ -223,7 +223,7 @@ export function KnowledgeTreeSidebar({
             type="button"
             data-testid="knowledge-back-to-workbench"
             onClick={onBackToWorkbench}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98] cursor-pointer"
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98] cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{t("chat.backToWorkbench")}</span>
@@ -287,7 +287,7 @@ export function KnowledgeTreeSidebar({
               <button
                 type="button"
                 onClick={() => setCollapsedGroups((prev) => ({ ...prev, [scope]: !prev[scope] }))}
-                className="flex w-full items-center gap-1.5 px-1.5 py-1 text-[11px] font-medium tracking-wide text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                className="flex w-full items-center gap-1.5 px-1.5 py-1 text-[12px] font-medium tracking-wide text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
               >
                 {isCollapsed ? (
                   <ChevronRight className="h-3 w-3 shrink-0" />
@@ -296,7 +296,7 @@ export function KnowledgeTreeSidebar({
                 )}
                 <span className="flex-1 text-left">{label}</span>
                 {scope === "REMOTE" && <Lock className="h-3 w-3 text-[var(--ai4j-text-dim)]" />}
-                <span className="font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+                <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                   {list.length}
                 </span>
               </button>
@@ -326,7 +326,7 @@ export function KnowledgeTreeSidebar({
                       <div key={ds.id} className="space-y-0.5">
                         <div
                           className={cn(
-                            "group flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-[12.5px] transition-colors",
+                            "group flex items-center gap-1.5 rounded-xl px-2 py-1.5 text-[12px] transition-colors",
                             isActive
                               ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
                               : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)]",
@@ -363,7 +363,7 @@ export function KnowledgeTreeSidebar({
                             {ds.obsidianVault && (
                               <span
                                 title={t("knowledgeV3.modes.obsidianVaultBadge")}
-                                className="shrink-0 rounded bg-[var(--ai4j-accent-soft)] px-1 py-0 text-[9.5px] font-semibold text-[var(--ai4j-accent)]"
+                                className="shrink-0 rounded bg-[var(--ai4j-accent-soft)] px-1 py-0 text-[12px] font-semibold text-[var(--ai4j-accent)]"
                               >
                                 OB
                               </span>
@@ -371,7 +371,7 @@ export function KnowledgeTreeSidebar({
                             {ds.hasWiki && (
                               <span
                                 title={t("knowledgeV3.modes.wikiRevBadge", { rev: ds.wikiRevision ?? 1 })}
-                                className="shrink-0 rounded bg-[var(--ai4j-surface-3)] px-1 py-0 font-mono text-[9.5px] text-[var(--ai4j-success)]"
+                                className="shrink-0 rounded bg-[var(--ai4j-surface-3)] px-1 py-0 font-mono text-[12px] text-[var(--ai4j-success)]"
                               >
                                 W
                               </span>
@@ -395,7 +395,7 @@ export function KnowledgeTreeSidebar({
                                 }
                               }}
                               title={isSyncing ? t("knowledge.actions.cancelSync") : t("knowledge.actions.syncNow")}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-3)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ai4j-warning)] transition-colors hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-3)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-warning)] transition-colors hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
                             >
                               <RefreshCw className={cn("h-2.5 w-2.5", isSyncing && "animate-spin")} />
                               <span>

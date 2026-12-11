@@ -11,7 +11,7 @@ const isWindowsPlatform = () => typeof navigator !== "undefined" && /Win/i.test(
 function renderInlineCode(text: string) {
   return text.split(/(`[^`]+`)/g).map((part, idx) =>
     part.startsWith("`") && part.endsWith("`") && part.length > 2
-      ? <code key={idx} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-primary)]">{part.slice(1, -1)}</code>
+      ? <code key={idx} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-primary)]">{part.slice(1, -1)}</code>
       : <Fragment key={idx}>{part}</Fragment>,
   )
 }
@@ -21,14 +21,14 @@ function ChangelogSection({ title, items }: { title: string; items: ChangelogIte
   return (
     <section className="space-y-2">
       <div className="flex items-baseline gap-2">
-        <h3 className="text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{title}</h3>
-        <span className="font-mono text-[11.5px] font-medium text-[var(--ai4j-text-dim)]">{items.length}</span>
+        <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{title}</h3>
+        <span className="font-mono text-[12px] font-medium text-[var(--ai4j-text-dim)]">{items.length}</span>
       </div>
-      <ul className="space-y-1.5 pl-4 text-[12.5px] leading-[1.6] text-[var(--ai4j-text-secondary)]">
+      <ul className="space-y-1.5 pl-4 text-[12px] leading-[1.6] text-[var(--ai4j-text-secondary)]">
         {items.map((item, idx) => (
           <li key={`${item.version}-${idx}`} className="list-disc marker:text-[var(--ai4j-text-dim)]">
             <span>{renderInlineCode(item.text)}</span>
-            {item.version && <span className="ml-2 inline-block font-mono text-[11px] text-[var(--ai4j-text-dim)]">v{item.version}</span>}
+            {item.version && <span className="ml-2 inline-block font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{item.version}</span>}
           </li>
         ))}
       </ul>
@@ -50,10 +50,10 @@ export function UpdateChangelogBody({ changelog, isEn }: { changelog: Aggregated
   if (changelog.rawFallback) {
     return <pre className="whitespace-pre-wrap rounded-xl bg-[var(--ai4j-surface-1)] p-3.5 font-sans text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{changelog.rawFallback}</pre>
   }
-  return <p className="text-[12.5px] text-[var(--ai4j-text-muted)]">{dict.fallbackHint}</p>
+  return <p className="text-[12px] text-[var(--ai4j-text-muted)]">{dict.fallbackHint}</p>
 }
 
-const FOOT_BTN = "inline-flex h-8 items-center rounded-lg px-3.5 text-[12.5px] font-medium transition-colors cursor-pointer"
+const FOOT_BTN = "inline-flex h-8 items-center rounded-lg px-3.5 text-[12px] font-medium transition-colors cursor-pointer"
 
 export function UpdateAvailableModal() {
   const { t, i18n } = useTranslation()
@@ -84,11 +84,11 @@ export function UpdateAvailableModal() {
       <DialogContent className="flex max-h-[84vh] max-w-[540px] flex-col gap-0 overflow-hidden p-0">
         <div className="border-b border-[var(--ai4j-border-subtle)] px-5 pt-4 pb-3.5">
           <DialogHeader>
-            <DialogTitle className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 pr-7 text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
+            <DialogTitle className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 pr-7 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
               <span>{t("updateModalWave3.title", { version: update.latestVersion })}</span>
               <span className="text-[12px] font-normal text-[var(--ai4j-text-dim)]">{t("updateModalWave3.changesSince", { version: update.currentVersion || currentVersion })}</span>
             </DialogTitle>
-            <DialogDescription className="pt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">{summaryLine}</DialogDescription>
+            <DialogDescription className="pt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{summaryLine}</DialogDescription>
           </DialogHeader>
         </div>
 
@@ -98,14 +98,14 @@ export function UpdateAvailableModal() {
           <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-5 py-3">
             {installing && (
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                <div className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     {stage === "verifying" ? <ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /> : <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" />}<span>{statusText}</span>
                   </span>
                   {progress && progress.downloadedBytes > 0 ? (
-                    <span className="font-mono text-[11px] text-[var(--ai4j-text-muted)]">{progress.totalBytes ? `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}` : formatBytes(progress.downloadedBytes)}</span>
+                    <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{progress.totalBytes ? `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}` : formatBytes(progress.downloadedBytes)}</span>
                   ) : isConnecting && (
-                    <button type="button" onClick={() => void openReleasePage()} className="shrink-0 text-[11px] font-medium text-[var(--ai4j-text-muted)] underline underline-offset-2 transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer">{t("updateModalWave3.openReleaseFallback")}</button>
+                    <button type="button" onClick={() => void openReleasePage()} className="shrink-0 text-[12px] font-medium text-[var(--ai4j-text-muted)] underline underline-offset-2 transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer">{t("updateModalWave3.openReleaseFallback")}</button>
                   )}
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">

@@ -77,7 +77,7 @@ export function LightboxFrame(p: LightboxFrameProps) {
   return (
     <div role="dialog" aria-modal="true" aria-label={p.ariaLabel} data-lightbox={p.dataLightbox} onClick={p.onClose} className={cn("fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/50 p-6 backdrop-blur-[2px]", p.overlayClassName)}>
       <div onClick={(e) => e.stopPropagation()} className={cn("flex w-full max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-2xl", p.panelClassName)}>
-        <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2.5 text-[12.5px]">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2.5 text-[12px]">
           <div className="flex items-center gap-2 font-medium text-[var(--ai4j-text-primary)]">{p.title}</div>
           <div className="flex items-center gap-1.5">
             {p.actions}

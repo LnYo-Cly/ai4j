@@ -196,19 +196,19 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium">{t("chatModern.reconnectingTitle", { attempt: turnRetry.attempt, max: Math.max(turnRetry.attempt, turnRetry.maxRetries) })}</span>
-                {turnRetry.delayMs > 0 && <span className="ml-1.5 font-mono text-[11px] opacity-80">{t("chatModern.reconnectingWait", { sec: (turnRetry.delayMs / 1000).toFixed(1) })}</span>}
-                {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10.5px]">{t("chatModern.reconnectingResetPartial")}</span>}
-                {turnRetry.reason && <div className="mt-0.5 truncate text-[11px] opacity-75">{turnRetry.reason}</div>}
+                {turnRetry.delayMs > 0 && <span className="ml-1.5 font-mono text-[12px] opacity-80">{t("chatModern.reconnectingWait", { sec: (turnRetry.delayMs / 1000).toFixed(1) })}</span>}
+                {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[12px]">{t("chatModern.reconnectingResetPartial")}</span>}
+                {turnRetry.reason && <div className="mt-0.5 truncate text-[12px] opacity-75">{turnRetry.reason}</div>}
               </div>
-              <span className="hidden shrink-0 text-[10.5px] opacity-75 sm:inline">{t("chatModern.escTwiceAbort")}</span>
+              <span className="hidden shrink-0 text-[12px] opacity-75 sm:inline">{t("chatModern.escTwiceAbort")}</span>
             </div>
           )}
           {busy && !hasStreamingAssistantTurn && !turnRetry && <ActiveTurnStatusBar turns={turns} streamingStore={p.streamingStore} busy={busy} busyElapsedSec={p.busyElapsedSec} hasRetry={false} />}
           {p.compacting && (
-            <div className="flex items-center gap-2 py-1 text-[12.5px] text-[var(--ai4j-text-muted)]">
+            <div className="flex items-center gap-2 py-1 text-[12px] text-[var(--ai4j-text-muted)]">
               <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="font-mono font-medium text-[var(--ai4j-text-secondary)]">compact</span>
-              <span className="text-[var(--ai4j-text-dim)]">·</span><Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
-              {p.compactElapsedSec > 0 && <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{p.compactElapsedSec}s</span>}
+              <Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
+              {p.compactElapsedSec > 0 && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{p.compactElapsedSec}s</span>}
             </div>
           )}
           <div ref={p.chatBottomRef} />
@@ -218,7 +218,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
         <button type="button" onClick={() => {
           pinToBottom({ smooth: true })
           p.onShowScrollDownChange(false)
-        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="ai4j-reveal-up ai4j-interactive absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] active:scale-95">
+        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="ai4j-reveal-up ai4j-interactive absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
           {busy && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-surface-0)]" />}
           <ArrowDown className="h-3.5 w-3.5" />
         </button>

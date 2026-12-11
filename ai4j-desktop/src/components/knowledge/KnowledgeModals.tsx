@@ -137,7 +137,7 @@ export function CreateDatasetModal({
                   type="button"
                   onClick={() => setScope(s)}
                   className={cn(
-                    "rounded-xl border px-3 py-2 text-left text-[12.5px] font-medium transition-colors cursor-pointer",
+                    "rounded-xl border px-3 py-2 text-left text-[12px] font-medium transition-colors cursor-pointer",
                     scope === s
                       ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
                       : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-surface-2)]",
@@ -169,7 +169,7 @@ export function CreateDatasetModal({
                   <div className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                     {t(`knowledge.pipeline.presets.${pid}.name`)}
                   </div>
-                  <div className="mt-0.5 line-clamp-2 text-[11px] text-[var(--ai4j-text-muted)]">
+                  <div className="mt-0.5 line-clamp-2 text-[12px] text-[var(--ai4j-text-muted)]">
                     {t(`knowledge.pipeline.presets.${pid}.desc`)}
                   </div>
                 </button>
@@ -503,7 +503,7 @@ export function CreateNoteModal({
             }}
             rows={9}
             placeholder={t("knowledge.canvas.noteContentPlaceholder")}
-            className="w-full resize-y rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-3 font-mono text-[12.5px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
+            className="w-full resize-y rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
           />
           {errorMsg && (
             <div

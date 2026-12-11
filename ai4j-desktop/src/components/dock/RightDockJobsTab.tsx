@@ -32,7 +32,7 @@ export function RightDockJobsTab({
   return (
     <div className="space-y-2 p-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+        <span className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">
           {t("rightDock.jobs.headerSummary", { running: jobs.runningCount, total: jobs.totalCount })}
         </span>
         <button type="button" onClick={onRefreshJobs} title={t("common.refresh")} aria-label={t("common.refresh")} className="cursor-pointer rounded p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
@@ -64,10 +64,10 @@ export function RightDockJobsTab({
                 render: (job) => (
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] font-medium text-[var(--ai4j-text-primary)]">{job.jobId}</span>
-                      <span className="text-[10px] text-[var(--ai4j-text-dim)] sm:hidden">{(job.durationMs / 1000).toFixed(1)}s</span>
+                      <span className="font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{job.jobId}</span>
+                      <span className="text-[12px] text-[var(--ai4j-text-dim)] sm:hidden">{(job.durationMs / 1000).toFixed(1)}s</span>
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{job.command}</div>
+                    <div className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">{job.command}</div>
                   </div>
                 ),
               },
@@ -76,7 +76,7 @@ export function RightDockJobsTab({
                 header: t("rightDock.jobs.colDuration"),
                 align: "right",
                 hideBelowPx: 320,
-                render: (job) => <span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{(job.durationMs / 1000).toFixed(1)}s</span>,
+                render: (job) => <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{(job.durationMs / 1000).toFixed(1)}s</span>,
               },
               {
                 id: "action",
@@ -90,7 +90,7 @@ export function RightDockJobsTab({
             ]}
           />
           {selectedJobId && (
-            <pre className="max-h-60 overflow-auto rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] p-2.5 font-mono text-[11px] text-[var(--ai4j-text-primary)]">{jobOutputText}</pre>
+            <pre className="max-h-60 overflow-auto rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] p-2.5 font-mono text-[12px] text-[var(--ai4j-text-primary)]">{jobOutputText}</pre>
           )}
         </div>
       )}

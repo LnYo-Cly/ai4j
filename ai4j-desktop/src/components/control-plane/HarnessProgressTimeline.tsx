@@ -77,8 +77,8 @@ export function ProgressStepChain({ steps, className }: { steps: ProgressStepEve
       {steps.map((step, idx) => (
         <div key={`${step.kind}-${step.ts}-${idx}`} className="inline-flex items-center gap-1">
           {idx > 0 && <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ai4j-border-strong)]" />}
-          <Tip content={step.actor ? `${fmtClock(step.ts, true)} · ${step.actor}` : fmtClock(step.ts, true)}>
-            <span className={cn("inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium leading-tight", PROGRESS_STEP_STYLE[step.kind])}>
+          <Tip content={step.actor ? `${fmtClock(step.ts, true)} ${step.actor}` : fmtClock(step.ts, true)}>
+            <span className={cn("inline-flex items-center rounded-md border px-2 py-0.5 text-[12px] font-medium leading-tight", PROGRESS_STEP_STYLE[step.kind])}>
               {t(`harness.work.progressTimeline.steps.${step.kind}`)}
             </span>
           </Tip>
@@ -177,7 +177,7 @@ export function formatDayRollupSummary(g: ProgressDayGroup, t: TFunction): strin
   if (g.submittedCount > 0) parts.push(t("harness.work.progressTimeline.daySubmitted", { count: g.submittedCount }))
   if (g.returnedCount > 0) parts.push(t("harness.work.progressTimeline.dayReturned", { count: g.returnedCount }))
   if (parts.length === 0) parts.push(t("harness.work.progressTimeline.dayActive", { count: g.rows.length }))
-  return parts.join(" · ")
+  return parts.join(" / ")
 }
 
 export function HarnessProgressTimeline({
@@ -233,7 +233,7 @@ export function HarnessProgressTimeline({
             <div className="w-44 shrink-0 sm:w-56"><MultiSegmentProgressBar total={summary.total} done={summary.done} inReview={summary.inReview} active={summary.active} blocked={summary.blocked} /></div>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px]">
               <span className="font-mono font-semibold text-[var(--ai4j-text-primary)]">{summary.done}/{summary.total}</span>
-              {summary.lastActivityMs > 0 && <span className="text-[var(--ai4j-text-dim)]">· {t("harness.work.progressTimeline.lastActivity", { time: formatRelativeTime(summary.lastActivityMs) })}</span>}
+              {summary.lastActivityMs > 0 && <span className="text-[var(--ai4j-text-dim)]"> {t("harness.work.progressTimeline.lastActivity", { time: formatRelativeTime(summary.lastActivityMs) })}</span>}
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -243,21 +243,21 @@ export function HarnessProgressTimeline({
               { value: "review", label: t("harness.work.progressTimeline.filterReview") },
             ]} />
             {dayGroups.length > 0 && (
-              <button type="button" onClick={toggleAll} className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2 text-[11.5px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+              <button type="button" onClick={toggleAll} className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2 text-[12px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
                 {allExpanded ? <ChevronsDownUp className="h-3.5 w-3.5" /> : <ChevronsUpDown className="h-3.5 w-3.5" />}
                 <span>{t(allExpanded ? "harness.work.progressTimeline.collapseAll" : "harness.work.progressTimeline.expandAll")}</span>
               </button>
             )}
           </div>
         </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-[12px] text-[var(--ai4j-text-muted)]">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
             {legend.filter(([, , , show]) => show).map(([dot, key, count]) => (
               <span key={key} className="inline-flex items-center gap-1.5"><span className={cn("h-2 w-2 rounded-full", dot)} />{t(`harness.work.progressTimeline.${key}`, { count })}</span>
             ))}
           </div>
           {activeWork && (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/90 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-medium text-blue-700 dark:border-blue-800/80 dark:text-blue-300">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/90 bg-blue-500/10 px-2.5 py-0.5 text-[12px] font-medium text-blue-700 dark:border-blue-800/80 dark:text-blue-300">
               <Layers className="h-3 w-3 shrink-0" />
               <span className="max-w-[260px] truncate">{t("harness.work.progressTimeline.workScope", { title: activeWork.title })}</span>
               <button type="button" onClick={onClearWorkFilter} title={t("harness.work.progressTimeline.clearScope")} className="ml-0.5 cursor-pointer rounded-full p-0.5 hover:bg-blue-500/20"><X className="h-3 w-3" /></button>
@@ -276,10 +276,10 @@ export function HarnessProgressTimeline({
               <div key={group.dayKey}>
                 <button type="button" onClick={() => setCollapsedDays((prev) => ({ ...prev, [group.dayKey]: !collapsed }))} className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-[var(--ai4j-alpha-subtle)]">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="w-12 shrink-0 font-mono text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{formatTimelineDayHeading(group.dayKey, t)}</span>
-                    <span className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-secondary)]">{formatDayRollupSummary(group, t)}</span>
+                    <span className="w-12 shrink-0 font-mono text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{formatTimelineDayHeading(group.dayKey, t)}</span>
+                    <span className="truncate text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{formatDayRollupSummary(group, t)}</span>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-[var(--ai4j-text-dim)]">
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-[var(--ai4j-text-dim)]">
                     <span>{t(collapsed ? "harness.work.progressTimeline.expandDay" : "harness.work.progressTimeline.collapseDay")}</span>
                     {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                   </span>
@@ -288,8 +288,8 @@ export function HarnessProgressTimeline({
                   <div className="divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/50 px-5 py-1.5">
                     {group.rows.map((row) => (
                       <div key={`${group.dayKey}:${row.taskId}`} className="group grid grid-cols-[44px_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 py-2 text-[12px] md:grid-cols-[44px_minmax(0,1.25fr)_minmax(260px,1fr)]">
-                        <span className="font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{formatTimelineClockHHmm(row.firstTs)}</span>
-                        <button type="button" onClick={() => row.knownTask && onOpenTask(row.taskId)} disabled={!row.knownTask} title={row.knownTask ? `${row.title} (${row.taskId})` : row.taskId} className={cn("min-w-0 truncate text-left text-[12.5px] transition-colors", row.knownTask ? "cursor-pointer font-medium text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)]" : "cursor-default font-mono text-[var(--ai4j-text-dim)]")}>{row.title}</button>
+                        <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatTimelineClockHHmm(row.firstTs)}</span>
+                        <button type="button" onClick={() => row.knownTask && onOpenTask(row.taskId)} disabled={!row.knownTask} title={row.knownTask ? `${row.title} (${row.taskId})` : row.taskId} className={cn("min-w-0 truncate text-left text-[12px] transition-colors", row.knownTask ? "cursor-pointer font-medium text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)]" : "cursor-default font-mono text-[var(--ai4j-text-dim)]")}>{row.title}</button>
                         <ProgressStepChain steps={row.steps} className="col-start-2 md:col-start-auto" />
                       </div>
                     ))}

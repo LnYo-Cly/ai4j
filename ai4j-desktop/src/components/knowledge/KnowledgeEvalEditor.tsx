@@ -131,13 +131,13 @@ export function KnowledgeEvalEditor({
           <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledgeV2.autoTune.eval.heading")}
           </span>
-          <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-secondary)]">
+          <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
             {t("knowledgeV2.autoTune.eval.countBadge", { count: rows.length })}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
             <span>{t("knowledgeV2.autoTune.eval.generateMaxCasesLabel")}</span>
             <Input
               type="number"
@@ -147,7 +147,7 @@ export function KnowledgeEvalEditor({
               value={maxCases}
               onChange={(e) => setMaxCases(Number(e.target.value) || 6)}
               {...ime.compositionProps}
-              className="h-7 w-16 font-mono text-[11.5px]"
+              className="h-7 w-16 font-mono text-[12px]"
             />
           </label>
           <Button
@@ -178,7 +178,7 @@ export function KnowledgeEvalEditor({
           </Button>
         </div>
 
-        <label className="flex items-center justify-between gap-2 text-[11px] text-[var(--ai4j-text-muted)] cursor-pointer">
+        <label className="flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-muted)] cursor-pointer">
           <span>{t("knowledgeV2.autoTune.eval.generateOverwriteLabel")}</span>
           <Switch
             disabled={disabled || generating}
@@ -191,7 +191,7 @@ export function KnowledgeEvalEditor({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[11.5px] text-[var(--ai4j-danger)]"
+          className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
         >
           {errorMsg}
         </div>
@@ -204,10 +204,10 @@ export function KnowledgeEvalEditor({
         </div>
       ) : rows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-4 text-center space-y-1.5">
-          <div className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <div className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledgeV2.autoTune.eval.emptyTitle")}
           </div>
-          <p className="text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
             {t("knowledgeV2.autoTune.eval.emptyDesc")}
           </p>
         </div>
@@ -220,8 +220,8 @@ export function KnowledgeEvalEditor({
               className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[10.5px] font-semibold text-[var(--ai4j-text-muted)]">
-                  #{idx + 1} {row.caseId ? `· ${row.caseId}` : ""}
+                <span className="font-mono text-[12px] font-semibold text-[var(--ai4j-text-muted)]">
+                  #{idx + 1} {row.caseId ? ` ${row.caseId}` : ""}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <select
@@ -229,7 +229,7 @@ export function KnowledgeEvalEditor({
                     aria-label={t("knowledgeV2.autoTune.eval.difficultyLabel")}
                     value={row.difficulty}
                     onChange={(e) => updateRow(row.localKey, { difficulty: e.target.value })}
-                    className="h-6 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-1.5 text-[10.5px] text-[var(--ai4j-text-secondary)]"
+                    className="h-6 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-1.5 text-[12px] text-[var(--ai4j-text-secondary)]"
                   >
                     <option value="easy">{t("knowledgeV2.autoTune.eval.difficulties.easy")}</option>
                     <option value="medium">{t("knowledgeV2.autoTune.eval.difficulties.medium")}</option>
@@ -248,7 +248,7 @@ export function KnowledgeEvalEditor({
               </div>
 
               <div>
-                <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.eval.queryLabel")}
                 </label>
                 <Input
@@ -262,7 +262,7 @@ export function KnowledgeEvalEditor({
               </div>
 
               <div>
-                <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV2.autoTune.eval.refAnswerLabel")}
                 </label>
                 <textarea
@@ -272,13 +272,13 @@ export function KnowledgeEvalEditor({
                   onChange={(e) => updateRow(row.localKey, { referenceAnswer: e.target.value })}
                   {...ime.compositionProps}
                   placeholder={t("knowledgeV2.autoTune.eval.refAnswerPlaceholder")}
-                  className="w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                  <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                     {t("knowledgeV2.autoTune.eval.expectedDocsLabel")}
                   </label>
                   <Input
@@ -287,11 +287,11 @@ export function KnowledgeEvalEditor({
                     onChange={(e) => updateRow(row.localKey, { expectedDocIdsText: e.target.value })}
                     {...ime.compositionProps}
                     placeholder={t("knowledgeV2.autoTune.eval.expectedDocsPlaceholder")}
-                    className="h-7 font-mono text-[11px]"
+                    className="h-7 font-mono text-[12px]"
                   />
                 </div>
                 <div>
-                  <label className="mb-0.5 block text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
+                  <label className="mb-0.5 block text-[12px] font-medium text-[var(--ai4j-text-muted)]">
                     {t("knowledgeV2.autoTune.eval.mustContainLabel")}
                   </label>
                   <Input
@@ -300,7 +300,7 @@ export function KnowledgeEvalEditor({
                     onChange={(e) => updateRow(row.localKey, { mustContainText: e.target.value })}
                     {...ime.compositionProps}
                     placeholder={t("knowledgeV2.autoTune.eval.mustContainPlaceholder")}
-                    className="h-7 text-[11px]"
+                    className="h-7 text-[12px]"
                   />
                 </div>
               </div>
@@ -311,7 +311,7 @@ export function KnowledgeEvalEditor({
 
       {/* Save Bar */}
       <div className="flex items-center justify-between gap-2 pt-1">
-        <span className="text-[11px] text-[var(--ai4j-warning)]">
+        <span className="text-[12px] text-[var(--ai4j-warning)]">
           {dirty ? t("knowledgeV2.autoTune.eval.unsavedHint") : ""}
         </span>
         <Button

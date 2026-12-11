@@ -18,7 +18,7 @@ const NOTIF_KEY = "ai4j-studio-desktop-notifications"
 const hasNotifApi = () => typeof window !== "undefined" && "Notification" in window
 const pad2 = (n: number) => String(n).padStart(2, "0")
 const formatToolMd = (t: ChatToolCall) =>
-  `- **${t.verb}**${t.target ? ` \`${t.target}\`` : ""} (${t.status === "error" ? "失败" : t.status === "running" ? "执行中" : "完成"}${t.durationMs > 0 ? ` · ${t.durationMs}ms` : ""})${t.summary ? ` — ${t.summary}` : ""}`
+  `- **${t.verb}**${t.target ? ` \`${t.target}\`` : ""} (${t.status === "error" ? "失败" : t.status === "running" ? "执行中" : "完成"}${t.durationMs > 0 ? ` ${t.durationMs}ms` : ""})${t.summary ? ` — ${t.summary}` : ""}`
 const thinkingMd = (text: string) => ["<details>", "<summary>思考过程</summary>", "", text, "", "</details>", ""]
 const escapeSelector = (v: string) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(v) : v.replace(/"/g, '\\"'))
 
@@ -38,7 +38,7 @@ function buildMinimapData(turns: ChatTurn[]) {
     const turn = turns[i]
     if (turn.role === "compact") {
       if (pairs.length > segStart) {
-        boundaries.push({ afterPairIndex: pairs.length - 1, label: `已压缩 · ${pairs.length - segStart} 轮` })
+        boundaries.push({ afterPairIndex: pairs.length - 1, label: `已压缩 ${pairs.length - segStart} 轮` })
         segStart = pairs.length
       }
       continue
@@ -86,7 +86,7 @@ function buildConversationMarkdown(
     const ts = turn.timestamp ? ` (${turn.timestamp})` : ""
     if (turn.role === "compact") {
       const cp = turn.compact
-      lines.push(`## 上下文压缩检查点${ts}`, "", `> Token 变化：${cp ? formatTokens(cp.beforeTokens) : "?"} → ${cp ? formatTokens(cp.afterTokens) : "?"} tok${cp?.strategy ? ` · 策略：${cp.strategy}` : ""}`, "")
+      lines.push(`## 上下文压缩检查点${ts}`, "", `> Token 变化：${cp ? formatTokens(cp.beforeTokens) : "?"} → ${cp ? formatTokens(cp.afterTokens) : "?"} tok${cp?.strategy ? ` 策略：${cp.strategy}` : ""}`, "")
       if (cp?.summary || turn.text) lines.push(cp?.summary || turn.text, "")
     } else if (turn.role === "user") {
       lines.push(`## 用户${ts}`, "", splitContextInjections(turn.text).cleanText || turn.text || "", "")

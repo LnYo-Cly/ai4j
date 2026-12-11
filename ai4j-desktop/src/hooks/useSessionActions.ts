@@ -138,7 +138,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
       }
       const win = formatModelWindowShort(matched?.contextWindow || snap?.contextLimit || session.stats.contextLimit)
       const levels = matched?.reasoningLevels?.filter((l) => l && !["off", "none"].includes(l.toLowerCase())) ?? []
-      showToast(t("appWave3.syncMetaOk", { detail: [win, levels.join("/")].filter(Boolean).join(" · ") || session.model }))
+      showToast(t("appWave3.syncMetaOk", { detail: [win, levels.join("/")].filter(Boolean).join(" / ") || session.model }))
     }, (msg) => t("appWave3.syncMetaFailed", { msg }))
   }
   const handleUpdateAutoCompact = async (enabled: boolean, thresholdPercent: number) => {

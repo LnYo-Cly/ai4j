@@ -64,17 +64,17 @@ export function ContextInjectionBlock({ block, defaultOpen = false }: { block: P
   const Chevron = open ? ChevronUp : ChevronRight
   return (
     <div className="my-0.5">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
         <Chevron className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <span className="shrink-0 font-medium text-[var(--ai4j-text-muted)]">{t("agentBlocks.contextInjection")}</span>
-        <span className="shrink-0 text-[var(--ai4j-border-strong)]">·</span>
+        
         <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{block.source}</span>
       </button>
       {open && (
         <div className="mt-1 mb-2 ml-5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-[12px] leading-relaxed">
-          {block.supersedes && <div className="mb-1 text-[11px] font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.supersedesSnapshot")}</div>}
-          <div className="mb-1 font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{block.source}</div>
+          {block.supersedes && <div className="mb-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.supersedesSnapshot")}</div>}
+          <div className="mb-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{block.source}</div>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{block.body}</pre>
         </div>
       )}
@@ -138,7 +138,7 @@ export function ToolCallCard({ tool, processMode = "concise", onOpenFile }: {
 
   return (
     <div className="my-0.5">
-      <div role={hasDetails ? "button" : undefined} tabIndex={hasDetails ? 0 : undefined} onClick={() => hasDetails && setOpen((v) => !v)} onKeyDown={onRowKey} className={cn("group flex w-full items-center gap-1.5 rounded-md px-1.5 py-[3.5px] text-left text-[12.5px] transition-colors", isError ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300" : "hover:bg-[var(--ai4j-alpha-subtle)]", hasDetails && "cursor-pointer")}>
+      <div role={hasDetails ? "button" : undefined} tabIndex={hasDetails ? 0 : undefined} onClick={() => hasDetails && setOpen((v) => !v)} onKeyDown={onRowKey} className={cn("group flex w-full items-center gap-1.5 rounded-md px-1.5 py-[3.5px] text-left text-[12px] transition-colors", isError ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300" : "hover:bg-[var(--ai4j-alpha-subtle)]", hasDetails && "cursor-pointer")}>
         {hasDetails ? <Chevron className={cn("h-3.5 w-3.5 shrink-0", isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]")} /> : <span className="w-3.5 shrink-0" />}
         {isFile && parsedFile ? (
           <>
@@ -152,22 +152,22 @@ export function ToolCallCard({ tool, processMode = "concise", onOpenFile }: {
                   onOpenFile(parsedFile.path, { startLine: lineBounds.startLine, endLine: lineBounds.endLine, diffPatch: tool.diff?.patch, preferDiff: Boolean(tool.diff?.patch) })
                 }}
                 title={t("agentBlocks.openInDockTip", { target: `${parsedFile.path}${lineBounds.label ? ` ${lineBounds.label}` : ""}` })}
-                className={cn("min-w-0 cursor-pointer truncate text-[12.5px] font-medium hover:underline", isError ? "text-rose-700 dark:text-rose-300" : "text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)]")}
+                className={cn("min-w-0 cursor-pointer truncate text-[12px] font-medium hover:underline", isError ? "text-rose-700 dark:text-rose-300" : "text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)]")}
               >{parsedFile.basename}</button>
-            ) : <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">{parsedFile.basename}</span>}
+            ) : <span className="min-w-0 truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{parsedFile.basename}</span>}
           </>
         ) : (
           <>
             {!isTerminal && <ToolIcon verb={tool.verb} rawName={tool.rawName} target={filePath} />}
             {tool.status === "running" ? <Shimmer className="shrink-0 font-medium">{label}</Shimmer> : <span className={cn("shrink-0 font-medium", isError ? "text-rose-700 dark:text-rose-300" : isAgent ? "text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)]")}>{label}</span>}
-            {subtitle && <><span className={cn("shrink-0", isError ? "text-rose-400" : "text-[var(--ai4j-border-strong)]")}>·</span><span className={cn("min-w-0 truncate font-mono text-[12px]", isError ? "text-rose-700 dark:text-rose-300" : "text-[var(--ai4j-text-muted)]")}>{subtitle}</span></>}
+            {subtitle && <><span className={cn("min-w-0 truncate font-mono text-[12px]", isError ? "text-rose-700 dark:text-rose-300" : "text-[var(--ai4j-text-muted)]")}>{subtitle}</span></>}
           </>
         )}
-        {lineBounds.label && <span className={cn("shrink-0 font-mono text-[11.5px]", isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]")}>{lineBounds.label}</span>}
-        {(diffStats.added > 0 || diffStats.removed > 0) && <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11.5px] font-medium tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">+{diffStats.added}</span><span className="text-rose-500 dark:text-rose-400">-{diffStats.removed}</span></span>}
+        {lineBounds.label && <span className={cn("shrink-0 font-mono text-[12px]", isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]")}>{lineBounds.label}</span>}
+        {(diffStats.added > 0 || diffStats.removed > 0) && <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] font-medium tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">+{diffStats.added}</span><span className="text-rose-500 dark:text-rose-400">-{diffStats.removed}</span></span>}
         <span className="min-w-2 flex-1" />
-        {tool.status === "running" || tool.status === "awaiting_approval" ? <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--ai4j-accent)]"><Loader2 className="h-3 w-3 animate-spin" />{tool.status === "awaiting_approval" ? <span>{t("agentBlocks.awaitingApproval")}</span> : <Shimmer variant="blue" duration={1.8}>{t("agentBlocks.running")}</Shimmer>}</span> : isError ? <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : null}
-        {tool.durationMs > 0 && <span className={cn("shrink-0 font-mono text-[11px]", isError ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-dim)]")}>{formatDuration(tool.durationMs)}</span>}
+        {tool.status === "running" || tool.status === "awaiting_approval" ? <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-[var(--ai4j-accent)]"><Loader2 className="h-3 w-3 animate-spin" />{tool.status === "awaiting_approval" ? <span>{t("agentBlocks.awaitingApproval")}</span> : <Shimmer variant="blue" duration={1.8}>{t("agentBlocks.running")}</Shimmer>}</span> : isError ? <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : null}
+        {tool.durationMs > 0 && <span className={cn("shrink-0 font-mono text-[12px]", isError ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-dim)]")}>{formatDuration(tool.durationMs)}</span>}
       </div>
       {open && hasDetails && (
         <div className="mt-1.5 mb-2.5 ml-5">

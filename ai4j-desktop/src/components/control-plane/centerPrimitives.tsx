@@ -63,7 +63,7 @@ export const ServiceCardShell = ({
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          {icon}<h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
+          {icon}<h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
           <Badge data-testid={`${prefix}-state`} variant={stateVariant}>{stateLabel}</Badge>{extraBadge}
         </div>
         <p className="mt-0.5 text-[12px] text-zinc-500 dark:text-zinc-400">{subtitle}</p>
@@ -74,7 +74,7 @@ export const ServiceCardShell = ({
         <Button size="sm" variant={active ? "outline" : "primary"} role={toggleAsSwitch ? "switch" : undefined} aria-checked={toggleAsSwitch ? active : undefined} data-testid={`${prefix}-toggle`} disabled={busy} onClick={onToggleActive}><Power className="h-3.5 w-3.5" /><span>{toggleLabel}</span></Button>
       </div>
     </div>
-    <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px] sm:grid-cols-4">
+    <div className="mt-3 grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
       {metrics.map((m, idx) => (
         <div key={m.id || idx} className="rounded-xl border border-zinc-200/75 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/60">
           <div className="text-zinc-500">{m.label}</div>

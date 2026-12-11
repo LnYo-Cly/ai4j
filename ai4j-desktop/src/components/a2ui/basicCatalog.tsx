@@ -127,7 +127,7 @@ function TabsPrimitive({
             type="button"
             onClick={() => setActiveIdx(idx)}
             className={cn(
-              "-mb-px border-b-2 pb-2 text-[12.5px] font-medium transition-colors cursor-pointer",
+              "-mb-px border-b-2 pb-2 text-[12px] font-medium transition-colors cursor-pointer",
               idx === safeIdx
                 ? "border-[var(--ai4j-accent)] text-[var(--ai4j-text-primary)]"
                 : "border-transparent text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
@@ -165,7 +165,7 @@ function ModalPrimitive({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]">
           <div className="w-full max-w-lg rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 shadow-[var(--ai4j-shadow-lg)]">
             <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
-              <span className="text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">{title}</span>
+              <span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{title}</span>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
@@ -316,7 +316,7 @@ export function renderBasicComponent(
             <div
               key={`${comp.id}-item-${idx}`}
               className={cn(
-                "text-[12.5px] text-[var(--ai4j-text-secondary)]",
+                "text-[12px] text-[var(--ai4j-text-secondary)]",
                 horizontal
                   ? "rounded-md bg-[var(--ai4j-alpha-subtle)] px-2.5 py-1"
                   : "py-2 first:pt-0 last:pb-0",
@@ -337,16 +337,16 @@ export function renderBasicComponent(
         .map((id) => ({ id, node: ctx.renderChild(id, depth + 1) }))
         .filter((entry) => entry.node !== null && entry.node !== undefined)
       return (
-        <div className="space-y-2.5 border-l-2 border-[var(--ai4j-border-default)] pl-3.5 py-0.5">
+        <div className="space-y-2.5  pl-3.5 py-0.5">
           {(title || subtitle) && (
             <div className="space-y-0.5">
               {title && (
-                <div className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
+                <div className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
                   {title}
                 </div>
               )}
               {subtitle && (
-                <div className="text-[11.5px] text-[var(--ai4j-text-muted)]">{subtitle}</div>
+                <div className="text-[12px] text-[var(--ai4j-text-muted)]">{subtitle}</div>
               )}
             </div>
           )}
@@ -384,12 +384,12 @@ export function renderBasicComponent(
         variant === "h1"
           ? "text-[16px] font-semibold tracking-[-0.015em] text-[var(--ai4j-text-primary)]"
           : variant === "h2"
-            ? "text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]"
+            ? "text-[14px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]"
             : variant === "h3"
-              ? "text-[13px] font-semibold text-[var(--ai4j-text-primary)]"
+              ? "text-[14px] font-semibold text-[var(--ai4j-text-primary)]"
               : variant === "caption" || variant === "muted"
                 ? "text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]"
-                : "text-[13px] leading-relaxed text-[var(--ai4j-text-secondary)]"
+                : "text-[14px] leading-relaxed text-[var(--ai4j-text-secondary)]"
       return <div className={cn("whitespace-pre-wrap break-words", cls)}>{text}</div>
     }
 
@@ -398,7 +398,7 @@ export function renderBasicComponent(
       const alt = asString(resolveProp(comp, "alt", ctx), "A2UI image")
       if (!isSafeA2uiUrl(url)) {
         return (
-          <div className="inline-flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1 text-[11.5px] text-[var(--ai4j-warning)]">
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-amber-500/10 px-2.5 py-1 text-[12px] text-[var(--ai4j-warning)]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>Blocked unsafe image URL</span>
           </div>
@@ -432,7 +432,7 @@ export function renderBasicComponent(
       const url = asString(resolveProp(comp, "url", ctx))
       const poster = asString(resolveProp(comp, "poster", ctx))
       if (!isSafeA2uiUrl(url)) {
-        return <div className="text-[11.5px] text-[var(--ai4j-warning)]">Blocked unsafe video URL</div>
+        return <div className="text-[12px] text-[var(--ai4j-warning)]">Blocked unsafe video URL</div>
       }
       return (
         <video
@@ -448,7 +448,7 @@ export function renderBasicComponent(
       const url = asString(resolveProp(comp, "url", ctx))
       const title = asString(resolveProp(comp, "title", ctx), "Audio")
       if (!isSafeA2uiUrl(url)) {
-        return <div className="text-[11.5px] text-[var(--ai4j-warning)]">Blocked unsafe audio URL</div>
+        return <div className="text-[12px] text-[var(--ai4j-warning)]">Blocked unsafe audio URL</div>
       }
       return (
         <div className="flex items-center gap-2.5 py-1">

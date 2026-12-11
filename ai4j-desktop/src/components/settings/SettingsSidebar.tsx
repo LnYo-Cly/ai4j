@@ -58,7 +58,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
 
   return (
     <aside data-testid="settings-stage-sidebar" style={{ ["--settings-rail-w" as string]: `${width}px` }} className="flex shrink-0 flex-col border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] select-none sm:h-full sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0">
-      <div className="flex h-12 shrink-0 items-center px-4"><span className="text-[13.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("settings.title")}</span></div>
+      <div className="flex h-12 shrink-0 items-center px-4"><span className="text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("settings.title")}</span></div>
       <div className="px-3 pb-2.5">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ai4j-text-dim)]" />
@@ -78,7 +78,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
             <button key={id} type="button" data-testid={`settings-nav-${id}`} onClick={() => {
               onSelectSection(id)
               if (searchQuery) onSearchChange("")
-            }} className={cn("flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full cursor-pointer", selected ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+            }} className={cn("flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-colors sm:w-full cursor-pointer", selected ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
               <Icon className={cn("h-4 w-4 shrink-0 transition-colors", selected ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
               <span className="min-w-0 flex-1 truncate">{t(labelKey)}</span>
               {dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotColor)} />}

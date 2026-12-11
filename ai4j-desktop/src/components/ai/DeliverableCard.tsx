@@ -62,9 +62,9 @@ export function TurnImageGallery({ items, resolveRawFileUrl, onZoomImage }: { it
               <img src={src} alt={item.name} loading="lazy" className="max-h-48 w-auto max-w-[260px] object-contain transition-transform duration-200 group-hover:scale-[1.02]" />
               <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-md bg-black/55 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"><Maximize2 className="h-3 w-3" /></span>
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-zinc-200/70 bg-white/95 px-2.5 py-1.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-900/90">
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-200/70 bg-white/95 px-2.5 py-1.5 text-[12px] dark:border-zinc-800 dark:bg-zinc-900/90">
               <span className="max-w-[180px] truncate font-medium text-zinc-700 dark:text-zinc-200">{item.name}</span>
-              {sizeLabel && <span className="shrink-0 font-mono text-[10px] text-zinc-400">{sizeLabel}</span>}
+              {sizeLabel && <span className="shrink-0 font-mono text-[12px] text-zinc-400">{sizeLabel}</span>}
             </div>
           </button>
         )
@@ -80,17 +80,17 @@ export function ArtifactDeliverableCard({ deliverable, resolveRawFileUrl, onPrev
   const thumbUrl = meta.kind === "image" && path ? resolveRawFileUrl(path, false) : null
   const downloadUrl = path ? resolveRawFileUrl(path, true) : null
   return (
-    <div className="group flex w-full max-w-[420px] items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white p-2.5 shadow-2xs transition-all hover:border-blue-300/90 hover:shadow-xs dark:border-zinc-800 dark:bg-zinc-900/80 dark:hover:border-blue-800">
-      <button type="button" onClick={() => onPreview(deliverable)} className={thumbUrl ? "h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-zinc-200/80 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950" : cn("flex h-11 w-11 shrink-0 cursor-pointer flex-col items-center justify-center rounded-xl transition-transform group-hover:scale-[1.03]", meta.iconBgClass)}>
-        {thumbUrl ? <img src={thumbUrl} alt={deliverable.title} className="h-full w-full object-cover" /> : <>{meta.icon}<span className="mt-0.5 text-[9px] font-bold tracking-tight">{meta.badge}</span></>}
+    <div className="group flex w-full max-w-[420px] items-center gap-3 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-2.5 transition-colors duration-250 ease-out hover:border-[var(--ai4j-border-strong)]">
+      <button type="button" onClick={() => onPreview(deliverable)} className={thumbUrl ? "h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)]" : cn("flex h-11 w-11 shrink-0 cursor-pointer flex-col items-center justify-center rounded-[var(--ai4j-radius-md)]", meta.iconBgClass)}>
+        {thumbUrl ? <img src={thumbUrl} alt={deliverable.title} className="h-full w-full object-cover" /> : <>{meta.icon}<span className="mt-0.5 text-[12px] font-semibold tracking-tight">{meta.badge}</span></>}
       </button>
       <button type="button" onClick={() => onPreview(deliverable)} className="min-w-0 flex-1 cursor-pointer text-left">
-        <div className="flex items-center gap-1.5"><span className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{deliverable.title}</span><span className={cn("shrink-0 rounded border px-1.5 py-0 text-[10px] font-semibold leading-4", meta.accentClass)}>{meta.badge}</span></div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">{sizeLabel && <span className="shrink-0 font-mono">{sizeLabel}</span>}{sizeLabel && (deliverable.summary || deliverable.path) && <span>·</span>}<span className="truncate">{deliverable.summary || deliverable.path || "点击查看交付物"}</span></div>
+        <div className="flex items-center gap-1.5"><span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{deliverable.title}</span><span className={cn("shrink-0 rounded-[var(--ai4j-radius-xs)] border px-1.5 py-0 text-[12px] font-medium leading-4", meta.accentClass)}>{meta.badge}</span></div>
+        <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">{sizeLabel && <span className="shrink-0 font-mono">{sizeLabel}</span>}<span className="truncate">{deliverable.summary || deliverable.path || "点击查看交付物"}</span></div>
       </button>
       <div className="flex shrink-0 items-center gap-1">
-        <button type="button" onClick={() => onPreview(deliverable)} title="在右侧预览" className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-blue-500/16 dark:hover:text-blue-300"><ExternalLink className="h-3 w-3" /><span>预览</span></button>
-        {downloadUrl && <a href={downloadUrl} download={deliverable.title} title="下载产物文件" onClick={triggerDownload(downloadUrl, deliverable.path || deliverable.title)} className="inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"><Download className="h-3.5 w-3.5" /></a>}
+        <button type="button" onClick={() => onPreview(deliverable)} title="在右侧预览" className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--ai4j-radius-md)] bg-[var(--radix-gray-3)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors duration-250 ease-out hover:bg-[var(--radix-blue-3)] hover:text-[var(--radix-blue-11)]"><ExternalLink className="h-3.5 w-3.5" /><span>预览</span></button>
+        {downloadUrl && <a href={downloadUrl} download={deliverable.title} title="下载产物文件" onClick={triggerDownload(downloadUrl, deliverable.path || deliverable.title)} className="inline-flex items-center justify-center rounded-[var(--ai4j-radius-md)] p-1.5 text-[var(--ai4j-text-muted)] transition-colors duration-250 ease-out hover:bg-[var(--radix-gray-3)] hover:text-[var(--ai4j-text-primary)]"><Download className="h-3.5 w-3.5" /></a>}
       </div>
     </div>
   )
@@ -108,9 +108,9 @@ export function ImageLightboxModal({ image, onClose }: { image: { src: string; n
     <div role="dialog" aria-modal="true" aria-label={image.name} data-lightbox="image" onClick={onClose} className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs">
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-950 shadow-2xl">
         <div className="flex items-center justify-between gap-4 border-b border-zinc-800 px-4 py-2.5 text-xs text-zinc-200">
-          <div className="min-w-0"><div className="truncate font-medium">{image.name}</div>{image.path && <div className="truncate font-mono text-[11px] text-zinc-400">{image.path}</div>}</div>
+          <div className="min-w-0"><div className="truncate font-medium">{image.name}</div>{image.path && <div className="truncate font-mono text-[12px] text-zinc-400">{image.path}</div>}</div>
           <div className="flex shrink-0 items-center gap-2">
-            {image.downloadUrl && <a href={image.downloadUrl} download={image.name} onClick={triggerDownload(image.downloadUrl, image.path || image.name)} className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11.5px] text-zinc-200 hover:bg-zinc-700"><Download className="h-3.5 w-3.5" /><span>下载</span></a>}
+            {image.downloadUrl && <a href={image.downloadUrl} download={image.name} onClick={triggerDownload(image.downloadUrl, image.path || image.name)} className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[12px] text-zinc-200 hover:bg-zinc-700"><Download className="h-3.5 w-3.5" /><span>下载</span></a>}
             <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"><X className="h-4 w-4" /></button>
           </div>
         </div>

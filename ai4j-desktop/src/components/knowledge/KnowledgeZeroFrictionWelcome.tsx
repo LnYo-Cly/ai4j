@@ -323,7 +323,7 @@ export function KnowledgeZeroFrictionWelcome({
           <h3 className="mt-4 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
             {dragOver ? t("knowledgeV3.welcome.dropZoneActive") : t("knowledgeV3.welcome.title")}
           </h3>
-          <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <p className="mx-auto mt-1.5 max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
             {busyCount !== null
               ? t("knowledgeV3.welcome.creatingProgress", { count: busyCount })
               : t("knowledgeV3.welcome.subtitle")}
@@ -332,13 +332,13 @@ export function KnowledgeZeroFrictionWelcome({
           {detectedObsidian && (
             <div
               data-testid="kb-welcome-obsidian-badge"
-              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-1 text-[11.5px] font-medium text-[var(--ai4j-accent)]"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-1 text-[12px] font-medium text-[var(--ai4j-accent)]"
             >
               <span>{t("knowledgeV3.welcome.obsidianDetectedBadge")}</span>
             </div>
           )}
 
-          <p className="mt-3 text-[11px] text-[var(--ai4j-text-dim)]">
+          <p className="mt-3 text-[12px] text-[var(--ai4j-text-dim)]">
             {t("knowledgeV3.welcome.dropZoneHint")}
           </p>
 

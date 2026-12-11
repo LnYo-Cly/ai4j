@@ -23,7 +23,7 @@ export const WorkspaceRowActions: React.FC<WorkspaceRowActionsProps> = ({ worksp
     <div className="flex shrink-0 items-center gap-0.5">
       {extraFolders.length > 0 && (
         <Tip content={t("workspaceFolders.extraFoldersTooltip", { count: extraFolders.length, names: extraFolders.map((f) => f.alias || folderBasename(f.path)).join(", ") })}>
-          <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[9.5px] font-medium text-[var(--ai4j-text-muted)]">{t("workspaceFolders.extraFoldersCount", { count: extraFolders.length })}</span>
+          <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t("workspaceFolders.extraFoldersCount", { count: extraFolders.length })}</span>
         </Tip>
       )}
       {canEdit && <Tip content={t("workspaceFolders.editTooltip")}><button type="button" onClick={handleEdit} className={`${ACTION_BTN} hover:text-[var(--ai4j-text-primary)]`}><Pencil className="h-3 w-3" /></button></Tip>}

@@ -106,7 +106,7 @@ export function CenterPackageModal({ open, onOpenChange, m2Client, onInstalled, 
           icon={validation.valid ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
           title={validation.valid ? t("centerDispatch.modal.validBanner", { digest: (validation.digest || "").slice(0, 18) || "-" }) : t("centerDispatch.modal.invalidBanner", { count: validation.errors?.length ?? 0 })}
         >
-          {validation.errors?.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[11.5px]">{validation.errors.map((err, idx) => <li key={idx}>{err}</li>)}</ul>}
+          {validation.errors?.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12px]">{validation.errors.map((err, idx) => <li key={idx}>{err}</li>)}</ul>}
         </AlertBanner>
       )}
     </CompactModal>

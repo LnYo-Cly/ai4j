@@ -231,10 +231,10 @@ export function KnowledgeDocCanvas({
     return (
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
         <FileText className="h-10 w-10 text-[var(--ai4j-text-dim)]" />
-        <h3 className="mt-3 text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
+        <h3 className="mt-3 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
           {t("knowledge.canvas.emptyDatasetTitle")}
         </h3>
-        <p className="mt-1.5 max-w-md text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+        <p className="mt-1.5 max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
           {t("knowledge.canvas.emptyDatasetDesc")}
         </p>
         <Button variant="primary" size="sm" className="mt-4" onClick={onOpenCreateDataset}>
@@ -250,16 +250,16 @@ export function KnowledgeDocCanvas({
         <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">
           <Lock className="h-5 w-5 text-[var(--ai4j-accent)]" />
         </div>
-        <h3 className="mt-3 text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
+        <h3 className="mt-3 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
           {dataset.name}
         </h3>
-        <p className="mt-1.5 max-w-md text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+        <p className="mt-1.5 max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
           {t("knowledge.canvas.remoteReadOnlyNotice")}
         </p>
         {dataset.remote?.endpointUrl && (
-          <div className="mt-3 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">
+          <div className="mt-3 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
             {dataset.remote.endpointUrl}
-            {dataset.remote.remoteDataset ? ` · ${dataset.remote.remoteDataset}` : ""}
+            {dataset.remote.remoteDataset ? ` ${dataset.remote.remoteDataset}` : ""}
           </div>
         )}
       </div>
@@ -288,13 +288,13 @@ export function KnowledgeDocCanvas({
           {/* Canvas Subheader & Mode Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+              <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                 {activeTab === "wiki"
-                  ? `${dataset.name} · ${t("knowledgeV3.wiki.tabLabel")}`
+                  ? `${dataset.name} ${t("knowledgeV3.wiki.tabLabel")}`
                   : document?.title || document?.sourceName || document?.documentId}
               </span>
               {activeTab !== "wiki" && (
-                <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
                 </span>
               )}
@@ -326,7 +326,7 @@ export function KnowledgeDocCanvas({
 
           {/* Live Preview Banner when experimenting in Pipeline Drawer */}
           {livePreview && (
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-[11.5px] text-[var(--ai4j-accent)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-[12px] text-[var(--ai4j-accent)]">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
@@ -340,7 +340,7 @@ export function KnowledgeDocCanvas({
       )}
 
       {!showDocChrome && loading && (
-        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12.5px] text-[var(--ai4j-text-muted)]">
+        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12px] text-[var(--ai4j-text-muted)]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
           <span>{t("common.loading")}</span>
         </div>
@@ -349,10 +349,10 @@ export function KnowledgeDocCanvas({
       {!showDocChrome && !loading && !document && (
         <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
           <FileText className="h-9 w-9 text-[var(--ai4j-text-dim)]" />
-          <h3 className="mt-3 text-[14.5px] font-semibold text-[var(--ai4j-text-primary)]">
+          <h3 className="mt-3 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledge.canvas.emptyDocTitle")}
           </h3>
-          <p className="mt-1.5 max-w-md text-[12.5px] text-[var(--ai4j-text-muted)]">
+          <p className="mt-1.5 max-w-md text-[12px] text-[var(--ai4j-text-muted)]">
             {t("knowledge.canvas.emptyDocDesc")}
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -424,7 +424,7 @@ export function KnowledgeDocCanvas({
                   onChange={(e) => setNoteContent(e.target.value)}
                   {...ime.compositionProps}
                   rows={16}
-                  className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3.5 font-mono text-[12.5px] leading-relaxed text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none"
+                  className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3.5 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none"
                 />
                 {noteError && (
                   <div
@@ -474,7 +474,7 @@ export function KnowledgeDocCanvas({
                 return (
                   <div
                     key={block.id}
-                    className="whitespace-pre-wrap px-3 py-1 text-[13px] leading-relaxed text-[var(--ai4j-text-dim)]"
+                    className="whitespace-pre-wrap px-3 py-1 text-[14px] leading-relaxed text-[var(--ai4j-text-dim)]"
                   >
                     {block.text}
                   </div>
@@ -498,7 +498,7 @@ export function KnowledgeDocCanvas({
                       : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]",
                   )}
                 >
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[12px]">
                     <span
                       className="rounded px-1.5 py-0.5 font-mono font-semibold text-[var(--ai4j-accent-fg)]"
                       style={{ backgroundColor: barColor }}
@@ -506,7 +506,7 @@ export function KnowledgeDocCanvas({
                       {block.indexLabel}
                     </span>
                     {block.chunkRole === "PARENT" && (
-                      <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-text-secondary)]">
+                      <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                         <Layers className="mr-1 inline h-3 w-3" />
                         {t("knowledge.canvas.parentChunkLabel")}
                       </span>
@@ -516,7 +516,7 @@ export function KnowledgeDocCanvas({
                         {block.sectionTitle}
                       </span>
                     )}
-                    <span className="ml-auto font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                    <span className="ml-auto font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                       {t("knowledge.canvas.offsetRange", {
                         start: block.startOffset,
                         end: block.endOffset,
@@ -545,15 +545,15 @@ export function KnowledgeDocCanvas({
                                 : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)]",
                             )}
                           >
-                            <div className="mb-1 flex items-center justify-between gap-2 text-[10.5px] text-[var(--ai4j-text-muted)]">
+                            <div className="mb-1 flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
                               <span className="font-mono font-semibold text-[var(--ai4j-text-primary)]">
-                                {child.indexLabel} · {t("knowledge.canvas.childChunkLabel")}
+                                {child.indexLabel} {t("knowledge.canvas.childChunkLabel")}
                               </span>
                               <span className="font-mono">
                                 {child.startOffset}–{child.endOffset}
                               </span>
                             </div>
-                            <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--ai4j-text-primary)]">
+                            <div className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]">
                               {child.text}
                             </div>
                           </div>
@@ -561,7 +561,7 @@ export function KnowledgeDocCanvas({
                       })}
                     </div>
                   ) : (
-                    <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--ai4j-text-primary)]">
+                    <div className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]">
                       {block.text}
                     </div>
                   )}

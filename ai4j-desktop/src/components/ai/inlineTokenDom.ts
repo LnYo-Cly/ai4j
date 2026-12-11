@@ -16,10 +16,10 @@ const ICON_PATHS: Record<Exclude<InlineTokenKind, "quote"> | "close", string> = 
 const BASE_CLS = "group/tok mx-0.5 inline-flex items-center gap-1 align-baseline rounded-md py-[1px] font-medium transition-colors select-none"
 const TOKEN_STYLES: Record<InlineTokenKind, { cls: string; iconCls?: string; clickable?: boolean }> = {
   quote: { cls: "max-w-[280px] px-1 text-[14px] text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]" },
-  skill: { cls: "max-w-[240px] bg-[var(--ai4j-surface-2)] px-1.5 text-[13px] text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-medium)]", iconCls: "text-[var(--ai4j-text-muted)]", clickable: true },
-  mcp: { cls: "max-w-[240px] bg-violet-500/15 px-1.5 text-[13px] text-violet-700 hover:bg-violet-500/25 dark:text-violet-200", iconCls: "text-violet-600 dark:text-violet-300" },
-  knowledge: { cls: "max-w-[240px] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 text-[12.5px] text-[var(--ai4j-accent)]" },
-  file: { cls: "max-w-[240px] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-1.5 text-[12.5px] text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]", iconCls: "text-[var(--ai4j-text-muted)]", clickable: true },
+  skill: { cls: "max-w-[240px] bg-[var(--ai4j-surface-2)] px-1.5 text-[14px] text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-medium)]", iconCls: "text-[var(--ai4j-text-muted)]", clickable: true },
+  mcp: { cls: "max-w-[240px] bg-violet-500/15 px-1.5 text-[14px] text-violet-700 hover:bg-violet-500/25 dark:text-violet-200", iconCls: "text-violet-600 dark:text-violet-300" },
+  knowledge: { cls: "max-w-[240px] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 text-[12px] text-[var(--ai4j-accent)]" },
+  file: { cls: "max-w-[240px] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-1.5 text-[12px] text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]", iconCls: "text-[var(--ai4j-text-muted)]", clickable: true },
 }
 
 function createSvg(icon: keyof typeof ICON_PATHS, size: number, strokeWidth: string, cls?: string): SVGSVGElement {

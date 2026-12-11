@@ -60,7 +60,7 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
     try {
       const d = kind === "agent" ? await m2Client.getAgentPackage(name) : await m2Client.getSquadPackage(name)
       const active = d.active as { model?: string; leaderAgentId?: string; version?: number } | undefined
-      const detail = active?.model ? `${active.model} · v${active.version}` : active?.leaderAgentId ? `leader=${active.leaderAgentId} · v${active.version}` : `v${active?.version ?? 1}`
+      const detail = active?.model ? `${active.model} v${active.version}` : active?.leaderAgentId ? `leader=${active.leaderAgentId} v${active.version}` : `v${active?.version ?? 1}`
       setPkgs((p) => ({ ...p, inspected: { name: d.name, versionsCount: d.versions?.length ?? 0, summary: detail } }))
     } catch (err) {
       onError(err, name)
@@ -110,7 +110,7 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
       <div className={`${CP_CARD_CLASS} p-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">{t("centerDispatch.packagesTitle")}</h3>
+            <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{t("centerDispatch.packagesTitle")}</h3>
             <p className="text-[12px] text-zinc-500 dark:text-zinc-400">{t("centerDispatch.subtitle")}</p>
           </div>
           <div className="flex items-center gap-2">
@@ -127,13 +127,13 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
         </div>
         {pkgs.inspected && (
           <AlertBanner tone="blue" testId="dispatch-package-inspect-banner" className="mt-3">
-            <strong>{t("centerDispatch.inspectTitle", { name: pkgs.inspected.name })}</strong> · {pkgs.inspected.summary} · {t("centerDispatch.inspectVersions", { count: pkgs.inspected.versionsCount })}
+            <strong>{t("centerDispatch.inspectTitle", { name: pkgs.inspected.name })}</strong> {pkgs.inspected.summary} {t("centerDispatch.inspectVersions", { count: pkgs.inspected.versionsCount })}
           </AlertBanner>
         )}
       </div>
 
       <div className={`${CP_CARD_CLASS} p-4`}>
-        <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">{t("centerDispatch.form.title")}</h3>
+        <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{t("centerDispatch.form.title")}</h3>
         <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-3">
           <Input data-testid="dispatch-task-input" value={form.taskId} onChange={(e) => setForm((f) => ({ ...f, taskId: e.target.value }))} placeholder={tasks[0]?.taskId || t("centerDispatch.form.taskPlaceholder")} className="h-8 font-mono text-[12px]" />
           <SelectBox testId="dispatch-agent-select" value={form.agentId} onChange={(agentId) => setForm((f) => ({ ...f, agentId }))} options={[{ value: "", label: `${t("centerDispatch.form.agentLabel")}: ${t("centerDispatch.form.noneOption")}` }, ...pkgs.agents.map((p) => ({ value: p.name, label: `${p.name} (v${p.version})` }))]} />
@@ -154,7 +154,7 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
                 <div key={c.nodeId} data-testid={`dispatch-candidate-${c.nodeId}`} className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-[12px] dark:border-zinc-800 dark:bg-zinc-950/60">
                   <div className="min-w-0">
                     <div className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">{c.nodeId}</div>
-                    <div className="text-[11px] text-zinc-500">{t("centerDispatch.form.capacityInfo", { active: c.activeExecutions, max: c.maxConcurrentExecutions, remaining: c.remainingCapacity })}{c.mismatchReasons?.length > 0 ? ` · ${c.mismatchReasons.join(", ")}` : ""}</div>
+                    <div className="text-[12px] text-zinc-500">{t("centerDispatch.form.capacityInfo", { active: c.activeExecutions, max: c.maxConcurrentExecutions, remaining: c.remainingCapacity })}{c.mismatchReasons?.length > 0 ? ` ${c.mismatchReasons.join(", ")}` : ""}</div>
                   </div>
                   <div className="flex items-center gap-1">{c.stale && <Badge variant="amber">{t("centerDispatch.form.staleBadge")}</Badge>}<Badge variant={c.eligible ? "emerald" : "rose"}>{c.eligible ? t("centerDispatch.form.eligibleBadge") : t("centerDispatch.form.ineligibleBadge")}</Badge></div>
                 </div>

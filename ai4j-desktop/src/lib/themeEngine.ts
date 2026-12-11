@@ -20,8 +20,8 @@ const inferVariant = (raw: unknown, surface: string): ResolvedColorMode =>
   raw === "light" || raw === "dark" ? raw : relativeLuminance(surface) >= 0.45 ? "light" : "dark"
 const defaultSemantic = (isDark: boolean) =>
   isDark
-    ? { diffAdded: "#4ade80", diffRemoved: "#fb7185", skill: "#a78bfa" }
-    : { diffAdded: "#15803d", diffRemoved: "#e11d48", skill: "#7c3aed" }
+    ? { diffAdded: "#3dd68c", diffRemoved: "#ff9592", skill: "#baa7ff" }
+    : { diffAdded: "#218358", diffRemoved: "#ce2c31", skill: "#654dc4" }
 
 export const isValidHexColor = (raw: unknown): raw is string => typeof raw === "string" && HEX_COLOR_RE.test(raw.trim())
 export const normalizeHexColor = (raw: unknown): string | null =>
@@ -210,37 +210,52 @@ export function deriveThemeTokens(spec: {
   const cf = contrast / 100
   const isDark = spec.variant === "dark"
   const pick = <T,>(d: T, l: T) => (isDark ? d : l)
-  const surface0 = normalizeHexColor(spec.surface) ?? pick("#0c0c0e", "#ffffff")
-  const ink = normalizeHexColor(spec.ink) ?? pick("#f4f4f5", "#111113")
-  const accent = normalizeHexColor(spec.accent) ?? pick("#60a5fa", "#2563eb")
+  const surface0 = normalizeHexColor(spec.surface) ?? pick("#111111", "#fcfcfc")
+  const ink = normalizeHexColor(spec.ink) ?? pick("#eeeeee", "#202020")
+  const accent = normalizeHexColor(spec.accent) ?? pick("#3b9eff", "#0d74ce")
+  const isDefaultRadix =
+    contrast === 50 &&
+    ((isDark && surface0 === "#111111" && ink === "#eeeeee" && accent === "#3b9eff") ||
+      (!isDark && surface0 === "#fcfcfc" && ink === "#202020" && accent === "#0d74ce"))
   const stepTarget = isDark ? mixHex("#ffffff", ink, 0.45) : mixHex("#000000", ink, 0.55)
   const scale = 0.7 + cf * 0.65
   const alphaBase = pick("#ffffff", ink)
   const step = (d: number, l: number) => mixHex(surface0, stepTarget, pick(d, l) * scale)
   const tone = (d: number, l: number) => rgba(alphaBase, pick(d, l) * scale)
-  const surface3 = step(0.115, 0.095)
+  const surface3 = isDefaultRadix ? pick("#2a2a2a", "#e8e8e8") : step(0.115, 0.095)
   const defSem = defaultSemantic(isDark)
   const diffAdded = normalizeHexColor(spec.semanticColors?.diffAdded) ?? defSem.diffAdded
   const diffRemoved = normalizeHexColor(spec.semanticColors?.diffRemoved) ?? defSem.diffRemoved
   const skill = normalizeHexColor(spec.semanticColors?.skill) ?? defSem.skill
 
   const t = {
-    variant: spec.variant, contrast, surface0, surface1: step(0.038, 0.028), surface2: step(0.072, 0.056), surface3,
-    surfaceElevated: isDark ? surface3 : mixHex(surface0, "#ffffff", 0.6),
-    surfaceOverlay: rgba(isDark ? surface3 : "#ffffff", pick(0.96, 0.98)),
+    variant: spec.variant,
+    contrast,
+    surface0,
+    surface1: isDefaultRadix ? pick("#191919", "#f9f9f9") : step(0.038, 0.028),
+    surface2: isDefaultRadix ? pick("#222222", "#f0f0f0") : step(0.072, 0.056),
+    surface3,
+    surfaceElevated: isDefaultRadix ? pick("#191919", "#ffffff") : isDark ? surface3 : mixHex(surface0, "#ffffff", 0.6),
+    surfaceOverlay: isDefaultRadix ? pick("rgba(25, 25, 25, 0.96)", "rgba(252, 252, 252, 0.97)") : rgba(isDark ? surface3 : "#ffffff", pick(0.96, 0.98)),
     textPrimary: ink,
-    textSecondary: ensureMinContrast(mixHex(ink, surface0, 0.24 - cf * 0.1), surface0, ink, 7.0),
-    textMuted: ensureMinContrast(mixHex(ink, surface0, 0.44 - cf * 0.12), surface0, ink, 4.5),
-    textDim: ensureMinContrast(mixHex(ink, surface0, 0.58 - cf * 0.1), surface0, ink, 3.2),
-    alphaSubtle: tone(0.04, 0.035), alphaSoft: tone(0.075, 0.065), alphaMedium: tone(0.12, 0.11), alphaStrong: tone(0.19, 0.18),
-    borderSubtle: tone(0.065, 0.075), borderDefault: tone(0.1, 0.125), borderStrong: tone(0.18, 0.22),
-    accent, accentHover: mixHex(accent, pick("#ffffff", "#000000"), 0.12),
-    accentSoft: rgba(accent, pick(0.16, 0.11)), accentFg: contrastForeground(accent),
-    danger: defSem.diffRemoved, dangerSoft: rgba(defSem.diffRemoved, pick(0.15, 0.1)),
-    success: defSem.diffAdded, warning: pick("#fbbf24", "#d97706"),
-    diffAdded, diffAddedBg: rgba(diffAdded, pick(0.16, 0.1)),
-    diffRemoved, diffRemovedBg: rgba(diffRemoved, pick(0.16, 0.1)),
-    skill, skillSoft: rgba(skill, pick(0.16, 0.11)),
+    textSecondary: isDefaultRadix ? pick("#d4d4d4", "#3a3a3a") : ensureMinContrast(mixHex(ink, surface0, 0.24 - cf * 0.1), surface0, ink, 7.0),
+    textMuted: isDefaultRadix ? pick("#b4b4b4", "#646464") : ensureMinContrast(mixHex(ink, surface0, 0.44 - cf * 0.12), surface0, ink, 4.5),
+    textDim: isDefaultRadix ? pick("#7b7b7b", "#838383") : ensureMinContrast(mixHex(ink, surface0, 0.58 - cf * 0.1), surface0, ink, 3.2),
+    alphaSubtle: tone(0.035, 0.025), alphaSoft: tone(0.065, 0.055), alphaMedium: tone(0.11, 0.095), alphaStrong: tone(0.18, 0.16),
+    borderSubtle: isDefaultRadix ? pick("#3a3a3a", "#d9d9d9") : tone(0.065, 0.075),
+    borderDefault: isDefaultRadix ? pick("#484848", "#cecece") : tone(0.1, 0.125),
+    borderStrong: isDefaultRadix ? pick("#606060", "#bbbbbb") : tone(0.18, 0.22),
+    accent,
+    accentHover: isDefaultRadix ? pick("#70b8ff", "#113264") : mixHex(accent, pick("#ffffff", "#000000"), 0.12),
+    accentSoft: isDefaultRadix ? pick("#0d2847", "#e6f4fe") : rgba(accent, pick(0.16, 0.11)),
+    accentFg: contrastForeground(accent),
+    danger: defSem.diffRemoved,
+    dangerSoft: isDefaultRadix ? pick("#3b1219", "#feebec") : rgba(defSem.diffRemoved, pick(0.15, 0.1)),
+    success: defSem.diffAdded,
+    warning: pick("#ffca16", "#ab6400"),
+    diffAdded, diffAddedBg: isDefaultRadix ? pick("#132d21", "#e6f6eb") : rgba(diffAdded, pick(0.16, 0.1)),
+    diffRemoved, diffRemovedBg: isDefaultRadix ? pick("#3b1219", "#feebec") : rgba(diffRemoved, pick(0.16, 0.1)),
+    skill, skillSoft: isDefaultRadix ? pick("#291f43", "#f4f0fe") : rgba(skill, pick(0.16, 0.11)),
   }
 
   const cssVars: Record<string, string> = {

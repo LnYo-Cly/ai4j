@@ -69,7 +69,7 @@ export function KnowledgeWikiMarkdown({
               key={`callout-${bIdx}`}
               data-testid={isWarn ? "kb-wiki-conflict-callout" : "kb-wiki-note-callout"}
               className={cn(
-                "rounded-xl border px-3.5 py-3 text-[12.5px] leading-relaxed",
+                "rounded-xl border px-3.5 py-3 text-[12px] leading-relaxed",
                 isWarn
                   ? "border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-primary)]"
                   : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]",
@@ -121,7 +121,7 @@ export function KnowledgeWikiMarkdown({
       {/* Provenance Citation Chips Bar */}
       {citations && citations.length > 0 && (
         <div className="mt-4 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
             <FileText className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
             <span>{t("knowledgeV3.wiki.citationsHeading")}</span>
           </div>
@@ -140,9 +140,9 @@ export function KnowledgeWikiMarkdown({
                     endOffset: c.endOffset,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[11px] text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-accent)] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[12px] text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-accent)] cursor-pointer"
               >
-                <span className="rounded bg-[var(--ai4j-accent-soft)] px-1 py-0.5 font-mono text-[10px] font-semibold text-[var(--ai4j-accent)]">
+                <span className="rounded bg-[var(--ai4j-accent-soft)] px-1 py-0.5 font-mono text-[12px] font-semibold text-[var(--ai4j-accent)]">
                   [{c.citationId}]
                 </span>
                 <span className="max-w-[200px] truncate">{c.sourceName || c.documentId}</span>

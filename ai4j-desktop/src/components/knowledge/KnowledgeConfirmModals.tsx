@@ -369,7 +369,7 @@ export function ConfirmReindexDialog({
 
         {running && (
           <div className="mt-4 space-y-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-            <div className="flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-secondary)]">
+            <div className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-secondary)]">
               <span>
                 {t("knowledge.modals.reindexProgress", {
                   current: progress?.current ?? 0,
@@ -386,7 +386,7 @@ export function ConfirmReindexDialog({
               />
             </div>
             {progress?.currentItem && (
-              <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+              <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                 {progress.currentItem}
               </div>
             )}

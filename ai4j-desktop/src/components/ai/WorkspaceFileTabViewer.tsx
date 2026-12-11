@@ -106,7 +106,7 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
     <div className="flex h-full min-h-0 flex-col bg-[var(--ai4j-surface-0)]">
       {lineReviewEnabled && <SelectionQuoteToolbar containerRef={codeScrollRef} formatSelection={(raw) => `[${tab.path}]\n${raw}`} onQuote={(text) => onQuoteSelection?.(text)} onSideQuestion={(text) => onSideQuestionSelection?.(text)} />}
 
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11.5px]">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px]">
         <div title={tab.path} className="ai4j-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap pr-2 text-[var(--ai4j-text-dim)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {breadcrumbSegments.map((seg, idx) => (
             <span key={`${seg}-${idx}`} className="inline-flex shrink-0 items-center gap-1">
@@ -115,7 +115,7 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
                 <span className="inline-flex items-center gap-1 font-medium text-[var(--ai4j-text-primary)]">
                   <WorkspaceFileIcon fileName={seg} className="h-3.5 w-3.5" />
                   <span>{seg}</span>
-                  {tab.startLine && !isDiffView && <span className="font-mono text-[10.5px] font-normal text-[var(--ai4j-accent)]">#L{tab.startLine}{tab.endLine && tab.endLine !== tab.startLine ? `-${tab.endLine}` : ""}</span>}
+                  {tab.startLine && !isDiffView && <span className="font-mono text-[12px] font-normal text-[var(--ai4j-accent)]">#L{tab.startLine}{tab.endLine && tab.endLine !== tab.startLine ? `-${tab.endLine}` : ""}</span>}
                 </span>
               ) : (
                 <span>{seg}</span>
@@ -127,15 +127,15 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
         <div className="flex shrink-0 items-center gap-1">
           {hasDiff && (
             <>
-              <span className="hidden text-[10.5px] text-[var(--ai4j-text-dim)] xl:inline">{t("dockModern.allAgentEdits")}</span>
+              <span className="hidden text-[12px] text-[var(--ai4j-text-dim)] xl:inline">{t("dockModern.allAgentEdits")}</span>
               {isDiffView && hunkLineIndices.length > 1 && (
                 <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-0.5 py-0.5">
                   <button type="button" onClick={() => jumpToHunk(-1)} title={t("dockModern.prevHunk")} aria-label={t("dockModern.prevHunk")} className={HUNK_BTN}><ArrowUp className="h-3 w-3" /></button>
-                  <span className="px-1 font-mono text-[10px] tabular-nums text-[var(--ai4j-text-dim)]">{hunkIndex + 1}/{hunkLineIndices.length}</span>
+                  <span className="px-1 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{hunkIndex + 1}/{hunkLineIndices.length}</span>
                   <button type="button" onClick={() => jumpToHunk(1)} title={t("dockModern.nextHunk")} aria-label={t("dockModern.nextHunk")} className={HUNK_BTN}><ArrowDown className="h-3 w-3" /></button>
                 </span>
               )}
-              <button type="button" onClick={() => onToggleViewMode(isDiffView ? "code" : "diff")} title={isDiffView ? t("dockModern.openSource") : t("dockModern.openDiff")} className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer", isDiffView ? "border-[var(--ai4j-accent)]/40 bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+              <button type="button" onClick={() => onToggleViewMode(isDiffView ? "code" : "diff")} title={isDiffView ? t("dockModern.openSource") : t("dockModern.openDiff")} className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[12px] font-medium transition-colors cursor-pointer", isDiffView ? "border-[var(--ai4j-accent)]/40 bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
                 <FileDiff className="h-3 w-3" /><span>{isDiffView ? t("dockModern.viewingDiff") : "Diff"}</span>
               </button>
               {isDiffView && (
@@ -160,11 +160,11 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
           ) : tab.error && !isDiffView ? (
             <div className="flex h-56 flex-col items-center justify-center gap-3 p-6 text-center">
               <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-5 py-4">
-                <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">Unable to load file</div>
-                <div className="mt-1 font-mono text-[11.5px] text-[var(--ai4j-text-muted)]">{tab.error}</div>
+                <div className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">Unable to load file</div>
+                <div className="mt-1 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{tab.error}</div>
                 <div className="mt-3 flex items-center justify-center gap-2">
-                  <button type="button" onClick={onRefreshFile} className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><RefreshCw className="h-3 w-3" /><span>Retry</span></button>
-                  {onCloseTab && <button type="button" onClick={onCloseTab} className="inline-flex items-center gap-1 rounded-lg bg-[var(--ai4j-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ai4j-accent-fg)] hover:opacity-90 cursor-pointer"><span>Close</span></button>}
+                  <button type="button" onClick={onRefreshFile} className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><RefreshCw className="h-3 w-3" /><span>Retry</span></button>
+                  {onCloseTab && <button type="button" onClick={onCloseTab} className="inline-flex items-center gap-1 rounded-lg bg-[var(--ai4j-accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-accent-fg)] hover:opacity-90 cursor-pointer"><span>Close</span></button>}
                 </div>
               </div>
             </div>

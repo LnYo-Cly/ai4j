@@ -62,7 +62,7 @@ function buildTopologyGraph(agents: AgentsSnapshot | null, blueprints: HarnessBl
     const tone: EdgeTone = kind === "team" ? "blue" : kind === "subagent" ? "violet" : kind === "reviewer" ? "amber" : "emerald"
     add({ id: nodeId, parentId: "session-root", kind, activityId: act.id, title: act.label || act.id, subtitle: act.summary || (act.taskId ? `task:${act.taskId}` : act.category), runtimeLabel: act.model || act.runtimeInstanceId || act.runtimeType || "ai4j-sdk", status, durationMs: act.durationMs, stepCount: act.steps?.length ?? 0, fileCount: act.changedFiles?.length ?? 0 }, tone)
     if (act.category === "team" && act.members?.length) {
-      for (const m of act.members.slice(0, 6)) add({ id: `act-mem:${act.id}:${m}`, parentId: nodeId, kind: "member", activityId: act.id, title: m, subtitle: `${t("overviewPanel.canvasSquadMember")} · ${act.label}`, runtimeLabel: act.runtimeType || "ai4j-sdk", status }, "blue")
+      for (const m of act.members.slice(0, 6)) add({ id: `act-mem:${act.id}:${m}`, parentId: nodeId, kind: "member", activityId: act.id, title: m, subtitle: `${t("overviewPanel.canvasSquadMember")} ${act.label}`, runtimeLabel: act.runtimeType || "ai4j-sdk", status }, "blue")
     }
   }
   const memberRefs = new Set<string>()
@@ -73,7 +73,7 @@ function buildTopologyGraph(agents: AgentsSnapshot | null, blueprints: HarnessBl
     for (const m of Array.from(new Set([sq.leaderId, ...(sq.memberIds ?? [])].filter(Boolean))).slice(0, 6)) {
       memberRefs.add(m)
       const bp = blueprints.find((b) => b.name === m || b.blueprintId === m)
-      add({ id: `sq-mem:${sq.squadRunId}:${m}`, parentId: sqId, kind: "member", title: m, subtitle: m === sq.leaderId ? `${t("overviewPanel.canvasLeaderPrefix")}${bp?.description ? ` · ${bp.description}` : ""}` : bp?.description || t("overviewPanel.canvasSquadMember"), runtimeLabel: bpRuntime(bp), status }, "blue")
+      add({ id: `sq-mem:${sq.squadRunId}:${m}`, parentId: sqId, kind: "member", title: m, subtitle: m === sq.leaderId ? `${t("overviewPanel.canvasLeaderPrefix")}${bp?.description ? ` ${bp.description}` : ""}` : bp?.description || t("overviewPanel.canvasSquadMember"), runtimeLabel: bpRuntime(bp), status }, "blue")
     }
   }
   for (const bp of blueprints.slice(0, 10)) {
@@ -175,14 +175,14 @@ export function OrchestrationCanvas({ agents, blueprints = [], squadRuns = [], a
       className="relative flex min-h-[260px] flex-1 cursor-grab select-none overflow-hidden bg-[var(--ai4j-surface-1)] active:cursor-grabbing"
       style={{ backgroundImage: "radial-gradient(circle, rgba(148,163,184,0.22) 1px, transparent 1px)", backgroundSize: "18px 18px" }}
     >
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-175px)] items-center gap-2 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1.5 text-[11px] text-[var(--ai4j-text-muted)] shadow-2xs backdrop-blur-sm">
+      <div className="pointer-events-none absolute top-3 left-3 z-10 flex max-w-[calc(100%-175px)] items-center gap-2 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-text-muted)] shadow-2xs backdrop-blur-sm">
         <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--ai4j-text-primary)]"><Activity className="h-3 w-3 text-[var(--ai4j-accent)]" /><span>{t("canvas.topology")}</span></span>
         <span className="h-3 w-px shrink-0 bg-[var(--ai4j-border-default)]" />
         <span className="shrink-0">{t("canvas.nodesCount", { count: nodes.length })}</span>
       </div>
-      <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-0.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0.5 text-[11px] shadow-2xs backdrop-blur-sm">
+      <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-0.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0.5 text-[12px] shadow-2xs backdrop-blur-sm">
         <button type="button" onClick={() => stepZoom(-0.1)} title={t("overviewPanel.canvasZoomOut")} aria-label={t("overviewPanel.canvasZoomOut")} className={ctrlCls}><Minus className="h-3 w-3" /></button>
-        <span className="min-w-[38px] text-center font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{zoom.toFixed(1)}x</span>
+        <span className="min-w-[38px] text-center font-mono text-[12px] text-[var(--ai4j-text-muted)]">{zoom.toFixed(1)}x</span>
         <button type="button" onClick={() => stepZoom(0.1)} title={t("overviewPanel.canvasZoomIn")} aria-label={t("overviewPanel.canvasZoomIn")} className={ctrlCls}><Plus className="h-3 w-3" /></button>
         <button type="button" onClick={resetView} title={t("overviewPanel.canvasResetView")} aria-label={t("overviewPanel.canvasResetView")} className={ctrlCls}><Maximize2 className="h-3 w-3" /></button>
       </div>
@@ -214,12 +214,12 @@ export function OrchestrationCanvas({ agents, blueprints = [], squadRuns = [], a
               >
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="flex min-w-0 items-center gap-1.5">{accent.icon}<span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{node.title}</span></div>
-                  <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium", statusCls)}>{node.status === "running" && <Loader2 className="h-2.5 w-2.5 animate-spin" />}{t(statusKey)}</span>
+                  <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[12px] font-medium", statusCls)}>{node.status === "running" && <Loader2 className="h-2.5 w-2.5 animate-spin" />}{t(statusKey)}</span>
                 </div>
-                <div className="mt-1 truncate text-[11px] text-[var(--ai4j-text-muted)]">{node.subtitle}</div>
-                <div className="mt-1.5 flex items-center justify-between gap-1.5 font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+                <div className="mt-1 truncate text-[12px] text-[var(--ai4j-text-muted)]">{node.subtitle}</div>
+                <div className="mt-1.5 flex items-center justify-between gap-1.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                   <span className="truncate">{node.runtimeLabel || accent.label}</span>
-                  <span className="shrink-0">{node.stepCount ? t("overviewPanel.workerStepCount", { count: node.stepCount }) : ""}{node.fileCount ? ` · ${t("overviewPanel.workerFileCount", { count: node.fileCount })}` : ""}{node.durationMs && node.durationMs > 0 ? ` · ${formatDuration(node.durationMs)}` : ""}</span>
+                  <span className="shrink-0">{node.stepCount ? t("overviewPanel.workerStepCount", { count: node.stepCount }) : ""}{node.fileCount ? ` ${t("overviewPanel.workerFileCount", { count: node.fileCount })}` : ""}{node.durationMs && node.durationMs > 0 ? ` ${formatDuration(node.durationMs)}` : ""}</span>
                 </div>
               </button>
             )

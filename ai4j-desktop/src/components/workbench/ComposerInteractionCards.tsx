@@ -107,15 +107,15 @@ export function ComposerInteractionCards(p: ComposerInteractionCardsProps) {
           <button type="button" onClick={p.onToggleQueuedTray} className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/50 cursor-pointer">
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 text-[12px] font-semibold text-zinc-800 dark:text-zinc-100">待发送消息</span>
-              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-zinc-200/85 px-1 font-mono text-[10.5px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">{p.queuedPrompts.length}</span>
-              <span className="truncate text-[11.5px] text-zinc-400">当前任务完成后自动发送</span>
+              <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-zinc-200/85 px-1 font-mono text-[12px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">{p.queuedPrompts.length}</span>
+              <span className="truncate text-[12px] text-zinc-400">当前任务完成后自动发送</span>
             </div>
             {p.queuedTrayExpanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> : <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
           </button>
           {p.queuedTrayExpanded && (
             <div className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/80 dark:border-zinc-800">
               {p.queuedPrompts.map((item) => (
-                <div key={item.id} className="flex items-center justify-between gap-2 px-3.5 py-2 text-[12.5px]">
+                <div key={item.id} className="flex items-center justify-between gap-2 px-3.5 py-2 text-[12px]">
                   <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-200">{item.input}</span>
                   <div className="flex shrink-0 items-center gap-0.5">{queueActions.map(([Icon, title, hoverCls, fn]) => <button key={title} type="button" onClick={() => fn(item)} title={title} className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 cursor-pointer ${hoverCls}`}><Icon className="h-3.5 w-3.5" /></button>)}</div>
                 </div>
@@ -129,9 +129,9 @@ export function ComposerInteractionCards(p: ComposerInteractionCardsProps) {
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex flex-wrap items-center gap-2"><span className="text-[12.5px] font-semibold text-rose-900 dark:text-rose-200">{t("approval.twoStepTitle")}</span><Badge variant="amber">{t(confirming.decision === "always" ? "approval.twoStepDecisionAlways" : "approval.twoStepDecisionAllow")}</Badge></div>
-              <p className="text-[11.5px] leading-relaxed text-rose-800/90 dark:text-rose-200/85">{t("approval.twoStepDesc", { tool: activeApproval.tool })}</p>
-              {activeApproval.command && <pre className="max-h-32 overflow-auto rounded-lg border border-rose-200/80 bg-white/90 px-2.5 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap break-all text-zinc-800 dark:border-rose-900/50 dark:bg-zinc-950/75 dark:text-zinc-200">{activeApproval.command}</pre>}
+              <div className="flex flex-wrap items-center gap-2"><span className="text-[12px] font-semibold text-rose-900 dark:text-rose-200">{t("approval.twoStepTitle")}</span><Badge variant="amber">{t(confirming.decision === "always" ? "approval.twoStepDecisionAlways" : "approval.twoStepDecisionAllow")}</Badge></div>
+              <p className="text-[12px] leading-relaxed text-rose-800/90 dark:text-rose-200/85">{t("approval.twoStepDesc", { tool: activeApproval.tool })}</p>
+              {activeApproval.command && <pre className="max-h-32 overflow-auto rounded-lg border border-rose-200/80 bg-white/90 px-2.5 py-1.5 font-mono text-[12px] whitespace-pre-wrap break-all text-zinc-800 dark:border-rose-900/50 dark:bg-zinc-950/75 dark:text-zinc-200">{activeApproval.command}</pre>}
               <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
                 <Button variant="outline" size="sm" onClick={() => onSetPendingHighRisk(null)}>{t("approval.twoStepCancel")}</Button>
                 <Button variant="destructive" size="sm" onClick={() => confirmHighRisk(confirming)}><ShieldCheck className="h-3.5 w-3.5" /><span>{t("approval.twoStepConfirm")}</span></Button>
@@ -144,22 +144,22 @@ export function ComposerInteractionCards(p: ComposerInteractionCardsProps) {
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span className="shrink-0 text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">{t("approval.title", { tool: activeApproval.tool })}</span>
+              <span className="shrink-0 text-[12px] font-semibold text-amber-900 dark:text-amber-200">{t("approval.title", { tool: activeApproval.tool })}</span>
               <Badge variant={highRisk ? "rose" : isWrite ? "amber" : "default"}>{t(highRisk ? "tools.highRiskBadge" : isWrite ? "tools.writeRiskBadge" : "tools.readRiskBadge")}</Badge>
               {p.approvalsCount > 1 && <Badge variant="amber">{t("approval.queueBadge", { total: p.approvalsCount })}</Badge>}
-              {activeApproval.command && !activeApproval.command.includes("\n") && <code className="min-w-0 truncate rounded-md bg-[var(--ai4j-surface-0)]/85 px-2 py-0.5 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">{activeApproval.command}</code>}
+              {activeApproval.command && !activeApproval.command.includes("\n") && <code className="min-w-0 truncate rounded-md bg-[var(--ai4j-surface-0)]/85 px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{activeApproval.command}</code>}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">{APPROVAL_BUTTONS.map(([dec, variant, labelKey]) => <Button key={dec} variant={variant} size="sm" onClick={() => decide(dec)}>{t(labelKey)}</Button>)}</div>
           </div>
-          {activeApproval.command?.includes("\n") && <pre className="mt-2 max-h-28 overflow-auto rounded-lg bg-[var(--ai4j-surface-0)]/85 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">{activeApproval.command}</pre>}
+          {activeApproval.command?.includes("\n") && <pre className="mt-2 max-h-28 overflow-auto rounded-lg bg-[var(--ai4j-surface-0)]/85 px-2.5 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{activeApproval.command}</pre>}
         </div>
       ))}
       {activeQuestion && (
         <div data-testid="session-question-card" className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-4 py-3">
-          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ai4j-text-primary)]"><HelpCircle className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{activeQuestion.question}</span></div>
-          {activeQuestion.options && activeQuestion.options.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{activeQuestion.options.map((opt, idx) => <Button key={opt} variant="outline" size="sm" onClick={() => submitAnswer(opt)}>{idx < 9 && <span className="mr-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{idx + 1}</span>}<span>{opt}</span></Button>)}</div>}
+          <div className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ai4j-text-primary)]"><HelpCircle className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{activeQuestion.question}</span></div>
+          {activeQuestion.options && activeQuestion.options.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{activeQuestion.options.map((opt, idx) => <Button key={opt} variant="outline" size="sm" onClick={() => submitAnswer(opt)}>{idx < 9 && <span className="mr-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{idx + 1}</span>}<span>{opt}</span></Button>)}</div>}
           <div className="mt-2 flex items-center gap-2">
-            <input type="text" value={p.questionDraft} onChange={(e) => onChangeQuestionDraft(e.target.value)} {...questionIme.compositionProps} onKeyDown={(e) => !questionIme.shouldIgnoreKeyDown(e) && e.key === "Enter" && p.questionDraft.trim() && submitAnswer(p.questionDraft.trim())} placeholder="或直接输入自定义回复..." className="h-8 flex-1 rounded-lg border border-blue-200 bg-white px-3 text-[12.5px] focus:border-blue-400 focus:outline-none dark:border-blue-800 dark:bg-zinc-900" />
+            <input type="text" value={p.questionDraft} onChange={(e) => onChangeQuestionDraft(e.target.value)} {...questionIme.compositionProps} onKeyDown={(e) => !questionIme.shouldIgnoreKeyDown(e) && e.key === "Enter" && p.questionDraft.trim() && submitAnswer(p.questionDraft.trim())} placeholder="或直接输入自定义回复..." className="h-8 flex-1 rounded-lg border border-blue-200 bg-white px-3 text-[12px] focus:border-blue-400 focus:outline-none dark:border-blue-800 dark:bg-zinc-900" />
             <Button variant="primary" size="sm" disabled={!p.questionDraft.trim()} onClick={() => submitAnswer(p.questionDraft.trim())}>提交</Button>
           </div>
         </div>

@@ -32,7 +32,7 @@ function serializeTableAsCsv(matrix: string[][]): string {
   }).join(",")).join("\n")
 }
 
-const MODAL_BTN = "inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+const MODAL_BTN = "inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 
 export function MarkdownTableBlock({ children }: { children?: React.ReactNode }) {
   const { t } = useTranslation()

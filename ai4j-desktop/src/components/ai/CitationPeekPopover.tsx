@@ -26,7 +26,7 @@ export function CitationPeekPopover({ citations, resolveMediaUrl, onOpenCitation
   const rawThumb = firstMedia?.thumbnailUrl || firstMedia?.url || ""
   const resolvedThumb = firstMedia && rawThumb ? (resolveMediaUrl ? resolveMediaUrl(rawThumb) : rawThumb) : ""
   const zoomName = firstMedia?.caption || active.sourceName || active.citationId
-  const locationMeta = [active.sectionTitle, active.pageNumber != null ? t("knowledge.chat.citationPage", { page: active.pageNumber }) : null].filter(Boolean).join(" · ")
+  const locationMeta = [active.sectionTitle, active.pageNumber != null ? t("knowledge.chat.citationPage", { page: active.pageNumber }) : null].filter(Boolean).join(" / ")
   const stepCitation = (delta: number) => setActiveIdx((i) => (i + delta + citations.length) % citations.length)
   const stepClick = (e: React.MouseEvent, delta: number) => {
     e.stopPropagation()
@@ -77,27 +77,27 @@ export function CitationPeekPopover({ citations, resolveMediaUrl, onOpenCitation
               if (!open && citations.length > 1) scheduleOpen()
               else handleOpen()
             }}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 py-[1px] align-middle font-mono text-[10.5px] font-semibold leading-[1.35] text-[var(--ai4j-accent)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 py-[1px] align-middle font-mono text-[12px] font-semibold leading-[1.35] text-[var(--ai4j-accent)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer"
           >
             <BookOpen className="h-2.5 w-2.5 shrink-0" /><span>{pillLabel}</span>
           </button>
         </PopoverTrigger>
       </span>
       <PopoverContent side="top" align="center" sideOffset={6} collisionPadding={12} onOpenAutoFocus={(e) => e.preventDefault()} onKeyDown={handleKeyNavigation} onMouseEnter={cancelTimers} onMouseLeave={scheduleClose} className="w-[320px] max-w-[calc(100vw-32px)] rounded-xl border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3 text-left shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
-        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex shrink-0 items-center rounded bg-[var(--ai4j-accent)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--ai4j-accent-fg)]">{active.citationId}</span>
+            <span className="inline-flex shrink-0 items-center rounded bg-[var(--ai4j-accent)] px-1.5 py-0.5 font-mono text-[12px] font-semibold text-[var(--ai4j-accent-fg)]">{active.citationId}</span>
             <FileText className="h-3 w-3 shrink-0 text-[var(--ai4j-accent)]" />
             <span className="truncate font-medium text-[var(--ai4j-text-secondary)]">{active.datasetName || active.datasetId}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {typeof active.score === "number" && Number.isFinite(active.score) && (
-              <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ai4j-accent)]">{t("knowledge.chat.citationScore", { score: active.score.toFixed(2) })}</span>
+              <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-accent)]">{t("knowledge.chat.citationScore", { score: active.score.toFixed(2) })}</span>
             )}
             {citations.length > 1 && (
               <>
                 <button type="button" aria-label={t("knowledge.chat.prevCitation")} onClick={(e) => stepClick(e, -1)} className="rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><ChevronLeft className="h-3 w-3" /></button>
-                <span className="font-mono text-[10px]">{safeIdx + 1}/{citations.length}</span>
+                <span className="font-mono text-[12px]">{safeIdx + 1}/{citations.length}</span>
                 <button type="button" aria-label={t("knowledge.chat.nextCitation")} onClick={(e) => stepClick(e, 1)} className="rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><ChevronRight className="h-3 w-3" /></button>
               </>
             )}
@@ -110,11 +110,11 @@ export function CitationPeekPopover({ citations, resolveMediaUrl, onOpenCitation
             handleOpen()
           }}
         >
-          <span className="line-clamp-2 text-[12.5px] font-semibold leading-snug text-[var(--ai4j-text-primary)] group-hover/link:text-[var(--ai4j-accent)]">{active.sourceName || active.documentId}</span>
+          <span className="line-clamp-2 text-[12px] font-semibold leading-snug text-[var(--ai4j-text-primary)] group-hover/link:text-[var(--ai4j-accent)]">{active.sourceName || active.documentId}</span>
           <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)] group-hover/link:text-[var(--ai4j-accent)]" />
         </button>
-        {locationMeta && <div className="mt-1 truncate text-[10.5px] text-[var(--ai4j-text-muted)]">{locationMeta}</div>}
-        {active.snippet && <p className="mt-1.5 line-clamp-3 text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">{active.snippet}</p>}
+        {locationMeta && <div className="mt-1 truncate text-[12px] text-[var(--ai4j-text-muted)]">{locationMeta}</div>}
+        {active.snippet && <p className="mt-1.5 line-clamp-3 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{active.snippet}</p>}
         {resolvedThumb && (
           <div className="mt-2 flex items-center gap-2 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-1.5">
             <img
@@ -124,10 +124,10 @@ export function CitationPeekPopover({ citations, resolveMediaUrl, onOpenCitation
                 onZoomImage?.({ src: resolvedThumb, name: zoomName })
               }}
             />
-            <span className="min-w-0 flex-1 text-[11px] text-[var(--ai4j-text-muted)]"><ImageIcon className="mr-1 inline h-3 w-3 text-[var(--ai4j-accent)]" />{firstMedia?.caption || firstMedia?.assetId}</span>
+            <span className="min-w-0 flex-1 text-[12px] text-[var(--ai4j-text-muted)]"><ImageIcon className="mr-1 inline h-3 w-3 text-[var(--ai4j-accent)]" />{firstMedia?.caption || firstMedia?.assetId}</span>
           </div>
         )}
-        <div className="mt-2 text-[10.5px] font-medium text-[var(--ai4j-accent)]">{t("knowledge.chat.citationOpenSource")} →</div>
+        <div className="mt-2 text-[12px] font-medium text-[var(--ai4j-accent)]">{t("knowledge.chat.citationOpenSource")} →</div>
       </PopoverContent>
     </Popover>
   )

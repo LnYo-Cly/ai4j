@@ -30,7 +30,7 @@ export interface RightDockFilesTabProps {
 const ROW_CLS = "flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
 
 const DiffNumbers = ({ added, removed, dot }: { added: number; removed: number; dot?: boolean }) => (
-  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums">
+  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[12px] tabular-nums">
     {dot && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
     {added > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{added}</span>}
     {removed > 0 && <span className="text-rose-500">-{removed}</span>}
@@ -74,7 +74,7 @@ export function RightDockFilesTab({
         <input value={fileFilter} onChange={(e) => onFileFilterChange(e.target.value)} placeholder={t("rightDock.files.filterPlaceholder")} className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ai4j-text-primary)] outline-none placeholder:text-[var(--ai4j-text-dim)]" />
         {modifiedFiles.length > 0 && (
           <Tip content={t("dockModern.changedOnlyTip")}>
-            <button type="button" data-testid="files-changed-only-toggle" onClick={onToggleChangedOnly} className={cn("shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors", changedOnly ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+            <button type="button" data-testid="files-changed-only-toggle" onClick={onToggleChangedOnly} className={cn("shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-[12px] font-medium transition-colors", changedOnly ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
               {t("dockModern.changedOnly")}
             </button>
           </Tip>
@@ -91,7 +91,7 @@ export function RightDockFilesTab({
               return (
                 <button key={mf.path} type="button" onClick={() => onOpenFile(mf.path)} title={mf.path} className={ROW_CLS}>
                   <WorkspaceFileIcon fileName={norm.split("/").pop() || norm} className="h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{norm}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{norm}</span>
                   <DiffNumbers added={mf.added} removed={mf.removed} />
                 </button>
               )

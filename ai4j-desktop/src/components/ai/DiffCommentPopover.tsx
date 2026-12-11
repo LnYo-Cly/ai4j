@@ -53,23 +53,23 @@ export function DiffCommentPopover({
   return (
     <div data-diff-comment-popover="1" className="shrink-0 border-t border-blue-200/80 bg-white/98 px-3 py-2.5 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur-xs dark:border-blue-900/60 dark:bg-[#141418]/98 dark:shadow-[0_-8px_24px_rgba(0,0,0,0.4)]">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[11.5px]">
+        <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
           <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 font-mono font-medium text-blue-700 dark:bg-blue-500/18 dark:text-blue-300">
             <span className="max-w-[160px] truncate">{basename}</span><span>#{normalized.lineTag}</span>
           </span>
           {viewMode === "diff" && (
-            <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium", normalized.side === "deletions" ? "bg-rose-50 text-rose-700 dark:bg-rose-500/16 dark:text-rose-300" : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/16 dark:text-emerald-300")}>
+            <span className={cn("rounded px-1.5 py-0.5 text-[12px] font-medium", normalized.side === "deletions" ? "bg-rose-50 text-rose-700 dark:bg-rose-500/16 dark:text-rose-300" : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/16 dark:text-emerald-300")}>
               {normalized.side === "deletions" ? t("diffReview.diffDeletions") : t("diffReview.diffAdditions")}
             </span>
           )}
-          <span className="truncate text-[11px] text-zinc-400">{t("diffReview.selectedLines", { range: `#${normalized.lineTag}`, count: lineCount })}</span>
+          <span className="truncate text-[12px] text-zinc-400">{t("diffReview.selectedLines", { range: `#${normalized.lineTag}`, count: lineCount })}</span>
         </div>
         <button type="button" onClick={onCancel} title={t("diffReview.clearSelection")} aria-label={t("diffReview.clearSelection")} className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
       {previewLines.length > 0 && (
-        <pre className="mb-2 max-h-[76px] overflow-x-auto overflow-y-hidden rounded-lg border border-zinc-200/80 bg-zinc-50/90 px-2.5 py-1.5 font-mono text-[11px] leading-[1.45] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/75 dark:text-zinc-300">
+        <pre className="mb-2 max-h-[76px] overflow-x-auto overflow-y-hidden rounded-lg border border-zinc-200/80 bg-zinc-50/90 px-2.5 py-1.5 font-mono text-[12px] leading-[1.45] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/75 dark:text-zinc-300">
           {previewLines.join("\n")}{extracted.lineCount > previewLines.length ? "\n..." : ""}
         </pre>
       )}
@@ -88,15 +88,15 @@ export function DiffCommentPopover({
           }
         }}
         placeholder={t("diffReview.placeholder")}
-        className="w-full resize-none rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-blue-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-blue-500"
+        className="w-full resize-none rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-blue-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-blue-500"
       />
       <div className="mt-2 flex items-center justify-end gap-1.5">
         {onSubmitToSideQuestion && (
-          <button type="button" onClick={() => submitWith(onSubmitToSideQuestion)} className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer">
+          <button type="button" onClick={() => submitWith(onSubmitToSideQuestion)} className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer">
             <MessagesSquare className="h-3.5 w-3.5" /><span>{t("diffReview.sendToSideQuestion")}</span>
           </button>
         )}
-        <button type="button" onClick={() => submitWith(onSubmitToComposer)} className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white shadow-2xs transition-colors hover:bg-blue-700 cursor-pointer">
+        <button type="button" onClick={() => submitWith(onSubmitToComposer)} className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[12px] font-medium text-white shadow-2xs transition-colors hover:bg-blue-700 cursor-pointer">
           <MessageSquarePlus className="h-3.5 w-3.5" /><span>{t("diffReview.insertToChat")}</span>
         </button>
       </div>

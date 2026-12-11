@@ -70,14 +70,14 @@ export function KnowledgeWikiPagePane({
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
+                <h3 className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
                   {scopedPage.title || scopedPage.slug}
                 </h3>
                 {scopedPage.humanEdited && (
                   <span
                     data-testid="kb-wiki-human-edited-badge"
                     title={t("knowledgeV3.wiki.humanEditedTip")}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-success)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ai4j-success)]"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-success)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[12px] font-semibold text-[var(--ai4j-success)]"
                   >
                     <ShieldCheck className="h-3 w-3" />
                     {t("knowledgeV3.wiki.humanEditedBadge")}
@@ -124,7 +124,7 @@ export function KnowledgeWikiPagePane({
                 onChange={(e) => onChangeDraftBody(e.target.value)}
                 {...ime.compositionProps}
                 placeholder={t("knowledgeV3.wiki.editBodyPlaceholder")}
-                className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-3 font-mono text-[12.5px] leading-relaxed text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none"
               />
               <div className="flex items-center justify-end gap-2">
                 <Button variant="ghost" size="sm" onClick={onCancelEdit}>
@@ -162,7 +162,7 @@ export function KnowledgeWikiPagePane({
               />
               {scopedPage.neighbors && scopedPage.neighbors.length > 0 && (
                 <div className="mt-4 border-t border-[var(--ai4j-border-subtle)] pt-3 space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[var(--ai4j-text-secondary)]">
+                  <div className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
                     {t("knowledgeV3.wiki.neighborsHeading")}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -171,7 +171,7 @@ export function KnowledgeWikiPagePane({
                         key={n.slug}
                         type="button"
                         onClick={() => onNavigateSlug(n.slug)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[11px] text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-accent)] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[12px] text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-accent)] cursor-pointer"
                       >
                         <Link2 className="h-3 w-3 text-[var(--ai4j-accent)]" />
                         <span>{n.title || n.slug}</span>
@@ -201,7 +201,7 @@ export function KnowledgeWikiPagePane({
       ) : scopedIndex?.indexMarkdown ? (
         <div className="space-y-3" data-testid="kb-wiki-index-view">
           {scopedIndex.recommendedStrategy === "DIRECT_CONTEXT" && (
-            <div className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[11.5px] text-[var(--ai4j-text-secondary)]">
+            <div className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[12px] text-[var(--ai4j-text-secondary)]">
               {t("knowledgeV3.wiki.directContextNote", {
                 chars: scopedIndex.totalChars ?? 0,
               })}

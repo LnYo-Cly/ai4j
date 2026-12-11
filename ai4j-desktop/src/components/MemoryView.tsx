@@ -85,12 +85,12 @@ export function MemoryView({ client, connected, workspaceName, activeSessionId, 
             <div className="flex flex-wrap items-center gap-2">
               <Brain className="h-4 w-4 text-[var(--ai4j-accent)]" />
               <h2 className="text-[15.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("memory.title")}</h2>
-              <Badge variant={data.indexLines >= 200 ? "rose" : data.indexLines >= 160 ? "amber" : "default"} className="font-mono text-[11px]">{t("memory.indexUsage", { lines: data.indexLines })}</Badge>
+              <Badge variant={data.indexLines >= 200 ? "rose" : data.indexLines >= 160 ? "amber" : "default"} className="font-mono text-[12px]">{t("memory.indexUsage", { lines: data.indexLines })}</Badge>
               {forbidGlobalMemory && <Badge variant="amber" data-testid="memory-forbid-global-badge">{t("memoryPolicy.forbidGlobalBadge")}</Badge>}
             </div>
             <p className="text-[12px] text-[var(--ai4j-text-muted)]">{t("memory.subtitle")}</p>
             {(data.projectDir || data.globalDir) && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                 {data.projectDir && <span className="inline-flex items-center gap-1 truncate" title={data.projectDir}><Folder className="h-3 w-3 shrink-0" /><span className="truncate">{data.projectDir}</span></span>}
                 {data.globalDir && <span className="inline-flex items-center gap-1 truncate" title={data.globalDir}><Globe className="h-3 w-3 shrink-0" /><span className="truncate">{data.globalDir}</span></span>}
               </div>
@@ -108,8 +108,8 @@ export function MemoryView({ client, connected, workspaceName, activeSessionId, 
         </div>
         <div data-testid="memory-forbid-global-card">
           <ListRow className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]"
-            title={<><ShieldAlert className="h-3.5 w-3.5 text-amber-500" /><span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{t("memoryPolicy.forbidGlobalTitle")}</span></>}
-            sub={<p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("memoryPolicy.forbidGlobalDesc")}</p>}
+            title={<><ShieldAlert className="h-3.5 w-3.5 text-amber-500" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("memoryPolicy.forbidGlobalTitle")}</span></>}
+            sub={<p className="mt-0.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("memoryPolicy.forbidGlobalDesc")}</p>}
             right={<Switch data-testid="memory-forbid-global-toggle" aria-label={t("memoryPolicy.forbidGlobalTitle")} checked={forbidGlobalMemory} disabled={!connected || busy === "policy"} onCheckedChange={(next) => void runAction("policy", async () => {
               const res = await updateMemoryPolicy(client, { forbidGlobalMemory: next })
               setForbidGlobalMemory(Boolean(res.forbidGlobalMemory))
@@ -127,16 +127,16 @@ export function MemoryView({ client, connected, workspaceName, activeSessionId, 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {TYPE_FILTERS.map(([val, key]) => (
-                <button key={val} type="button" onClick={() => setTypeFilter(val)} className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer", typeFilter === val ? "border-[var(--ai4j-accent)]/50 bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]")}>
+                <button key={val} type="button" onClick={() => setTypeFilter(val)} className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer", typeFilter === val ? "border-[var(--ai4j-accent)]/50 bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]")}>
                   {val !== "all" && <span className={cn("h-1.5 w-1.5 rounded-full", TYPE_DOT[val])} />}<span>{t(key)}</span>
                 </button>
               ))}
             </div>
-            <span className="font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{t("memory.countSummary", { count: filteredMemories.length })}</span>
+            <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{t("memory.countSummary", { count: filteredMemories.length })}</span>
           </div>
         </div>
         {busy === "loading" && data.memories.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 py-14 text-[12.5px] text-[var(--ai4j-text-dim)]"><Loader2 className="h-4 w-4 animate-spin" /><span>{t("common.loading")}</span></div>
+          <div className="flex items-center justify-center gap-2 py-14 text-[12px] text-[var(--ai4j-text-dim)]"><Loader2 className="h-4 w-4 animate-spin" /><span>{t("common.loading")}</span></div>
         ) : filteredMemories.length === 0 ? (
           <EmptyStateCard icon={<Brain className="h-5 w-5 text-[var(--ai4j-text-dim)]" />} title={t(data.memories.length === 0 ? "memory.emptyTitle" : "memory.emptyFiltered")} description={t("memory.emptyDesc")} className="bg-[var(--ai4j-surface-1)]" />
         ) : (

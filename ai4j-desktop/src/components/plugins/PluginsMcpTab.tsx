@@ -35,13 +35,13 @@ export function parseSmartMcpInput(raw: string, t: TFunction): ParsedSmartMcp {
       const tail = u.pathname.split("/").filter(Boolean).pop()
       derived = (tail && tail !== "mcp" && tail !== "sse" ? tail : u.hostname.split(".")[0]).replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 24)
     } catch { /* fallback name */ }
-    return { kind: "url", name: derived || "remote-mcp", type: isSse ? "sse" : "streamable_http", url: trimmed, summary: `${isSse ? "SSE" : "HTTP"} · ${derived}` }
+    return { kind: "url", name: derived || "remote-mcp", type: isSse ? "sse" : "streamable_http", url: trimmed, summary: `${isSse ? "SSE" : "HTTP"} ${derived}` }
   }
   const [cmd = "", ...args] = trimmed.split(/\s+/).filter(Boolean)
-  if (cmd.toLowerCase() === "da" && args[0]?.toLowerCase() === "mcp") return { kind: "command", name: "do-anything", type: "stdio", command: cmd, args, summary: "stdio · do-anything" }
+  if (cmd.toLowerCase() === "da" && args[0]?.toLowerCase() === "mcp") return { kind: "command", name: "do-anything", type: "stdio", command: cmd, args, summary: "stdio do-anything" }
   const pkgBase = (args[args.length - 1] || cmd).replace(/^@[^/]+\//, "").replace(/@[^@]+$/, "").replace(/^(mcp-server-|server-)/, "").replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "")
   const name = (pkgBase && pkgBase !== "." ? pkgBase.slice(0, 24) : cmd.replace(/[^a-zA-Z0-9_-]/g, "-")) || "local-mcp"
-  return { kind: "command", name, type: "stdio", command: cmd, args, summary: `stdio · ${name}` }
+  return { kind: "command", name, type: "stdio", command: cmd, args, summary: `stdio ${name}` }
 }
 
 export interface PluginsMcpTabProps {
@@ -62,12 +62,12 @@ export function PluginsMcpTab({
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-[12px] text-[var(--ai4j-text-muted)]">
         <div className="flex flex-wrap items-center gap-2">
           <span>{t("pluginsView.mcp.enabledSummary", { enabled: mcpGateway?.enabledCount ?? 0, total: servers.length })}</span>
-          <span className="text-[var(--ai4j-border-strong)]">·</span>
+          
           <span>{t("pluginsView.mcp.connectedSummary", { count: mcpGateway?.connectedCount ?? 0 })}</span>
-          {(mcpGateway?.reuseHits ?? 0) > 0 && <><span className="text-[var(--ai4j-border-strong)]">·</span><span>{t("pluginsView.mcp.reuseHits", { count: mcpGateway?.reuseHits ?? 0 })}</span></>}
+          {(mcpGateway?.reuseHits ?? 0) > 0 && <><span>{t("pluginsView.mcp.reuseHits", { count: mcpGateway?.reuseHits ?? 0 })}</span></>}
         </div>
         <div className="inline-flex items-center gap-2">
-          <span className="text-[11.5px] text-[var(--ai4j-text-dim)]">{t("pluginsView.mcp.exposureMode")}</span>
+          <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.mcp.exposureMode")}</span>
           <SegmentedControl<"gateway" | "eager"> size="xs" disabled={mcpBusy !== null} value={mcpGateway?.toolMode === "eager" ? "eager" : "gateway"}
             onValueChange={(mode) => { if (onChangeMcpMode) void onMcpAction(`mode:${mode}`, () => onChangeMcpMode(mode)) }}
             options={[{ value: "gateway", label: t("pluginsView.mcp.modeGateway") }, { value: "eager", label: t("pluginsView.mcp.modeEager") }]} />
@@ -89,11 +89,11 @@ export function PluginsMcpTab({
               <ListRow key={srv.name} className="px-5 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
                 title={<>
                   <span className={cn("h-2 w-2 shrink-0 rounded-full", !srv.enabled ? "bg-[var(--ai4j-border-strong)]" : srv.connected ? "bg-emerald-500" : liveCircuit ? "bg-amber-400" : "bg-rose-500")} />
-                  <span className="truncate text-[13.5px] font-medium text-[var(--ai4j-text-primary)]">{srv.name}</span>
-                  <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{srv.transport}</span>
-                  <span className={cn("text-[11.5px]", !srv.enabled ? "text-[var(--ai4j-text-dim)]" : srv.connected ? "text-emerald-600 dark:text-emerald-400" : liveCircuit ? "text-amber-600 dark:text-amber-400" : "text-[var(--ai4j-danger)]")}>{statusLabel}</span>
+                  <span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{srv.name}</span>
+                  <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{srv.transport}</span>
+                  <span className={cn("text-[12px]", !srv.enabled ? "text-[var(--ai4j-text-dim)]" : srv.connected ? "text-emerald-600 dark:text-emerald-400" : liveCircuit ? "text-amber-600 dark:text-amber-400" : "text-[var(--ai4j-danger)]")}>{statusLabel}</span>
                 </>}
-                sub={<>{endpoint && <p className="mt-0.5 truncate pl-4 font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{endpoint}</p>}{srv.enabled && srv.lastError && !srv.connected && <p className="mt-0.5 truncate pl-4 text-[11.5px] text-[var(--ai4j-danger)]">{srv.lastError}</p>}</>}
+                sub={<>{endpoint && <p className="mt-0.5 truncate pl-4 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{endpoint}</p>}{srv.enabled && srv.lastError && !srv.connected && <p className="mt-0.5 truncate pl-4 text-[12px] text-[var(--ai4j-danger)]">{srv.lastError}</p>}</>}
                 right={<>
                   <Switch checked={srv.enabled} disabled={mcpBusy !== null} aria-label={t("pluginsView.mcp.toggleAria", { name: srv.name })} onCheckedChange={() => onToggleMcp && void onMcpAction(`toggle:${srv.name}`, () => onToggleMcp(srv.name, !srv.enabled))} />
                   <RowActionMenu title={t("pluginsView.actions.moreActions")}>
@@ -128,7 +128,7 @@ export function SmartMcpModal({
       <DialogContent hideClose placement="top" className="max-w-lg overflow-hidden p-0">
         <div className="border-b border-[var(--ai4j-border-subtle)] px-4 py-3.5">
           <div className="flex items-center justify-between gap-2">
-            <DialogTitle className="text-[13.5px]">{editingServerName ? t("pluginsView.mcpModal.editTitle", { name: editingServerName }) : t("pluginsView.mcpModal.addTitle")}</DialogTitle>
+            <DialogTitle className="text-[14px]">{editingServerName ? t("pluginsView.mcpModal.editTitle", { name: editingServerName }) : t("pluginsView.mcpModal.addTitle")}</DialogTitle>
             <ModalCloseButton onClick={() => onOpenChange(false)} />
           </div>
           <textarea autoFocus rows={parsedSmart.kind === "json" ? 5 : 2} value={smartInput} onChange={(e) => onSmartInputChange(e.target.value)} placeholder={t("pluginsView.mcpModal.inputPlaceholder")}
@@ -136,21 +136,21 @@ export function SmartMcpModal({
               if (e.key === "Escape") onOpenChange(false)
               if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void onSave()
             }}
-            className="mt-2.5 w-full resize-none rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 font-mono text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)]" />
+            className="mt-2.5 w-full resize-none rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 font-mono text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)]" />
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-[var(--ai4j-text-dim)]">{t("pluginsView.mcpModal.presetsLabel")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.mcpModal.presetsLabel")}</span>
             <button type="button" onClick={() => {
               onSmartInputChange("da mcp")
               onOverrideNameChange("")
               onOverrideTransportChange("auto")
               onClearError()
-            }} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors cursor-pointer", smartInput.trim() === "da mcp" ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)]")}>
+            }} className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[12px] transition-colors cursor-pointer", smartInput.trim() === "da mcp" ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)]")}>
               <Plug className="h-3 w-3 text-[var(--ai4j-accent)]" /><span className="font-mono">da mcp</span><span className="text-[var(--ai4j-text-dim)]">{t("pluginsView.mcpModal.presetDoAnything")}</span>
             </button>
           </div>
-          <p className="mt-1.5 text-[11px] text-[var(--ai4j-text-dim)]">{t("pluginsView.mcpModal.inputHintPrefix")}<code className="font-mono">mcpServers</code>{t("pluginsView.mcpModal.inputHintSuffix")}</p>
+          <p className="mt-1.5 text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.mcpModal.inputHintPrefix")}<code className="font-mono">mcpServers</code>{t("pluginsView.mcpModal.inputHintSuffix")}</p>
           {parsedSmart.summary && (
-            <div className="mt-2 flex items-center justify-between text-[11.5px] text-[var(--ai4j-text-muted)]">
+            <div className="mt-2 flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]">
               <span>{t("pluginsView.mcpModal.detected", { summary: parsedSmart.summary })}</span>
               {parsedSmart.kind !== "json" && <button type="button" onClick={onToggleCustomOpen} className="inline-flex items-center gap-0.5 text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">{customOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}<span>{t("pluginsView.mcpModal.customToggle")}</span></button>}
             </div>
@@ -162,7 +162,7 @@ export function SmartMcpModal({
                 options={[{ value: "auto", label: t("pluginsView.mcpModal.transportAuto") }, { value: "stdio", label: "stdio" }, { value: "streamable_http", label: "HTTP" }, { value: "sse", label: "sse" }]} />
             </div>
           )}
-          {mcpFormError && <p className="mt-2 text-[11.5px] text-[var(--ai4j-danger)]">{mcpFormError}</p>}
+          {mcpFormError && <p className="mt-2 text-[12px] text-[var(--ai4j-danger)]">{mcpFormError}</p>}
         </div>
         <div className="flex items-center justify-end gap-2 bg-[var(--ai4j-surface-1)] px-4 py-2.5">
           <ModalFooterButtons cancelLabel={t("pluginsView.actions.cancel")} submitLabel={t(saving ? "pluginsView.actions.saving" : "pluginsView.actions.save")} onCancel={() => onOpenChange(false)} onSubmit={() => void onSave()} submitDisabled={parsedSmart.kind === "empty" || saving} />

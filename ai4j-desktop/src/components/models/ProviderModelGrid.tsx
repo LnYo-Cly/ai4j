@@ -35,7 +35,7 @@ export interface ProviderModelGridProps {
 }
 
 const TOOLBAR_BTN_CLS =
-  "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"
+  "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"
 const hasReasoning = (m: ModelDescriptor) => Boolean(m.reasoning) || (m.reasoningLevels?.length ?? 0) > 0
 
 export function ProviderModelGrid({
@@ -68,20 +68,20 @@ export function ProviderModelGrid({
           <>
             <div className="flex min-w-0 items-center gap-2.5">
               <span className={cn("h-2 w-2 shrink-0 rounded-full", group.active ? "bg-emerald-500" : "bg-[var(--ai4j-border-strong)]")} />
-              <span className="truncate text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">{group.title}</span>
-              <span className="shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-text-secondary)]">{protocolLabel(group.protocol)}</span>
-              {group.baseUrl && <span className="hidden truncate font-mono text-[11px] text-[var(--ai4j-text-dim)] sm:inline">{formatHost(group.baseUrl)}</span>}
+              <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{group.title}</span>
+              <span className="shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{protocolLabel(group.protocol)}</span>
+              {group.baseUrl && <span className="hidden truncate font-mono text-[12px] text-[var(--ai4j-text-dim)] sm:inline">{formatHost(group.baseUrl)}</span>}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {group.models.length > 2 && (
                 <>
-                  <div className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[11.5px]">
+                  <div className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px]">
                     <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
-                    <input type="text" value={modelQuery} onChange={(e) => onChangeModelQuery(e.target.value)} placeholder={t("modelsView.filterModelsPlaceholder")} className="w-24 bg-transparent text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
+                    <input type="text" value={modelQuery} onChange={(e) => onChangeModelQuery(e.target.value)} placeholder={t("modelsView.filterModelsPlaceholder")} className="w-24 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
                   </div>
                   <div className="inline-flex items-center rounded-lg bg-[var(--ai4j-surface-2)] p-0.5">
                     {([["all", "common.all"], ["reasoning", "modelsView.filterReasoning"], ["multimodal", "modelsView.filterMultimodal"], ["large", "modelsView.filterLarge"]] as const).map(([id, key]) => (
-                      <button key={id} type="button" onClick={() => onChangeCapabilityFilter(id)} className={cn("rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer", capabilityFilter === id ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+                      <button key={id} type="button" onClick={() => onChangeCapabilityFilter(id)} className={cn("rounded-md px-1.5 py-0.5 text-[12px] transition-colors cursor-pointer", capabilityFilter === id ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
                         {t(key)}
                       </button>
                     ))}
@@ -99,7 +99,7 @@ export function ProviderModelGrid({
             render: (m) => (
               <div className="flex min-w-0 items-center gap-2">
                 <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", group.active && activeModel === m.id ? "bg-emerald-500" : "bg-[var(--ai4j-border-strong)]")} />
-                <span className="truncate font-mono text-[12.5px] font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={m.id} query={modelQuery} /></span>
+                <span className="truncate font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={m.id} query={modelQuery} /></span>
               </div>
             ),
             footer: <span>{t("modelsView.modelsCount", { count: filteredModels.length })}</span>,
@@ -121,7 +121,7 @@ export function ProviderModelGrid({
             render: (m) => (
               <div className="font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
                 {formatWindow(m.contextWindow)}
-                {(m.maxOutputTokens ?? 0) > 0 && <span className="ml-1 text-[10.5px] text-[var(--ai4j-text-dim)]">/ {formatWindow(m.maxOutputTokens)} out</span>}
+                {(m.maxOutputTokens ?? 0) > 0 && <span className="ml-1 text-[12px] text-[var(--ai4j-text-dim)]">/ {formatWindow(m.maxOutputTokens)} out</span>}
               </div>
             ),
             footer: <span>{t("modelsView.maxContextFooter", { value: formatWindow(maxCtx) })}</span>,
@@ -134,12 +134,12 @@ export function ProviderModelGrid({
               const failoverCount = modelFailoverCounts?.[m.id.toLowerCase()] ?? 0
               return (
                 <div className="flex items-center gap-1.5">
-                  <label title={t("modelsRuntimes.workerAllowTip")} className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--ai4j-text-secondary)]">
+                  <label title={t("modelsRuntimes.workerAllowTip")} className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--ai4j-text-secondary)]">
                     <input type="checkbox" data-testid={`worker-whitelist-${group.title}-${m.id}`} checked={checked} disabled={busyWhitelistKey === wlKey} onChange={(e) => void onToggleWorkerWhitelist(group.title, m.id, e.target.checked)} className="h-3.5 w-3.5 cursor-pointer rounded accent-[var(--ai4j-accent)]" />
                     <span>{checked ? t("modelsRuntimes.workerAllowed") : "Worker"}</span>
                   </label>
                   {checked && failoverCount >= 2 && (
-                    <span data-testid={`failover-pool-${m.id}`} className="rounded-full bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <span data-testid={`failover-pool-${m.id}`} className="rounded-full bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[12px] font-medium text-emerald-600 dark:text-emerald-400">
                       {t("modelsRuntimes.failoverPoolBadge", { count: failoverCount })}
                     </span>
                   )}
@@ -153,7 +153,7 @@ export function ProviderModelGrid({
               group.active && activeModel === m.id ? (
                 <span className="inline-flex items-center justify-end gap-1 text-[12px] font-medium text-emerald-600 dark:text-emerald-400"><Check className="h-3.5 w-3.5" />{t("modelsView.inUse")}</span>
               ) : (
-                <button type="button" disabled={saving} onClick={() => void onSelectModel({ provider: group.provider, protocol: group.protocol, model: m.id, baseUrl: group.baseUrl, reasoningEffort: currentEffort, contextWindow: m.contextWindow || undefined, maxOutputTokens: m.maxOutputTokens || undefined })} className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+                <button type="button" disabled={saving} onClick={() => void onSelectModel({ provider: group.provider, protocol: group.protocol, model: m.id, baseUrl: group.baseUrl, reasoningEffort: currentEffort, contextWindow: m.contextWindow || undefined, maxOutputTokens: m.maxOutputTokens || undefined })} className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
                   {t("modelsView.switchModel")}
                 </button>
               ),

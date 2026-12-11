@@ -48,7 +48,7 @@ export function WorkspacePickerPopover({ workspaceName, activeWorkspacePath, wor
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="workspace-picker-trigger" title={isNoProject ? t("workspacePicker.noProjectDesc") : activeWorkspacePath || t("workspacePicker.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-primary)]", dense ? "text-[11px] sm:text-[12px]" : "text-[12px]", dense)}>
+        <button type="button" data-testid="workspace-picker-trigger" title={isNoProject ? t("workspacePicker.noProjectDesc") : activeWorkspacePath || t("workspacePicker.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-primary)]", dense ? "text-[12px] sm:text-[12px]" : "text-[12px]", dense)}>
           <TriggerIcon className={cn("shrink-0", dense ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5", switchingWorkspacePath ? "animate-spin text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)]")} />
           <span className={cn("truncate font-medium", dense ? "max-w-[84px] sm:max-w-[150px]" : "max-w-[110px] sm:max-w-[160px]")}>{displayLabel}</span>
           <ChevronDown className={cn("shrink-0 text-[var(--ai4j-text-dim)] transition-transform", dense ? "h-2.5 w-2.5 sm:h-3 sm:w-3" : "h-3 w-3", open && "rotate-180")} />
@@ -65,7 +65,7 @@ export function WorkspacePickerPopover({ workspaceName, activeWorkspacePath, wor
             const label = ws.workspaceName ? resolveDisplayWorkspaceName(ws.workspaceName, defaultWsLabel) : wsPath.split(/[\\/]/).filter(Boolean).pop() || wsPath
             const Icon = SOURCE_ICONS[ws.sourceType || ""] ?? Folder
             return (
-              <button key={wsPath} type="button" title={wsPath} onClick={() => closeAnd(selected ? undefined : () => onSwitchWorkspace(wsPath))} className={cn(MENU_ROW_BASE, "px-2.5 py-1.5 text-[12.5px]", selected ? ROW_TONE_ACTIVE : ROW_TONE_IDLE)}>
+              <button key={wsPath} type="button" title={wsPath} onClick={() => closeAnd(selected ? undefined : () => onSwitchWorkspace(wsPath))} className={cn(MENU_ROW_BASE, "px-2.5 py-1.5 text-[12px]", selected ? ROW_TONE_ACTIVE : ROW_TONE_IDLE)}>
                 <Icon className={cn("h-3.5 w-3.5 shrink-0", selected ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
                 {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
@@ -74,8 +74,8 @@ export function WorkspacePickerPopover({ workspaceName, activeWorkspacePath, wor
           })}
         </div>
         <div className="border-t border-[var(--ai4j-border-subtle)] p-1">
-          <button type="button" data-testid="workspace-picker-new-project" onClick={() => closeAnd(onOpenCreateWorkspace)} className={cn(MENU_ROW_BASE, "px-2.5 py-1.5 text-[12.5px]", ROW_TONE_IDLE)}><FolderPlus className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /><span>{t("workspacePicker.newProject")}</span></button>
-          <button type="button" data-testid="workspace-picker-no-project" onClick={() => closeAnd(isNoProject ? undefined : onSelectNoProject)} className={cn(MENU_ROW_BASE, "mt-0.5 px-2.5 py-1.5 text-[12.5px]", isNoProject ? ROW_TONE_ACTIVE : ROW_TONE_IDLE)}>
+          <button type="button" data-testid="workspace-picker-new-project" onClick={() => closeAnd(onOpenCreateWorkspace)} className={cn(MENU_ROW_BASE, "px-2.5 py-1.5 text-[12px]", ROW_TONE_IDLE)}><FolderPlus className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /><span>{t("workspacePicker.newProject")}</span></button>
+          <button type="button" data-testid="workspace-picker-no-project" onClick={() => closeAnd(isNoProject ? undefined : onSelectNoProject)} className={cn(MENU_ROW_BASE, "mt-0.5 px-2.5 py-1.5 text-[12px]", isNoProject ? ROW_TONE_ACTIVE : ROW_TONE_IDLE)}>
             <FolderX className={cn("h-3.5 w-3.5 shrink-0", isNoProject ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
             <span className="min-w-0 flex-1 truncate">{t("workspacePicker.noProject")}</span>
             {isNoProject && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}

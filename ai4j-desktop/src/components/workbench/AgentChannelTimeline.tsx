@@ -97,7 +97,7 @@ export function AgentChannelTimeline({
           type="button"
           onClick={() => setFilterWorkerId("all")}
           className={cn(
-            "shrink-0 cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+            "shrink-0 cursor-pointer rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors",
             filterWorkerId === "all"
               ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
               : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
@@ -116,7 +116,7 @@ export function AgentChannelTimeline({
                 setTargetWorkerId(act.id)
               }}
               className={cn(
-                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11px] transition-colors",
+                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] transition-colors",
                 filterWorkerId === act.id
                   ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]"
                   : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
@@ -152,7 +152,7 @@ export function AgentChannelTimeline({
                       : "mr-4 border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
                 )}
               >
-                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[12px]">
                   <div className="flex min-w-0 items-center gap-1 font-medium text-[var(--ai4j-text-primary)]">
                     {msg.kind === "escalation" ? <AlertTriangle className="h-3 w-3 shrink-0 text-amber-500" /> : msg.kind === "steer" ? <MessageSquarePlus className="h-3 w-3 shrink-0 text-[var(--ai4j-accent)]" /> : null}
                     <span className="truncate">{msg.sender}</span>
@@ -160,8 +160,8 @@ export function AgentChannelTimeline({
                     <span className="truncate text-[var(--ai4j-text-secondary)]">{msg.recipient}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <Badge variant={badge.variant} className="text-[9.5px]">{t(badge.key)}</Badge>
-                    {msg.timestamp && <span className="font-mono text-[10px] text-[var(--ai4j-text-dim)]">{msg.timestamp}</span>}
+                    <Badge variant={badge.variant} className="text-[12px]">{t(badge.key)}</Badge>
+                    {msg.timestamp && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{msg.timestamp}</span>}
                   </div>
                 </div>
                 <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed text-[var(--ai4j-text-secondary)]">{msg.text}</p>
@@ -170,7 +170,7 @@ export function AgentChannelTimeline({
                     <button
                       type="button"
                       onClick={() => onSelectWorker(msg.workerId!)}
-                      className="cursor-pointer text-[10.5px] font-medium text-[var(--ai4j-accent)] hover:underline"
+                      className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline"
                     >
                       {t("overviewPanel.workerViewDetail")} →
                     </button>
@@ -184,7 +184,7 @@ export function AgentChannelTimeline({
 
       <div className="shrink-0 space-y-1.5 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5">
         {sendError && (
-          <div data-testid="channel-steer-error" role="alert" className="flex items-start gap-1.5 rounded-xl border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-danger)]">
+          <div data-testid="channel-steer-error" role="alert" className="flex items-start gap-1.5 rounded-xl border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-danger)]">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0 flex-1 break-words">{sendError}</span>
           </div>
@@ -196,14 +196,14 @@ export function AgentChannelTimeline({
                 aria-label={t("overviewPanel.workerViewChannel")}
                 value={resolvedTarget.id}
                 onChange={(e) => setTargetWorkerId(e.target.value)}
-                className="max-w-[110px] shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-accent)] focus:outline-none"
+                className="max-w-[110px] shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-accent)] focus:outline-none"
               >
                 {steerableWorkers.map((w) => (
                   <option key={w.id} value={w.id}>@{w.label || w.id}</option>
                 ))}
               </select>
             ) : (
-              <span className="max-w-[110px] shrink-0 truncate rounded-md bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--ai4j-accent)]">
+              <span className="max-w-[110px] shrink-0 truncate rounded-md bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-[12px] font-medium text-[var(--ai4j-accent)]">
                 @{resolvedTarget.label || resolvedTarget.id}
               </span>
             )}
@@ -237,7 +237,7 @@ export function AgentChannelTimeline({
             </button>
           </div>
         ) : (
-          <div className="px-1 py-0.5 text-center text-[11px] text-[var(--ai4j-text-dim)]">
+          <div className="px-1 py-0.5 text-center text-[12px] text-[var(--ai4j-text-dim)]">
             {t("overviewPanel.channelReadonlyHint")}
           </div>
         )}

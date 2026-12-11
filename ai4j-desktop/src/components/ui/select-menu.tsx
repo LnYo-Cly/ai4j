@@ -49,7 +49,7 @@ export function SelectMenu({
           disabled={disabled}
           className={cn(
             "inline-flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-left text-[var(--ai4j-text-primary)] shadow-2xs transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
-            size === "sm" ? "h-7 px-2 text-[11.5px]" : "h-8 px-2.5 text-[12px]",
+            size === "sm" ? "h-7 px-2 text-[12px]" : "h-8 px-2.5 text-[12px]",
             className,
           )}
         >
@@ -73,7 +73,7 @@ export function SelectMenu({
               )}
             >
               <span className="flex-1 truncate">{opt.label}</span>
-              {opt.hint && <span className="font-mono text-[10.5px] text-zinc-400">{opt.hint}</span>}
+              {opt.hint && <span className="font-mono text-[12px] text-zinc-400">{opt.hint}</span>}
               {active && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />}
             </DropdownMenuItem>
           )

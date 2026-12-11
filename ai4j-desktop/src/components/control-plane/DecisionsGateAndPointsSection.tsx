@@ -72,13 +72,13 @@ export function DecisionsGateAndPointsSection({
                       : drifted ? <Badge variant="rose"><AlertTriangle className="mr-1 h-3 w-3" />{t("decisions.pointDigestDrift")}</Badge>
                       : <Badge variant="emerald"><CheckCircle2 className="mr-1 h-3 w-3" />{t("decisions.pointDigestMatched")}</Badge>}
                   </div>
-                  {point.description && <div className="text-[11.5px] text-zinc-500 dark:text-zinc-400">{point.description}</div>}
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-zinc-400">
+                  {point.description && <div className="text-[12px] text-zinc-500 dark:text-zinc-400">{point.description}</div>}
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] text-zinc-400">
                     <span>{t("decisions.pointDigestLabel", { digest })}</span>
-                    {point.effectiveProviderId && <span>· {t("decisions.pointProviderLabel", { provider: point.effectiveProviderId })}</span>}
+                    {point.effectiveProviderId && <span> {t("decisions.pointProviderLabel", { provider: point.effectiveProviderId })}</span>}
                   </div>
                   {drifted && (
-                    <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-rose-200/80 bg-rose-50/70 px-2.5 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                    <div className="mt-1 flex flex-wrap items-center gap-2 rounded-lg border border-rose-200/80 bg-rose-50/70 px-2.5 py-1.5 text-[12px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
                       <span className="flex-1">{t("decisions.pointDigestDriftHint")}</span>
                       <Button size="sm" variant="outline" disabled={pointBusy} data-testid={`decisions-point-sync-${point.pointId}`} onClick={() => void onSyncPointDigest(point)}><RefreshCw className="h-3 w-3" /><span>{t("decisions.pointSyncDigest")}</span></Button>
                     </div>
@@ -91,11 +91,11 @@ export function DecisionsGateAndPointsSection({
         </div>
         {recentEvaluations.length > 0 && (
           <div className="border-t border-zinc-100 bg-[#FAFAFB] px-5 py-2.5 dark:border-zinc-800/70 dark:bg-[#111113]">
-            <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-zinc-400">{t("decisions.pointRecentTitle")}</div>
+            <div className="mb-1.5 text-[12px] font-medium uppercase tracking-wide text-zinc-400">{t("decisions.pointRecentTitle")}</div>
             <div className="space-y-1">
               {recentEvaluations.slice(0, 3).map((ev, idx) => (
-                <div key={ev.eventId || `${ev.pointId}-${idx}`} className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                  <span className="truncate">{ev.pointId} · {ev.status || "OK"}{ev.model ? ` (${ev.model})` : ""}</span>
+                <div key={ev.eventId || `${ev.pointId}-${idx}`} className="flex items-center justify-between gap-2 font-mono text-[12px] text-zinc-500 dark:text-zinc-400">
+                  <span className="truncate">{ev.pointId} {ev.status || "OK"}{ev.model ? ` (${ev.model})` : ""}</span>
                   {typeof ev.latencyMs === "number" && <span className="shrink-0 text-zinc-400">{ev.latencyMs}ms</span>}
                 </div>
               ))}
@@ -110,16 +110,16 @@ export function DecisionsGateAndPointsSection({
             <div data-testid="decisions-gate-mode"><SegmentedControl value={gate.mode} options={gateOptions} onValueChange={(mode) => setGate((g) => ({ ...g, mode }))} fullWidth size="sm" /></div>
           </FieldRow>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">{t("decisions.gateProviderLabel")}</label>
+            <label className="text-[12px] font-medium text-zinc-600 dark:text-zinc-300">{t("decisions.gateProviderLabel")}</label>
             <div data-testid="decisions-gate-provider"><SelectMenu value={gate.provider} options={providerOptions} onValueChange={(provider) => setGate((g) => ({ ...g, provider }))} disabled={gate.mode === "off"} size="sm" className="min-w-[180px]" /></div>
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">{t("decisions.gateConfidenceLabel")}</label>
-              <span data-testid="decisions-gate-confidence-value" className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11.5px] font-medium text-zinc-800 dark:bg-white/[0.08] dark:text-zinc-200">{gate.confidence.toFixed(2)}</span>
+              <label className="text-[12px] font-medium text-zinc-600 dark:text-zinc-300">{t("decisions.gateConfidenceLabel")}</label>
+              <span data-testid="decisions-gate-confidence-value" className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[12px] font-medium text-zinc-800 dark:bg-white/[0.08] dark:text-zinc-200">{gate.confidence.toFixed(2)}</span>
             </div>
             <input type="range" min={0.5} max={1} step={0.05} value={gate.confidence} disabled={gate.mode === "off"} data-testid="decisions-gate-confidence" aria-label={t("decisions.gateConfidenceLabel")} onChange={(e) => setGate((g) => ({ ...g, confidence: clampConf(Number(e.target.value)) }))} className="h-1.5 w-full cursor-pointer accent-emerald-600 disabled:cursor-not-allowed disabled:opacity-45" />
-            <p className="text-[11px] text-zinc-400">{t("decisions.gateConfidenceHint")}</p>
+            <p className="text-[12px] text-zinc-400">{t("decisions.gateConfidenceHint")}</p>
           </div>
         </div>
         <div className="flex items-center justify-end border-t border-zinc-100 bg-[#FAFAFB] px-5 py-3 dark:border-zinc-800/70 dark:bg-[#111113]">

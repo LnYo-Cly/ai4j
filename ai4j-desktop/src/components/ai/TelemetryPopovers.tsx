@@ -47,9 +47,9 @@ function ContextRingSvg({ percent }: { percent: number }) {
 function DetailAccordion({ open, onToggle, title, summary, children }: { open: boolean; onToggle: () => void; title: string; summary: string; children: ReactNode }) {
   return (
     <div>
-      <button type="button" onClick={onToggle} className="flex w-full items-center justify-between rounded-lg px-1.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+      <button type="button" onClick={onToggle} className="flex w-full items-center justify-between rounded-lg px-1.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
         <span className="flex items-center gap-1 font-medium"><ChevronRight className={cn("h-3.5 w-3.5 text-[var(--ai4j-text-dim)] transition-transform", open && "rotate-90")} /><span>{title}</span></span>
-        <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{summary}</span>
+        <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{summary}</span>
       </button>
       {open && <div className="mt-1 ml-4 space-y-1 border-l border-[var(--ai4j-border-default)] pl-2.5">{children}</div>}
     </div>
@@ -132,16 +132,16 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="context-window-trigger" title={triggerTitle} aria-label={triggerTitle} className={cn("inline-flex h-6 items-center gap-1 rounded-md px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer sm:h-7 sm:rounded-lg sm:px-2", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+        <button type="button" data-testid="context-window-trigger" title={triggerTitle} aria-label={triggerTitle} className={cn("inline-flex h-6 items-center gap-1 rounded-md px-1.5 font-mono text-[12px] tabular-nums transition-colors cursor-pointer sm:h-7 sm:rounded-lg sm:px-2", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
           <ContextRingSvg percent={contextPct} /><span>{contextPct}%</span>
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" data-testid="context-window-popover" className="w-[348px] max-w-[calc(100vw-24px)] rounded-2xl p-3.5 text-left text-[12px]">
         <div className="space-y-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] text-[var(--ai4j-text-muted)]">{t("contextPopover.windowLabel")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-muted)]">{t("contextPopover.windowLabel")}</span>
             <div className="flex items-center gap-1.5">
-              <span className="font-mono text-[11.5px] font-medium text-[var(--ai4j-text-primary)]">{windowSourceLabel} · {fmtTok(effectiveLimit, "K")}</span>
+              <span className="font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{windowSourceLabel} {fmtTok(effectiveLimit, "K")}</span>
               {onRefreshModelMeta && (
                 <Tip content={t("contextPopover.refreshMetaTip")}>
                   <button type="button" disabled={refreshingModelMeta} aria-label={t("contextPopover.refreshMetaTip")} onClick={() => onRefreshModelMeta()} className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer"><RefreshCw className={cn("h-3 w-3", refreshingModelMeta && "animate-spin")} /></button>
@@ -150,9 +150,9 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
             </div>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] text-[var(--ai4j-text-muted)]">{t("contextPopover.autoCompactAt")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-muted)]">{t("contextPopover.autoCompactAt")}</span>
             <div className="flex items-center gap-2">
-              <SelectMenu size="sm" value={String(thresholdPercent)} options={thresholdOptions.map((pct) => ({ value: String(pct), label: `${pct}%` }))} onValueChange={(val) => Number.isFinite(Number(val)) && onUpdateAutoCompact?.(compactEnabled, Number(val))} className="h-6 min-w-[64px] px-1.5 font-mono text-[11.5px]" contentClassName="min-w-[84px]" />
+              <SelectMenu size="sm" value={String(thresholdPercent)} options={thresholdOptions.map((pct) => ({ value: String(pct), label: `${pct}%` }))} onValueChange={(val) => Number.isFinite(Number(val)) && onUpdateAutoCompact?.(compactEnabled, Number(val))} className="h-6 min-w-[64px] px-1.5 font-mono text-[12px]" contentClassName="min-w-[84px]" />
               <Switch size="sm" aria-label={t("contextPopover.autoCompactSwitchAria")} checked={compactEnabled} onCheckedChange={(next) => onUpdateAutoCompact?.(next, thresholdPercent)} className={compactEnabled ? "bg-[var(--ai4j-accent)]" : undefined} />
             </div>
           </div>
@@ -160,7 +160,7 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
 
         <div className="mt-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{t("contextPopover.sectionTitle")}</span>
+            <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{t("contextPopover.sectionTitle")}</span>
             <span className="font-mono text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{fmtTok(breakdown.usedTokens)} / {fmtTok(effectiveLimit, "k")} ({contextPct}%)</span>
           </div>
           <div className="relative mt-2.5">
@@ -170,11 +170,11 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
             </div>
             {compactEnabled && <div title={t("contextPopover.thresholdTitle", { pct: thresholdPercent })} style={{ left: `${thresholdPercent}%` }} className="pointer-events-none absolute -top-0.5 -bottom-0.5 w-[2px] -translate-x-1/2 rounded-full bg-[var(--ai4j-text-primary)]" />}
           </div>
-          <div className="mt-3 space-y-1.5 text-[11.5px]">
+          <div className="mt-3 space-y-1.5 text-[12px]">
             {breakdownRows.map((row) => (
               <div key={row.key} title={row.title} className={cn("flex items-center justify-between gap-2", row.dim && "pt-0.5 text-[var(--ai4j-text-dim)]")}>
                 <span className={cn("flex min-w-0 items-center gap-2", !row.dim && "text-[var(--ai4j-text-secondary)]")}><span className={cn("h-2 w-2 shrink-0 rounded-[2px]", row.swatch)} /><span className="truncate">{row.label}</span></span>
-                <span className="flex shrink-0 items-center gap-2 font-mono text-[11.5px]">
+                <span className="flex shrink-0 items-center gap-2 font-mono text-[12px]">
                   <span className={cn(!row.dim && "text-[var(--ai4j-text-primary)]")}>{fmtTok(row.tokens)}</span>
                   <span className={cn("w-9 text-right", !row.dim && "text-[var(--ai4j-text-dim)]")}>{row.pctLabel ?? fmtPct(row.tokens, effectiveLimit)}</span>
                 </span>
@@ -185,12 +185,12 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
           {(breakdown.mcpServers.length > 0 || breakdown.memoryFiles.length > 0) && (
             <div className="mt-2.5 space-y-1 border-t border-[var(--ai4j-border-subtle)] pt-2">
               {breakdown.mcpServers.length > 0 && (
-                <DetailAccordion open={mcpExpanded} onToggle={() => setMcpExpanded((v) => !v)} title={t("contextPopover.rowMcpTools")} summary={`${t("contextPopover.toolCount", { count: breakdown.mcpToolCount })} · ${fmtTok(breakdown.mcpToolsTokens + breakdown.mcpDeferredTokens)}`}>
+                <DetailAccordion open={mcpExpanded} onToggle={() => setMcpExpanded((v) => !v)} title={t("contextPopover.rowMcpTools")} summary={`${t("contextPopover.toolCount", { count: breakdown.mcpToolCount })} ${fmtTok(breakdown.mcpToolsTokens + breakdown.mcpDeferredTokens)}`}>
                   {breakdown.mcpServers.map((srv) => (
-                    <div key={srv.name} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div key={srv.name} className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="min-w-0 truncate font-mono text-[var(--ai4j-text-secondary)]">{srv.name}</span>
                       <span className="flex shrink-0 items-center gap-1.5">
-                        <span className={cn("rounded px-1 py-0.5 text-[9.5px] font-medium", srv.deferred ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{srv.deferred ? t("contextPopover.badgeDeferred") : t("contextPopover.badgeDirect")}</span>
+                        <span className={cn("rounded px-1 py-0.5 text-[12px] font-medium", srv.deferred ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{srv.deferred ? t("contextPopover.badgeDeferred") : t("contextPopover.badgeDirect")}</span>
                         <span className="font-mono text-[var(--ai4j-text-dim)]">{t("contextPopover.toolCount", { count: srv.toolCount ?? 0 })}</span>
                       </span>
                     </div>
@@ -198,9 +198,9 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
                 </DetailAccordion>
               )}
               {breakdown.memoryFiles.length > 0 && (
-                <DetailAccordion open={memoryExpanded} onToggle={() => setMemoryExpanded((v) => !v)} title={t("contextPopover.rowMemoryFiles")} summary={`${t("contextPopover.itemCount", { count: breakdown.memoryFiles.length })} · ${fmtTok(breakdown.memoryFilesTokens)}`}>
+                <DetailAccordion open={memoryExpanded} onToggle={() => setMemoryExpanded((v) => !v)} title={t("contextPopover.rowMemoryFiles")} summary={`${t("contextPopover.itemCount", { count: breakdown.memoryFiles.length })} ${fmtTok(breakdown.memoryFilesTokens)}`}>
                   {breakdown.memoryFiles.map((file) => (
-                    <div key={file.name} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div key={file.name} className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="min-w-0 truncate font-mono text-[var(--ai4j-text-secondary)]">{file.name}</span>
                       <span className="shrink-0 font-mono text-[var(--ai4j-text-dim)]">{fmtTok(file.tokens)}</span>
                     </div>
@@ -212,14 +212,14 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
 
           <div className="mt-3 space-y-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5">
             {onCompact && (
-              <input type="text" value={compactFocus} disabled={compacting} onChange={(e) => setCompactFocus(e.target.value)} onKeyDown={handleFocusKeyDown} placeholder={t("contextPopover.compactFocusPlaceholder")} className="h-7 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)] focus:outline-none disabled:opacity-50" />
+              <input type="text" value={compactFocus} disabled={compacting} onChange={(e) => setCompactFocus(e.target.value)} onKeyDown={handleFocusKeyDown} placeholder={t("contextPopover.compactFocusPlaceholder")} className="h-7 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)] focus:outline-none disabled:opacity-50" />
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className={cn("min-w-0 truncate text-[11.5px]", compactEnabled && breakdown.untilAutoCompactTokens <= 0 ? "font-medium text-amber-600 dark:text-amber-400" : "text-[var(--ai4j-text-muted)]")}>
+              <span className={cn("min-w-0 truncate text-[12px]", compactEnabled && breakdown.untilAutoCompactTokens <= 0 ? "font-medium text-amber-600 dark:text-amber-400" : "text-[var(--ai4j-text-muted)]")}>
                 {!compactEnabled ? t("contextPopover.autoCompactOff", { free: fmtTok(breakdown.freeSpaceTokens) }) : breakdown.untilAutoCompactTokens <= 0 ? t("contextPopover.thresholdReached") : t("contextPopover.untilAutoCompact", { tokens: fmtTok(breakdown.untilAutoCompactTokens), pct: untilPct })}
               </span>
               {onCompact && (
-                <button type="button" disabled={compacting} title={t("contextPopover.compactBtnTip")} onClick={triggerCompact} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer">
+                <button type="button" disabled={compacting} title={t("contextPopover.compactBtnTip")} onClick={triggerCompact} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer">
                   {compacting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Minimize2 className="h-3 w-3" />}
                   <span>{compacting ? t("contextPopover.compacting") : t("contextPopover.compactNow")}</span>
                 </button>

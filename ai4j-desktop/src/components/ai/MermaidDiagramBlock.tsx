@@ -17,7 +17,7 @@ const DIAGRAM_TYPE_LABELS: Record<string, string> = {
   architecture: "Architecture", radar: "Radar", treemap: "Treemap", journey: "Journey",
 }
 const ICON_BTN = "inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
-const MODAL_BTN = "inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+const MODAL_BTN = "inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 
 function formatErr(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : typeof err === "string" ? err : fallback
@@ -169,16 +169,16 @@ export function MermaidDiagramBlock({ source, title, className }: { source: stri
   return (
     <>
       <div data-mermaid-block="pele" className={cn("my-3 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-sm)]", className)}>
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
             <span title={title || "mermaid"} className="min-w-0 truncate font-mono font-medium lowercase text-[var(--ai4j-text-primary)]">{title || "mermaid"}</span>
-            {typeLabel && <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0 text-[10px] font-medium text-[var(--ai4j-text-secondary)]">{typeLabel}</span>}
+            {typeLabel && <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{typeLabel}</span>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <div className="inline-flex shrink-0 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-0.5">
               {modeTabs.map(({ id, icon: Icon, label, tip }) => (
-                <button key={id} type="button" onClick={() => setViewMode(id)} title={tip} className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer", viewMode === id ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+                <button key={id} type="button" onClick={() => setViewMode(id)} title={tip} className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[12px] transition-colors cursor-pointer", viewMode === id ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
                   <Icon className="h-3 w-3 shrink-0" /><span>{label}</span>
                 </button>
               ))}
@@ -192,7 +192,7 @@ export function MermaidDiagramBlock({ source, title, className }: { source: stri
           </div>
         </div>
         {viewMode === "code" ? (
-          <div className="overflow-x-auto bg-[var(--ai4j-surface-2)] p-3.5 text-[12.5px] leading-relaxed"><pre className="m-0 font-mono text-[var(--ai4j-text-primary)]">{trimmedSource}</pre></div>
+          <div className="overflow-x-auto bg-[var(--ai4j-surface-2)] p-3.5 text-[12px] leading-relaxed"><pre className="m-0 font-mono text-[var(--ai4j-text-primary)]">{trimmedSource}</pre></div>
         ) : (
           <div className="relative bg-[var(--ai4j-surface-0)] p-4">
             {rendering && !svgMarkup && !errorMsg && <div className="flex h-24 items-center justify-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /><span>{t("mermaidWave3.rendering")}</span></div>}
@@ -201,9 +201,9 @@ export function MermaidDiagramBlock({ source, title, className }: { source: stri
               <div className="space-y-2">
                 <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <div className="min-w-0 flex-1"><div className="font-medium">{t("mermaidWave3.syntaxPending")}</div><div className="mt-0.5 break-all font-mono text-[11px] opacity-85">{errorMsg}</div></div>
+                  <div className="min-w-0 flex-1"><div className="font-medium">{t("mermaidWave3.syntaxPending")}</div><div className="mt-0.5 break-all font-mono text-[12px] opacity-85">{errorMsg}</div></div>
                 </div>
-                <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ai4j-surface-2)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">{trimmedSource}</pre>
+                <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ai4j-surface-2)] p-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{trimmedSource}</pre>
               </div>
             )}
           </div>
@@ -213,7 +213,7 @@ export function MermaidDiagramBlock({ source, title, className }: { source: stri
         <LightboxPortal
           onClose={() => setMaximized(false)} ariaLabel={title || t("mermaidWave3.fullscreenTitle")} dataLightbox="mermaid"
           closeTitle={t("mermaidWave3.closeEsc")} closeAriaLabel={t("mermaidWave3.closeEsc")} panelClassName="h-[84vh] bg-[var(--ai4j-surface-0)]"
-          title={<><GitBranch className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{title || t("mermaidWave3.fullscreenTitle")}</span>{typeLabel && <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--ai4j-text-secondary)]">{typeLabel}</span>}<span className="text-[11px] font-normal text-[var(--ai4j-text-dim)]">{t("mermaidWave3.panZoomHint")}</span></>}
+          title={<><GitBranch className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{title || t("mermaidWave3.fullscreenTitle")}</span>{typeLabel && <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)]">{typeLabel}</span>}<span className="text-[12px] font-normal text-[var(--ai4j-text-dim)]">{t("mermaidWave3.panZoomHint")}</span></>}
           actions={
             <>
               <button type="button" onClick={() => copySource(trimmedSource)} className={MODAL_BTN}>{copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}<span>{copied ? t("chatModern.copied") : t("mermaidWave3.copySourceLabel")}</span></button>

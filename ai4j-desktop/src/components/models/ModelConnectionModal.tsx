@@ -43,28 +43,28 @@ export function ModelConnectionModal({
             />
           </LabeledField>
           <LabeledField label="Base URL">
-            <Input value={draftBaseUrl} onChange={(e) => onChangeBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" className="font-mono text-[12.5px]" />
+            <Input value={draftBaseUrl} onChange={(e) => onChangeBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" className="font-mono text-[12px]" />
           </LabeledField>
           <LabeledField label="API Key">
-            <Input type="password" value={draftApiKey} onChange={(e) => onChangeApiKey(e.target.value)} placeholder={t("modelsView.apiKeyPlaceholder")} className="font-mono text-[12.5px]" />
+            <Input type="password" value={draftApiKey} onChange={(e) => onChangeApiKey(e.target.value)} placeholder={t("modelsView.apiKeyPlaceholder")} className="font-mono text-[12px]" />
           </LabeledField>
           <LabeledField
             label={t("modelsView.colModelId")}
             right={
-              <button type="button" disabled={modalFetching || !draftBaseUrl.trim()} onClick={() => void onFetchModels()} className="inline-flex items-center gap-1 text-[11.5px] text-[var(--ai4j-accent)] hover:underline disabled:opacity-40 cursor-pointer">
+              <button type="button" disabled={modalFetching || !draftBaseUrl.trim()} onClick={() => void onFetchModels()} className="inline-flex items-center gap-1 text-[12px] text-[var(--ai4j-accent)] hover:underline disabled:opacity-40 cursor-pointer">
                 <RefreshCw className={cn("h-3 w-3", modalFetching && "animate-spin")} />
                 <span>{t("modelsView.fetchAvailableModels")}</span>
               </button>
             }
           >
-            <Input value={draftModel} onChange={(e) => onChangeModel(e.target.value)} placeholder={t("modelsView.modelIdPlaceholder")} className="font-mono text-[12.5px]" />
+            <Input value={draftModel} onChange={(e) => onChangeModel(e.target.value)} placeholder={t("modelsView.modelIdPlaceholder")} className="font-mono text-[12px]" />
             {modalFetched.length > 0 && (
               <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
                 {modalFetched.slice(0, 24).map((id) => (
                   <button
                     key={id} type="button" onClick={() => onChangeModel(id)}
                     className={cn(
-                      "rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer",
+                      "rounded-md border px-2 py-0.5 font-mono text-[12px] transition-colors cursor-pointer",
                       draftModel === id
                         ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
                         : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]",

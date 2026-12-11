@@ -21,8 +21,8 @@ function FolderRow({ label, path, bold, children }: { label: string; path: strin
     <div className="group flex items-center gap-2.5 px-3.5 py-2.5">
       <Folder className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />
       <div className="min-w-0 flex-1" title={path}>
-        <div className={cn("truncate text-[13px] text-[var(--ai4j-text-primary)]", bold && "font-medium")}>{label}</div>
-        <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{path}</div>
+        <div className={cn("truncate text-[14px] text-[var(--ai4j-text-primary)]", bold && "font-medium")}>{label}</div>
+        <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{path}</div>
       </div>
       {children}
     </div>
@@ -62,7 +62,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
       <div className="divide-y divide-[var(--ai4j-border-subtle)]">
         {trimmedPrimary && (
           <FolderRow label={folderBasename(trimmedPrimary)} path={trimmedPrimary} bold>
-            <span className="shrink-0 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">{t("workspaceFolders.primaryBadge")}</span>
+            <span className="shrink-0 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{t("workspaceFolders.primaryBadge")}</span>
             {canRemovePrimary && onRemovePrimary ? <RemoveIconBtn title={t("workspaceFolders.removeFolder")} disabled={disabled} onClick={onRemovePrimary} /> : <span className="h-6 w-6 shrink-0" aria-hidden="true" />}
           </FolderRow>
         )}
@@ -71,13 +71,13 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
           return (
             <FolderRow key={folder.path} label={folder.alias?.trim() || folderBasename(folder.path)} path={folder.path}>
               <Tip content={t(writable ? "workspaceFolders.writableTip" : "workspaceFolders.readOnlyTip")}>
-                <button type="button" disabled={disabled} onClick={() => onToggleWritable(folder.path)} className={cn("inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-50 cursor-pointer", writable ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-500/30 dark:text-emerald-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-accent)]/50 hover:text-[var(--ai4j-accent)]")}>
+                <button type="button" disabled={disabled} onClick={() => onToggleWritable(folder.path)} className={cn("inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-medium transition disabled:opacity-50 cursor-pointer", writable ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/18 dark:border-emerald-500/30 dark:text-emerald-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-accent)]/50 hover:text-[var(--ai4j-accent)]")}>
                   {writable ? <Pencil className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}<span>{t(writable ? "workspaceFolders.writableBadge" : "workspaceFolders.readOnlyBadge")}</span>
                 </button>
               </Tip>
               {allowChangePrimary && (
                 <Tip content={t("workspaceFolders.setPrimaryTip")}>
-                  <button type="button" disabled={disabled} onClick={() => onPromotePrimary(folder.path)} className="hidden shrink-0 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[11px] text-[var(--ai4j-text-muted)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex disabled:opacity-50 cursor-pointer">{t("workspaceFolders.setPrimary")}</button>
+                  <button type="button" disabled={disabled} onClick={() => onPromotePrimary(folder.path)} className="hidden shrink-0 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex disabled:opacity-50 cursor-pointer">{t("workspaceFolders.setPrimary")}</button>
                 </Tip>
               )}
               <RemoveIconBtn title={t("workspaceFolders.removeFolder")} disabled={disabled} dangerHover onClick={() => onRemoveAdditional(folder.path)} />
@@ -97,16 +97,16 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                   closeManual()
                 }
               }}
-              className="h-7 flex-1 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 font-mono text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)]" />
-            <button type="button" disabled={disabled || !manualPath.trim()} onClick={commitManualPath} className="h-7 rounded-md bg-[var(--ai4j-accent)] px-2.5 text-[11.5px] font-medium text-[var(--ai4j-accent-fg)] transition hover:bg-[var(--ai4j-accent-hover)] disabled:opacity-40 cursor-pointer">{t("workspaceFolders.addFolderAction")}</button>
-            <button type="button" onClick={closeManual} className="h-7 rounded-md px-2 text-[11.5px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer">{t("workspaceFolders.cancelAdd")}</button>
+              className="h-7 flex-1 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 font-mono text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)]" />
+            <button type="button" disabled={disabled || !manualPath.trim()} onClick={commitManualPath} className="h-7 rounded-md bg-[var(--ai4j-accent)] px-2.5 text-[12px] font-medium text-[var(--ai4j-accent-fg)] transition hover:bg-[var(--ai4j-accent-hover)] disabled:opacity-40 cursor-pointer">{t("workspaceFolders.addFolderAction")}</button>
+            <button type="button" onClick={closeManual} className="h-7 rounded-md px-2 text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer">{t("workspaceFolders.cancelAdd")}</button>
           </div>
         ) : (
           <div className="flex items-center justify-between bg-[var(--ai4j-surface-1)]/60 px-3.5 py-2">
-            <button type="button" disabled={disabled || pickingFolder} onClick={() => (nativePickerAvailable ? onPickNativeAddFolder() : setManualInputOpen(true))} className="flex flex-1 items-center gap-2 py-0.5 text-left text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer">
+            <button type="button" disabled={disabled || pickingFolder} onClick={() => (nativePickerAvailable ? onPickNativeAddFolder() : setManualInputOpen(true))} className="flex flex-1 items-center gap-2 py-0.5 text-left text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer">
               {pickingFolder ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <FolderPlus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />}<span>{t("workspaceFolders.addFolder")}</span>
             </button>
-            {nativePickerAvailable && <button type="button" disabled={disabled || pickingFolder} onClick={() => setManualInputOpen(true)} className="shrink-0 text-[11px] text-[var(--ai4j-text-dim)] transition hover:text-[var(--ai4j-accent)] cursor-pointer">{t("workspaceFolders.addPathManual")}</button>}
+            {nativePickerAvailable && <button type="button" disabled={disabled || pickingFolder} onClick={() => setManualInputOpen(true)} className="shrink-0 text-[12px] text-[var(--ai4j-text-dim)] transition hover:text-[var(--ai4j-accent)] cursor-pointer">{t("workspaceFolders.addPathManual")}</button>}
           </div>
         )}
       </div>

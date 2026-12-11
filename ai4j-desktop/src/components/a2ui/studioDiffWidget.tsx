@@ -55,25 +55,25 @@ export function StudioDiffWidget({
             <button
               type="button"
               onClick={() => ctx.onOpenFile?.(filePath)}
-              className="truncate font-mono text-[11.5px] font-medium text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)] hover:underline cursor-pointer"
+              className="truncate font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)] hover:underline cursor-pointer"
             >
               {filePath}
             </button>
           ) : (
-            <span className="truncate font-mono text-[11.5px] font-medium text-[var(--ai4j-text-primary)]">
+            <span className="truncate font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">
               {filePath}
             </span>
           )}
           {title && title !== filePath && (
-            <span className="truncate text-[11px] text-[var(--ai4j-text-muted)]">· {title}</span>
+            <span className="truncate text-[12px] text-[var(--ai4j-text-muted)]"> {title}</span>
           )}
-          <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[12px] tabular-nums">
             <span className="text-[var(--ai4j-diff-added)]">+{stats.added}</span>
             <span className="text-[var(--ai4j-diff-removed)]">-{stats.removed}</span>
           </span>
         </div>
 
-        <div className="inline-flex items-center rounded-md bg-[var(--ai4j-surface-2)] p-0.5 text-[11px]">
+        <div className="inline-flex items-center rounded-md bg-[var(--ai4j-surface-2)] p-0.5 text-[12px]">
           <button
             type="button"
             data-a2ui-diff-toggle="unified"

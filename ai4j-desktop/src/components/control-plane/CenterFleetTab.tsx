@@ -67,7 +67,7 @@ export function CenterFleetTab({
 
   const secrets = [
     latestInvite?.inviteCode && { key: "invite", title: latestInvite.nodeId, value: latestInvite.inviteCode, tone: "amber" as const },
-    latestApproval?.credentialToken && { key: "approval", title: `${t("center.fleet.approvedTokenTitle")} · ${latestApproval.node.nodeId}`, value: latestApproval.credentialToken, tone: "emerald" as const },
+    latestApproval?.credentialToken && { key: "approval", title: `${t("center.fleet.approvedTokenTitle")} ${latestApproval.node.nodeId}`, value: latestApproval.credentialToken, tone: "emerald" as const },
   ].filter(Boolean) as Array<{ key: string, title: string, value: string, tone: "amber" | "emerald" }>
 
   return (
@@ -76,15 +76,12 @@ export function CenterFleetTab({
 
       <div className={`${CP_CARD_CLASS} p-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">{t("center.fleet.issueInviteTitle")}</h3>
-            <p className="text-[12px] text-zinc-500 dark:text-zinc-400">{t("center.fleet.subtitle")}</p>
-          </div>
+          <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("center.fleet.issueInviteTitle")}</h3>
           <Button size="sm" variant="ghost" onClick={() => void onRefreshNodes()}><RefreshCw className="h-3.5 w-3.5" /><span>{t("common.refresh")}</span></Button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Input value={inviteForm.nodeId} onChange={(e) => setInviteForm((f) => ({ ...f, nodeId: e.target.value }))} placeholder={t("center.fleet.preboundNodePlaceholder")} className="h-8 max-w-xs font-mono text-[12px]" />
-          <label className="inline-flex items-center gap-1.5 text-[12px] text-zinc-500"><span>{t("center.fleet.ttlMinutesLabel")}</span><Input type="number" min={1} max={1440} value={inviteForm.ttl} onChange={(e) => setInviteForm((f) => ({ ...f, ttl: e.target.value }))} className="h-8 w-20 font-mono text-[12px]" /></label>
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("center.fleet.ttlMinutesLabel")}</span><Input type="number" min={1} max={1440} value={inviteForm.ttl} onChange={(e) => setInviteForm((f) => ({ ...f, ttl: e.target.value }))} className="h-8 w-20 font-mono text-[12px]" /></label>
           <Button size="sm" variant="primary" disabled={busyAction === "issue-invite"} onClick={() => void handleIssueInvite()}><KeyRound className="h-3.5 w-3.5" /><span>{busyAction === "issue-invite" ? t("center.fleet.issuingInvite") : t("center.fleet.issueInviteBtn")}</span></Button>
         </div>
         {secrets.map((sec) => (
@@ -93,8 +90,8 @@ export function CenterFleetTab({
               <div className="flex items-center gap-1.5 font-semibold">{sec.tone === "amber" ? <AlertTriangle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}<span>{sec.title}</span></div>
               <CopyActionButton copied={copiedKey === sec.key} label={t("common.copy")} copiedLabel={t("common.copied")} onClick={() => void copy(sec.key, sec.value)} />
             </div>
-            <div className="mt-1.5 select-all break-all rounded-lg bg-white/90 px-2.5 py-1.5 font-mono text-[12px] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">{sec.value}</div>
-            <p className="mt-1.5 text-[11.5px] opacity-85">{t("center.fleet.oneTimeSecretWarning")}</p>
+            <div className="mt-1.5 select-all break-all rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-surface-0)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-primary)]">{sec.value}</div>
+            <p className="mt-1.5 text-[12px] opacity-85">{t("center.fleet.oneTimeSecretWarning")}</p>
           </AlertBanner>
         ))}
       </div>
@@ -103,19 +100,19 @@ export function CenterFleetTab({
         <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
           <SegmentedControl<NodeStatusFilter> value={statusFilter} onValueChange={setStatusFilter} options={FILTERS.map(([value, key]) => ({ value, label: t(key), count: value === "ALL" ? nodes.length : nodes.filter((n) => n.status === value).length }))} />
         </div>
-        {filteredNodes.length === 0 ? <DashedEmpty className="rounded-2xl p-8 text-[12.5px]">{t("center.fleet.noNodes")}</DashedEmpty> : (
+        {filteredNodes.length === 0 ? <DashedEmpty className="rounded-[var(--ai4j-radius-lg)] p-8 text-[12px]">{t("center.fleet.noNodes")}</DashedEmpty> : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {filteredNodes.map((node) => {
               const status = (node.status || "").toUpperCase()
               return (
                 <div key={node.nodeId} data-testid={`center-fleet-node-${node.nodeId}`} className={`${CP_CARD_CLASS} p-3.5 sm:p-4`}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate font-mono text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{node.displayName || node.nodeId}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate font-mono text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{node.displayName || node.nodeId}</span>
                         <Badge variant={badgeFromMap(NODE_BADGE, status)}>{status}</Badge>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                         <span>{node.nodeId}</span>
                         {node.protocolVersion && <span>{t("center.fleet.protocolVer", { ver: node.protocolVersion })}</span>}
                         <span>{t("center.fleet.activeSlots", { active: node.activeExecutions ?? 0, max: node.maxConcurrentExecutions ?? 4 })}</span>
@@ -158,7 +155,7 @@ export function CenterFleetTab({
           </>
         )}
       >
-        <Input value={confirm?.reason ?? ""} onChange={(e) => setConfirm((c) => (c ? { ...c, reason: e.target.value } : c))} placeholder={t("center.fleet.reasonPlaceholder")} className="h-9 text-[12.5px]" />
+        <Input value={confirm?.reason ?? ""} onChange={(e) => setConfirm((c) => (c ? { ...c, reason: e.target.value } : c))} placeholder={t("center.fleet.reasonPlaceholder")} className="h-9 text-[12px]" />
       </CompactModal>
     </div>
   )

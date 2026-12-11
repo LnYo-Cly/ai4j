@@ -99,14 +99,14 @@ export function KnowledgeHeaderBar({
             {activeDataset.obsidianVault && (
               <span
                 data-testid="kb-obsidian-vault-badge"
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]"
               >
                 <BookOpen className="h-2.5 w-2.5" />
                 {t("knowledgeV3.modes.obsidianVaultBadge")}
               </span>
             )}
             {!canMutateDataset(activeDataset) && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)]">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
                 <Lock className="h-2.5 w-2.5" />
                 {t("knowledge.modes.readOnly")}
               </span>
@@ -115,7 +115,7 @@ export function KnowledgeHeaderBar({
               <button
                 type="button"
                 onClick={() => onRequestReindex(activeDataset)}
-                className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-warning)] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-warning)] cursor-pointer"
               >
                 <RefreshCw className="h-2.5 w-2.5" />
                 {t("knowledge.modes.reindexRequired")}
@@ -127,7 +127,7 @@ export function KnowledgeHeaderBar({
 
       <div className="flex flex-wrap items-center gap-1.5">
         {activeSyncId && (
-          <div className="mr-1 inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-0.5 text-[11px] text-[var(--ai4j-accent)]">
+          <div className="mr-1 inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-0.5 text-[12px] text-[var(--ai4j-accent)]">
             <RefreshCw className="h-3 w-3 animate-spin" />
             <span className="font-mono">
               {activeSyncProgress
@@ -145,7 +145,7 @@ export function KnowledgeHeaderBar({
                 onClick={() => onCancelSync(activeSyncId)}
                 title={t("knowledge.actions.cancelSync")}
                 aria-label={t("knowledge.actions.cancelSync")}
-                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-[var(--ai4j-danger)] hover:bg-[var(--ai4j-danger-soft)] cursor-pointer"
+                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--ai4j-danger)] hover:bg-[var(--ai4j-danger-soft)] cursor-pointer"
               >
                 <Square className="h-2.5 w-2.5" />
                 <span>{t("knowledge.actions.cancelSync")}</span>
@@ -156,7 +156,7 @@ export function KnowledgeHeaderBar({
         {activeDataset && onToggleAutoMountWorkspace && activeDataset.scope !== "REMOTE" && (
           <label
             title={t("knowledgeV3.modes.autoMountTip")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[11px] text-[var(--ai4j-text-secondary)] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer"
           >
             <span>{t("knowledgeV3.modes.autoMountLabel")}</span>
             <Switch
@@ -235,7 +235,7 @@ export function KnowledgeHeaderBar({
             onClick={onOpenCommandPalette}
             title={t("header.commandPaletteTip", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
             aria-label={t("header.commandPaletteTip", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
           >
             <Search className="h-3 w-3" />
             <Kbd size="xs">{isMac ? "⌘K" : "Ctrl K"}</Kbd>

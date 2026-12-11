@@ -118,13 +118,13 @@ function renderMarkdownLink(rawHref: string, children: React.ReactNode, ctx: Ren
         <button
           type="button" data-wiki-citation={tag} title={res.sourceName || res.documentId}
           onClick={() => ctx.onJumpToWikiSource?.({ documentId: res.documentId, citationId: res.citationId, startOffset: res.startOffset, endOffset: res.endOffset })}
-          className="mx-0.5 inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
+          className="mx-0.5 inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] font-semibold text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
         >
           [{tag}]
         </button>
       )
     }
-    return <span data-wiki-citation-static={tag} className="mx-0.5 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">[{tag}]</span>
+    return <span data-wiki-citation-static={tag} className="mx-0.5 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">[{tag}]</span>
   }
   if (rawHref.startsWith("kbcite://")) {
     const ids = rawHref.slice(9).split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)

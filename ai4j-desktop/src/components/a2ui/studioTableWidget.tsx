@@ -301,17 +301,17 @@ export function StudioDataTableWidget({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             {caption && (
-              <span className="truncate text-[11.5px] font-medium tracking-[-0.005em] text-[var(--ai4j-text-muted)]">
+              <span className="truncate text-[12px] font-medium tracking-[-0.005em] text-[var(--ai4j-text-muted)]">
                 {caption}
               </span>
             )}
             {query.trim().length > 0 && (
-              <span className="font-mono text-[10.5px] tabular-nums text-[var(--ai4j-text-dim)]">
+              <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">
                 {visibleRows.length}/{rows.length}
               </span>
             )}
             {selectableEnabled && selectedValues.length > 0 && (
-              <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--ai4j-accent)]">
+              <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-mono text-[12px] font-medium text-[var(--ai4j-accent)]">
                 {selectedValues.length} selected
               </span>
             )}
@@ -328,7 +328,7 @@ export function StudioDataTableWidget({
                   placeholder="Filter rows..."
                   aria-label="Filter table rows"
                   onChange={(e) => setQuery(e.target.value)}
-                  className="h-6.5 w-36 rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)]/80 pl-6.5 pr-6 text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none sm:w-44"
+                  className="h-6.5 w-36 rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)]/80 pl-6.5 pr-6 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none sm:w-44"
                 />
                 {query && (
                   <button
@@ -348,7 +348,7 @@ export function StudioDataTableWidget({
                 data-a2ui-table-csv="true"
                 onClick={handleExportCsv}
                 title="Export CSV"
-                className="inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--ai4j-text-muted)] opacity-70 transition-opacity hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] hover:opacity-100 group-hover/a2uitbl:opacity-100 cursor-pointer"
+                className="inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[12px] text-[var(--ai4j-text-muted)] opacity-70 transition-opacity hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] hover:opacity-100 group-hover/a2uitbl:opacity-100 cursor-pointer"
               >
                 <Download className="h-3 w-3" />
                 <span>CSV</span>
@@ -384,7 +384,7 @@ export function StudioDataTableWidget({
                       isSorted ? (sortDir === "asc" ? "ascending" : "descending") : "none"
                     }
                     className={cn(
-                      "py-1.5 pr-4 last:pr-0 text-[11px] font-medium tracking-[0.02em] text-[var(--ai4j-text-muted)] whitespace-nowrap",
+                      "py-1.5 pr-4 last:pr-0 text-[12px] font-medium tracking-[0.02em] text-[var(--ai4j-text-muted)] whitespace-nowrap",
                       col.align === "right" && "text-right",
                       col.align === "center" && "text-center",
                     )}
@@ -395,7 +395,7 @@ export function StudioDataTableWidget({
                         data-a2ui-sort-col={col.key}
                         onClick={() => handleSortClick(idx)}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded py-0.5 text-[11px] font-medium transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer",
+                          "inline-flex items-center gap-1 rounded py-0.5 text-[12px] font-medium transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer",
                           isSorted && "text-[var(--ai4j-text-primary)]",
                           col.align === "right" && "flex-row-reverse",
                         )}
@@ -420,7 +420,7 @@ export function StudioDataTableWidget({
               {rowActions.length > 0 && (
                 <th
                   scope="col"
-                  className="py-1.5 pl-2 text-right text-[11px] font-medium tracking-[0.02em] text-[var(--ai4j-text-muted)] whitespace-nowrap"
+                  className="py-1.5 pl-2 text-right text-[12px] font-medium tracking-[0.02em] text-[var(--ai4j-text-muted)] whitespace-nowrap"
                 >
                   Actions
                 </th>
@@ -463,7 +463,7 @@ export function StudioDataTableWidget({
                       <td
                         key={`${comp.id}-r${entry.originalIndex}-c${cIdx}`}
                         className={cn(
-                          "py-2 pr-4 last:pr-0 text-[12.5px] leading-snug align-top tabular-nums",
+                          "py-2 pr-4 last:pr-0 text-[12px] leading-snug align-top tabular-nums",
                           columns[cIdx]?.align === "right" && "text-right",
                           columns[cIdx]?.align === "center" && "text-center",
                         )}
@@ -497,7 +497,7 @@ export function StudioDataTableWidget({
                                   })
                                 }
                                 className={cn(
-                                  "rounded-md px-2 py-0.5 text-[11.5px] font-medium transition-colors",
+                                  "rounded-md px-2 py-0.5 text-[12px] font-medium transition-colors",
                                   act.variant === "danger" || act.variant === "destructive"
                                     ? "text-[var(--ai4j-danger)] hover:bg-[var(--ai4j-danger-soft)]"
                                     : act.variant === "primary"

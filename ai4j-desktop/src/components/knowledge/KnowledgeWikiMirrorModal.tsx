@@ -197,7 +197,7 @@ export function KnowledgeWikiMirrorModal({
             <Switch checked={autoCompile} onCheckedChange={setAutoCompile} />
           </label>
 
-          <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ai4j-success)]" />
             <span>{t("knowledgeV3.mirror.sentinelNotice")}</span>
           </div>
@@ -221,7 +221,7 @@ export function KnowledgeWikiMirrorModal({
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{t("knowledgeV3.mirror.resultTitle", { rev: result.wikiRevision })}</span>
               </div>
-              <div className="flex flex-wrap gap-3 text-[11.5px] text-[var(--ai4j-text-secondary)]">
+              <div className="flex flex-wrap gap-3 text-[12px] text-[var(--ai4j-text-secondary)]">
                 <span>
                   {t("knowledgeV3.mirror.resultPulled", { count: result.pulledHumanEdits.length })}
                 </span>
@@ -230,7 +230,7 @@ export function KnowledgeWikiMirrorModal({
                 </span>
               </div>
               {result.sentinelPath && (
-                <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                   {t("knowledgeV3.mirror.resultSentinel", { path: result.sentinelPath })}
                 </div>
               )}

@@ -171,7 +171,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
         refs.liveStatusSeqRef.current += 1
         set.setBusy(false)
         clearTurnRetryIfActive()
-        sendDesktopNotification("AI4J Studio · 回复已完成", finalOutput ? stripMarkdownPreview(finalOutput).slice(0, 120) : `${cur.workspaceName} 回合执行完成`)
+        sendDesktopNotification("AI4J Studio 回复已完成", finalOutput ? stripMarkdownPreview(finalOutput).slice(0, 120) : `${cur.workspaceName} 回合执行完成`)
         set.setTurns((prev) => applyTurnCompletedToTurns(prev, id, drained, finalOutput, directTurnUsage))
         void refreshPostTurnTelemetry(client, {
           isStale: makeEpochCheck(), assistantTurnId: id, hasDirectTurnUsage: Boolean(directTurnUsage),
@@ -182,7 +182,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       "approval.requested": (d) => {
         const item = d as unknown as PendingApproval
         set.setApprovals((prev) => appendUnique(prev, item, "approvalId"))
-        sendDesktopNotification(`AI4J Studio · 需要权限确认 (${item.tool})`, item.command || `工具 ${item.tool} 正在等待您的审批`)
+        sendDesktopNotification(`AI4J Studio 需要权限确认 (${item.tool})`, item.command || `工具 ${item.tool} 正在等待您的审批`)
       },
       "approval.resolved": (d) => set.setApprovals((prev) => prev.filter((a) => a.approvalId !== String(d.approvalId || ""))),
       "question.requested": (d) => {

@@ -138,7 +138,7 @@ export function PluginsView(props: PluginsViewProps) {
     <div data-testid="capabilities-view" className="flex-1 overflow-y-auto bg-[var(--ai4j-surface-1)] px-4 py-5 sm:px-8 sm:py-6">
       <div className="mx-auto max-w-3xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-default)] pb-3">
-          <PillTabBar role="tablist" testIdPrefix="capabilities-tab-" value={tab} onChange={setTab} btnCls="px-3 py-1.5 text-[12.5px]" items={[
+          <PillTabBar role="tablist" testIdPrefix="capabilities-tab-" value={tab} onChange={setTab} btnCls="px-3 py-1.5 text-[12px]" items={[
             { id: "plugins", label: t("capabilities.tabPlugins"), count: plugins.length + skills.length }, { id: "mcp", label: t("capabilities.tabMcp"), count: servers.length },
             { id: "automation", label: t("capabilities.tabAutomation"), count: schedules.length }, { id: "identities", label: t("capabilities.tabIdentities"), count: blueprints.length + squads.length },
           ]} />
@@ -169,7 +169,7 @@ export function PluginsView(props: PluginsViewProps) {
         {tab === "plugins" && pluginsSub === "installed" && <PluginsInstalledTab plugins={plugins} filteredPlugins={filtered.plugins} pluginsDir={pluginsDir} searchQuery={searchQuery} onClearSearch={() => setSearchQuery("")} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />}
         {tab === "plugins" && pluginsSub === "skills" && (
           <SectionList count={filtered.skills.length} emptyText={t("capabilities.skillsEmpty")}>
-            {filtered.skills.map((sk) => <ListRow key={sk.name} title={<><span className="font-mono text-[13px] font-medium text-[var(--ai4j-text-primary)]">/{sk.name}</span>{sk.source && <Badge variant="outline">{sk.source}</Badge>}</>} sub={sk.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{sk.description}</p>} />)}
+            {filtered.skills.map((sk) => <ListRow key={sk.name} title={<><span className="font-mono text-[14px] font-medium text-[var(--ai4j-text-primary)]">/{sk.name}</span>{sk.source && <Badge variant="outline">{sk.source}</Badge>}</>} sub={sk.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{sk.description}</p>} />)}
           </SectionList>
         )}
         {tab === "plugins" && pluginsSub === "market" && <PluginsMarketplaceTab filteredMarketplace={filtered.marketplace} normalizedQuery={q} searchQuery={searchQuery} busyKey={busy.main} onClearSearch={() => setSearchQuery("")} onInstall={handleInstall} />}
@@ -178,7 +178,7 @@ export function PluginsView(props: PluginsViewProps) {
         {tab === "automation" && (
           <div data-testid="capabilities-automation-panel" className="space-y-4">
             <ListRow className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4"
-              title={<><Clock className="h-4 w-4 text-[var(--ai4j-accent)]" /><span className="text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{t("capabilities.patrolTitle")}</span>{ambient?.quietHours?.enabled && <Badge variant="outline">{t("capabilities.patrolQuietHours")} {ambient.quietHours.startHour ?? 22}:00–{ambient.quietHours.endHour ?? 8}:00</Badge>}</>}
+              title={<><Clock className="h-4 w-4 text-[var(--ai4j-accent)]" /><span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("capabilities.patrolTitle")}</span>{ambient?.quietHours?.enabled && <Badge variant="outline">{t("capabilities.patrolQuietHours")} {ambient.quietHours.startHour ?? 22}:00–{ambient.quietHours.endHour ?? 8}:00</Badge>}</>}
               sub={<p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{t("capabilities.patrolDesc")}</p>}
               right={client && <>
                 <Button variant="outline" size="sm" disabled={busy.main === "patrol-tick"} onClick={() => void runHarness("patrol-tick", async () => { await client.triggerAmbientTick() }, "capabilities.patrolTickToast")}><Play className="h-3 w-3" /><span>{t("capabilities.patrolTickNow")}</span></Button>
@@ -186,8 +186,8 @@ export function PluginsView(props: PluginsViewProps) {
               </>} />
             <SectionList title={t("capabilities.schedulesTitle")} count={filtered.schedules.length} emptyText={t("capabilities.schedulesEmpty")}>
               {filtered.schedules.map((s) => <ListRow key={s.scheduleId}
-                title={<><span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{s.name}</span><Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span></>}
-                sub={s.lastRunSummary && <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</p>}
+                title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{s.name}</span><Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span></>}
+                sub={s.lastRunSummary && <p className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</p>}
                 right={client && <>
                   <Button variant="outline" size="sm" disabled={busy.main === `run-${s.scheduleId}`} onClick={() => void runHarness(`run-${s.scheduleId}`, async () => { await client.triggerHarnessSchedule(s.scheduleId) }, "capabilities.scheduleRunToast")}><Play className="h-3 w-3" /><span>{t("capabilities.scheduleRunNow")}</span></Button>
                   <Switch checked={Boolean(s.enabled)} aria-label={s.name} onCheckedChange={(checked) => void runHarness(`tog-${s.scheduleId}`, async () => { await client.toggleHarnessSchedule(s.scheduleId, checked) }, "capabilities.scheduleToggleToast")} />
@@ -199,13 +199,13 @@ export function PluginsView(props: PluginsViewProps) {
           <div data-testid="capabilities-identities-panel" className="space-y-4">
             <SectionList title={t("capabilities.identitiesTitle")} count={filtered.blueprints.length} emptyText={t("capabilities.identitiesEmpty")}>
               {filtered.blueprints.map((bp) => <ListRow key={bp.name}
-                title={<><Bot className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
+                title={<><Bot className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
                 sub={bp.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{bp.description}</p>}
                 right={onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.dispatchIdentityPrompt", { name: bp.name }))}><Play className="h-3 w-3" /><span>{t("capabilities.dispatchIdentity")}</span></Button>} />)}
             </SectionList>
             {filtered.squads.length > 0 && (
               <SectionList title={t("capabilities.squadsTitle")} count={filtered.squads.length} emptyText="">
-                {filtered.squads.map((sq) => <ListRow key={sq.squadRunId} title={<><Users className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span className="truncate text-[13px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span></>} sub={<p className="mt-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" · ")}</p>} />)}
+                {filtered.squads.map((sq) => <ListRow key={sq.squadRunId} title={<><Users className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span></>} sub={<p className="mt-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>} />)}
               </SectionList>
             )}
           </div>
@@ -216,11 +216,11 @@ export function PluginsView(props: PluginsViewProps) {
           <DialogTitle className="sr-only">{t("pluginsView.installModal.title")}</DialogTitle>
           <div className="flex items-center gap-2.5 border-b border-[var(--ai4j-border-subtle)] px-4 py-3">
             <Download className="h-4 w-4 text-[var(--ai4j-text-dim)]" />
-            <input autoFocus value={install.source} onChange={(e) => setInstall((p) => ({ ...p, source: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter" && install.source.trim()) void handleInstall(install.source) }} placeholder={t("pluginsView.installModal.placeholder")} className="flex-1 bg-transparent text-[13.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none" />
+            <input autoFocus value={install.source} onChange={(e) => setInstall((p) => ({ ...p, source: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter" && install.source.trim()) void handleInstall(install.source) }} placeholder={t("pluginsView.installModal.placeholder")} className="flex-1 bg-transparent text-[14px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none" />
             <ModalCloseButton onClick={() => setInstall((p) => ({ ...p, open: false }))} />
           </div>
           <div className="flex items-center justify-between bg-[var(--ai4j-surface-1)] px-4 py-2.5">
-            <span className="text-[11.5px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installModal.hint")}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installModal.hint")}</span>
             <Button variant="primary" size="sm" disabled={!install.source.trim() || busy.main !== null} onClick={() => void handleInstall(install.source)}>{t(busy.main ? "pluginsView.actions.installing" : "pluginsView.actions.install")}</Button>
           </div>
         </DialogContent>

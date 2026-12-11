@@ -67,7 +67,7 @@ export function renderBasicInputComponent(
           data-a2ui-field={comp.id}
           disabled={isDisabled || isBusy || !call}
           onClick={() => call && ctx.onTriggerCall(comp.id, call)}
-          className="h-8 rounded-lg px-3.5 text-[12.5px]"
+          className="h-8 rounded-lg px-3.5 text-[12px]"
         >
           {isBusy ? <Play className="mr-1 h-3 w-3 animate-pulse" /> : null}
           {comp.child ? ctx.renderChild(comp.child, depth + 1) : label}
@@ -95,12 +95,12 @@ export function renderBasicInputComponent(
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, e.target.value)}
             onBlur={triggerValidateCall}
             className={cn(
-              "h-8.5 text-[12.5px]",
+              "h-8.5 text-[12px]",
               errorMsg &&
                 "border-[var(--ai4j-danger)] focus:border-[var(--ai4j-danger)] focus:ring-[var(--ai4j-danger-soft)]",
             )}
           />
-          {errorMsg && <span className="block text-[11px] text-[var(--ai4j-danger)]">{errorMsg}</span>}
+          {errorMsg && <span className="block text-[12px] text-[var(--ai4j-danger)]">{errorMsg}</span>}
         </label>
       )
     }
@@ -113,7 +113,7 @@ export function renderBasicInputComponent(
         <label
           data-a2ui-field={comp.id}
           className={cn(
-            "inline-flex items-center gap-2.5 py-0.5 text-[13px] text-[var(--ai4j-text-primary)] select-none",
+            "inline-flex items-center gap-2.5 py-0.5 text-[14px] text-[var(--ai4j-text-primary)] select-none",
             isDisabled ? "opacity-65" : "cursor-pointer",
           )}
         >
@@ -221,7 +221,7 @@ export function renderBasicInputComponent(
               })}
             </div>
           )}
-          {errorMsg && <span className="block text-[11px] text-[var(--ai4j-danger)]">{errorMsg}</span>}
+          {errorMsg && <span className="block text-[12px] text-[var(--ai4j-danger)]">{errorMsg}</span>}
         </div>
       )
     }
@@ -252,7 +252,7 @@ export function renderBasicInputComponent(
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, Number(e.target.value))}
             className="h-1.5 w-full cursor-pointer accent-[var(--ai4j-accent)] disabled:cursor-not-allowed"
           />
-          <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums text-[var(--ai4j-text-dim)]">
+          <div className="flex items-center justify-between font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">
             <span>{min}</span>
             <span>{max}</span>
           </div>
@@ -288,7 +288,7 @@ export function renderBasicInputComponent(
             disabled={isDisabled}
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, e.target.value)}
             onBlur={triggerValidateCall}
-            className="h-8.5 text-[12.5px]"
+            className="h-8.5 text-[12px]"
           />
         </label>
       )

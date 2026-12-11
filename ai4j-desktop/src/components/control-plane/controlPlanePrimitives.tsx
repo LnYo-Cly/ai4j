@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 
-export const CP_CARD_CLASS = "overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-[0_1px_2px_rgba(15,23,42,0.02)]"
+export const CP_CARD_CLASS = "overflow-hidden rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)]"
 export const CP_DIVIDER_CLASS = "divide-y divide-[var(--ai4j-border-subtle)]"
 
 export interface SectionHeaderProps {
@@ -23,13 +23,13 @@ export function SectionHeader({ title, subtitle, icon, count, badge, actions, cl
   return (
     <div className={cn("flex flex-wrap items-center justify-between gap-2", className)}>
       <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+        <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
           {icon}
           <span className="truncate">{title}</span>
-          {count !== undefined && <span className="font-mono text-[11px] font-normal text-[var(--ai4j-text-dim)]">{count}</span>}
+          {count !== undefined && <span className="font-mono text-[12px] font-normal text-[var(--ai4j-text-muted)]">{count}</span>}
           {badge}
         </div>
-        {subtitle && <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-dim)]">{subtitle}</div>}
+        {subtitle && <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{subtitle}</div>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -47,22 +47,22 @@ export interface SectionCardProps extends SectionHeaderProps {
 
 export function SectionCard({ children, divide, padded, headerLink, bodyClassName, testId, className, actions, ...hdr }: SectionCardProps) {
   const right = actions ?? (headerLink && (
-    <button type="button" onClick={headerLink.onClick} className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]">
+    <button type="button" onClick={headerLink.onClick} className="inline-flex cursor-pointer items-center gap-1 text-[12px] text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]">
       <span>{headerLink.label}</span>
-      <ArrowRight className="h-3 w-3" />
+      <ArrowRight className="h-3.5 w-3.5" />
     </button>
   ))
   return (
     <section data-testid={testId} className={cn(CP_CARD_CLASS, className)}>
-      {hdr.title && <SectionHeader {...hdr} actions={right} className="border-b border-[var(--ai4j-border-subtle)] px-5 py-3" />}
-      <div className={cn(divide && CP_DIVIDER_CLASS, padded && "px-5 py-4", bodyClassName)}>{children}</div>
+      {hdr.title && <SectionHeader {...hdr} actions={right} className="border-b border-[var(--ai4j-border-subtle)] px-4 py-3" />}
+      <div className={cn(divide && CP_DIVIDER_CLASS, padded && "px-4 py-3.5", bodyClassName)}>{children}</div>
     </section>
   )
 }
 
 export function StatusPill({ label, variant = "default", dotClass, mono, className, children }: { label?: ReactNode; variant?: BadgeProps["variant"]; dotClass?: string; mono?: boolean; className?: string; children?: ReactNode }) {
   return (
-    <Badge variant={variant} className={cn(mono && "font-mono text-[10.5px]", className)}>
+    <Badge variant={variant} className={cn(mono && "font-mono text-[12px]", className)}>
       {dotClass && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} />}
       {label ?? children}
     </Badge>
@@ -89,19 +89,19 @@ export function KvGrid({ items, columns = 4, compact, className }: { items: KvIt
       {items.map((item, idx) => {
         const body = (
           <>
-            <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--ai4j-text-muted)]">
+            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
               <span className="truncate">{item.label}</span>
-              {item.icon ?? (item.onClick && <ArrowRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />)}
+              {item.icon ?? (item.onClick && <ArrowRight className="h-3.5 w-3.5 opacity-0 transition-opacity duration-250 ease-out group-hover:opacity-100" />)}
             </div>
-            <div className={cn("mt-1 font-semibold tracking-tight", compact ? "text-[14px]" : "text-[21px]", item.mono !== false && "font-mono", item.tone || "text-[var(--ai4j-text-primary)]")}>
+            <div className={cn("mt-1 font-semibold tracking-tight", compact ? "text-[14px]" : "text-[20px]", item.mono !== false && "font-mono", item.tone || "text-[var(--ai4j-text-primary)]")}>
               {item.value}
             </div>
-            {item.hint && <div className="mt-0.5 truncate text-[11px] text-[var(--ai4j-text-dim)]">{item.hint}</div>}
+            {item.hint && <div className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{item.hint}</div>}
           </>
         )
-        const cls = cn("rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-left shadow-[0_1px_2px_rgba(15,23,42,0.02)]", compact ? "px-3.5 py-2.5" : "px-4 py-3.5")
+        const cls = cn("rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] text-left", compact ? "px-3.5 py-2.5" : "px-4 py-3.5")
         return item.onClick ? (
-          <button key={item.key ?? idx} type="button" data-testid={item.testId} onClick={item.onClick} className={cn(cls, "group cursor-pointer transition-all hover:border-[var(--ai4j-border-strong)] active:scale-[0.99]")}>
+          <button key={item.key ?? idx} type="button" data-testid={item.testId} onClick={item.onClick} className={cn(cls, "ai4j-interactive group cursor-pointer hover:border-[var(--ai4j-border-strong)]")}>
             {body}
           </button>
         ) : (
@@ -115,10 +115,10 @@ export function KvGrid({ items, columns = 4, compact, className }: { items: KvIt
 export function FieldRow({ label, hint, description, horizontal, className, children }: { label: ReactNode; hint?: ReactNode; description?: ReactNode; horizontal?: boolean; className?: string; children: ReactNode }) {
   if (horizontal) {
     return (
-      <div className={cn("flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12.5px]", className)}>
+      <div className={cn("flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12px]", className)}>
         <div className="min-w-0 flex-1">
           <div className="font-medium text-[var(--ai4j-text-primary)]">{label}</div>
-          {description && <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-dim)]">{description}</div>}
+          {description && <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-dim)]">{description}</div>}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">{children}</div>
       </div>
@@ -126,9 +126,9 @@ export function FieldRow({ label, hint, description, horizontal, className, chil
   }
   return (
     <div className={cn("space-y-1", className)}>
-      <label className="block text-[11.5px] font-medium text-[var(--ai4j-text-secondary)]">{label}</label>
+      <label className="block text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{label}</label>
       {children}
-      {hint && <div className="text-[10.5px] text-[var(--ai4j-text-dim)]">{hint}</div>}
+      {hint && <div className="text-[12px] text-[var(--ai4j-text-dim)]">{hint}</div>}
     </div>
   )
 }
@@ -151,8 +151,8 @@ export function EmptyState({ icon, title, description, action, compact, classNam
   return (
     <div data-testid={testId} className={cn("flex flex-col items-center justify-center text-center", compact ? "px-5 py-7" : "px-6 py-10", className)}>
       {icon && <div className="mb-2 text-[var(--ai4j-text-dim)]">{icon}</div>}
-      <div className="text-[12.5px] font-medium text-[var(--ai4j-text-secondary)]">{title}</div>
-      {description && <div className="mt-1 max-w-md text-[11.5px] text-[var(--ai4j-text-dim)]">{description}</div>}
+      <div className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{title}</div>
+      {description && <div className="mt-1 max-w-md text-[12px] text-[var(--ai4j-text-dim)]">{description}</div>}
       {action && <div className="mt-3">{action}</div>}
     </div>
   )
@@ -215,7 +215,7 @@ export function DataTable<T>({ columns, rows, getRowKey, onRowClick, isRowActive
     <div data-testid={testId} className={cn("overflow-x-auto", className)}>
       <table className="w-full border-collapse text-left text-[12px]">
         <thead>
-          <tr className="border-b border-[var(--ai4j-border-subtle)] text-[11px] font-medium text-[var(--ai4j-text-dim)]">
+          <tr className="border-b border-[var(--ai4j-border-subtle)] text-[12px] font-medium text-[var(--ai4j-text-dim)]">
             {columns.map((c) => <th key={c.id} className={cn("px-4 py-2 font-medium", c.align === "right" && "text-right", c.className)}>{c.header}</th>)}
           </tr>
         </thead>
@@ -239,7 +239,7 @@ export function CopyButton({ text, label, copiedLabel, title, className }: { tex
     window.setTimeout(() => setCopied(false), 1400)
   }
   return (
-    <button type="button" title={title} onClick={copy} className={cn("inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]", className)}>
+    <button type="button" title={title} onClick={copy} className={cn("inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]", className)}>
       {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3 opacity-80" />}
       {(copied ? copiedLabel : label) && <span>{copied ? (copiedLabel ?? label) : label}</span>}
     </button>

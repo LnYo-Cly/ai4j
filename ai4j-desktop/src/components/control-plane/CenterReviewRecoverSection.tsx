@@ -72,10 +72,10 @@ export function CenterReviewRecoverSection({ m2Client, tasks, executions, onRefr
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div data-testid="dispatch-review-section" className={`${CP_CARD_CLASS} p-4`}>
-        <h3 className="flex items-center gap-1.5 text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100"><ShieldCheck className="h-4 w-4 text-emerald-500" /><span>{t("centerDispatch.review.title")}</span></h3>
+        <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900 dark:text-zinc-100"><ShieldCheck className="h-4 w-4 text-emerald-500" /><span>{t("centerDispatch.review.title")}</span></h3>
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <Input data-testid="dispatch-reviewer-input" value={rev.agentId} onChange={(e) => setRev((p) => ({ ...p, agentId: e.target.value }))} placeholder={t("centerDispatch.review.reviewerPlaceholder")} className="h-8 flex-1 font-mono text-[12px]" />
-          <label className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-600 dark:text-zinc-300">
+          <label className="inline-flex items-center gap-1.5 text-[12px] text-zinc-600 dark:text-zinc-300">
             <input type="checkbox" data-testid="dispatch-review-strict-checkbox" checked={rev.strict} onChange={(e) => setRev((p) => ({ ...p, strict: e.target.checked }))} /><span>{t("centerDispatch.review.strictIsolation")}</span>
           </label>
         </div>
@@ -84,7 +84,7 @@ export function CenterReviewRecoverSection({ m2Client, tasks, executions, onRefr
             <div key={task.taskId} className={rowCls}>
               <div className="min-w-0">
                 <div className="truncate font-medium text-zinc-900 dark:text-zinc-100">{task.title}</div>
-                <div className="font-mono text-[11px] text-zinc-500">{task.taskId}</div>
+                <div className="font-mono text-[12px] text-zinc-500">{task.taskId}</div>
               </div>
               <Button size="sm" variant="primary" data-testid={`dispatch-review-btn-${task.taskId}`} disabled={busyKey === `review:${task.taskId}`} onClick={() => dispatchReview(task)}>
                 {busyKey === `review:${task.taskId}` ? t("centerDispatch.review.dispatching") : t("centerDispatch.review.dispatchBtn")}
@@ -101,7 +101,7 @@ export function CenterReviewRecoverSection({ m2Client, tasks, executions, onRefr
 
       <div data-testid="dispatch-recover-section" className={`${CP_CARD_CLASS} p-4`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-1.5 text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100"><RotateCcw className="h-4 w-4 text-amber-500" /><span>{t("centerDispatch.recover.title")}</span></h3>
+          <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-zinc-900 dark:text-zinc-100"><RotateCcw className="h-4 w-4 text-amber-500" /><span>{t("centerDispatch.recover.title")}</span></h3>
           <Button size="sm" variant="outline" data-testid="dispatch-recover-stale-btn" disabled={busyKey === "recover-stale"} onClick={recoverStale}>
             <RotateCcw className="h-3.5 w-3.5" /><span>{busyKey === "recover-stale" ? t("centerDispatch.recover.recovering") : t("centerDispatch.recover.recoverStaleBtn")}</span>
           </Button>
@@ -119,7 +119,7 @@ export function CenterReviewRecoverSection({ m2Client, tasks, executions, onRefr
                   <span>{ex.executionId}</span><Badge variant="amber">{ex.status}</Badge>
                   {ex.executionKind === "REVIEW" && <Badge variant="sky">REVIEW</Badge>}
                 </div>
-                <div className="font-mono text-[11px] text-zinc-500">{ex.taskId} {ex.assignedNodeId ? `· ${ex.assignedNodeId}` : ""}</div>
+                <div className="font-mono text-[12px] text-zinc-500">{ex.taskId} {ex.assignedNodeId ? ` ${ex.assignedNodeId}` : ""}</div>
               </div>
               <Button size="sm" variant="outline" data-testid={`dispatch-recover-exec-btn-${ex.executionId}`} disabled={busyKey === `recover:${ex.executionId}`} onClick={() => recoverExec(ex)}>{t("centerDispatch.recover.recoverOneBtn")}</Button>
             </div>
@@ -128,8 +128,8 @@ export function CenterReviewRecoverSection({ m2Client, tasks, executions, onRefr
         {rec.report && (
           <AlertBanner tone="amber" testId="dispatch-recovery-report" className="mt-3 space-y-1">
             <div>{t("centerDispatch.recover.reportSummary", { total: rec.report.recoveredCount, requeued: rec.report.requeuedCount, unknown: rec.report.markedUnknownCount })}</div>
-            {rec.report.fencedLeaseIds?.length > 0 && <div className="font-mono text-[11px]">{t("centerDispatch.recover.fencedLeases", { leases: rec.report.fencedLeaseIds.join(", ") })}</div>}
-            {rec.report.staleNodeIds?.length > 0 && <div className="font-mono text-[11px]">{t("centerDispatch.recover.staleNodes", { nodes: rec.report.staleNodeIds.join(", ") })}</div>}
+            {rec.report.fencedLeaseIds?.length > 0 && <div className="font-mono text-[12px]">{t("centerDispatch.recover.fencedLeases", { leases: rec.report.fencedLeaseIds.join(", ") })}</div>}
+            {rec.report.staleNodeIds?.length > 0 && <div className="font-mono text-[12px]">{t("centerDispatch.recover.staleNodes", { nodes: rec.report.staleNodeIds.join(", ") })}</div>}
           </AlertBanner>
         )}
       </div>

@@ -77,7 +77,7 @@ test("HarnessSystemTab renders RPA · da badge and daTarget for do-anything sche
     />,
   )
   expect(html).toContain("Daily ERP Sync")
-  expect(html).toContain("RPA · da")
+  expect(html).toContain("RPA / da")
   expect(html).toContain("cases/erp-sync.yaml")
   expect(html).toContain("report=.da/scheduled-runs/r1/report.html")
 })

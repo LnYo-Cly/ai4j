@@ -26,7 +26,7 @@ export function SessionRowStatus({
       ? t("overviewPanel.sessionNeedsYou", { count: route.pendingCount })
       : t(level === "awaiting_approval" ? "sessionAttention.awaitingApproval" : "sessionAttention.awaitingQuestion")
     const title = route?.hasRunningWorker
-      ? `${pendingLabel} · ${t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })}`
+      ? `${pendingLabel} ${t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })}`
       : pendingLabel
     return (
       <span
@@ -35,7 +35,7 @@ export function SessionRowStatus({
         data-attention-level={!route?.hasPendingDecision ? level : undefined}
         title={title}
         aria-label={title}
-        className="shrink-0 text-[10px] leading-none text-amber-500"
+        className="shrink-0 text-[12px] leading-none text-amber-500"
       >
         ●
       </span>
@@ -52,7 +52,7 @@ export function SessionRowStatus({
         data-attention-level={!route?.hasRunningWorker ? "running" : undefined}
         title={label}
         aria-label={label}
-        className="inline-block shrink-0 animate-spin text-[11px] leading-none text-emerald-600 dark:text-emerald-400"
+        className="inline-block shrink-0 animate-spin text-[12px] leading-none text-emerald-600 dark:text-emerald-400"
       >
         ◐
       </span>
@@ -70,7 +70,7 @@ export function SessionRowStatus({
     )
   }
   return (
-    <span className="shrink-0 text-[10.5px] text-[var(--ai4j-text-dim)] transition-opacity group-hover:hidden">
+    <span className="shrink-0 text-[12px] text-[var(--ai4j-text-dim)] transition-opacity group-hover:hidden">
       {formatRelativeTime(updatedAt)}
     </span>
   )
