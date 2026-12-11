@@ -2,8 +2,9 @@ import { ArrowUp, Compass, Edit3, PauseCircle, PlayCircle, Square, Target, Trash
 import { useMemo, useRef, useState, type MutableRefObject } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, SlashCommandPopup } from "@/components/ai/ComposerParts"
+import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, ModeDropdownButton, PermissionDropdownButton, SlashCommandPopup } from "@/components/ai/ComposerParts"
 import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
+import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -30,7 +31,8 @@ export interface FloatingComposerCardProps {
   actions: ReturnType<typeof useSessionActions>; composer: ReturnType<typeof useComposerController>
   composerDrop: ReturnType<typeof useComposerKnowledgeDrop>; knowledge: ReturnType<typeof useKnowledgeState>
   fileTabs: ReturnType<typeof useWorkspaceFileTabs>; conv: ReturnType<typeof useConversationUtils>
-  isEmptyLanding: boolean; composerRef: MutableRefObject<InlineTokenComposerHandle | null>
+  isEmptyLanding: boolean; isMobileViewport?: boolean; showTelemetryFooter?: boolean; effectiveContextLimit?: number; slotRevision?: number
+  composerRef: MutableRefObject<InlineTokenComposerHandle | null>
   effortMenuOpen: boolean; onEffortMenuOpenChange: (open: boolean) => void; slotRegistry: UiSlotRegistry
   sharedSlotProps: Record<string, unknown>; goal: GoalControlProps
   onPreviewImage: (img: { src: string; name: string; path?: string }) => void
@@ -119,8 +121,29 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
     }
   }
 
+  const fusedControls = (
+    <>
+      <PermissionDropdownButton approvalMode={session.approvalMode} compact onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)} />
+      <ModeDropdownButton mode={session.mode} switching={actions.modeSwitching} compact side="top" onSelectMode={(m) => void actions.handleModeChange(m)} />
+      <SlotListView registry={p.slotRegistry} slotId="composer.dock" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
+    </>
+  )
+
+  const telemetryControl = !p.isEmptyLanding && p.showTelemetryFooter ? (
+    <TelemetryPopovers
+      stats={session.stats} contextTokens={session.stats.contextTokens} contextLimit={p.effectiveContextLimit ?? 128000}
+      busy={session.busy} busyElapsedSec={session.busyElapsedSec} activeModelMeta={session.activeModelMeta}
+      mcpGateway={session.mcpGateway} plugins={session.plugins} settings={session.settings}
+      autoCompactEnabled={session.autoCompactEnabled} autoCompactThresholdPercent={session.autoCompactThresholdPercent}
+      refreshingModelMeta={actions.refreshingModelMeta} compacting={session.compacting} compactContextOnly
+      onRefreshModelMeta={() => void actions.handleRefreshModelMeta()}
+      onUpdateAutoCompact={(enabled, pct) => void actions.handleUpdateAutoCompact(enabled, pct)}
+      onCompact={(focus) => void actions.handleCompact(focus)}
+    />
+  ) : null
+
   return (
-    <div ref={composerDrop.composerContainerRef} {...composerDrop.htmlDropProps} className={cn("relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 shadow-[0_2px_16px_rgba(15,23,42,0.05)] transition-all focus-within:border-[var(--ai4j-accent)] focus-within:ring-4 focus-within:ring-[var(--ai4j-accent-soft)] sm:px-3.5 sm:pt-3 sm:pb-2.5 dark:shadow-none", composerDrop.isDragOverComposer ? "border-blue-500 bg-blue-50/35 ring-4 ring-blue-500/20 dark:border-blue-400 dark:bg-blue-500/10" : "border-zinc-200/90 dark:border-zinc-800")}>
+    <div ref={composerDrop.composerContainerRef} data-testid="floating-composer-card" data-slot-rev={p.slotRevision} {...composerDrop.htmlDropProps} className={cn("relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 shadow-[0_2px_16px_rgba(15,23,42,0.05)] transition-all focus-within:border-[var(--ai4j-accent)] focus-within:ring-4 focus-within:ring-[var(--ai4j-accent-soft)] sm:px-3.5 sm:pt-3 sm:pb-2.5 dark:shadow-none", composerDrop.isDragOverComposer ? "border-blue-500 bg-blue-50/35 ring-4 ring-blue-500/20 dark:border-blue-400 dark:bg-blue-500/10" : "border-zinc-200/90 dark:border-zinc-800")}>
       {composerDrop.isDragOverComposer && <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-[12.5px] font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">{t("composer.dropFilesHint")}</div>}
       {composer.slashQuery !== null && <SlashCommandPopup query={composer.slashQuery} items={composer.filteredSlashCmds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.filteredSlashCmds.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickSlashCommand} />}
       {composer.atToken !== null && <FileMentionPopup token={composer.atToken} files={composer.atFiles} mcpResources={composer.atMcpResources} loading={composer.atLoading} activeIndex={Math.min(composer.popupIndex, Math.max(0, atPopupLen - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickMentionedFile} />}
@@ -162,6 +185,12 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           <KnowledgeMountPill triggerMode="anchor" open={kbMountOpen} onOpenChange={setKbMountOpen} datasets={knowledge.datasets} mount={knowledge.sessionMount} connected={daemon.connected} saving={knowledge.mountSaving} onToggleDataset={knowledge.toggleDatasetMount} onChangeMode={knowledge.setRetrievalMode} onOpenKnowledgeWorkspace={onOpenKnowledgeWorkspace}>
             <ComposerPlusMenu planMode={session.planMode} mountedKnowledgeCount={mountedDatasets.length} knowledgeDisabled={!daemon.connected} onAttachClick={() => fileInputRef.current?.click()} onOpenKnowledgeMount={() => setKbMountOpen(true)} onTogglePlanMode={() => void actions.handleTogglePlanMode(!session.planMode)} onOpenSecretVault={p.onOpenSecretVault} onOpenRightDock={p.onOpenRightDockFiles} />
           </KnowledgeMountPill>
+          {!p.isMobileViewport && (
+            <>
+              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--ai4j-border-subtle)]" />
+              {fusedControls}
+            </>
+          )}
           {session.planMode && (
             <button type="button" onClick={() => void actions.handleTogglePlanMode(false)} title={t("composer.planActiveTooltip")} className="group inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-[11.5px] font-medium text-[var(--ai4j-accent)] hover:opacity-90">
               <Compass className="h-3 w-3 group-hover:hidden" /><X className="hidden h-3 w-3 group-hover:inline" /><span>{t("composer.planActiveChip")}</span>
@@ -207,6 +236,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           <SlotListView registry={p.slotRegistry} slotId="composer.actions" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
         </div>
         <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {!p.isMobileViewport && telemetryControl}
           <ModelConfigPopover
             open={p.effortMenuOpen} onToggle={() => p.onEffortMenuOpenChange(!p.effortMenuOpen)} onClose={() => p.onEffortMenuOpenChange(false)}
             model={session.model} protocol={session.protocol} reasoningEffort={session.reasoningEffort} config={session.config} activeModelMeta={session.activeModelMeta}
@@ -234,6 +264,12 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           )}
         </div>
       </div>
+      {p.isMobileViewport && (
+        <div data-testid="composer-integrated-controls" className="mt-2 flex items-center justify-between gap-1 border-t border-[var(--ai4j-border-subtle)]/75 pt-1.5 select-none">
+          <div className="flex min-w-0 flex-wrap items-center gap-0.5">{fusedControls}</div>
+          {telemetryControl && <div className="flex shrink-0 items-center">{telemetryControl}</div>}
+        </div>
+      )}
     </div>
   )
 }

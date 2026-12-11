@@ -16,13 +16,14 @@ export interface WorkspacePickerPopoverProps {
   side?: "top" | "bottom"
   align?: "start" | "end"
   compact?: boolean
+  dense?: boolean
   onSwitchWorkspace: (workspacePath: string) => void
   onSelectNoProject: () => void
   onOpenCreateWorkspace: () => void
 }
 const SOURCE_ICONS: Record<string, typeof Folder> = { ssh: Server, github: GitBranch, cloud: Cloud, upload: Upload }
 
-export function WorkspacePickerPopover({ workspaceName, activeWorkspacePath, workspaces, switchingWorkspacePath, bordered = false, side = "bottom", align = "start", compact = false, onSwitchWorkspace, onSelectNoProject, onOpenCreateWorkspace }: WorkspacePickerPopoverProps) {
+export function WorkspacePickerPopover({ workspaceName, activeWorkspacePath, workspaces, switchingWorkspacePath, bordered = false, side = "bottom", align = "start", compact = false, dense = false, onSwitchWorkspace, onSelectNoProject, onOpenCreateWorkspace }: WorkspacePickerPopoverProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -47,10 +48,10 @@ export function WorkspacePickerPopover({ workspaceName, activeWorkspacePath, wor
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="workspace-picker-trigger" title={isNoProject ? t("workspacePicker.noProjectDesc") : activeWorkspacePath || t("workspacePicker.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-primary)]", "text-[12px]")}>
-          <TriggerIcon className={cn("h-3.5 w-3.5 shrink-0", switchingWorkspacePath ? "animate-spin text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)]")} />
-          <span className="max-w-[110px] sm:max-w-[160px] truncate font-medium">{displayLabel}</span>
-          <ChevronDown className={cn("h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] transition-transform", open && "rotate-180")} />
+        <button type="button" data-testid="workspace-picker-trigger" title={isNoProject ? t("workspacePicker.noProjectDesc") : activeWorkspacePath || t("workspacePicker.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-primary)]", dense ? "text-[11px] sm:text-[12px]" : "text-[12px]", dense)}>
+          <TriggerIcon className={cn("shrink-0", dense ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5", switchingWorkspacePath ? "animate-spin text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)]")} />
+          <span className={cn("truncate font-medium", dense ? "max-w-[84px] sm:max-w-[150px]" : "max-w-[110px] sm:max-w-[160px]")}>{displayLabel}</span>
+          <ChevronDown className={cn("shrink-0 text-[var(--ai4j-text-dim)] transition-transform", dense ? "h-2.5 w-2.5 sm:h-3 sm:w-3" : "h-3 w-3", open && "rotate-180")} />
         </button>
       </PopoverTrigger>
       <PopoverContent side={side} align={align} sideOffset={6} className={cn("w-[268px] max-w-[calc(100vw-24px)]", POPOVER_PANEL_CLS)}>

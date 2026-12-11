@@ -7,10 +7,10 @@ export const MENU_ROW_BASE = "flex w-full items-center gap-2 rounded-lg text-lef
 export const ROW_TONE_ACTIVE = "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
 export const ROW_TONE_IDLE = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
 
-export function popoverTriggerCls(compact: boolean, bordered: boolean, open: boolean, borderedTextCls: string, extra?: string | false) {
+export function popoverTriggerCls(compact: boolean, bordered: boolean, open: boolean, borderedTextCls: string, extra?: string | false, dense = false) {
   return cn(
-    "inline-flex min-w-0 items-center gap-1.5 rounded-lg transition-colors active:scale-[0.98] cursor-pointer",
-    compact ? "h-6 px-2" : "h-7 px-2.5",
+    "inline-flex min-w-0 items-center transition-colors active:scale-[0.98] cursor-pointer",
+    dense ? "h-5 gap-1 rounded-md px-1 sm:h-6 sm:gap-1.5 sm:rounded-lg sm:px-1.5" : compact ? "h-6 gap-1.5 rounded-lg px-2" : "h-7 gap-1.5 rounded-lg px-2.5",
     bordered
       ? `border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] ${borderedTextCls}`
       : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",

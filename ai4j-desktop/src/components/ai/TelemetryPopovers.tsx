@@ -132,7 +132,7 @@ export function TelemetryPopovers(props: TelemetryPopoversProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="context-window-trigger" title={triggerTitle} aria-label={triggerTitle} className={cn("inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] tabular-nums transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+        <button type="button" data-testid="context-window-trigger" title={triggerTitle} aria-label={triggerTitle} className={cn("inline-flex h-6 items-center gap-1 rounded-md px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer sm:h-7 sm:rounded-lg sm:px-2", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
           <ContextRingSvg percent={contextPct} /><span>{contextPct}%</span>
         </button>
       </PopoverTrigger>
