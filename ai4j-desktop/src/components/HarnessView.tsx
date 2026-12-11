@@ -292,6 +292,7 @@ export function HarnessView(props: HarnessViewProps) {
           <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
             <SegmentedControl<"system" | "center" | "presets">
               size="sm"
+              testIdPrefix="harness-subnav"
               value={nav === "center" || nav === "presets" ? nav : "system"}
               onValueChange={(next) => setNav(next)}
               options={[
