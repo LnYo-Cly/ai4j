@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import React, { act, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
@@ -8,6 +8,7 @@ import { I18nextProvider } from "react-i18next"
 import { ComposerContextTray } from "../src/components/ai/ComposerContextTray"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
+import { FloatingComposerCard } from "../src/components/workbench/FloatingComposerCard"
 import { KnowledgeMountPill } from "../src/components/workbench/KnowledgeMountPill"
 import { MobileSidebarDrawer } from "../src/components/workbench/MobileWorkbenchOverlays"
 import { SessionOverviewCard } from "../src/components/workbench/SessionOverviewCard"
@@ -15,6 +16,7 @@ import { SidePanelHost, type SidePanelTarget } from "../src/components/workbench
 import { useMobileViewport } from "../src/components/workbench/useMobileViewport"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import i18n from "../src/i18n"
+import { UiSlotRegistry } from "../src/slots/UiSlotRegistry"
 import type { AgentsSnapshot, DeliverableItem, HarnessOverview, NavPage, SessionListItem, SessionSnapshot } from "../src/types"
 import type { IcebergInboxItem } from "../src/types/iceberg"
 
@@ -278,6 +280,8 @@ function MobileWorkbenchHarness({ initialPage = "workbench" as NavPage }: { init
           <WorkbenchHeader
             navPage={st.navPage} workbenchTab="chat" showWorkbenchTabs={false} isEmptyLanding={false} isMobileViewport={isMobile} isMac={false}
             workspaceName="ai4j-sdk" activeWorkspacePath={st.activeWs} sessionTitle="Mobile layout verification" hasPairedDeviceToken={false}
+            workspaceSlot={<button type="button" data-testid="workspace-picker-trigger">ai4j-sdk</button>}
+            branchSlot={<button type="button" data-testid="git-worktree-trigger">task_m206</button>}
             modeInfo={{ label: "Standard", desc: "", icon: null }} agentsSnapshot={AGENTS} jobs={EMPTY_JOBS} files={MODIFIED_FILES}
             deliverables={DELIVERABLES} activeGoal={null} enabledPluginCount={0} turnsCount={2} trajectoryCount={2} pluginConversationViews={[]}
             rightDockOpen={st.dockOpen} rightDockTab={st.dockTarget} overviewPopoverOpen={st.overview} daemonReconnect={null} connectError={null}
@@ -310,8 +314,10 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
   test("a) Mobile topbar shows hamburger, truncated breadcrumb, ambient pulse, pending dot, and stays accessible on secondary pages; desktop hides mobile trigger", async () => {
     await withResponsiveDom(390, async ({ container, mount }) => {
       await mount(<MobileWorkbenchHarness />)
-      expectIds(container, ["mobile-sidebar-trigger", "header-overview-btn", "header-overview-pending-dot"])
+      expectIds(container, ["mobile-sidebar-trigger", "header-overview-btn", "header-overview-pending-dot", "workspace-picker-trigger", "git-worktree-trigger"])
       expect(byId(container, "header-breadcrumb")?.textContent).toContain("Mobile layout verification")
+      expect(byId(container, "header-breadcrumb")?.textContent).toContain("ai4j-sdk")
+      expect(byId(container, "header-breadcrumb")?.textContent).toContain("task_m206")
       expect(byId(container, "workbench-ambient-pulse")?.textContent).toContain("1")
       expect(byId(container, "desktop-persistent-sidebar")).toBeNull()
     })
@@ -324,7 +330,9 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
     await withResponsiveDom(1440, async ({ container, mount }) => {
       await mount(<MobileWorkbenchHarness />)
       expect(byId(container, "mobile-sidebar-trigger")).toBeNull()
-      expectIds(container, ["desktop-persistent-sidebar", "header-overview-btn", "header-side-panel-btn"])
+      expectIds(container, ["desktop-persistent-sidebar", "header-overview-btn", "header-side-panel-btn", "workspace-picker-trigger", "git-worktree-trigger"])
+      expect(byId(container, "header-breadcrumb")?.textContent).toContain("Mobile layout verification")
+      expect(byId(container, "header-breadcrumb")?.textContent).toContain("task_m206")
     })
   })
 
@@ -433,5 +441,130 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
     )
     expect(mountedTray).toContain('data-testid="composer-mounted-dataset-ds-1"')
     expect(mountedTray).toContain("Architecture Docs")
+  })
+
+  test("g) Workspace/branch live in WorkbenchHeader while permission, mode, and context telemetry fuse inside FloatingComposerCard with zero hanging ComposerMetadataBar", () => {
+    const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
+    expect(appSrc).not.toContain("ComposerMetadataBar")
+    expect(appSrc).toContain("workspaceSlot=")
+    expect(appSrc).toContain("branchSlot=")
+    expect(existsSync(join(import.meta.dir, "../src/components/workbench/ComposerMetadataBar.tsx"))).toBe(false)
+
+    const registry = new UiSlotRegistry()
+    const baseComposerProps = {
+      client: STUB_CLIENT as any,
+      daemon: { connected: true, handleDisablePlugin: NOOP } as any,
+      session: {
+        approvalMode: "safe",
+        mode: "standard",
+        planMode: false,
+        busy: false,
+        busyElapsedSec: 0,
+        compacting: false,
+        model: "claude-sonnet-4",
+        protocol: "responses",
+        reasoningEffort: "medium",
+        config: null,
+        activeModelMeta: null,
+        modelCatalog: [],
+        activeGoal: null,
+        stats: { contextTokens: 1200, totalTokens: 1200, contextLimit: 128000 },
+        mcpGateway: null,
+        plugins: [],
+        settings: null,
+        autoCompactEnabled: true,
+        autoCompactThresholdPercent: 85,
+        refs: { promptHistoryStateRef: { current: { items: [], index: -1, draft: "" } } },
+        set: { setActiveModelMeta: NOOP, setActiveGoal: NOOP, setModelCatalog: NOOP, setConfig: NOOP },
+        applySnapshot: NOOP,
+        flushAllStreamingToTurns: NOOP,
+      } as any,
+      actions: {
+        modeSwitching: false,
+        refreshingModelMeta: false,
+        handleApprovalModeChange: NOOP_ASYNC,
+        handleModeChange: NOOP_ASYNC,
+        handleTogglePlanMode: NOOP_ASYNC,
+        handleSetReasoning: NOOP_ASYNC,
+        handleRefreshModelMeta: NOOP_ASYNC,
+        handleUpdateAutoCompact: NOOP_ASYNC,
+        handleCompact: NOOP_ASYNC,
+        handleSaveGoal: NOOP_ASYNC,
+        handleToggleGoalPause: NOOP_ASYNC,
+        handleDeleteGoal: NOOP_ASYNC,
+      } as any,
+      composer: {
+        input: "",
+        inlineTokens: [],
+        pastedTexts: [],
+        selectedSkills: [],
+        mentionedFiles: [],
+        quotedSnippets: [],
+        attachments: [],
+        slashQuery: null,
+        filteredSlashCmds: [],
+        atToken: null,
+        atFiles: [],
+        atMcpResources: [],
+        atLoading: false,
+        hashMatch: null,
+        hashDatasets: [],
+        popupIndex: 0,
+        hasComposerPayload: false,
+        setInput: NOOP,
+        setTextBeforeCaret: NOOP,
+        setInlineTokens: NOOP,
+        setPopupIndex: NOOP,
+        setAtFiles: NOOP,
+        setQuotedSnippets: NOOP,
+        setSelectedSkills: NOOP,
+        setMentionedFiles: NOOP,
+        setPastedTexts: NOOP,
+        setAttachments: NOOP,
+        handleComposerPaste: NOOP,
+        handleFilePick: NOOP_ASYNC,
+        handleSend: NOOP_ASYNC,
+        pickSlashCommand: NOOP,
+        pickMentionedFile: NOOP,
+        pickKnowledgeDataset: NOOP,
+        setComposerText: NOOP,
+      } as any,
+      composerDrop: { composerContainerRef: { current: null }, isDragOverComposer: false, htmlDropProps: {} } as any,
+      knowledge: { datasets: [], sessionMount: { sessionId: "sess-1", mountedDatasetIds: [], retrievalMode: "TOOL_AUTO" }, mountSaving: false, toggleDatasetMount: NOOP_ASYNC, setRetrievalMode: NOOP_ASYNC } as any,
+      fileTabs: { handleOpenWorkspaceFileCb: NOOP } as any,
+      conv: { handleOpenSideQuestion: NOOP } as any,
+      isEmptyLanding: false,
+      showTelemetryFooter: true,
+      effectiveContextLimit: 128000,
+      slotRevision: 1,
+      composerRef: { current: null },
+      effortMenuOpen: false,
+      onEffortMenuOpenChange: NOOP,
+      slotRegistry: registry,
+      sharedSlotProps: {},
+      goal: { active: null, editing: false, draft: "", onChangeDraft: NOOP, onStartEdit: NOOP, onCancelEdit: NOOP },
+      onPreviewImage: NOOP,
+      onOpenSecretVault: NOOP,
+      onOpenRightDockFiles: NOOP,
+      onOpenKnowledgeWorkspace: NOOP,
+      onOpenModelsPage: NOOP,
+      showToast: NOOP,
+    }
+
+    const countMatches = (html: string, id: string) => (html.match(new RegExp(`data-testid="${id}"`, "g")) ?? []).length
+    for (const isMobile of [false, true]) {
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <FloatingComposerCard {...baseComposerProps} isMobileViewport={isMobile} />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(html).toContain('data-testid="floating-composer-card"')
+      expect(countMatches(html, "composer-permission-trigger")).toBe(1)
+      expect(countMatches(html, "composer-mode-trigger")).toBe(1)
+      expect(countMatches(html, "context-window-trigger")).toBe(1)
+      expect(html.includes('data-testid="composer-integrated-controls"')).toBe(isMobile)
+    }
   })
 })

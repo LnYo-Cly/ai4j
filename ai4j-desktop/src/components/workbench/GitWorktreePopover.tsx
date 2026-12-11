@@ -13,6 +13,7 @@ interface GitWorktreePopoverProps {
   fallbackDirtyCount?: number
   bordered?: boolean
   compact?: boolean
+  dense?: boolean
   side?: "top" | "bottom"
   align?: "start" | "end"
   onSwitchWorkspace: (path: string) => void
@@ -20,7 +21,7 @@ interface GitWorktreePopoverProps {
   onToast?: (msg: string) => void
 }
 
-export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = null, fallbackDirtyCount = 0, bordered = false, compact = false, side = "top", align = "start", onSwitchWorkspace, onBranchChanged, onToast }: GitWorktreePopoverProps) {
+export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = null, fallbackDirtyCount = 0, bordered = false, compact = false, dense = false, side = "top", align = "start", onSwitchWorkspace, onBranchChanged, onToast }: GitWorktreePopoverProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -98,12 +99,12 @@ export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button type="button" data-testid="git-worktree-trigger" title={t("worktree.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]", cn("font-mono text-[11.5px]", state.isSecondaryWorktree && "text-[var(--ai4j-accent)]"))}>
-          <GitBranch className="h-3.5 w-3.5 shrink-0 opacity-80" />
-          <span className="max-w-[100px] sm:max-w-[130px] truncate font-medium">{displayBranch}</span>
-          {secondaryCount > 0 && <span className="rounded bg-[var(--ai4j-surface-2)] px-1 text-[10px] tabular-nums text-[var(--ai4j-text-muted)]">{secondaryCount + 1}</span>}
-          {dirtyCount > 0 && <span className="rounded bg-amber-500/15 px-1 text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{dirtyCount}</span>}
-          <ChevronDown className={cn("h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] transition-transform", open && "rotate-180")} />
+        <button type="button" data-testid="git-worktree-trigger" title={t("worktree.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]", cn("font-mono", dense ? "text-[10.5px] sm:text-[11.5px]" : "text-[11.5px]", state.isSecondaryWorktree && "text-[var(--ai4j-accent)]"), dense)}>
+          <GitBranch className={cn("shrink-0 opacity-80", dense ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} />
+          <span className={cn("truncate font-medium", dense ? "max-w-[84px] sm:max-w-[130px]" : "max-w-[100px] sm:max-w-[130px]")}>{displayBranch}</span>
+          {secondaryCount > 0 && <span className="rounded bg-[var(--ai4j-surface-2)] px-1 text-[9.5px] sm:text-[10px] tabular-nums text-[var(--ai4j-text-muted)]">{secondaryCount + 1}</span>}
+          {dirtyCount > 0 && <span className="rounded bg-amber-500/15 px-1 text-[9.5px] sm:text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{dirtyCount}</span>}
+          <ChevronDown className={cn("shrink-0 text-[var(--ai4j-text-dim)] transition-transform", dense ? "h-2.5 w-2.5 sm:h-3 sm:w-3" : "h-3 w-3", open && "rotate-180")} />
         </button>
       </PopoverTrigger>
       <PopoverContent side={side} align={align} sideOffset={6} className={cn("w-[336px] max-w-[calc(100vw-24px)]", POPOVER_PANEL_CLS)}>

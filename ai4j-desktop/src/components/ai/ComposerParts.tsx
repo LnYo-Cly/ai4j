@@ -38,8 +38,10 @@ const MODE_ICONS: Record<NormalizedMode, { Icon: typeof ShieldCheck; cls: string
   standard: { Icon: ShieldCheck, cls: "text-[var(--ai4j-accent)]" },
 }
 const PERM_ICONS: Record<ApprovalMode, typeof Shield> = { manual: ShieldCheck, safe: Shield, auto: ShieldAlert }
-const TRIGGER_BASE = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg text-[12px] transition-colors active:scale-[0.98] cursor-pointer"
-const TRIGGER_GHOST = "px-2 text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+const TRIGGER_BASE = "inline-flex shrink-0 items-center whitespace-nowrap transition-colors active:scale-[0.98] cursor-pointer"
+const TRIGGER_SIZE_DEFAULT = "h-7 gap-1.5 rounded-lg text-[12px]"
+const TRIGGER_SIZE_COMPACT = "h-6 gap-1 rounded-md px-1.5 text-[11px] sm:h-7 sm:gap-1.5 sm:rounded-lg sm:px-2 sm:text-[11.5px]"
+const TRIGGER_GHOST = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 export function normalizeModeKey(mode: AgentMode): NormalizedMode {
   return mode === "ptc" || mode === "minimal" || mode === "creator" ? mode : "standard"
@@ -65,7 +67,7 @@ function PickerOption({ icon, label, desc, active, activeCls, labelCls, onSelect
   )
 }
 
-export function ModeDropdownButton({ mode, switching = false, bordered = false, side = "top", onSelectMode }: { mode: AgentMode; switching?: boolean; bordered?: boolean; side?: "top" | "bottom"; onSelectMode: (mode: AgentMode) => void }) {
+export function ModeDropdownButton({ mode, switching = false, bordered = false, compact = false, side = "top", onSelectMode }: { mode: AgentMode; switching?: boolean; bordered?: boolean; compact?: boolean; side?: "top" | "bottom"; onSelectMode: (mode: AgentMode) => void }) {
   const { t } = useTranslation()
   const activeKey = normalizeModeKey(mode)
   const renderItem = (m: NormalizedMode) => (
@@ -74,10 +76,10 @@ export function ModeDropdownButton({ mode, switching = false, bordered = false, 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={cn(TRIGGER_BASE, bordered ? "border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)]" : TRIGGER_GHOST)}>
-          {switching ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" /> : getModeIcon(activeKey)}
+        <button type="button" data-testid="composer-mode-trigger" className={cn(TRIGGER_BASE, compact ? TRIGGER_SIZE_COMPACT : TRIGGER_SIZE_DEFAULT, bordered ? "border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)]" : cn(!compact && "px-2", TRIGGER_GHOST))}>
+          {switching ? <Loader2 className={cn("animate-spin text-[var(--ai4j-accent)]", compact ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} /> : getModeIcon(activeKey)}
           <span className="font-medium">{t(`modes.${activeKey}.label`)}</span>
-          <ChevronDown className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
+          <ChevronDown className={cn("text-[var(--ai4j-text-dim)]", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align="start" className="w-[312px]">
@@ -91,17 +93,17 @@ export function ModeDropdownButton({ mode, switching = false, bordered = false, 
   )
 }
 
-export function PermissionDropdownButton({ approvalMode, onSelectApprovalMode }: { approvalMode: ApprovalMode; onSelectApprovalMode: (next: ApprovalMode) => void }) {
+export function PermissionDropdownButton({ approvalMode, compact = false, onSelectApprovalMode }: { approvalMode: ApprovalMode; compact?: boolean; onSelectApprovalMode: (next: ApprovalMode) => void }) {
   const { t } = useTranslation()
   const TriggerIcon = PERM_ICONS[approvalMode]
   return (
     <DropdownMenu>
       <Tip content={t("permissions.tooltip")}>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={cn(TRIGGER_BASE, TRIGGER_GHOST)}>
-            <TriggerIcon className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
+          <button type="button" data-testid="composer-permission-trigger" className={cn(TRIGGER_BASE, compact ? TRIGGER_SIZE_COMPACT : TRIGGER_SIZE_DEFAULT, !compact && "px-2", TRIGGER_GHOST)}>
+            <TriggerIcon className={cn("text-[var(--ai4j-text-muted)]", compact ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} />
             <span>{t(`permissions.${approvalMode}.label`)}</span>
-            <ChevronDown className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
+            <ChevronDown className={cn("text-[var(--ai4j-text-dim)]", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
           </button>
         </DropdownMenuTrigger>
       </Tip>

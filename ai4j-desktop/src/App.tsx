@@ -18,7 +18,6 @@ import { AppModalsHost, type AppModalsState, type LightboxImageTarget } from "@/
 import { AppSecondaryViews } from "@/components/workbench/AppSecondaryViews"
 import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
-import { ComposerMetadataBar } from "@/components/workbench/ComposerMetadataBar"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
@@ -28,6 +27,7 @@ import { SidePanelHost } from "@/components/workbench/SidePanelHost"
 import { BrandMark, modeDisplay } from "@/components/workbench/studioMeta"
 import { useMobileViewport } from "@/components/workbench/useMobileViewport"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
+import { WorkspacePickerPopover } from "@/components/workbench/WorkspacePickerPopover"
 import { useA2uiSurfaces } from "@/hooks/useA2uiSurfaces"
 import { useAppSessionState } from "@/hooks/useAppSessionState"
 import { useComposerController, type ComposerSlashActions } from "@/hooks/useComposerController"
@@ -293,13 +293,23 @@ export default function App() {
     closeMobile()
   }
 
-  const branchPopover = (opts: { bordered?: boolean; compact?: boolean; side: "top" | "bottom" }) => (
-    <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={session.activeWorkspacePath} fallbackBranch={activeWsObj?.branch || null} fallbackDirtyCount={gitChangedFilesCount} bordered={opts.bordered} compact={opts.compact} side={opts.side} align="start" onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onBranchChanged={() => void daemon.connectDaemon()} onToast={showToast} />
+  const branchPopover = (opts: { bordered?: boolean; compact?: boolean; dense?: boolean; side: "top" | "bottom" }) => (
+    <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={session.activeWorkspacePath} fallbackBranch={activeWsObj?.branch || null} fallbackDirtyCount={gitChangedFilesCount} bordered={opts.bordered} compact={opts.compact} dense={opts.dense} side={opts.side} align="start" onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onBranchChanged={() => void daemon.connectDaemon()} onToast={showToast} />
+  )
+  const headerWorkspacePicker = (
+    <WorkspacePickerPopover
+      workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} workspaces={session.workspaces}
+      switchingWorkspacePath={actions.switchingWorkspacePath} compact dense side="bottom" align="start"
+      onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
+      onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
+      onOpenCreateWorkspace={() => setModal("createWs", true)}
+    />
   )
   const composerCardElement = (
     <FloatingComposerCard
       client={client} daemon={daemon} session={session} actions={actions} composer={composer} composerDrop={composerDrop} knowledge={knowledge}
-      fileTabs={fileTabs} conv={conv} isEmptyLanding={isEmptyLanding} composerRef={composerRef} effortMenuOpen={modals.effort}
+      fileTabs={fileTabs} conv={conv} isEmptyLanding={isEmptyLanding} isMobileViewport={isMobile} showTelemetryFooter={showTelemetryFooter}
+      effectiveContextLimit={effectiveContextLimit} slotRevision={slotRevision} composerRef={composerRef} effortMenuOpen={modals.effort}
       onEffortMenuOpenChange={(v) => setModal("effort", v)} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
       goal={{ active: sessionHasGoalInteraction ? session.activeGoal : null, editing: goalUi.editing, draft: goalUi.draft, onChangeDraft: (draft) => setGoalUi((g) => ({ ...g, draft })), onStartEdit: (draft) => setGoalUi({ editing: true, draft }), onCancelEdit: () => setGoalUi((g) => ({ ...g, editing: false })) }}
       onPreviewImage={setLightboxImage} onOpenSecretVault={() => iceberg.setShowSecretEntryCard(true)} onOpenRightDockFiles={() => openDock("files")}
@@ -368,6 +378,8 @@ export default function App() {
             <WorkbenchHeader
               navPage={navPage} workbenchTab={workbenchTab} showWorkbenchTabs={showWorkbenchTabs} isEmptyLanding={isEmptyLanding} isMobileViewport={isMobile} isMac={isMac}
               workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath}
+              workspaceSlot={navPage === "workbench" && !isEmptyLanding ? headerWorkspacePicker : undefined}
+              branchSlot={navPage === "workbench" && !isEmptyLanding ? branchPopover({ compact: true, dense: true, side: "bottom" }) : undefined}
               sessionTitle={session.activeSessionId ? sanitizeSessionTitle(session.sessions.find((s) => s.sessionId === session.activeSessionId)?.summary, session.activeSessionId, "") || null : null}
               hasPairedDeviceToken={daemon.hasPairedDeviceToken} modeInfo={modeInfo} agentsSnapshot={session.agentsSnapshot} jobs={session.jobs} files={session.files}
               deliverables={session.deliverables} activeGoal={session.activeGoal} enabledPluginCount={enabledPluginCount} turnsCount={session.turns.length}
@@ -421,10 +433,10 @@ export default function App() {
                   {isEmptyLanding ? (
                     <EmptyLandingHero
                       harnessOverview={session.harnessOverview} workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} activeWorkspaceBranch={activeWsObj?.branch || null}
-                      workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath} gitChangedFilesCount={gitChangedFilesCount} mode={session.mode}
-                      modeSwitching={actions.modeSwitching} canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} composerCard={composerCardElement}
+                      workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath} gitChangedFilesCount={gitChangedFilesCount}
+                      canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} composerCard={composerCardElement}
                       branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={() => openDock("task", () => void daemon.refreshHarnessOverview())}
-                      onSelectMode={(m) => void actions.handleModeChange(m)} onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
+                      onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
                       onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)} onOpenCreateWorkspace={() => setModal("createWs", true)}
                       onOpenRightWorkspaceFiles={() => openDock("files")} onRedo={() => void actions.handleRedo()} onSelectStarterPrompt={(prompt) => void composer.handleSend(prompt)}
                     />
@@ -449,7 +461,7 @@ export default function App() {
                         resolveKnowledgeMediaUrl={(url) => knowledge.kbClient.resolveMediaUrl(url)}
                         onOpenKnowledgeCitation={(citation, all) => openDock("knowledge", () => knowledge.setActiveCitationTarget({ citation, allCitations: all }))}
                       />
-                      <div className="shrink-0 px-2.5 pt-1 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
+                      <div className="shrink-0 px-2.5 pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3.5">
                         <div style={{ maxWidth: `${readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
                           <ComposerInteractionCards
                             queuedPrompts={session.queuedPrompts} queuedTrayExpanded={composer.queuedTrayExpanded} onToggleQueuedTray={() => composer.setQueuedTrayExpanded((v) => !v)}
@@ -463,18 +475,6 @@ export default function App() {
                             canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} onRedo={() => void actions.handleRedo()}
                           />
                           {composerCardElement}
-                          <ComposerMetadataBar
-                            workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath}
-                            branchSlot={branchPopover({ compact: true, side: "top" })} approvalMode={session.approvalMode} mode={session.mode} modeSwitching={actions.modeSwitching}
-                            showTelemetryFooter={showTelemetryFooter} stats={session.stats} contextLimit={effectiveContextLimit} busy={session.busy} busyElapsedSec={session.busyElapsedSec}
-                            activeModelMeta={session.activeModelMeta} mcpGateway={session.mcpGateway} plugins={session.plugins} settings={session.settings}
-                            autoCompactEnabled={session.autoCompactEnabled} autoCompactThresholdPercent={session.autoCompactThresholdPercent} refreshingModelMeta={actions.refreshingModelMeta}
-                            compacting={session.compacting} slotRevision={slotRevision} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
-                            onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
-                            onOpenCreateWorkspace={() => setModal("createWs", true)} onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)}
-                            onSelectMode={(m) => void actions.handleModeChange(m)} onRefreshModelMeta={() => void actions.handleRefreshModelMeta()}
-                            onUpdateAutoCompact={(enabled, pct) => void actions.handleUpdateAutoCompact(enabled, pct)} onCompact={(focus) => void actions.handleCompact(focus)} onDisablePlugin={daemon.handleDisablePlugin}
-                          />
                         </div>
                       </div>
                     </>

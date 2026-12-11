@@ -19,6 +19,7 @@ export interface WorkbenchHeaderProps {
   activeGoal: ActiveGoal | null; enabledPluginCount: number; turnsCount: number; trajectoryCount: number
   pluginConversationViews: KeyedSlotEntry[]; rightDockOpen: boolean; rightDockOverlay?: boolean; rightDockTab: RightDockTab
   filesDrawerOpen?: boolean; overviewPopoverOpen?: boolean; overviewCardSlot?: React.ReactNode
+  workspaceSlot?: React.ReactNode; branchSlot?: React.ReactNode
   daemonReconnect: { attempt: number; delayMs: number; reason?: string } | null; connectError: string | null
   ambientRunningCount?: number; ambientPendingCount?: number; poolAlertCount?: number; poolAlertLabel?: string
   onOpenMobileDrawer: () => void; onSelectNavPage: (page: NavPage) => void; onSelectWorkbenchTab: (tab: WorkbenchTab) => void
@@ -51,6 +52,7 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
   const poolAlerts = p.poolAlertCount ?? 0
   const isSubView = navPage === "workbench" && !isEmptyLanding && (workbenchTab === "trajectory" || workbenchTab === "stats" || workbenchTab.startsWith("plugin:"))
   const trimmedTitle = p.sessionTitle?.trim() || ""
+  const hasContextSlots = navPage === "workbench" && !isEmptyLanding && Boolean(p.workspaceSlot)
   const showBreadcrumb = navPage === "workbench" && !isEmptyLanding && !isNoProject && Boolean(workspaceName) && Boolean(trimmedTitle) && trimmedTitle !== workspaceName
   const singleTitle = PAGE_TITLES[navPage] ? t(PAGE_TITLES[navPage]) : isNoProject ? (trimmedTitle || t("workspacePicker.generalChatTitle")) : isEmptyLanding ? (workspaceName || "AI4J Studio") : (trimmedTitle || workspaceName || "AI4J Studio")
   const subTitle = workbenchTab === "trajectory" ? `${t("header.trajectoryTitle")}${p.trajectoryCount > 0 ? ` (${p.trajectoryCount})` : ""}` : p.pluginConversationViews.find((v) => `plugin:${v.key}` === workbenchTab)?.title ?? (workbenchTab === "stats" ? t("settingsNav.usageAndCost") : singleTitle)
@@ -82,6 +84,32 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
               <span className="text-[var(--ai4j-border-strong)]">/</span>
               <h1 className="min-w-0 truncate text-[13.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{subTitle}</h1>
             </div>
+          ) : hasContextSlots ? (
+            isMobileViewport ? (
+              <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
+                <h1 className="truncate text-[13px] leading-tight font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{trimmedTitle || singleTitle}</h1>
+                <div className="mt-0.5 flex min-w-0 items-center gap-0.5 overflow-hidden">
+                  {p.workspaceSlot}
+                  {!isNoProject && p.branchSlot && (
+                    <>
+                      <span aria-hidden="true" className="shrink-0 text-[10px] text-[var(--ai4j-border-strong)]">·</span>
+                      {p.branchSlot}
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[13px] tracking-tight sm:gap-1.5 sm:text-[13.5px]">
+                <div className="shrink-0">{p.workspaceSlot}</div>
+                {trimmedTitle && trimmedTitle !== workspaceName && (
+                  <>
+                    <span className="shrink-0 text-[var(--ai4j-text-dim)]">/</span>
+                    <h1 className="min-w-0 truncate font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle}</h1>
+                  </>
+                )}
+                {!isNoProject && p.branchSlot && <div className="ml-0.5 shrink-0">{p.branchSlot}</div>}
+              </div>
+            )
           ) : showBreadcrumb ? (
             <h1 data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[13px] tracking-tight sm:gap-1.5 sm:text-[13.5px]"><span className="max-w-[96px] shrink truncate font-normal text-[var(--ai4j-text-muted)] sm:max-w-[180px] sm:shrink-0">{workspaceName}</span><span className="shrink-0 text-[var(--ai4j-text-dim)]">/</span><span className="min-w-0 flex-1 truncate font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle}</span></h1>
           ) : (

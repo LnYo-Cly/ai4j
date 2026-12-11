@@ -1,12 +1,11 @@
 import { ArrowRight, GitBranch, Loader2, PanelRight, Redo2, Sparkles } from "lucide-react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
-import { ModeDropdownButton } from "@/components/ai/ComposerParts"
 import { Kbd } from "@/components/ui/kbd"
 import { BrandMark } from "@/components/workbench/studioMeta"
 import { WorkspacePickerPopover, type WorkspacePickerPopoverProps } from "@/components/workbench/WorkspacePickerPopover"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
-import type { AgentMode, HarnessOverview } from "@/types"
+import type { HarnessOverview } from "@/types"
 
 interface EmptyLandingHeroProps extends Partial<Pick<WorkspacePickerPopoverProps, "workspaces" | "switchingWorkspacePath" | "onSwitchWorkspace" | "onSelectNoProject" | "onOpenCreateWorkspace">> {
   harnessOverview: HarnessOverview | null
@@ -14,8 +13,6 @@ interface EmptyLandingHeroProps extends Partial<Pick<WorkspacePickerPopoverProps
   activeWorkspacePath: string | null
   activeWorkspaceBranch: string | null
   gitChangedFilesCount: number
-  mode: AgentMode
-  modeSwitching: boolean
   canRedo: boolean
   redoing: boolean
   busy: boolean
@@ -23,7 +20,6 @@ interface EmptyLandingHeroProps extends Partial<Pick<WorkspacePickerPopoverProps
   composerCard: React.ReactNode
   branchSlot?: React.ReactNode
   onOpenHarnessBrief: () => void
-  onSelectMode: (mode: AgentMode) => void
   onOpenRightWorkspaceFiles: () => void
   onRedo: () => void
   onSelectStarterPrompt: (prompt: string) => void
@@ -61,7 +57,6 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
                 {p.gitChangedFilesCount > 0 && <span className="ml-0.5 rounded bg-amber-500/15 px-1 text-[10px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{p.gitChangedFilesCount}</span>}
               </span>
             )}
-            <ModeDropdownButton mode={p.mode} switching={p.modeSwitching} bordered side="bottom" onSelectMode={p.onSelectMode} />
           </div>
           {!isNoProject && <button type="button" onClick={p.onOpenRightWorkspaceFiles} className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelRight className="h-3.5 w-3.5" /><span className="hidden sm:inline">{t("chat.openRightWorkspace")}</span></button>}
         </div>
