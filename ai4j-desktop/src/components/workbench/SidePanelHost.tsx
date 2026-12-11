@@ -224,6 +224,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
                   { value: "detail", label: t("overviewPanel.workerViewDetail") },
                   { value: "list", label: t("overviewPanel.workerViewList"), count: workerCount },
                   { value: "canvas", label: t("overviewPanel.workerViewCanvas") },
+                  { value: "channel", label: t("overviewPanel.workerViewChannel") },
                 ]}
               />
             </div>

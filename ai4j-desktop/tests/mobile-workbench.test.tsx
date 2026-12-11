@@ -381,7 +381,7 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
       expect(byId(container, "side-panel-close-btn")).toBeNull()
       expect(panel?.querySelector('[role="separator"]')).toBeNull()
       const headerEl = panel?.querySelector('[data-side-panel-header="true"]')
-      expect(headerEl?.querySelectorAll('[role="tab"]')).toHaveLength(3)
+      expect(headerEl?.querySelectorAll('[role="tab"]')).toHaveLength(4)
       expect(byId(container, "worker-detail-pane")?.querySelector('[role="tablist"]')).toBeNull()
 
       const lockedModel = byId(container, "worker-locked-model")

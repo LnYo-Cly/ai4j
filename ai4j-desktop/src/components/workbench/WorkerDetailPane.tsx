@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
+import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -8,12 +8,13 @@ import { OrchestrationCanvas } from "@/components/ai/OrchestrationCanvas"
 import { Badge } from "@/components/ui/badge"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+import { AgentChannelTimeline } from "@/components/workbench/AgentChannelTimeline"
 import { AgentLoopFoldBlock, mapWorkerStepsToLoopSteps, type AgentLoopStep } from "@/components/workbench/AgentLoopFoldBlock"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
-import { normalizeWorkerStatus, resolveWorkerExecution, resolveWorkerLockedModel, type NormalizedWorkerStatus } from "@/lib/workerRouting"
+import { normalizeWorkerStatus, resolveAgentEntityKind, resolveWorkerExecution, resolveWorkerLockedModel, type NormalizedWorkerStatus } from "@/lib/workerRouting"
 import type { ActiveGoal, AgentActivityItem, AgentsSnapshot, HarnessBlueprint, HarnessOverview, HarnessSquadRun } from "@/types"
 
-export type WorkerPaneViewMode = "detail" | "list" | "canvas"
+export type WorkerPaneViewMode = "detail" | "list" | "canvas" | "channel"
 type StatusFilter = "all" | NormalizedWorkerStatus
 
 export interface WorkerDetailPaneProps {
@@ -107,22 +108,40 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
     } catch (err) { setSteer((prev) => ({ ...prev, busy: false, error: err instanceof Error ? err.message : String(err) })) }
   }
 
+  const handleChannelDirectSteer = async (target: AgentActivityItem, text: string) => {
+    const exec = resolveWorkerExecution(target, p.harnessOverview ?? null)
+    if (!exec.executionId) return
+    try {
+      await p.client.steerExecution(exec.executionId, text, exec.version)
+      setSentSteers((prev) => ({ ...prev, [target.id]: [...(prev[target.id] ?? []), { id: `steer-${Date.now()}`, text, timestamp: clockHHMM() }] }))
+      p.onToast?.(t("overviewPanel.workerSteerSent"))
+      p.onRefreshAgents?.()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      p.onToast?.(msg)
+      throw err
+    }
+  }
+
   const counts = { all: activities.length, running: 0, completed: 0, failed: 0 }
   for (const a of activities) counts[normalizeWorkerStatus(a.status)] += 1
   const q = listFilter.query.trim().toLowerCase()
   const filtered = activities.filter((a) => (listFilter.status === "all" || normalizeWorkerStatus(a.status) === listFilter.status) && (!q || [a.id, a.label, a.role || "", a.summary || "", a.taskId || "", a.runtimeInstanceId || "", a.runtimeType || ""].join(" ").toLowerCase().includes(q)))
   const outputText = (worker?.liveOutput || worker?.outputPreview || "").trim()
+  const entityMeta = resolveAgentEntityKind(worker)
 
   return (
     <div data-testid="worker-detail-pane" data-view-mode={viewMode} className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
       {!p.hideToolbar && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
-          <SegmentedControl<WorkerPaneViewMode> size="xs" value={viewMode} onValueChange={setViewMode} options={[{ value: "detail", label: t("overviewPanel.workerViewDetail") }, { value: "list", label: t("overviewPanel.workerViewList"), count: activities.length }, { value: "canvas", label: t("overviewPanel.workerViewCanvas") }]} />
+          <SegmentedControl<WorkerPaneViewMode> size="xs" value={viewMode} onValueChange={setViewMode} options={[{ value: "detail", label: t("overviewPanel.workerViewDetail") }, { value: "list", label: t("overviewPanel.workerViewList"), count: activities.length }, { value: "canvas", label: t("overviewPanel.workerViewCanvas") }, { value: "channel", label: t("overviewPanel.workerViewChannel") }]} />
           {p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3.5 w-3.5" /></button>}
         </div>
       )}
       {viewMode === "canvas" ? (
         <OrchestrationCanvas compact agents={p.agents} blueprints={p.harnessBlueprints ?? []} squadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.activeModel} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onOpenFile={p.onOpenFile} onFollowUpAgent={p.onFollowUpAgent} />
+      ) : viewMode === "channel" ? (
+        <AgentChannelTimeline activities={activities} harnessOverview={p.harnessOverview} sentSteers={sentSteers} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onSendDirectSteer={handleChannelDirectSteer} />
       ) : viewMode === "list" ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="shrink-0 space-y-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2.5">
@@ -140,10 +159,11 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3">
             {filtered.length === 0 ? <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-8 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t(activities.length === 0 ? "overviewPanel.workerSlotEmpty" : "overviewPanel.workerNoMatches")}</div> : filtered.map((act) => {
               const lm = resolveWorkerLockedModel(act, p.harnessOverview?.runtimes ?? [], p.activeModel)
+              const kind = resolveAgentEntityKind(act)
               return (
                 <button key={act.id} type="button" data-testid={`worker-list-item-${act.id}`} onClick={() => selectWorker(act.id)} className={cn("w-full cursor-pointer rounded-xl border p-2.5 text-left transition-colors", worker?.id === act.id ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]/40" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] hover:border-[var(--ai4j-border-strong)]")}>
                   <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5">{catIcon(act.category)}<span className="truncate text-[12.5px] font-medium">{act.label || act.id}</span></span><StatusBadge status={normalizeWorkerStatus(act.status)} /></div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]"><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]"><span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--ai4j-text-secondary)]">{kind.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(kind.labelKey)}</span></span><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
                   {(act.outputPreview || act.summary) && <p className="mt-1 line-clamp-2 text-[11.5px] text-[var(--ai4j-text-muted)]">{act.outputPreview || act.summary}</p>}
                 </button>
               )
@@ -159,7 +179,10 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               {activities.length > 1 && <button type="button" onClick={() => setViewMode("list")} title={t("overviewPanel.workerBackToList")} aria-label={t("overviewPanel.workerBackToList")} className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ChevronLeft className="h-3.5 w-3.5" /></button>}
               {catIcon(worker.category)}
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[13px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</span>
+                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
+                </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
                   {worker.taskId && <span>{worker.taskId}</span>}
                   {worker.durationMs && worker.durationMs > 0 ? <><span aria-hidden="true">·</span><span>{formatDuration(worker.durationMs)}</span></> : null}

@@ -1015,7 +1015,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
 
         // Toggle to List view via SegmentedControl tab
         const tabs = container.querySelectorAll('[role="tab"]')
-        expect(tabs).toHaveLength(3)
+        expect(tabs).toHaveLength(4)
         await clickNode(tabs[1]) // List
         expect(pane!.getAttribute("data-view-mode")).toBe("list")
         const listItem2 = container.querySelector('[data-testid="worker-list-item-worker-done-2"]')
