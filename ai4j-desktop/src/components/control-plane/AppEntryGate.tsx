@@ -27,7 +27,7 @@ export function WebHostedWorkbenchReturnPill({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="fixed right-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-[var(--ai4j-z-floating-toolbar,95)] flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
+    <div className="fixed top-[calc(0.5rem+env(safe-area-inset-top))] left-1/2 z-[var(--ai4j-z-floating-toolbar,95)] flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
       {nodeLabel && (
         <span className="hidden max-w-[140px] truncate font-mono text-[10.5px] text-[var(--ai4j-text-muted)] sm:inline">
           {t("webHub.connectedNodeBanner", { node: nodeLabel })}
