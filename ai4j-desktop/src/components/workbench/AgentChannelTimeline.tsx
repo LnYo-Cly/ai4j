@@ -97,13 +97,14 @@ export function AgentChannelTimeline({
           type="button"
           onClick={() => setFilterWorkerId("all")}
           className={cn(
-            "shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors duration-150",
+            "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors duration-150",
             filterWorkerId === "all"
               ? "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-primary)]"
               : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
           )}
         >
-          {t("overviewPanel.channelAllTargets")} ({feed.length})
+          <span>{t("overviewPanel.channelAllTargets")}</span>
+          <span className="font-mono font-normal tabular-nums text-[var(--ai4j-text-dim)]">{feed.length}</span>
         </button>
         {activities.map((act) => {
           const meta = resolveAgentEntityKind(act)
@@ -170,7 +171,7 @@ export function AgentChannelTimeline({
                     <button
                       type="button"
                       onClick={() => onSelectWorker(msg.workerId!)}
-                      className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-text-dim)] opacity-0 transition-all hover:text-[var(--ai4j-accent)] group-hover:opacity-100 focus-visible:opacity-100"
+                      className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-text-dim)] opacity-0 transition-[color,opacity] duration-150 hover:text-[var(--ai4j-accent)] group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       {t("overviewPanel.workerViewDetail")} →
                     </button>

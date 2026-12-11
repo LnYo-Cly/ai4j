@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-Hans">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="AI4J Studio" />
-    <meta name="theme-color" content="#0C0C0E" />
+    <meta name="theme-color" content="#141415" />
     <title>AI4J Studio</title>
     <script>
       !(function () {
@@ -39,14 +39,14 @@
             canReuseBootColors && typeof boot.bg === "string" && /^#[0-9a-fA-F]{6}$/.test(boot.bg)
               ? boot.bg
               : resolved === "dark"
-                ? "#111111"
-                : "#fcfcfc";
+                ? "#141415"
+                : "#fafafa";
           var fg =
             canReuseBootColors && typeof boot.fg === "string" && /^#[0-9a-fA-F]{6}$/.test(boot.fg)
               ? boot.fg
               : resolved === "dark"
-                ? "#eeeeee"
-                : "#202020";
+                ? "#ededed"
+                : "#171717";
           root.style.setProperty("--ai4j-surface-0", bg);
           root.style.setProperty("--ai4j-text-primary", fg);
           root.style.backgroundColor = bg;

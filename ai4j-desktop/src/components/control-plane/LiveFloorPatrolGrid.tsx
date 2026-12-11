@@ -129,7 +129,7 @@ export function LiveFloorPatrolGrid({
           >
             {id !== "all" && <span className={cn("h-1.5 w-1.5 rounded-full", STATE_STYLE[id].dot)} />}
             <span>{t(key)}</span>
-            <span className="font-mono text-[12px] opacity-75">{counts[id]}</span>
+            <span className="font-mono text-[12px] tabular-nums opacity-75">{counts[id]}</span>
           </button>
         ))}
       </div>
@@ -160,11 +160,11 @@ export function LiveFloorPatrolGrid({
                         {runtime ? (
                           <RuntimeCliIcon runtime={runtime} className="h-4 w-4 shrink-0" />
                         ) : entity.kind === "squad" ? (
-                          <Users className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
+                          <Users className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
                         ) : entity.kind === "subagent" ? (
-                          <Bot className="h-4 w-4 shrink-0 text-[var(--ai4j-skill)]" />
+                          <Bot className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
                         ) : (
-                          <Cpu className="h-4 w-4 shrink-0 text-emerald-500" />
+                          <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
                         )}
                         <div className="min-w-0">
                           <h4 className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{act.label || act.role || act.id}</h4>

@@ -71,10 +71,10 @@ const preset = (
 
 export const BUILTIN_GUI_PRESETS: readonly BuiltinThemePreset[] = [
   preset(
-    "ai4j-neutral", "AI4J Neutral", "Radix 中性灰阶与蓝强调（默认）",
-    "Radix neutral gray scale with blue accent (default)",
-    pal("#fcfcfc", "#202020", "#0d74ce", 50, "#218358", "#ce2c31", "#654dc4"),
-    pal("#111111", "#eeeeee", "#3b9eff", 50, "#3dd68c", "#ff9592", "#baa7ff"),
+    "ai4j-neutral", "AI4J Neutral", "Graphite 中性灰阶与蓝强调（默认）",
+    "Graphite neutral gray scale with blue accent (default)",
+    pal("#fafafa", "#171717", "#0d74ce", 50, "#218358", "#ce2c31", "#654dc4"),
+    pal("#141415", "#ededed", "#3b9eff", 50, "#3dd68c", "#ff9592", "#baa7ff"),
   ),
   preset(
     "claude-warm", "Claude Warm", "温润纸感暖灰与陶土橙强调", "Warm clay parchment surface with terracotta accent",

@@ -98,6 +98,14 @@
     overflow-x: hidden;
   }
 
+  :lang(zh) {
+    line-break: strict;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
   code, pre, kbd, .font-mono { font-family: var(--ai4j-font-mono); }
 
   * {
@@ -212,8 +220,8 @@
 .ai4j-prose p { margin: 0.45em 0; }
 .ai4j-prose p:first-child { margin-top: 0; }
 .ai4j-prose p:last-child { margin-bottom: 0; }
-.ai4j-prose h1, .ai4j-prose h2, .ai4j-prose h3, .ai4j-prose h4 { font-weight: 600; line-height: 1.35; margin-top: 1.15em; margin-bottom: 0.45em; letter-spacing: -0.015em; }
-.ai4j-prose h1 { font-size: var(--ai4j-text-lg); }
+.ai4j-prose h1, .ai4j-prose h2, .ai4j-prose h3, .ai4j-prose h4 { font-weight: 600; line-height: 1.35; margin-top: 1.15em; margin-bottom: 0.45em; }
+.ai4j-prose h1 { font-size: var(--ai4j-text-lg); letter-spacing: -0.015em; }
 .ai4j-prose h2 { font-size: var(--ai4j-text-md); }
 .ai4j-prose h3 { font-size: var(--ai4j-text-sm); }
 .ai4j-prose ul, .ai4j-prose ol { margin: 0.5em 0; padding-left: 1.45em; }

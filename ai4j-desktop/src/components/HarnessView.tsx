@@ -1,6 +1,6 @@
 import {
   Activity, ArrowLeft, BookOpen, Bot, Check, ChevronDown, Cpu, Folder, Globe, Kanban,
-  LayoutGrid, Loader2, Package, RefreshCw, Search, Server, ShieldCheck, Sparkles,
+  LayoutGrid, Loader2, Package, RefreshCw, Search, Server, ShieldCheck,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -191,7 +191,7 @@ export function HarnessView(props: HarnessViewProps) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" className="inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] transition-colors hover:bg-[var(--ai4j-surface-2)]">
-                {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
+                {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
                 <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{props.workspaceName || t("sidebar.workspaces")}</span>
                 <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
               </button>
@@ -216,7 +216,7 @@ export function HarnessView(props: HarnessViewProps) {
           </Tip>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {nav === "overview" && <Button size="sm" variant="secondary" onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}><Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t("harness.generateBrief")}</span></Button>}
+          {nav === "overview" && <Button size="sm" variant="secondary" onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}><BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.generateBrief")}</span></Button>}
           {props.onOpenCommandPalette && (
             <Tip content={t("harness.commandPaletteTip")} shortcut="Ctrl+K">
               <button type="button" onClick={props.onOpenCommandPalette} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>

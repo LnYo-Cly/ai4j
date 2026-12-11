@@ -227,7 +227,7 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     expect(resolvedLight.isCustom).toBe(false)
     expect(resolvedLight.resolvedMode).toBe("light")
     expect(resolvedLight.spec.id).toBe("ai4j-neutral")
-    expect(resolvedLight.spec.surface).toBe("#fcfcfc")
+    expect(resolvedLight.spec.surface).toBe("#fafafa")
 
     // buildGuiModeChangePatch resets preset to ai4j-neutral when switching to opposite polarity
     expect(buildGuiModeChangePatch(baseDark, "light", true)).toEqual({
@@ -270,7 +270,7 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
         onUpdateSection={async () => {}}
       />,
     )
-    expect(lightPanelHtml).toContain("background-color:#fcfcfc")
+    expect(lightPanelHtml).toContain("background-color:#fafafa")
   })
 
   test("F-02: index.html inline boot script ignores stale boot.bg/boot.fg when OS polarity flips under system mode", () => {
@@ -336,9 +336,9 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     })
     expect(flippedToDark.root.dataset.mode).toBe("dark")
     expect(flippedToDark.classes.has("dark")).toBe(true)
-    expect(flippedToDark.root.style.backgroundColor).toBe("#111111")
-    expect(flippedToDark.root.style.color).toBe("#eeeeee")
-    expect(flippedToDark.cssProps["--ai4j-surface-0"]).toBe("#111111")
+    expect(flippedToDark.root.style.backgroundColor).toBe("#141415")
+    expect(flippedToDark.root.style.color).toBe("#ededed")
+    expect(flippedToDark.cssProps["--ai4j-surface-0"]).toBe("#141415")
 
     // System mode + stale dark cache + OS now light => must NOT paint stale #151412
     const flippedToLight = runBootScript({
@@ -357,8 +357,8 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     })
     expect(flippedToLight.root.dataset.mode).toBe("light")
     expect(flippedToLight.classes.has("dark")).toBe(false)
-    expect(flippedToLight.root.style.backgroundColor).toBe("#fcfcfc")
-    expect(flippedToLight.root.style.color).toBe("#202020")
+    expect(flippedToLight.root.style.backgroundColor).toBe("#fafafa")
+    expect(flippedToLight.root.style.color).toBe("#171717")
     expect(flippedToLight.root.dataset.density).toBe("comfortable")
 
     // Matching polarity preserves custom skin surface color on cold start
