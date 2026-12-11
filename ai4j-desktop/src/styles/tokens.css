@@ -91,15 +91,15 @@
   --ai4j-alpha-soft: rgba(0, 0, 0, 0.055);
   --ai4j-alpha-medium: rgba(0, 0, 0, 0.095);
   --ai4j-alpha-strong: rgba(0, 0, 0, 0.16);
-  --ai4j-border-subtle: var(--radix-gray-6);
-  --ai4j-border-default: var(--radix-gray-7);
-  --ai4j-border-strong: var(--radix-gray-8);
+  --ai4j-border-subtle: rgba(0, 0, 0, 0.055);
+  --ai4j-border-default: rgba(0, 0, 0, 0.09);
+  --ai4j-border-strong: rgba(0, 0, 0, 0.16);
 
   /* Layer 3: Radix Surface Hierarchy (Steps 1-5) & Functional Floating Shadows Only */
   --ai4j-surface-0: var(--radix-gray-1);
   --ai4j-page-bg: var(--ai4j-surface-0);
-  --ai4j-surface-1: var(--radix-gray-2);
-  --ai4j-surface-2: var(--radix-gray-3);
+  --ai4j-surface-1: #f5f5f6;
+  --ai4j-surface-2: #ededef;
   --ai4j-surface-3: var(--radix-gray-4);
   --ai4j-surface-elevated: #ffffff;
   --ai4j-surface-overlay: rgba(252, 252, 252, 0.97);
@@ -236,9 +236,9 @@
   --ai4j-alpha-soft: rgba(255, 255, 255, 0.065);
   --ai4j-alpha-medium: rgba(255, 255, 255, 0.11);
   --ai4j-alpha-strong: rgba(255, 255, 255, 0.18);
-  --ai4j-border-subtle: var(--radix-gray-6);
-  --ai4j-border-default: var(--radix-gray-7);
-  --ai4j-border-strong: var(--radix-gray-8);
+  --ai4j-border-subtle: rgba(255, 255, 255, 0.06);
+  --ai4j-border-default: rgba(255, 255, 255, 0.10);
+  --ai4j-border-strong: rgba(255, 255, 255, 0.18);
   --ai4j-surface-0: var(--radix-gray-1);
   --ai4j-surface-1: var(--radix-gray-2);
   --ai4j-surface-2: var(--radix-gray-3);

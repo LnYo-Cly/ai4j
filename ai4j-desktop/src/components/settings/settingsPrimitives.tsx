@@ -3,10 +3,10 @@ import type React from "react"
 import { useCallback, useState } from "react"
 import { cn } from "@/lib/utils"
 
-export const SETTINGS_CARD_CLS = "rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)]"
+export const SETTINGS_CARD_CLS = "rounded-2xl bg-[var(--ai4j-surface-1)]/75"
 export const SETTINGS_DIVIDE_CARD_CLS = `divide-y divide-[var(--ai4j-border-subtle)] ${SETTINGS_CARD_CLS}`
-export const SETTINGS_INPUT_CLS = "h-8 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)]"
-export const SETTINGS_BTN_CLS = "inline-flex h-8 items-center gap-1.5 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors duration-250 ease-out hover:bg-[var(--ai4j-surface-2)] disabled:opacity-50 cursor-pointer"
+export const SETTINGS_INPUT_CLS = "h-8 rounded-lg bg-[var(--ai4j-surface-elevated)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none ring-1 ring-[var(--ai4j-border-subtle)] focus:ring-[var(--ai4j-accent)]"
+export const SETTINGS_BTN_CLS = "inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-elevated)] px-3 text-[12px] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-colors duration-200 hover:bg-[var(--ai4j-surface-2)] disabled:opacity-50 cursor-pointer"
 export const toErrMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 export function useBusyAction(onDone?: () => void) {

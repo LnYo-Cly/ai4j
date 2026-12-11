@@ -92,14 +92,14 @@ export function AgentChannelTimeline({
 
   return (
     <div data-testid="agent-channel-timeline" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="ai4j-scroll-fade-x flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/50 px-3 py-2 [scrollbar-width:none]">
+      <div className="ai4j-scroll-fade-x flex shrink-0 items-center gap-1 overflow-x-auto px-3 pt-2.5 pb-1.5 [scrollbar-width:none]">
         <button
           type="button"
           onClick={() => setFilterWorkerId("all")}
           className={cn(
-            "shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[12px] font-medium transition-all duration-150",
+            "shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors duration-150",
             filterWorkerId === "all"
-              ? "bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-default)]"
+              ? "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-primary)]"
               : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
           )}
         >
@@ -116,9 +116,9 @@ export function AgentChannelTimeline({
                 setTargetWorkerId(act.id)
               }}
               className={cn(
-                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-all duration-150",
+                "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors duration-150",
                 filterWorkerId === act.id
-                  ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-default)]"
+                  ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
                   : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
               )}
             >
@@ -129,7 +129,7 @@ export function AgentChannelTimeline({
         })}
       </div>
 
-      <div className="min-h-0 flex-1 divide-y divide-[var(--ai4j-border-subtle)] overflow-y-auto">
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 py-1.5">
         {visibleFeed.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-10 text-center text-[12px] text-[var(--ai4j-text-dim)]">
             <MessagesSquare className="h-5 w-5 opacity-60" />
@@ -144,12 +144,12 @@ export function AgentChannelTimeline({
                 key={msg.id}
                 data-testid={`channel-msg-${msg.kind}`}
                 className={cn(
-                  "group px-3.5 py-2.5 text-[12px] transition-colors",
+                  "group rounded-xl px-3 py-2.5 text-[12px] transition-colors",
                   isOutbound
-                    ? "bg-[var(--ai4j-accent-soft)]/50 hover:bg-[var(--ai4j-accent-soft)]/70"
+                    ? "bg-[var(--ai4j-accent-soft)]/55 hover:bg-[var(--ai4j-accent-soft)]/75"
                     : msg.kind === "escalation"
                       ? "bg-[var(--radix-amber-3)]/55 hover:bg-[var(--radix-amber-3)]/75"
-                      : "hover:bg-[var(--ai4j-alpha-subtle)]",
+                      : "hover:bg-[var(--ai4j-surface-1)]",
                 )}
               >
                 <div className="flex items-center justify-between gap-2 text-[12px]">

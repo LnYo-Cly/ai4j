@@ -57,7 +57,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
   const hasQuery = searchQuery.trim().length > 0
 
   return (
-    <aside data-testid="settings-stage-sidebar" style={{ ["--settings-rail-w" as string]: `${width}px` }} className="flex shrink-0 flex-col border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] select-none sm:h-full sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0">
+    <aside data-testid="settings-stage-sidebar" style={{ ["--settings-rail-w" as string]: `${width}px` }} className="flex shrink-0 flex-col border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] select-none sm:h-full sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0">
       <div className="flex h-12 shrink-0 items-center px-4"><span className="text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("settings.title")}</span></div>
       <div className="px-3 pb-2.5">
         <div className="relative">
@@ -66,7 +66,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
             if (e.key !== "Escape" || !searchQuery) return
             e.stopPropagation()
             onSearchChange("")
-          }} placeholder={t("settingsNav.searchPlaceholder")} className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-7 pl-8 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] transition-colors focus:border-[var(--ai4j-accent)] focus:outline-none" />
+          }} placeholder={t("settingsNav.searchPlaceholder")} className="h-8 w-full rounded-lg bg-[var(--ai4j-alpha-soft)] pr-7 pl-8 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] transition-colors focus:bg-[var(--ai4j-surface-elevated)] focus:ring-1 focus:ring-[var(--ai4j-accent)] focus:outline-none" />
           {searchQuery && <button type="button" onClick={() => onSearchChange("")} aria-label={t("common.clearSearch")} className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3 w-3" /></button>}
         </div>
       </div>
@@ -78,7 +78,7 @@ export function SettingsSidebar({ width, activeId, searchQuery, remoteStatus, po
             <button key={id} type="button" data-testid={`settings-nav-${id}`} onClick={() => {
               onSelectSection(id)
               if (searchQuery) onSearchChange("")
-            }} className={cn("flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-all duration-150 sm:w-full cursor-pointer", selected ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+            }} className={cn("flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12px] transition-colors duration-150 sm:w-full cursor-pointer", selected ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
               <Icon className={cn("h-4 w-4 shrink-0 transition-colors", selected ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")} />
               <span className="min-w-0 flex-1 truncate">{t(labelKey)}</span>
               {dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotColor)} />}

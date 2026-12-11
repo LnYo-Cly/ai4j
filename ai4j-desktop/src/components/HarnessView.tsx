@@ -177,21 +177,20 @@ export function HarnessView(props: HarnessViewProps) {
 
   return (
     <div data-testid="harness-control-plane" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-      <header data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5", isMacTauriDesktop() ? "min-h-12 pb-2" : "h-12", isMacTauriDesktop() && "pt-9", hasOverlayWindowControls() && "pr-[148px]")}>
-        <div className="flex min-w-0 items-center gap-2">
+      <header data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-5", isMacTauriDesktop() ? "min-h-11 pb-1.5" : "h-11", isMacTauriDesktop() && "pt-9", hasOverlayWindowControls() && "pr-[148px]")}>
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             data-testid="harness-back-to-chat"
             onClick={() => (props.onBackToChat ? props.onBackToChat() : props.onSwitchToHarnessChat())}
-            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{t("harness.backToChat")}</span>
           </button>
-          <span className="h-3.5 w-px shrink-0 bg-[var(--ai4j-border-default)]" aria-hidden="true" />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] transition-colors hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-surface-2)]">
+              <button type="button" className="inline-flex h-7 max-w-[200px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] transition-colors hover:bg-[var(--ai4j-surface-2)]">
                 {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
                 <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{props.workspaceName || t("sidebar.workspaces")}</span>
                 <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
@@ -210,17 +209,17 @@ export function HarnessView(props: HarnessViewProps) {
             </DropdownMenuContent>
           </DropdownMenu>
           <Tip content={t("harness.policyTip")}>
-            <button type="button" onClick={() => setNav("system")} className="hidden h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] sm:inline-flex">
+            <button type="button" onClick={() => setNav("system")} className="hidden h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] sm:inline-flex">
               <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isStrict ? "bg-amber-500" : "bg-emerald-500")} />
               <span>{isStrict ? t("harness.policyStrict") : t("harness.policyStandard")}</span>
             </button>
           </Tip>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {nav === "overview" && <Button size="sm" variant="outline" onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}><Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t("harness.generateBrief")}</span></Button>}
+          {nav === "overview" && <Button size="sm" variant="secondary" onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}><Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t("harness.generateBrief")}</span></Button>}
           {props.onOpenCommandPalette && (
             <Tip content={t("harness.commandPaletteTip")} shortcut="Ctrl+K">
-              <button type="button" onClick={props.onOpenCommandPalette} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
+              <button type="button" onClick={props.onOpenCommandPalette} className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
             </Tip>
           )}
           <Tip content={t("harness.refreshTip")}>
@@ -231,10 +230,9 @@ export function HarnessView(props: HarnessViewProps) {
         </div>
       </header>
 
-      <nav aria-label={t("harness.nav.overview.title")} data-testid="harness-top-nav" className="ai4j-scroll-fade-x flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]/60 px-5 [scrollbar-width:none]">
-        {navGroups.map((grp, grpIdx) => (
+      <nav aria-label={t("harness.nav.overview.title")} data-testid="harness-top-nav" className="ai4j-scroll-fade-x flex h-10 shrink-0 items-center gap-3.5 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5 pb-1 [scrollbar-width:none]">
+        {navGroups.map((grp) => (
           <div key={grp.id} className="flex shrink-0 items-center gap-0.5">
-            {grpIdx > 0 && <span className="mx-1.5 h-3.5 w-px shrink-0 bg-[var(--ai4j-border-default)]" aria-hidden="true" />}
             {grp.items.map((item) => {
               const Icon = item.icon
               const active = nav === item.id
@@ -246,9 +244,9 @@ export function HarnessView(props: HarnessViewProps) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setNav(item.id, { ...(item.id === "work" ? { taskId: null } : {}), ...(item.id === "agentSquad" ? { agentId: null } : {}) })}
                   className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-all duration-200",
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors duration-150",
                     active
-                      ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] ring-1 ring-[var(--ai4j-border-default)]"
+                      ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
                       : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
                   )}
                 >

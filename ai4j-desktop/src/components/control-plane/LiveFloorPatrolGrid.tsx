@@ -105,7 +105,7 @@ export function LiveFloorPatrolGrid({
 
   return (
     <div data-testid="live-floor-patrol-grid" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] px-4 py-2 sm:px-6">
+      <div className="flex shrink-0 flex-wrap items-center gap-1 px-5 py-1.5 sm:px-6">
         {(
           [
             ["all", "harness.runtime.patrolAll"],
@@ -152,7 +152,7 @@ export function LiveFloorPatrolGrid({
                   data-testid={`patrol-card-${act.id}`}
                   data-quad-state={state}
                   data-entity-kind={entity.kind}
-                  className="flex flex-col justify-between gap-3 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-3.5 transition-colors duration-250 ease-out hover:border-[var(--ai4j-border-strong)]"
+                  className="flex flex-col justify-between gap-3 rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-4 transition-colors duration-200 hover:bg-[var(--ai4j-surface-1)]"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
@@ -184,7 +184,7 @@ export function LiveFloorPatrolGrid({
                       </Badge>
                     </div>
 
-                    <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+                    <div className="rounded-xl bg-[var(--ai4j-surface-elevated)] px-3 py-2.5 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-sm)]">
                       <div className="line-clamp-2 break-words">{activityLine}</div>
                       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-dim)]">
                         <span>
@@ -214,7 +214,7 @@ export function LiveFloorPatrolGrid({
 
                   <div className="space-y-2">
                     {canSteer && exec.executionId && (
-                      <div className="flex items-center gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 focus-within:border-[var(--ai4j-accent)]">
+                      <div className="flex items-center gap-1.5 rounded-xl bg-[var(--ai4j-surface-elevated)] px-2.5 py-1.5 shadow-[var(--ai4j-shadow-sm)] ring-1 ring-black/[0.04] focus-within:ring-[var(--ai4j-accent)] dark:ring-white/[0.06]">
                         <input
                           type="text"
                           data-testid={`patrol-steer-input-${act.id}`}

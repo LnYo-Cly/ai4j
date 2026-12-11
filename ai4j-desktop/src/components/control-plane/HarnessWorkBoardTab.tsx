@@ -198,7 +198,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-6 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
         <SegmentedControl size="sm" value={subMode} onValueChange={setSubMode} options={[
           { value: "board", label: t("harness.work.board"), icon: Kanban, count: tasks.length },
           { value: "list", label: t("harness.work.list"), icon: List, count: tasks.length },
@@ -208,13 +208,13 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
         ]} />
         <div className="flex items-center gap-2">
           {subMode === "board" && (
-            <button type="button" onClick={() => setHideDoneOnBoard((v) => !v)} className={cn("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-[12px] transition-colors", hideDoneOnBoard ? "border-blue-300 bg-blue-500/12 font-medium text-blue-700 dark:border-blue-800 dark:text-blue-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)]")}>
+            <button type="button" onClick={() => setHideDoneOnBoard((v) => !v)} className={cn("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors", hideDoneOnBoard ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-surface-2)]")}>
               <EyeOff className="h-3.5 w-3.5" /><span>{t("harness.work.hideCompleted")}</span>
             </button>
           )}
-          {(subMode === "board" || subMode === "list" || subMode === "progress") && <SearchField value={search} onChange={setSearch} placeholder={t("harness.work.filterPlaceholder")} clearLabel={t("common.clearSearch")} className="w-56" inputClassName="bg-[var(--ai4j-surface-1)] focus:bg-[var(--ai4j-surface-0)]" />}
-          <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t(subMode === "works" ? "harness.prompts.newWork" : subMode === "todos" ? "harness.prompts.organizeTodos" : "harness.prompts.newTask"))}>
-            <Sparkles className="h-3.5 w-3.5 text-blue-500" /><span>{t(subMode === "works" ? "harness.work.newWork" : subMode === "todos" ? "harness.work.organizeTodos" : "harness.work.newTask")}</span>
+          {(subMode === "board" || subMode === "list" || subMode === "progress") && <SearchField value={search} onChange={setSearch} placeholder={t("harness.work.filterPlaceholder")} clearLabel={t("common.clearSearch")} className="w-56" inputClassName="border-transparent bg-[var(--ai4j-surface-1)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-elevated)]" />}
+          <Button size="sm" variant="secondary" onClick={() => onSwitchToHarnessChat(t(subMode === "works" ? "harness.prompts.newWork" : subMode === "todos" ? "harness.prompts.organizeTodos" : "harness.prompts.newTask"))}>
+            <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t(subMode === "works" ? "harness.work.newWork" : subMode === "todos" ? "harness.work.organizeTodos" : "harness.work.newTask")}</span>
           </Button>
         </div>
       </div>
@@ -222,25 +222,25 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
       <SurfaceOverlapAdvisoryStrip
         overlaps={overview?.surfaceOverlaps ?? []} truncated={overview?.surfaceOverlapsTruncated} onSelectTask={setSelectedTaskId} busyKey={busyAction}
         onAddDependsOn={(fromId, toId) => runAction(`dep:${fromId}:${toId}`, async () => { await client.addHarnessRelation({ type: "DEPENDS_ON", fromId, toId }) }, t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))}
-        testId="workboard-surface-overlap-strip" className="shrink-0 border-b border-[var(--ai4j-border-subtle)]"
+        testId="workboard-surface-overlap-strip" className="shrink-0"
       />
 
       {(subMode === "board" || subMode === "list") && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {subMode === "board" ? (
-            <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-[var(--ai4j-surface-1)]/50 p-4">
-              <div className={cn("grid h-full gap-3", hideDoneOnBoard ? "min-w-[480px] grid-cols-3" : "min-w-[640px] grid-cols-4")}>
+            <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-[var(--ai4j-surface-0)] px-6 py-3">
+              <div className={cn("grid h-full gap-3.5", hideDoneOnBoard ? "min-w-[480px] grid-cols-3" : "min-w-[640px] grid-cols-4")}>
                 {(hideDoneOnBoard ? KANBAN_DEFS.filter((c) => c.id !== "done") : KANBAN_DEFS).map((col) => {
                   const colTasks = filteredTasks.filter((item) => col.matches(item.status))
                   return (
-                    <div key={col.id} className="flex min-h-0 flex-col rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]/85">
-                      <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+                    <div key={col.id} className="flex min-h-0 flex-col rounded-2xl bg-[var(--ai4j-surface-1)]/85">
+                      <div className="flex shrink-0 items-center justify-between px-3.5 pt-3 pb-2 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                         <span className="flex items-center gap-2"><span className={cn("h-2 w-2 rounded-full", col.dot)} />{t(col.labelKey)}</span>
                         <span className="font-mono text-[12px] font-normal text-[var(--ai4j-text-dim)]">{colTasks.length}</span>
                       </div>
-                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5" style={{ scrollbarWidth: "thin" }}>
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-2.5" style={{ scrollbarWidth: "thin" }}>
                         {colTasks.length === 0 ? <EmptyState compact title={t("harness.work.noTasks")} /> : colTasks.map((item) => (
-                          <button key={item.taskId} type="button" onClick={() => setSelectedTaskId(item.taskId)} className={cn("w-full cursor-pointer rounded-xl border bg-[var(--ai4j-surface-0)] p-3 text-left transition-all hover:border-blue-400 active:scale-[0.99]", selectedTask?.taskId === item.taskId ? "border-blue-500 ring-1 ring-blue-500/60" : "border-[var(--ai4j-border-default)]")}>
+                          <button key={item.taskId} type="button" onClick={() => setSelectedTaskId(item.taskId)} className={cn("w-full cursor-pointer rounded-xl bg-[var(--ai4j-surface-elevated)] p-3 text-left shadow-[var(--ai4j-shadow-sm)] transition-all hover:shadow-[var(--ai4j-shadow-md)]", selectedTask?.taskId === item.taskId ? "ring-1 ring-[var(--ai4j-accent)]" : "ring-1 ring-black/[0.04] dark:ring-white/[0.06]")}>
                             <div className="line-clamp-2 text-[12px] font-medium leading-snug text-[var(--ai4j-text-primary)]">{item.pinned ? "📌 " : ""}{item.title}</div>
                             <div className="mt-2 flex items-center justify-between gap-1.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
                               <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-muted)]">{formatVerticalLabel(item.verticalKind)}</span>
