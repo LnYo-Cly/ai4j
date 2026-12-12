@@ -189,6 +189,60 @@ final class FleetEdgeCenterClients {
         return t;
     }
 
+    static String resolveCenterApiBaseUrl(String centerUrl, String basePath) {
+        String trimmedUrl = trimTrailingSlash(centerUrl);
+        String p = (basePath == null || basePath.trim().isEmpty()) ? "/api/harness" : basePath.trim();
+        if (!p.startsWith("/")) {
+            p = "/" + p;
+        }
+        while (p.endsWith("/") && p.length() > 1) {
+            p = p.substring(0, p.length() - 1);
+        }
+        return trimmedUrl.endsWith(p) ? trimmedUrl : trimmedUrl + p;
+    }
+
+    static JsonNode fetchProjectBindingSpec(String centerUrl,
+                                            String basePath,
+                                            String tenantId,
+                                            String projectId,
+                                            String bearerToken,
+                                            String nodeId,
+                                            int protocolVersion) throws IOException {
+        if (centerUrl == null || centerUrl.trim().isEmpty() || projectId == null || projectId.trim().isEmpty()) {
+            throw new IllegalArgumentException("centerUrl and projectId are required");
+        }
+        String apiBase = resolveCenterApiBaseUrl(centerUrl, basePath);
+        String encodedProject = java.net.URLEncoder.encode(projectId.trim(), "UTF-8").replace("+", "%20");
+        String url = apiBase + "/projects/" + encodedProject + "/binding-spec";
+        if (tenantId != null && !tenantId.trim().isEmpty()) {
+            url = url + "?tenantId=" + java.net.URLEncoder.encode(tenantId.trim(), "UTF-8");
+        }
+        OkHttpClient client = buildHttpClient(bearerToken, Math.max(1, protocolVersion));
+        Request.Builder req = new Request.Builder().url(url).get().header("Accept", "application/json");
+        if (tenantId != null && !tenantId.trim().isEmpty()) {
+            req.header(HarnessControlPlaneProtocol.HEADER_TENANT_ID, tenantId.trim());
+        }
+        if (nodeId != null && !nodeId.trim().isEmpty()) {
+            req.header(HarnessControlPlaneProtocol.HEADER_NODE_ID, nodeId.trim());
+        }
+        try (Response resp = client.newCall(req.build()).execute()) {
+            ResponseBody respBody = resp.body();
+            String raw = respBody == null ? "" : respBody.string();
+            JsonNode parsed = CliJson.parseObjectOrNull(raw);
+            if (resp.code() < 200 || resp.code() >= 300) {
+                String msg = parsed != null && parsed.has("message") ? parsed.get("message").asText() : raw;
+                throw new IOException("Center HTTP " + resp.code() + " on binding-spec: " + msg);
+            }
+            return parsed;
+        } finally {
+            try {
+                client.dispatcher().executorService().shutdown();
+                client.connectionPool().evictAll();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     static String defaultNodeId() {
         try {
             String host = InetAddress.getLocalHost().getHostName();

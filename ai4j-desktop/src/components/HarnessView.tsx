@@ -14,6 +14,7 @@ import { HarnessPresetsTab, HarnessSystemTab } from "@/components/control-plane/
 import { HarnessWorkBoardTab, type WorkBoardSubMode } from "@/components/control-plane/HarnessWorkBoardTab"
 import { type HarnessNavId, type HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { Button } from "@/components/ui/button"
+import { emitCenterBindingsUpdated } from "@/hooks/useCenterBindings"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -316,7 +317,7 @@ export function HarnessView(props: HarnessViewProps) {
             </div>
           </div>
         ) : nav === "overview" ? <HarnessOverviewTab ctx={subCtx} />
-          : nav === "center" ? <CenterOpsPanel daemonClient={client} projectKey={centerProjectKey} onToast={props.onToast} />
+          : nav === "center" ? <CenterOpsPanel daemonClient={client} projectKey={centerProjectKey} workspacePath={props.workspacePath} onProjectBound={() => emitCenterBindingsUpdated()} onToast={props.onToast} />
           : nav === "work" ? <HarnessWorkBoardTab ctx={subCtx} initialSubMode={workSubMode} initialTaskId={focusedTaskId} />
           : nav === "live" ? <HarnessLiveFloorTab ctx={subCtx} topBarLeft={runtimeSubSwitcher} />
           : nav === "approvals" ? <HarnessApprovalsTab ctx={subCtx} />

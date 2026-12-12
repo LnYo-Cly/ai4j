@@ -5,6 +5,7 @@ import { a2aEn, a2aZh } from "./a2aLocales"
 import { centerM2En, centerM2Zh } from "./centerM2Locales"
 import { localHubEn, localHubZh } from "./localHubLocales"
 import { en } from "./locales/en"
+import { centerW08En, centerW08Zh } from "./locales/centerMembers"
 import { appearanceEn, appearanceZh } from "./locales/viewsAppearance"
 import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
 import { viewsKnowledgeEn, viewsKnowledgeZh } from "./locales/viewsKnowledge"
@@ -51,6 +52,7 @@ const BUNDLES: ReadonlyArray<readonly [Record<string, unknown>, Record<string, u
   [localHubZh, localHubEn],
   [a2aZh, a2aEn],
   [centerM2Zh, centerM2En],
+  [centerW08Zh, centerW08En],
 ]
 
 const mergeLocale = (idx: 0 | 1) => Object.assign({}, ...BUNDLES.map((pair) => pair[idx]))

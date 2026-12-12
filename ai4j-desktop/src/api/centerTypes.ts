@@ -130,6 +130,83 @@ export interface CenterNodeApproveResponse {
   approvedBy?: string | null; approvedAtEpochMs?: number; idempotentReplay?: boolean
 }
 
+export interface CenterNodeEnrollPayload {
+  inviteCode: string; nodeId?: string; displayName?: string; topology?: string
+  protocolVersion?: string; maxConcurrentExecutions?: number; tenantId?: string
+  tags?: string[]; allowedAgents?: string[]; allowedScopeKeys?: string[]
+}
+
+export type ProjectMemberRole = "ADMIN" | "PROJECT_LEAD" | "REVIEWER" | "MEMBER"
+export type ProjectMemberStatus = "PENDING_APPROVAL" | "ACTIVE" | "REVOKED" | string
+export type ProjectInviteStatus = "PENDING" | "ACCEPTED" | "EXPIRED" | "REVOKED" | string
+
+export interface ProjectInviteRecord {
+  inviteId: string; tenantId: string; projectId: string; role: ProjectMemberRole
+  targetPrincipalId?: string | null; requiresApproval?: boolean; status: ProjectInviteStatus
+  tokenHash?: string | null; invitedBy?: string | null; createdAtEpochMs?: number
+  expiresAtEpochMs: number; acceptedBy?: string | null; acceptedAtEpochMs?: number
+  updatedAtEpochMs?: number; version?: number
+}
+
+export interface ProjectInviteCreatePayload {
+  tenantId?: string; role?: ProjectMemberRole; targetPrincipalId?: string
+  expiresAtEpochMs?: number; ttlSeconds?: number; ttlMillis?: number; requiresApproval?: boolean
+}
+
+export interface ProjectInviteIssueResponse {
+  invite: ProjectInviteRecord; token: string; tokenHash?: string; expiresAtEpochMs: number
+}
+
+export interface ProjectMemberRecord {
+  tenantId: string; projectId: string; principalId: string
+  displayName?: string | null; email?: string | null
+  role: ProjectMemberRole; status: ProjectMemberStatus; inviteId?: string | null
+  grantGeneration?: number; invitedBy?: string | null
+  approvedBy?: string | null; approvedAtEpochMs?: number
+  revokedBy?: string | null; revokedAtEpochMs?: number; revokeReason?: string | null
+  joinedAtEpochMs?: number; updatedAtEpochMs?: number; version?: number
+  boundDeviceIds?: string[]
+}
+
+export interface ProjectInviteAcceptPayload { tenantId?: string }
+
+export interface ProjectInviteAcceptResponse {
+  member: ProjectMemberRecord; projectId: string; principalId: string
+  role: ProjectMemberRole; status: ProjectMemberStatus; grantGeneration?: number
+}
+
+export interface ProjectMemberListResponse {
+  tenantId: string; projectId: string; count: number
+  members: ProjectMemberRecord[]; privateSessionsIsolated?: boolean
+}
+
+export interface ProjectMemberApproveResponse { member: ProjectMemberRecord; approved: boolean }
+export interface ProjectMemberRoleChangeResponse { member: ProjectMemberRecord }
+
+export interface OrphanHandoffExport {
+  exportId: string; scopeKey?: string | null; executionId?: string | null; taskId?: string | null
+  handoffId?: string | null; checkpointId?: string | null
+  previousNodeId?: string | null; previousWorkerId?: string | null; previousLeaseId?: string | null
+  previousFencingToken?: number; fencedWriterEpoch?: number
+  status: "PENDING_TAKEOVER" | "TAKEN_OVER" | "CANCELLED" | string
+  takenOverByNodeId?: string | null; takenOverByWorkerId?: string | null
+  exportedAtEpochMs?: number; takenOverAtEpochMs?: number; requiredTags?: string[]
+}
+
+export interface ProjectMemberRevokeResponse {
+  member: ProjectMemberRecord; sessionsRevoked: boolean; rbacGrantsRevoked: boolean
+  blockedDeviceIds: string[]; handoffExports: OrphanHandoffExport[]
+  activeTaskCount: number; handoffSummary?: string | null; revokedAtEpochMs: number
+}
+
+export interface ProjectBindingSpec {
+  centerId: string; tenantId: string; projectId: string
+  allowedRepoRemotes: string[]; repoFingerprint?: string | null
+  memberStatus?: ProjectMemberStatus | null; memberRole?: ProjectMemberRole | null
+  approvalRequired?: boolean; deviceBound?: boolean; boundDeviceIds: string[]
+  privateSessionsIsolated?: boolean; updatedAtEpochMs?: number
+}
+
 export interface CenterSseEventFrame {
   tenantId: string; seq: number; eventId: string
   entityType?: string | null; entityId?: string | null; eventType: string
@@ -144,18 +221,21 @@ export type CenterConflictCode =
   | "STALE_READ_SET" | "EPOCH_FENCED" | "ZERO_CREDENTIAL_VIOLATION"
   | "PROTOCOL_VERSION_UNSUPPORTED" | "AUTH_SELF_REVIEW_DENIED" | "SELF_REVIEW_DENIED"
   | "IDEMPOTENCY_KEY_CONFLICT" | "AUTH_UNAUTHENTICATED" | "AUTH_TOKEN_EXPIRED"
-  | "AUTH_TOKEN_REVOKED" | "AUTH_FORBIDDEN" | "NODE_PENDING_APPROVAL" | "NODE_DRAINING"
+  | "AUTH_TOKEN_REVOKED" | "AUTH_REVOKED" | "AUTH_FORBIDDEN" | "DEVICE_REVOKED"
+  | "NODE_PENDING_APPROVAL" | "NODE_DRAINING" | "MEMBER_NOT_ACTIVE"
+  | "MEMBER_REVOKED_REINVITE_REQUIRED" | "INVITE_EXPIRED" | "INVITE_USED"
+  | "INVITE_PRINCIPAL_MISMATCH" | "LOCAL_LEDGER_CHOICE_REQUIRED" | "CENTER_UNREACHABLE"
   | string
 
 export interface CenterApiErrorPayload {
-  errorCode?: string; message?: string
+  errorCode?: string; code?: string; message?: string; reinviteHint?: string
   clientProtocolVersion?: number; minEdgeProtocolVersion?: number; currentEdgeProtocolVersion?: number
   upgradeGuidance?: string
 }
 
 export interface CenterConflictAlert {
   id: string; code: CenterConflictCode; severity: "error" | "warning"; status?: number
-  message: string; entityId?: string | null; upgradeGuidance?: string | null
+  message: string; entityId?: string | null; upgradeGuidance?: string | null; reinviteHint?: string | null
   clientProtocolVersion?: number; minEdgeProtocolVersion?: number; occurredAtEpochMs: number
 }
 
@@ -163,6 +243,7 @@ export interface CenterProfile {
   id: string; name: string; baseUrl: string; basePath: string
   tenantId?: string; isSameOrigin?: boolean; providerId?: string
   accessToken?: string; principal?: CenterAuthPrincipal | null; lastConnectedAt?: number
+  connectivity?: "connected" | "disconnected" | "unknown"; lastError?: string | null
 }
 
 export interface PublicHarnessBoardSummary {
@@ -207,9 +288,10 @@ export class CenterApiError extends Error {
   readonly minEdgeProtocolVersion?: number
   readonly currentEdgeProtocolVersion?: number
   readonly upgradeGuidance?: string
+  readonly reinviteHint?: string
 
   constructor(status: number, payload: CenterApiErrorPayload, fallbackMessage?: string) {
-    const code = payload.errorCode || `HTTP_${status}`
+    const code = payload.errorCode || payload.code || `HTTP_${status}`
     super(payload.message || fallbackMessage || code)
     this.name = "CenterApiError"
     this.status = status
@@ -218,6 +300,7 @@ export class CenterApiError extends Error {
     this.minEdgeProtocolVersion = payload.minEdgeProtocolVersion
     this.currentEdgeProtocolVersion = payload.currentEdgeProtocolVersion
     this.upgradeGuidance = payload.upgradeGuidance
+    this.reinviteHint = payload.reinviteHint
   }
 }
 
@@ -227,12 +310,13 @@ export function parseCenterApiError(status: number, rawBody: unknown, fallbackTe
     return new CenterApiError(
       status,
       {
-        errorCode: typeof r.errorCode === "string" ? r.errorCode : undefined,
+        errorCode: typeof r.errorCode === "string" ? r.errorCode : typeof r.code === "string" ? r.code : undefined,
         message: typeof r.message === "string" ? r.message : undefined,
         clientProtocolVersion: typeof r.clientProtocolVersion === "number" ? r.clientProtocolVersion : undefined,
         minEdgeProtocolVersion: typeof r.minEdgeProtocolVersion === "number" ? r.minEdgeProtocolVersion : undefined,
         currentEdgeProtocolVersion: typeof r.currentEdgeProtocolVersion === "number" ? r.currentEdgeProtocolVersion : undefined,
         upgradeGuidance: typeof r.upgradeGuidance === "string" ? r.upgradeGuidance : undefined,
+        reinviteHint: typeof r.reinviteHint === "string" ? r.reinviteHint : undefined,
       },
       fallbackText,
     )

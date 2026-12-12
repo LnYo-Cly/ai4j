@@ -49,9 +49,12 @@ export function sendCenterJson<T>(
   fetchFn: typeof fetch,
   url: string,
   method: string,
-  opts: { body?: unknown; token?: string; tenantId?: string; skipAuth?: boolean; idempotencyKey?: string } = {},
+  opts: {
+    body?: unknown; token?: string; tenantId?: string; skipAuth?: boolean
+    idempotencyKey?: string; extraHeaders?: Record<string, string>
+  } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json" }
+  const headers: Record<string, string> = { Accept: "application/json", ...opts.extraHeaders }
   if (!opts.skipAuth && opts.token) headers.Authorization = `Bearer ${opts.token}`
   if (opts.tenantId) headers["X-Ai4j-Tenant-Id"] = opts.tenantId
   if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey
@@ -182,12 +185,32 @@ export class HarnessCenterClient {
     this.mutate("POST", `/tasks/${enc(taskId)}/complete`, body, "complete", idempotencyKey)
   issueNodeInvite = (body: { preboundNodeId?: string; ttlMillis?: number } = {}, idempotencyKey?: string): Promise<CT.CenterNodeInviteResponse> =>
     this.mutate("POST", "/nodes/invites", body, "invite", idempotencyKey)
+  enrollNode = (body: CT.CenterNodeEnrollPayload, opts?: { protocolVersion?: number }): Promise<CT.CenterFleetNodeRecord> =>
+    this.request("POST", "/nodes/enroll", body, {
+      skipAuth: true,
+      extraHeaders: { "X-Ai4j-Protocol-Version": String(opts?.protocolVersion ?? 1) },
+    })
   approveNode = (nodeId: string, idempotencyKey?: string): Promise<CT.CenterNodeApproveResponse> =>
     this.mutate("POST", `/nodes/${enc(nodeId)}/approve`, {}, "approve", idempotencyKey)
   drainNode = (nodeId: string, reason?: string, idempotencyKey?: string): Promise<{ node: CT.CenterFleetNodeRecord }> =>
     this.mutate("POST", `/nodes/${enc(nodeId)}/drain`, reason ? { reason } : {}, "drain", idempotencyKey)
   revokeNode = (nodeId: string, reason?: string, idempotencyKey?: string): Promise<{ node: CT.CenterFleetNodeRecord }> =>
     this.mutate("POST", `/nodes/${enc(nodeId)}/revoke`, reason ? { reason } : {}, "revoke", idempotencyKey)
+
+  createProjectInvite = (projectId: string, body: CT.ProjectInviteCreatePayload = {}): Promise<CT.ProjectInviteIssueResponse> =>
+    this.request("POST", `/projects/${enc(projectId)}/invites`, body)
+  acceptProjectInvite = (token: string, body: CT.ProjectInviteAcceptPayload = {}): Promise<CT.ProjectInviteAcceptResponse> =>
+    this.request("POST", `/projects/invites/${enc(token)}/accept`, body)
+  listProjectMembers = (projectId: string, query: { tenantId?: string } = {}): Promise<CT.ProjectMemberListResponse> =>
+    this.request("GET", `/projects/${enc(projectId)}/members${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
+  approveProjectMember = (projectId: string, principalId: string, body: { tenantId?: string } = {}): Promise<CT.ProjectMemberApproveResponse> =>
+    this.request("POST", `/projects/${enc(projectId)}/members/${enc(principalId)}/approve`, body)
+  changeProjectMemberRole = (projectId: string, principalId: string, body: { role: CT.ProjectMemberRole; tenantId?: string }): Promise<CT.ProjectMemberRoleChangeResponse> =>
+    this.request("POST", `/projects/${enc(projectId)}/members/${enc(principalId)}/role`, body)
+  revokeProjectMember = (projectId: string, principalId: string, body: { reason?: string; tenantId?: string } = {}): Promise<CT.ProjectMemberRevokeResponse> =>
+    this.request("POST", `/projects/${enc(projectId)}/members/${enc(principalId)}/revoke`, body)
+  getProjectBindingSpec = (projectId: string, query: { tenantId?: string } = {}): Promise<CT.ProjectBindingSpec> =>
+    this.request("GET", `/projects/${enc(projectId)}/binding-spec${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
 
   previewOverlaps = (input: { scopeKey?: string; title?: string; goal?: string; plan?: string; parentTaskId?: string }): Promise<SurfaceOverlapReport> =>
     this.request("POST", "/overlaps/preview", input)
@@ -227,12 +250,23 @@ export class HarnessCenterClient {
   private mutate<T>(method: string, path: string, body: unknown, idemPrefix: string, idempotencyKey?: string): Promise<T> {
     return this.request<T>(method, path, body, { idempotencyKey: idempotencyKey || generateIdempotencyKey(idemPrefix) })
   }
-  private request<T>(method: string, path: string, body?: unknown, opts?: { skipAuth?: boolean; idempotencyKey?: string }): Promise<T> {
+  private request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    opts?: { skipAuth?: boolean; idempotencyKey?: string; extraHeaders?: Record<string, string> },
+  ): Promise<T> {
     return this.requestAbsolute<T>(method, `${this.endpoint.apiBaseUrl}${path}`, body, opts)
   }
-  private requestAbsolute<T>(method: string, url: string, body?: unknown, opts?: { skipAuth?: boolean; idempotencyKey?: string }): Promise<T> {
+  private requestAbsolute<T>(
+    method: string,
+    url: string,
+    body?: unknown,
+    opts?: { skipAuth?: boolean; idempotencyKey?: string; extraHeaders?: Record<string, string> },
+  ): Promise<T> {
     return sendCenterJson<T>(this.fetchFn, url, method, {
-      body, token: this.accessToken, tenantId: this.tenantId, skipAuth: opts?.skipAuth, idempotencyKey: opts?.idempotencyKey,
+      body, token: this.accessToken, tenantId: this.tenantId,
+      skipAuth: opts?.skipAuth, idempotencyKey: opts?.idempotencyKey, extraHeaders: opts?.extraHeaders,
     })
   }
 }

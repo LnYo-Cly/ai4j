@@ -74,6 +74,39 @@ public final class ProjectIsolationPolicyStore {
         }
     }
 
+    public static final class RemoteCenterBindingRef {
+        private final String centerId;
+        private final String tenantId;
+        private final String projectId;
+        private final String centerUrl;
+        private final String authority;
+
+        public RemoteCenterBindingRef(String centerId, String tenantId, String projectId, String centerUrl, String authority) {
+            this.centerId = safeTrim(centerId);
+            this.tenantId = safeTrim(tenantId);
+            this.projectId = safeTrim(projectId);
+            this.centerUrl = safeTrim(centerUrl);
+            this.authority = safeTrim(authority) == null
+                    ? CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED : safeTrim(authority);
+        }
+
+        public String getCenterId() { return centerId; }
+        public String getTenantId() { return tenantId; }
+        public String getProjectId() { return projectId; }
+        public String getCenterUrl() { return centerUrl; }
+        public String getAuthority() { return authority; }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            if (centerId != null) m.put("centerId", centerId);
+            if (tenantId != null) m.put("tenantId", tenantId);
+            if (projectId != null) m.put("projectId", projectId);
+            if (centerUrl != null) m.put("centerUrl", centerUrl);
+            m.put("authority", authority);
+            return m;
+        }
+    }
+
     private final Path workspacePath;
     private final Path policyFile;
     private final Object lock = new Object();
@@ -81,6 +114,7 @@ public final class ProjectIsolationPolicyStore {
     private boolean forbidGlobalMemory = false;
     private List<String> allowedProfiles = new ArrayList<String>();
     private List<AllowedChannel> allowedChannels = new ArrayList<AllowedChannel>();
+    private RemoteCenterBindingRef remoteCenterBinding;
     private long lastLoadedMtimeMs = -1L;
 
     public ProjectIsolationPolicyStore(Path workspacePath) {
@@ -148,6 +182,30 @@ public final class ProjectIsolationPolicyStore {
         synchronized (lock) {
             reloadIfChangedLocked();
             return !allowedProfiles.isEmpty() || !allowedChannels.isEmpty();
+        }
+    }
+
+    public RemoteCenterBindingRef getRemoteCenterBinding() {
+        synchronized (lock) {
+            reloadIfChangedLocked();
+            return remoteCenterBinding;
+        }
+    }
+
+    public void setRemoteCenterBinding(RemoteCenterBindingRef ref) {
+        synchronized (lock) {
+            reloadIfChangedLocked();
+            this.remoteCenterBinding = ref;
+            saveLocked();
+        }
+    }
+
+    public boolean isRemoteCenterBound() {
+        synchronized (lock) {
+            reloadIfChangedLocked();
+            return remoteCenterBinding != null
+                    && remoteCenterBinding.getCenterId() != null
+                    && remoteCenterBinding.getProjectId() != null;
         }
     }
 
@@ -256,6 +314,11 @@ public final class ProjectIsolationPolicyStore {
         out.put("allowedChannels", channelsOut);
         out.put("restricted", Boolean.valueOf(!allowedProfiles.isEmpty() || !allowedChannels.isEmpty()));
         out.put("workspacePath", workspacePath.toString());
+        out.put("remoteBound", Boolean.valueOf(remoteCenterBinding != null
+                && remoteCenterBinding.getCenterId() != null && remoteCenterBinding.getProjectId() != null));
+        if (remoteCenterBinding != null) {
+            out.put("remoteCenterBinding", remoteCenterBinding.toMap());
+        }
         return out;
     }
 
@@ -290,6 +353,17 @@ public final class ProjectIsolationPolicyStore {
                 }
                 this.allowedProfiles = normalizeProfiles(profs);
                 this.allowedChannels = normalizeChannels(parseChannelsNode(root.get("allowedChannels")));
+                JsonNode rb = root.get("remoteCenterBinding");
+                if (rb != null && rb.isObject()) {
+                    String cid = safeTrim(rb.path("centerId").asText(null));
+                    String pid = safeTrim(rb.path("projectId").asText(null));
+                    this.remoteCenterBinding = (cid != null && pid != null)
+                            ? new RemoteCenterBindingRef(cid, rb.path("tenantId").asText(null), pid,
+                                    rb.path("centerUrl").asText(null), rb.path("authority").asText(null))
+                            : null;
+                } else {
+                    this.remoteCenterBinding = null;
+                }
             }
             this.lastLoadedMtimeMs = mtime;
         } catch (IOException | RuntimeException ignored) {
@@ -310,6 +384,9 @@ public final class ProjectIsolationPolicyStore {
                 channelsOut.add(ch.toMap());
             }
             doc.put("allowedChannels", channelsOut);
+            if (remoteCenterBinding != null) {
+                doc.put("remoteCenterBinding", remoteCenterBinding.toMap());
+            }
             Files.write(policyFile, CliJson.toPrettyJson(doc).getBytes(StandardCharsets.UTF_8));
             this.lastLoadedMtimeMs = Files.getLastModifiedTime(policyFile).toMillis();
         } catch (IOException ignored) {

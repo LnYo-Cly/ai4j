@@ -1,7 +1,7 @@
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Cpu, KeyRound, PauseCircle, RefreshCw, ShieldAlert, ShieldOff } from "lucide-react"
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Cpu, KeyRound, PauseCircle, PlusCircle, RefreshCw, ShieldAlert, ShieldOff } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { CenterFleetNodeRecord, CenterNodeApproveResponse, CenterNodeInviteResponse } from "@/api/centerTypes"
+import type { CenterFleetNodeRecord, CenterNodeApproveResponse, CenterNodeEnrollPayload, CenterNodeInviteResponse } from "@/api/centerTypes"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { AlertBanner, badgeFromMap, CopyActionButton, DashedEmpty, useClipboardCopy } from "@/components/control-plane/centerPrimitives"
 import { CompactModal, CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
@@ -15,6 +15,7 @@ export interface CenterFleetTabProps {
   nodes: CenterFleetNodeRecord[], busyAction: string | null, meshTransport?: MeshHttpTransport, hideLocalMesh?: boolean
   onRefreshNodes: () => Promise<void> | void
   onIssueInvite: (opts: { preboundNodeId?: string, ttlMillis?: number }) => Promise<CenterNodeInviteResponse | null>
+  onEnrollNode?: (payload: CenterNodeEnrollPayload) => Promise<CenterFleetNodeRecord | null>
   onApproveNode: (nodeId: string) => Promise<CenterNodeApproveResponse | null>
   onDrainNode: (nodeId: string, reason?: string) => Promise<void>, onRevokeNode: (nodeId: string, reason?: string) => Promise<void>
   onOpenNodeWorkbench?: (node: CenterFleetNodeRecord) => void
@@ -30,11 +31,12 @@ const FILTERS: ReadonlyArray<[NodeStatusFilter, string]> = [
 
 export function CenterFleetTab({
   nodes, busyAction, meshTransport, hideLocalMesh = false,
-  onRefreshNodes, onIssueInvite, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench, onToast,
+  onRefreshNodes, onIssueInvite, onEnrollNode, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench, onToast,
 }: CenterFleetTabProps) {
   const { t } = useTranslation()
   const [statusFilter, setStatusFilter] = useState<NodeStatusFilter>("ALL")
   const [inviteForm, setInviteForm] = useState({ nodeId: "", ttl: "30" })
+  const [enrollForm, setEnrollForm] = useState({ inviteCode: "", nodeId: "", displayName: "", tags: "" })
   const [latestInvite, setLatestInvite] = useState<CenterNodeInviteResponse | null>(null)
   const [latestApproval, setLatestApproval] = useState<CenterNodeApproveResponse | null>(null)
   const [confirm, setConfirm] = useState<{ kind: "drain" | "revoke", nodeId: string, reason: string } | null>(null)
@@ -51,6 +53,19 @@ export function CenterFleetTab({
     if (res) {
       setLatestInvite(res)
       setInviteForm((f) => ({ ...f, nodeId: "" }))
+    }
+  }
+  const handleEnrollNode = async () => {
+    if (!onEnrollNode || !enrollForm.inviteCode.trim()) return
+    const tags = enrollForm.tags.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean)
+    const res = await onEnrollNode({
+      inviteCode: enrollForm.inviteCode.trim(),
+      nodeId: enrollForm.nodeId.trim() || undefined,
+      displayName: enrollForm.displayName.trim() || undefined,
+      tags: tags.length > 0 ? tags : undefined,
+    })
+    if (res) {
+      setEnrollForm({ inviteCode: "", nodeId: "", displayName: "", tags: "" })
     }
   }
   const handleApprove = async (nodeId: string) => {
@@ -72,6 +87,13 @@ export function CenterFleetTab({
 
   return (
     <div data-testid="center-fleet-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5 sm:p-5">
+      <div
+        data-testid="center-fleet-separation-notice"
+        className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2 text-[12px] text-[var(--ai4j-text-secondary)]"
+      >
+        <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" aria-hidden="true" />
+        <span>{t("centerW08.fleet.separationNotice")}</span>
+      </div>
       {!hideLocalMesh && <CenterMeshCard transport={meshTransport} onToast={onToast} />}
 
       <div className="rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-4">
@@ -95,6 +117,54 @@ export function CenterFleetTab({
           </AlertBanner>
         ))}
       </div>
+
+      {onEnrollNode && (
+        <div data-testid="center-fleet-enroll-card" className={`${CP_CARD_CLASS} p-4`}>
+          <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("centerW08.fleet.enrollTitle")}</h3>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
+            <Input
+              data-testid="center-fleet-enroll-code"
+              value={enrollForm.inviteCode}
+              onChange={(e) => setEnrollForm((f) => ({ ...f, inviteCode: e.target.value }))}
+              placeholder={t("centerW08.fleet.inviteCodePlaceholder")}
+              className="h-8 font-mono text-[12px]"
+            />
+            <Input
+              data-testid="center-fleet-enroll-node-id"
+              value={enrollForm.nodeId}
+              onChange={(e) => setEnrollForm((f) => ({ ...f, nodeId: e.target.value }))}
+              placeholder={t("centerW08.fleet.enrollNodeIdPlaceholder")}
+              className="h-8 font-mono text-[12px]"
+            />
+            <Input
+              data-testid="center-fleet-enroll-display-name"
+              value={enrollForm.displayName}
+              onChange={(e) => setEnrollForm((f) => ({ ...f, displayName: e.target.value }))}
+              placeholder={t("centerW08.fleet.enrollDisplayNamePlaceholder")}
+              className="h-8 text-[12px]"
+            />
+            <div className="flex items-center gap-2">
+              <Input
+                data-testid="center-fleet-enroll-tags"
+                value={enrollForm.tags}
+                onChange={(e) => setEnrollForm((f) => ({ ...f, tags: e.target.value }))}
+                placeholder={t("centerW08.fleet.enrollTagsPlaceholder")}
+                className="h-8 flex-1 font-mono text-[12px]"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="center-fleet-enroll-submit"
+                disabled={!enrollForm.inviteCode.trim() || busyAction === "enroll-node"}
+                onClick={() => void handleEnrollNode()}
+              >
+                <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{busyAction === "enroll-node" ? t("centerW08.fleet.enrolling") : t("centerW08.fleet.enrollBtn")}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="space-y-3">
         <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
