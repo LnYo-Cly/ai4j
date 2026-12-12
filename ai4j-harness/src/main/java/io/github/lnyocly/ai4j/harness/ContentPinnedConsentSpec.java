@@ -19,6 +19,7 @@ public class ContentPinnedConsentSpec {
 
     private String consentId;
     private String submissionId;
+    private Integer expectedSubmissionVersion;
     private String submissionDigest;
     @Builder.Default
     private boolean approved = true;

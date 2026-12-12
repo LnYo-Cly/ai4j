@@ -38,6 +38,16 @@ public interface HarnessContract {
         return true;
     }
 
+    /**
+     * Controls whether review must be performed by an independent actor distinct from
+     * the submission submitter and execution owner (enforces {@code SELF_REVIEW_FORBIDDEN}
+     * for both agent and human actors unless explicitly disabled by policy).
+     */
+    default boolean requiresIndependentReview(TaskRecord task,
+                                              SubmissionRecord submission) {
+        return true;
+    }
+
     /** Governed Task completion requires evidence bound to the current submission by default. */
     default boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
         return true;
@@ -164,6 +174,7 @@ public interface HarnessContract {
         private final Set<String> requiredAcceptanceChecks = new LinkedHashSet<String>();
         private final Set<String> requiredWitnessGates = new LinkedHashSet<String>();
         private boolean approvedReviewRequired = true;
+        private boolean independentReviewRequired = true;
         private boolean completionEvidenceRequired = true;
         private boolean contentPinnedConsentRequired = false;
         private boolean falsifiableDecisionsRequired = false;
@@ -195,6 +206,11 @@ public interface HarnessContract {
 
         public Builder requiresApprovedReview(boolean value) {
             approvedReviewRequired = value;
+            return this;
+        }
+
+        public Builder requiresIndependentReview(boolean value) {
+            independentReviewRequired = value;
             return this;
         }
 
@@ -260,6 +276,7 @@ public interface HarnessContract {
             final Set<String> requiredChecks = new LinkedHashSet<String>(requiredAcceptanceChecks);
             final Set<String> requiredWitnesses = new LinkedHashSet<String>(requiredWitnessGates);
             final boolean reviewRequired = approvedReviewRequired;
+            final boolean independentRequired = independentReviewRequired;
             final boolean evidenceRequired = completionEvidenceRequired;
             final boolean consentRequired = contentPinnedConsentRequired;
             final boolean falsifiableRequired = falsifiableDecisionsRequired;
@@ -293,6 +310,12 @@ public interface HarnessContract {
                 public boolean requiresApprovedReview(TaskRecord task,
                                                       SubmissionRecord submission) {
                     return reviewRequired;
+                }
+
+                @Override
+                public boolean requiresIndependentReview(TaskRecord task,
+                                                         SubmissionRecord submission) {
+                    return independentRequired;
                 }
 
                 @Override

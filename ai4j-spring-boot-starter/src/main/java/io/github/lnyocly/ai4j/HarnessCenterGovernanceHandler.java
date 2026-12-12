@@ -1,27 +1,17 @@
 package io.github.lnyocly.ai4j;
 
-import io.github.lnyocly.ai4j.harness.ContentPinnedConsentRecord;
-import io.github.lnyocly.ai4j.harness.ContentPinnedConsentSpec;
 import io.github.lnyocly.ai4j.harness.CursorPage;
 import io.github.lnyocly.ai4j.harness.EscalationRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
-import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
-import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
-import io.github.lnyocly.ai4j.harness.FindingDisposition;
 import io.github.lnyocly.ai4j.harness.HarnessBudgetPolicy;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
-import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessArchiveQuerySupport;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
-import io.github.lnyocly.ai4j.harness.ReviewFinding;
-import io.github.lnyocly.ai4j.harness.ReviewRecord;
-import io.github.lnyocly.ai4j.harness.ReviewVerdict;
 import io.github.lnyocly.ai4j.harness.SteerRecord;
-import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.SupervisoryAgenda;
 import io.github.lnyocly.ai4j.harness.SurfaceOverlapAdvisory;
 import io.github.lnyocly.ai4j.harness.SurfaceOverlapReport;
@@ -34,14 +24,10 @@ import io.github.lnyocly.ai4j.harness.auth.AuthContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
 import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
-import io.github.lnyocly.ai4j.harness.dispatch.HarnessDispatchService;
-import io.github.lnyocly.ai4j.harness.dispatch.ReviewDispatchRequest;
-import io.github.lnyocly.ai4j.harness.dispatch.ReviewDispatchResult;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,11 +40,11 @@ import java.util.Map;
 final class HarnessCenterGovernanceHandler {
 
     private final HarnessCenterSupport support;
-    private final HarnessDispatchService dispatchService;
+    private final HarnessArtifactReviewService artifactReviewService;
 
     HarnessCenterGovernanceHandler(HarnessCenterSupport support) {
         this.support = support;
-        this.dispatchService = new HarnessDispatchService(support.gateway);
+        this.artifactReviewService = new HarnessArtifactReviewService(support, null);
     }
 
     CursorPage<WorkRecord> listWorks(String authorization,
@@ -440,64 +426,7 @@ final class HarnessCenterGovernanceHandler {
                                                    String tenantHeader,
                                                    final String taskId,
                                                    final Map<String, Object> body) {
-        if (body == null) {
-            throw new HarnessValidationException("submission payload is required");
-        }
-        ZeroCredentialGuard.validatePayload(body);
-        final String idempotencyKey = support.requireIdempotencyKey(
-                idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
-        final String executionId = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("executionId")));
-        return support.executeIdempotentWrite(authorization,
-                HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
-                AuthAction.SUBMIT_TASK, "task", taskId, null, null,
-                "tasks:submit:" + taskId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
-                    @Override
-                    public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
-                        HarnessSubmissionSpec spec = HarnessSubmissionSpec.builder()
-                                .completionClaim(HarnessCenterSupport.firstNonBlank(
-                                        HarnessCenterSupport.asString(body.get("completionClaim")),
-                                        HarnessCenterSupport.asString(body.get("summary"))))
-                                .verificationNotes(HarnessCenterSupport.asString(body.get("verificationNotes")))
-                                .commitSha(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("commitSha"))))
-                                .treeHash(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("treeHash"))))
-                                .diffDigest(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("diffDigest"))))
-                                .leaseId(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("leaseId"))))
-                                .fencingToken(HarnessCenterSupport.asLong(body.get("fencingToken"), 0L))
-                                .deliverables(HarnessCenterSupport.asStringList(body.get("deliverables")))
-                                .evidenceIds(HarnessCenterSupport.asStringList(body.get("evidenceIds")))
-                                .knownGaps(HarnessCenterSupport.asStringList(body.get("knownGaps")))
-                                .residualRisks(HarnessCenterSupport.asStringList(body.get("residualRisks")))
-                                .build();
-                        SubmissionRecord submission = support.gateway.submitTask(
-                                taskId, executionId, spec, principal.toHarnessActor());
-                        Map<String, Object> out = new LinkedHashMap<String, Object>();
-                        out.put("submission", submission);
-                        if (HarnessCenterSupport.asBoolean(body.get("autoDispatchReview"), false)) {
-                            ReviewDispatchRequest reviewReq = ReviewDispatchRequest.builder()
-                                    .taskId(taskId)
-                                    .submissionId(submission.getSubmissionId())
-                                    .reviewerAgentId(HarnessCenterSupport.trimToNull(
-                                            HarnessCenterSupport.asString(body.get("reviewerAgentId"))))
-                                    .targetNodeId(HarnessCenterSupport.trimToNull(
-                                            HarnessCenterSupport.asString(body.get("reviewTargetNodeId"))))
-                                    .requiredTags(HarnessCenterSupport.asStringList(body.get("reviewRequiredTags")))
-                                    .strictNodeIsolation(HarnessCenterSupport.asBoolean(
-                                            body.get("strictNodeIsolation"), false))
-                                    .requireEligibleNode(HarnessCenterSupport.asBoolean(
-                                            body.get("requireEligibleNode"), false))
-                                    .build();
-                            ReviewDispatchResult reviewDispatch = dispatchService.dispatchReview(
-                                    reviewReq, principal.toHarnessActor());
-                            out.put("reviewDispatch", reviewDispatch);
-                            if (!reviewDispatch.isAlreadyDispatched() && reviewDispatch.getExecution() != null) {
-                                ExecutionRecord reviewExec = reviewDispatch.getExecution();
-                                support.publishWakeSafely(principal.getTenantId(), reviewExec.getExecutionId(),
-                                        reviewExec.getScopeKey(), reviewExec.getTargetNodeId(), "review.dispatched");
-                            }
-                        }
-                        return new HarnessCenterSupport.MutationResult(submission.getSubmissionId(), out);
-                    }
-                });
+        return artifactReviewService.submitTask(authorization, idemHeader, tenantHeader, taskId, body);
     }
 
     ResponseEntity<Map<String, Object>> reviewSubmission(String authorization,
@@ -505,77 +434,7 @@ final class HarnessCenterGovernanceHandler {
                                                          String tenantHeader,
                                                          final String submissionId,
                                                          final Map<String, Object> body) {
-        if (body == null) {
-            throw new HarnessValidationException("review payload is required");
-        }
-        ZeroCredentialGuard.validatePayload(body);
-        final String idempotencyKey = support.requireIdempotencyKey(
-                idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
-        final ReviewVerdict verdict = HarnessCenterSupport.parseEnum(
-                ReviewVerdict.class, HarnessCenterSupport.asString(body.get("verdict")), "review verdict");
-        if (verdict == null) {
-            throw new HarnessValidationException("verdict is required");
-        }
-        final HarnessCenterSupport.VerifiedAuth verified =
-                support.authenticateBearer(HarnessCenterSupport.requireBearerToken(authorization));
-        try (AuthContext.Scope ignored = AuthContext.open(verified.principal)) {
-            final SubmissionRecord submission = support.gateway.getSubmission(submissionId);
-            String submitterId = HarnessCenterSupport.resolveSubmitterId(submission);
-            String targetTenant = HarnessCenterSupport.resolveTargetTenant(
-                    HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
-                    verified.principal);
-            support.authorizer.check(AuthorizationRequest.builder()
-                    .principal(verified.principal)
-                    .targetTenantId(targetTenant)
-                    .action(AuthAction.REVIEW_SUBMISSION)
-                    .resourceType("submission")
-                    .resourceId(submissionId)
-                    .submitterPrincipalId(submitterId)
-                    .build());
-
-            return support.runIdempotentInActiveContext(verified.principal, "submissions:review:" + submissionId,
-                    idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
-                        @Override
-                        public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
-                            boolean typedExecutionReview = HarnessCenterSupport.asBoolean(body.get("executionReview"), false)
-                                    || HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("submissionDigest"))) != null
-                                    || body.get("findings") instanceof Collection;
-                            Map<String, Object> out = new LinkedHashMap<String, Object>();
-                            if (typedExecutionReview) {
-                                List<ReviewFinding> findings = HarnessCenterSupport.convertList(
-                                        body.get("findings"), ReviewFinding.class);
-                                String digest = HarnessCenterSupport.firstNonBlank(
-                                        HarnessCenterSupport.asString(body.get("submissionDigest")),
-                                        submission == null ? null : submission.getSubmissionDigest());
-                                ExecutionReviewSpec spec = ExecutionReviewSpec.builder()
-                                        .reviewId(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("reviewId"))))
-                                        .submissionId(submissionId)
-                                        .submissionDigest(digest)
-                                        .verdict(verdict)
-                                        .findingsSummary(HarnessCenterSupport.firstNonBlank(
-                                                HarnessCenterSupport.asString(body.get("findingsSummary")),
-                                                HarnessCenterSupport.asString(body.get("summary"))))
-                                        .rationale(HarnessCenterSupport.asString(body.get("rationale")))
-                                        .findings(findings)
-                                        .build();
-                                ExecutionReviewRecord record = support.gateway.submitExecutionReview(
-                                        spec, principal.toHarnessActor());
-                                out.put("review", record);
-                                return new HarnessCenterSupport.MutationResult(record.getReviewId(), out);
-                            }
-                            ReviewRecord record = support.gateway.reviewSubmission(
-                                    submissionId,
-                                    verdict,
-                                    HarnessCenterSupport.firstNonBlank(
-                                            HarnessCenterSupport.asString(body.get("findingsSummary")),
-                                            HarnessCenterSupport.asString(body.get("findings"))),
-                                    HarnessCenterSupport.asString(body.get("rationale")),
-                                    principal.toHarnessActor());
-                            out.put("review", record);
-                            return new HarnessCenterSupport.MutationResult(record.getReviewId(), out);
-                        }
-                    });
-        }
+        return artifactReviewService.reviewSubmission(authorization, idemHeader, tenantHeader, submissionId, body);
     }
 
     ResponseEntity<Map<String, Object>> grantReviewConsent(String authorization,
@@ -583,53 +442,7 @@ final class HarnessCenterGovernanceHandler {
                                                            String tenantHeader,
                                                            final String submissionId,
                                                            final Map<String, Object> body) {
-        if (body == null) {
-            throw new HarnessValidationException("consent payload is required");
-        }
-        ZeroCredentialGuard.validatePayload(body);
-        final String idempotencyKey = support.requireIdempotencyKey(
-                idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
-        final HarnessCenterSupport.VerifiedAuth verified =
-                support.authenticateBearer(HarnessCenterSupport.requireBearerToken(authorization));
-        try (AuthContext.Scope ignored = AuthContext.open(verified.principal)) {
-            final SubmissionRecord submission = support.gateway.getSubmission(submissionId);
-            String submitterId = HarnessCenterSupport.resolveSubmitterId(submission);
-            String targetTenant = HarnessCenterSupport.resolveTargetTenant(
-                    HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
-                    verified.principal);
-            support.authorizer.check(AuthorizationRequest.builder()
-                    .principal(verified.principal)
-                    .targetTenantId(targetTenant)
-                    .action(AuthAction.GRANT_REVIEW_CONSENT)
-                    .resourceType("submission")
-                    .resourceId(submissionId)
-                    .submitterPrincipalId(submitterId)
-                    .build());
-
-            return support.runIdempotentInActiveContext(verified.principal, "submissions:consent:" + submissionId,
-                    idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
-                        @Override
-                        public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
-                            String digest = HarnessCenterSupport.firstNonBlank(
-                                    HarnessCenterSupport.asString(body.get("submissionDigest")),
-                                    submission == null ? null : submission.getSubmissionDigest());
-                            ContentPinnedConsentSpec spec = ContentPinnedConsentSpec.builder()
-                                    .consentId(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("consentId"))))
-                                    .submissionId(submissionId)
-                                    .submissionDigest(digest)
-                                    .approved(HarnessCenterSupport.asBoolean(body.get("approved"), true))
-                                    .rationale(HarnessCenterSupport.asString(body.get("rationale")))
-                                    .dispositions(HarnessCenterSupport.convertList(
-                                            body.get("dispositions"), FindingDisposition.class))
-                                    .build();
-                            ContentPinnedConsentRecord record = support.gateway.reviewConsent(
-                                    spec, principal.toHarnessActor());
-                            Map<String, Object> out = new LinkedHashMap<String, Object>();
-                            out.put("consent", record);
-                            return new HarnessCenterSupport.MutationResult(record.getConsentId(), out);
-                        }
-                    });
-        }
+        return artifactReviewService.grantReviewConsent(authorization, idemHeader, tenantHeader, submissionId, body);
     }
 
     ResponseEntity<Map<String, Object>> completeTask(String authorization,
@@ -637,45 +450,7 @@ final class HarnessCenterGovernanceHandler {
                                                      String tenantHeader,
                                                      final String taskId,
                                                      Map<String, Object> body) {
-        if (body == null) {
-            throw new HarnessValidationException("complete task payload is required");
-        }
-        ZeroCredentialGuard.validatePayload(body);
-        final String idempotencyKey = support.requireIdempotencyKey(
-                idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
-        final String submissionId = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("submissionId")));
-        if (submissionId == null) {
-            throw new HarnessValidationException("submissionId is required");
-        }
-        final HarnessCenterSupport.VerifiedAuth verified =
-                support.authenticateBearer(HarnessCenterSupport.requireBearerToken(authorization));
-        try (AuthContext.Scope ignored = AuthContext.open(verified.principal)) {
-            SubmissionRecord submission = support.gateway.getSubmission(submissionId);
-            String submitterId = HarnessCenterSupport.resolveSubmitterId(submission);
-            String targetTenant = HarnessCenterSupport.resolveTargetTenant(
-                    HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
-                    verified.principal);
-            support.authorizer.check(AuthorizationRequest.builder()
-                    .principal(verified.principal)
-                    .targetTenantId(targetTenant)
-                    .action(AuthAction.COMPLETE_TASK)
-                    .resourceType("task")
-                    .resourceId(taskId)
-                    .submitterPrincipalId(submitterId)
-                    .build());
-
-            return support.runIdempotentInActiveContext(verified.principal, "tasks:complete:" + taskId,
-                    idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
-                        @Override
-                        public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
-                            TaskRecord completed = support.gateway.completeTask(
-                                    taskId, submissionId, principal.toHarnessActor());
-                            Map<String, Object> out = new LinkedHashMap<String, Object>();
-                            out.put("task", completed);
-                            return new HarnessCenterSupport.MutationResult(completed.getTaskId(), out);
-                        }
-                    });
-        }
+        return artifactReviewService.completeTask(authorization, idemHeader, tenantHeader, taskId, body);
     }
 
     Map<String, Object> issueSseTicket(String authorization,

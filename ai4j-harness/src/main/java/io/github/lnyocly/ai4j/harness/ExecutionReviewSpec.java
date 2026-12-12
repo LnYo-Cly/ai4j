@@ -19,6 +19,7 @@ public class ExecutionReviewSpec {
 
     private String reviewId;
     private String submissionId;
+    private Integer expectedSubmissionVersion;
     private String submissionDigest;
     private ReviewVerdict verdict;
     private String findingsSummary;

@@ -133,10 +133,11 @@ public final class HarnessEntityIndex {
                 enumName(r.getStatus()), r.getEvaluatedAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromSubmission(String tenantId, String harnessId, SubmissionRecord r) {
-        return record(tenantId, harnessId, TYPE_SUBMISSION, r.getSubmissionId(), 1L,
+    public static HarnessEntityRecord fromSubmission(String tenantId, String harnessId, SubmissionRecord r) {
+        return record(tenantId, harnessId, TYPE_SUBMISSION, r.getSubmissionId(), Math.max(1L, r.effectiveSubmissionVersion()),
                 null, r.getTaskId(), r.getExecutionId(), r.getSubmissionDigest(),
-                "SUBMITTED", r.getCreatedAtEpochMs(), r);
+                HarnessSupport.trimToNull(r.getSupersededBySubmissionId()) != null ? "SUPERSEDED" : "SUBMITTED",
+                r.getCreatedAtEpochMs(), r);
     }
 
     static HarnessEntityRecord fromReview(String tenantId, String harnessId, ReviewRecord r) {
@@ -207,10 +208,13 @@ public final class HarnessEntityIndex {
                 enumName(r.getStatus()), Math.max(r.getCreatedAtEpochMs(), r.getFinishedAtEpochMs()), r);
     }
 
-    static HarnessEntityRecord fromTypedArtifact(String tenantId, String harnessId, TypedArtifactRecord r) {
+    public static HarnessEntityRecord fromTypedArtifact(String tenantId, String harnessId, TypedArtifactRecord r) {
+        String status = r.getAvailabilityScope() != null
+                ? r.getAvailabilityScope().name() : r.getKindId();
         return record(tenantId, harnessId, TYPE_TYPED_ARTIFACT, r.getArtifactId(), 1L,
-                r.getScopeKey(), r.getTaskId(), r.getExecutionId(), r.getKindId(),
-                r.getKindId(), r.getCreatedAtEpochMs(), r);
+                r.getScopeKey(), r.getTaskId(), r.getExecutionId(),
+                HarnessSupport.trimToNull(r.getSubmissionId()) != null ? r.getSubmissionId() : r.getKindId(),
+                status, r.getCreatedAtEpochMs(), r);
     }
 
     static HarnessEntityRecord fromTodo(String tenantId, String harnessId, TodoRecord r) {

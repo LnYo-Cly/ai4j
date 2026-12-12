@@ -30,8 +30,14 @@ export function WebHostedHubShell({ initialAuthDiscovery = null, initialPublicBo
     const next = !dark
     setDark(next)
     if (typeof document !== "undefined") {
-      document.documentElement.classList.toggle("dark", next)
-      document.documentElement.dataset.mode = next ? "dark" : "light"
+      const root = document.documentElement
+      root.classList.toggle("dark", next)
+      root.dataset.mode = next ? "dark" : "light"
+      root.style.colorScheme = next ? "dark" : "light"
+      root.style.removeProperty("--ai4j-surface-0")
+      root.style.removeProperty("--ai4j-text-primary")
+      root.style.removeProperty("background-color")
+      root.style.removeProperty("color")
     }
     try {
       window.localStorage.setItem("ai4j-desktop-theme", next ? "dark" : "light")

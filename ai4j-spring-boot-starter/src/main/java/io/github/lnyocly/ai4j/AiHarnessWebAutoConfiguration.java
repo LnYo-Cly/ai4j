@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.harness.ArtifactStoreService;
 import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessDistillationService;
@@ -112,5 +113,33 @@ public class AiHarnessWebAutoConfiguration {
                 extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
                 wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
                 projectMemberService);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessArtifactReviewController.class)
+    public HarnessArtifactReviewController harnessArtifactReviewController(
+            HarnessCommandGateway gateway,
+            ObjectProvider<FleetCenterService> fleetCenterProvider,
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            HarnessCenterSseHub sseHub,
+            ObjectProvider<JdbcNodeOnboardingStore> nodeOnboardingStoreProvider,
+            ObjectProvider<HarnessAuthorizer> authorizerProvider,
+            ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+            ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
+            ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider,
+            ObjectProvider<ArtifactStoreService> artifactStoreServiceProvider) {
+        return new HarnessArtifactReviewController(
+                gateway,
+                fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
+                propertiesProvider == null ? null : propertiesProvider.getIfAvailable(),
+                sseHub,
+                nodeOnboardingStoreProvider == null ? null : nodeOnboardingStoreProvider.getIfAvailable(),
+                authorizerProvider == null ? null : authorizerProvider.getIfAvailable(),
+                identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
+                extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
+                artifactStoreServiceProvider == null ? null : artifactStoreServiceProvider.getIfAvailable());
     }
 }

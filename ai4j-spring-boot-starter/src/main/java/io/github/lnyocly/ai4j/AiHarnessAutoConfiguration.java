@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.harness.ArtifactStoreService;
 import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
@@ -161,6 +162,12 @@ public class AiHarnessAutoConfiguration {
     @ConditionalOnMissingBean(FleetCenterService.class)
     public FleetCenterService fleetCenterService(HarnessCommandGateway gateway) {
         return new FleetCenterService(gateway);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ArtifactStoreService.class)
+    public ArtifactStoreService artifactStoreService(HarnessCommandGateway gateway) {
+        return new ArtifactStoreService(gateway);
     }
 
     @Bean
