@@ -788,29 +788,32 @@ final class HarnessControlPlaneService implements Closeable {
         if (executionId == null) {
             return;
         }
-        ExecutionRecord rec = gateway.getExecution(executionId);
-        if (rec != null && (rec.getStatus() == ExecutionStatus.RUNNING || rec.getStatus() == ExecutionStatus.READY)) {
-            if (rec.getStatus() == ExecutionStatus.READY) {
-                TaskRecord task = rec.getTaskId() == null ? null : gateway.getTask(rec.getTaskId());
-                if (task != null && (TaskStatus.IN_REVIEW.equals(task.getStatus())
-                        || TaskStatus.DONE.equals(task.getStatus())
-                        || TaskStatus.CANCELLED.equals(task.getStatus()))) {
-                    return;
+        try {
+            ExecutionRecord rec = gateway.getExecution(executionId);
+            if (rec != null && (rec.getStatus() == ExecutionStatus.RUNNING || rec.getStatus() == ExecutionStatus.READY)) {
+                if (rec.getStatus() == ExecutionStatus.READY) {
+                    TaskRecord task = rec.getTaskId() == null ? null : gateway.getTask(rec.getTaskId());
+                    if (task != null && (TaskStatus.IN_REVIEW.equals(task.getStatus())
+                            || TaskStatus.DONE.equals(task.getStatus())
+                            || TaskStatus.CANCELLED.equals(task.getStatus()))) {
+                        return;
+                    }
+                    rec = gateway.claimExecution(executionId, "local-daemon", DEFAULT_LEASE_MS);
                 }
-                rec = gateway.claimExecution(executionId, "local-daemon", DEFAULT_LEASE_MS);
-            }
-            gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
-                    .executionId(executionId)
-                    .leaseId(rec.getLeaseId())
-                    .fencingToken(rec.getFencingToken())
-                    .status(ExecutionStatus.SUCCEEDED)
-                    .outputText("Submitted for external human review and content-pinned consent")
-                    .build());
-            synchronized (contextLock) {
-                if (executionId.equals(activeExecutionId)) {
-                    activeExecutionId = null;
+                gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                        .executionId(executionId)
+                        .leaseId(rec.getLeaseId())
+                        .fencingToken(rec.getFencingToken())
+                        .status(ExecutionStatus.SUCCEEDED)
+                        .outputText("Submitted for external human review and content-pinned consent")
+                        .build());
+                synchronized (contextLock) {
+                    if (executionId.equals(activeExecutionId)) {
+                        activeExecutionId = null;
+                    }
                 }
             }
+        } finally {
             dispatchGuard.releaseInFlightPin(executionId);
         }
     }

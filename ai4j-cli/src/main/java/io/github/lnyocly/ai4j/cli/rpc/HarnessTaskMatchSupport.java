@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.EvidenceRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
@@ -210,7 +211,18 @@ public final class HarnessTaskMatchSupport {
                                               ObjectNode params,
                                               HarnessActor actor) {
         String taskId = optStr(params, "taskId");
-        String executionId = firstNonBlank(optStr(params, "executionId"), defaultExecutionId);
+        String executionId = optStr(params, "executionId");
+        String cleanDefaultExecId = safeTrim(defaultExecutionId);
+        if (executionId == null && cleanDefaultExecId != null) {
+            if (taskId == null) {
+                executionId = cleanDefaultExecId;
+            } else {
+                ExecutionRecord defaultExec = gateway.getExecution(cleanDefaultExecId);
+                if (defaultExec != null && taskId.equals(safeTrim(defaultExec.getTaskId()))) {
+                    executionId = cleanDefaultExecId;
+                }
+            }
+        }
         String kind = firstNonBlank(optStr(params, "kind"), "verification");
         String location = firstNonBlank(optStr(params, "location"), "workspace://direct");
         String summary = optStr(params, "summary");
@@ -229,8 +241,9 @@ public final class HarnessTaskMatchSupport {
                 .build(), actor);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("evidence", HarnessJson.convert(record, Object.class));
-        if (taskId != null) {
-            out.put("taskId", taskId);
+        String resolvedTaskId = firstNonBlank(taskId, record == null ? null : record.getTaskId());
+        if (resolvedTaskId != null) {
+            out.put("taskId", resolvedTaskId);
         }
         return out;
     }

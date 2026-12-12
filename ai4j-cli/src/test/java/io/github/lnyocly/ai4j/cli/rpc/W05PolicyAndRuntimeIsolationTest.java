@@ -601,6 +601,250 @@ public class W05PolicyAndRuntimeIsolationTest {
         }
     }
 
+    /**
+     * F-01 Regression: Recording evidence for Task B while Task A has the workspace's activeExecutionId
+     * MUST NOT inject Task A's executionId or throw HarnessConflictException; recording with only
+     * executionId MUST populate taskId from the created EvidenceRecord so task docs materialize.
+     */
+    @Test
+    public void testRecordEvidenceCrossTaskAndExecutionOnlyNoConflict() throws Exception {
+        Path ws = tempFolder.newFolder("ws-w05-f01").toPath();
+        String token = "w05-f01-token";
+        Ai4jHttpDaemonServer server = newServer(ws, token);
+        server.start();
+        try {
+            String baseUrl = server.getUrl();
+
+            // Create and start Task A (sets workspace-wide activeExecutionId = execA)
+            String taskA = createTaskHttp(baseUrl, token, "Task A Active", "Primary active task", false);
+            HttpResult startA = http(baseUrl + "/harness/task/start", "POST", token,
+                    "{\"taskId\":\"" + taskA + "\",\"actor\":\"agent:sol\"}");
+            Assert.assertEquals(200, startA.code);
+            String execA = CliJson.parseObject(startA.body).path("execution").path("executionId").asText();
+            Assert.assertFalse(execA.isEmpty());
+
+            // Create Task B without starting it (activeExecutionId remains execA!)
+            String taskB = createTaskHttp(baseUrl, token, "Task B Secondary", "Independent task", false);
+
+            // 1. POST /harness/evidence/record for Task B with only taskId + summary MUST succeed (HTTP 200)
+            HttpResult evB = http(baseUrl + "/harness/evidence/record", "POST", token,
+                    "{\"taskId\":\"" + taskB + "\",\"summary\":\"Verified Task B independently\"}");
+            Assert.assertEquals("Evidence for Task B must not conflict with active Task A execution: " + evB.body,
+                    200, evB.code);
+            ObjectNode evBJson = CliJson.parseObject(evB.body);
+            Assert.assertEquals(taskB, evBJson.path("taskId").asText());
+            Assert.assertEquals(taskB, evBJson.path("evidence").path("taskId").asText());
+            Assert.assertTrue("ExecutionId for Task B must remain unset when omitted",
+                    evBJson.path("evidence").path("executionId").isNull()
+                            || evBJson.path("evidence").path("executionId").asText("").isEmpty());
+
+            // 2. Recording with only executionId (omitting taskId) via RPC MUST resolve and return taskId
+            HttpResult evExecOnly = http(baseUrl + "/rpc", "POST", token,
+                    "{\"method\":\"harness.evidence.record\",\"params\":{\"executionId\":\"" + execA
+                            + "\",\"summary\":\"Evidence via executionId only\"}}");
+            Assert.assertEquals(200, evExecOnly.code);
+            ObjectNode evExecJson = CliJson.parseObject(evExecOnly.body);
+            Assert.assertEquals(taskA, evExecJson.path("taskId").asText());
+            Assert.assertEquals(taskA, evExecJson.path("evidence").path("taskId").asText());
+            Assert.assertEquals(execA, evExecJson.path("evidence").path("executionId").asText());
+
+            // 3. Recording for Task A with taskId only MUST still inherit matching active execA
+            HttpResult evA = http(baseUrl + "/harness/evidence/record", "POST", token,
+                    "{\"taskId\":\"" + taskA + "\",\"summary\":\"Task A default execution match\"}");
+            Assert.assertEquals(200, evA.code);
+            Assert.assertEquals(execA, CliJson.parseObject(evA.body).path("evidence").path("executionId").asText());
+        } finally {
+            server.close();
+        }
+    }
+
+    /**
+     * F-02 Regression: Permission restrictiveness ordering ({@code read-only < safe < auto < unrestricted})
+     * MUST reject widening (e.g. {@code auto} policy + {@code unrestricted} request) as {@code POLICY_CONFLICT}
+     * while allowing equal or stricter narrowing (e.g. {@code auto} policy + {@code read-only} / {@code safe}).
+     */
+    @Test
+    public void testPermissionPolicyMergeRejectsWideningAndAllowsNarrowing() {
+        RuntimePoolRouter router = new RuntimePoolRouter();
+        RuntimeDispatchGuard guard = router.getDispatchGuard();
+
+        guard.registerAgentPolicy(RuntimeDispatchGuard.AgentModelPolicy.builder("auto-worker")
+                .requiredPermissionMode("auto")
+                .build());
+        guard.registerAgentPolicy(RuntimeDispatchGuard.AgentModelPolicy.builder("safe-worker")
+                .requiredPermissionMode("safe")
+                .build());
+
+        Map<String, Object> rtReadOnly = buildRuntime("rt-ro", "ai4j-sdk", "claude-sonnet-4",
+                "corp", false, true, "read-only", "isolated", "ready", 100, Collections.<String>emptyList());
+        Map<String, Object> rtSafe = buildRuntime("rt-safe", "ai4j-sdk", "claude-sonnet-4",
+                "corp", false, true, "safe", "isolated", "ready", 100, Collections.<String>emptyList());
+        Map<String, Object> rtAuto = buildRuntime("rt-auto", "ai4j-sdk", "claude-sonnet-4",
+                "corp", false, true, "auto", "isolated", "ready", 100, Collections.<String>emptyList());
+        Map<String, Object> rtUnrestricted = buildRuntime("rt-unrestricted", "ai4j-sdk", "claude-sonnet-4",
+                "corp", false, true, "unrestricted", "isolated", "ready", 100, Collections.<String>emptyList());
+        List<Map<String, Object>> pool = Arrays.asList(rtReadOnly, rtSafe, rtAuto, rtUnrestricted);
+
+        // Negative control 1: "auto" policy + "unrestricted" request MUST be rejected as POLICY_CONFLICT
+        RuntimeDispatchGuard.DispatchDecision widenUnrestricted = router.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .agentId("auto-worker")
+                        .requiredPermissionMode("unrestricted")
+                        .enqueueIfUnavailable(false)
+                        .build(),
+                pool, null, null);
+        Assert.assertTrue("Widening 'auto' policy to 'unrestricted' must return WAITING_RESOURCE",
+                widenUnrestricted.isWaitingResource());
+        Assert.assertFalse(widenUnrestricted.isDispatched());
+        Assert.assertTrue(CliJson.toJson(widenUnrestricted.toMap()).contains("POLICY_CONFLICT"));
+
+        // Negative control 2: "safe" policy + "auto" request MUST be rejected as POLICY_CONFLICT
+        RuntimeDispatchGuard.DispatchDecision widenAuto = router.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .agentId("safe-worker")
+                        .requiredPermissionMode("auto")
+                        .enqueueIfUnavailable(false)
+                        .build(),
+                pool, null, null);
+        Assert.assertTrue(widenAuto.isWaitingResource());
+        Assert.assertTrue(CliJson.toJson(widenAuto.toMap()).contains("POLICY_CONFLICT"));
+
+        // Positive control 1: "auto" policy + stricter "read-only" request MUST succeed on rt-ro ONLY
+        RuntimeDispatchGuard.DispatchDecision narrowReadOnly = router.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .agentId("auto-worker")
+                        .requiredPermissionMode("read-only")
+                        .build(),
+                pool, null, null);
+        Assert.assertTrue("Narrowing 'auto' policy to 'read-only' must be permitted", narrowReadOnly.isDispatched());
+        Assert.assertEquals("rt-ro", narrowReadOnly.getSelectedRuntime().get("id"));
+
+        // Positive control 2: "auto" policy + stricter "safe" request MUST succeed on rt-safe ONLY
+        RuntimeDispatchGuard.DispatchDecision narrowSafe = router.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .agentId("auto-worker")
+                        .requiredPermissionMode("safe")
+                        .build(),
+                pool, null, null);
+        Assert.assertTrue("Narrowing 'auto' policy to 'safe' must be permitted", narrowSafe.isDispatched());
+        Assert.assertEquals("rt-safe", narrowSafe.getSelectedRuntime().get("id"));
+    }
+
+    /**
+     * F-03 & N-02 Regressions:
+     * (1) Explicitly requested healthy lower-weight / lexicographically later runtime is selected & pinned
+     *     under default {@code allowFailover=true}, while still failing over when unavailable.
+     * (2) Re-evaluating a queued entry preserves its original {@code queuedAtEpochMs} and reports
+     *     {@code queued=false} when removed from the limiter queue; submitting a remote READY execution
+     *     during IN_REVIEW still releases its in-flight pin.
+     */
+    @Test
+    public void testRequestedRuntimePreferenceFailoverAndQueuePinEdgeCases() throws Exception {
+        MachineConcurrencyLimiter limiter = new MachineConcurrencyLimiter(1);
+        RuntimePoolRouter router = new RuntimePoolRouter();
+        router.setMachineLimiter(limiter);
+        RuntimeDispatchGuard guard = router.getDispatchGuard();
+
+        Map<String, Object> highWeightEarly = buildRuntime("wl-a-heavy", "ai4j-sdk", "claude-sonnet-4",
+                "corp-a", false, true, "safe", "isolated", "ready", 500, Collections.<String>emptyList());
+        Map<String, Object> lowWeightLate = buildRuntime("wl-z-light", "ai4j-sdk", "claude-sonnet-4",
+                "corp-z", false, true, "safe", "isolated", "ready", 50, Collections.<String>emptyList());
+        List<Map<String, Object>> pool = Arrays.asList(highWeightEarly, lowWeightLate);
+
+        // F-03 Positive Control: requested lower-weight/later runtime MUST be selected & pinned under default allowFailover=true
+        RuntimeDispatchGuard.DispatchDecision preferred = router.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .executionId("exec-pref-z")
+                        .taskId("task-pref")
+                        .requestedRuntimeId("wl-z-light")
+                        .build(),
+                pool, null, null);
+        Assert.assertTrue(preferred.isDispatched());
+        Assert.assertEquals("PINNED", preferred.getStatus());
+        Assert.assertEquals("wl-z-light", preferred.getSelectedRuntime().get("id"));
+        Assert.assertEquals("wl-z-light", guard.getInFlightPin("exec-pref-z").getRuntimeInstanceId());
+
+        // F-03 Failover Control: when requested runtime is disabled, default allowFailover=true fails over cleanly to peer
+        Map<String, Object> disabledLate = new LinkedHashMap<String, Object>(lowWeightLate);
+        disabledLate.put("enabled", Boolean.FALSE);
+        RuntimeDispatchGuard.DispatchDecision failedOver = router.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .executionId("exec-failover-a")
+                        .taskId("task-pref")
+                        .requestedRuntimeId("wl-z-light")
+                        .build(),
+                Arrays.asList(highWeightEarly, disabledLate), null, null);
+        Assert.assertTrue(failedOver.isDispatched());
+        Assert.assertEquals("wl-a-heavy", failedOver.getSelectedRuntime().get("id"));
+
+        // N-02(2): Re-evaluating queued dispatch preserves original queuedAtEpochMs and handles external removal honestly
+        MachineConcurrencyLimiter.Permit held = limiter.tryAcquire("local:sat", "task-sat");
+        Assert.assertNotNull(held);
+        try {
+            RuntimeDispatchGuard.DispatchDecision queued = router.evaluateDispatch(
+                    RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.DIRECT_EXECUTION)
+                            .taskId("task-q-ts")
+                            .enqueueIfUnavailable(true)
+                            .build(),
+                    pool, null, null);
+            Assert.assertTrue(queued.isWaitingResource());
+            long origQueuedAt = ((Number) queued.toMap().get("queuedAtEpochMs")).longValue();
+            Thread.sleep(15L);
+
+            RuntimeDispatchGuard.DispatchDecision rechecked = guard.tryPromoteQueuedDispatch(
+                    queued.getQueueId(), pool, router, null, null);
+            Assert.assertTrue(rechecked.isWaitingResource());
+            Assert.assertEquals("Original queuedAtEpochMs must be preserved across re-evaluation",
+                    Long.valueOf(origQueuedAt), rechecked.toMap().get("queuedAtEpochMs"));
+            Assert.assertEquals(Boolean.TRUE, rechecked.toMap().get("queued"));
+            Assert.assertEquals(1, rechecked.getQueuePosition());
+
+            // Externally remove queue entry -> re-evaluation must NOT fake queued=true / pos=1
+            Assert.assertTrue(limiter.removeResourceWait(queued.getQueueId()));
+            RuntimeDispatchGuard.DispatchDecision orphaned = guard.tryPromoteQueuedDispatch(
+                    queued.getQueueId(), pool, router, null, null);
+            Assert.assertTrue(orphaned.isWaitingResource());
+            Assert.assertFalse("Removed queue entry must report queued=false", orphaned.isQueued());
+            Assert.assertNull(orphaned.getQueueId());
+            Assert.assertEquals(0, orphaned.getQueuePosition());
+        } finally {
+            held.release();
+        }
+
+        // N-02(1): Submitting when execution is remote READY during IN_REVIEW still releases its in-flight pin
+        Path wsPin = tempFolder.newFolder("ws-w05-n02-pin").toPath();
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(wsPin, () -> "sess-n02", () -> "agent", null);
+        try {
+            ObjectNode tParams = CliJson.newObject();
+            tParams.put("title", "Remote Edge Pin Release Check");
+            Map<String, Object> created = cp.createTask(tParams);
+            @SuppressWarnings("unchecked")
+            String taskId = String.valueOf(((Map<String, Object>) created.get("task")).get("taskId"));
+
+            ObjectNode sParams = CliJson.newObject();
+            sParams.put("taskId", taskId);
+            sParams.put("targetNodeId", "remote-edge-1");
+            sParams.put("runtimeInstanceId", "wl-z-light");
+            sParams.put("model", "claude-sonnet-4");
+            Map<String, Object> started = cp.startTask(sParams);
+            @SuppressWarnings("unchecked")
+            String remoteExecId = String.valueOf(((Map<String, Object>) started.get("execution")).get("executionId"));
+            Assert.assertTrue(cp.getDispatchGuard().isExecutionPinned(remoteExecId));
+
+            // Move task to IN_REVIEW and submit -> finalizeExecutionAfterSubmission hits early return on READY+IN_REVIEW,
+            // yet finally block MUST still release the in-flight pin!
+            ObjectNode sub1 = CliJson.newObject();
+            sub1.put("taskId", taskId);
+            sub1.put("executionId", remoteExecId);
+            sub1.put("completionClaim", "Remote edge submitted");
+            cp.submitTask(sub1);
+            Assert.assertFalse("Pin must be released on submission even for remote READY executions",
+                    cp.getDispatchGuard().isExecutionPinned(remoteExecId));
+        } finally {
+            cp.close();
+        }
+    }
+
     private static void assertHonestD22Payload(String json) {
         String lower = json.toLowerCase(Locale.ROOT);
         Assert.assertFalse("D22 forbids monetary cost/price/budget/spending fields: " + json,

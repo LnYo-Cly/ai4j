@@ -617,7 +617,7 @@ public final class RuntimeDispatchGuard {
 
         if (!eligible.isEmpty()) {
             router.rankCandidates(eligible, effective.minTier);
-            Map<String, Object> chosen = eligible.get(0);
+            Map<String, Object> chosen = selectPreferredEligible(eligible, request.requestedRuntimeId);
             InFlightPin pin = null;
             if (request.executionId != null) {
                 pin = pinInFlightExecution(request.executionId, request.taskId, safeTrim(chosen.get("id")),
@@ -644,9 +644,16 @@ public final class RuntimeDispatchGuard {
         long queuedAt = 0L;
 
         if (existingQueueId != null && limiter != null) {
-            queued = true;
-            queuePosition = Math.max(1, limiter.getResourceWaitPosition(existingQueueId));
-            queuedAt = System.currentTimeMillis();
+            MachineConcurrencyLimiter.ResourceWaitEntry existingEntry = limiter.findResourceWait(existingQueueId);
+            if (existingEntry != null) {
+                queued = true;
+                queuePosition = existingEntry.getPosition();
+                queuedAt = existingEntry.getQueuedAtEpochMs();
+            } else {
+                queued = false;
+                queueId = null;
+                queuedRequestsById.remove(existingQueueId);
+            }
         } else if (request.enqueueIfUnavailable && limiter != null) {
             MachineConcurrencyLimiter.ResourceWaitEntry entry = limiter.enqueueResourceWait(
                     request.ledgerKey, request.taskId, request.executionId,
@@ -660,6 +667,18 @@ public final class RuntimeDispatchGuard {
         return new DispatchDecision(false, STATUS_WAITING_RESOURCE, CODE_WAITING_RESOURCE, request,
                 null, null, reason, unmetList, queued, queueId, queuePosition, queuedAt,
                 alternatives, limiter == null ? machineSnap : limiter.snapshot());
+    }
+
+    private static Map<String, Object> selectPreferredEligible(List<Map<String, Object>> eligible,
+                                                               String requestedRuntimeId) {
+        if (requestedRuntimeId != null && !"auto".equalsIgnoreCase(requestedRuntimeId)) {
+            for (Map<String, Object> cand : eligible) {
+                if (requestedRuntimeId.equals(safeTrim(cand.get("id")))) {
+                    return cand;
+                }
+            }
+        }
+        return eligible.get(0);
     }
 
     private AgentModelPolicy resolveEffectivePolicy(DispatchRequest req) {

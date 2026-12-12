@@ -288,8 +288,13 @@ public final class MachineConcurrencyLimiter {
     }
 
     public int getResourceWaitPosition(String queueId) {
+        ResourceWaitEntry entry = findResourceWait(queueId);
+        return entry == null ? -1 : entry.getPosition();
+    }
+
+    public ResourceWaitEntry findResourceWait(String queueId) {
         if (queueId == null || queueId.trim().isEmpty()) {
-            return -1;
+            return null;
         }
         String target = queueId.trim();
         lock.lock();
@@ -297,11 +302,11 @@ public final class MachineConcurrencyLimiter {
             int pos = 1;
             for (ResourceWaitEntry e : resourceWaitQueue) {
                 if (target.equals(e.getQueueId())) {
-                    return pos;
+                    return e.withPosition(pos);
                 }
                 pos++;
             }
-            return -1;
+            return null;
         } finally {
             lock.unlock();
         }

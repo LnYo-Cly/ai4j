@@ -92,7 +92,7 @@ final class RuntimeDispatchConstraintEvaluator {
 
             String perm = firstNonBlank(req.requiredPermissionMode, policy.getRequiredPermissionMode());
             if (!conflict && policy.getRequiredPermissionMode() != null && req.requiredPermissionMode != null
-                    && !permissionSatisfies(req.requiredPermissionMode, policy.getRequiredPermissionMode())) {
+                    && !isPermissionEqualOrStricter(req.requiredPermissionMode, policy.getRequiredPermissionMode())) {
                 conflict = true;
                 conflictDetail = "Requested permissionMode '" + req.requiredPermissionMode
                         + "' cannot widen Worker policy permissionMode '" + policy.getRequiredPermissionMode() + "'.";
@@ -269,6 +269,22 @@ final class RuntimeDispatchConstraintEvaluator {
             row.put("mismatchReasons", codes);
         }
         return row;
+    }
+
+    static int permissionRank(String mode) {
+        if ("read-only".equals(mode)) return 0;
+        if ("safe".equals(mode)) return 1;
+        if ("auto".equals(mode)) return 2;
+        if ("unrestricted".equals(mode)) return 3;
+        return -1;
+    }
+
+    static boolean isPermissionEqualOrStricter(String requestedPermission, String policyPermission) {
+        if (policyPermission == null || requestedPermission == null) return true;
+        if (policyPermission.equalsIgnoreCase(requestedPermission)) return true;
+        int reqRank = permissionRank(requestedPermission);
+        int polRank = permissionRank(policyPermission);
+        return reqRank >= 0 && polRank >= 0 && reqRank <= polRank;
     }
 
     static boolean permissionSatisfies(String candidatePermission, String requiredPermission) {
