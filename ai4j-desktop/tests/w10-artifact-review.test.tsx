@@ -11,6 +11,7 @@ import {
   ArtifactReviewClient,
   type SubmissionDetailResponse,
   type SubmissionDiffResponse,
+  formatActorLabel,
   isHostLocalPath,
 } from "../src/api/artifactReviewClient"
 import { HarnessCenterM2Client } from "../src/api/centerM2Client"
@@ -1202,5 +1203,134 @@ describe("W10 Artifact Exposure & Versioned Independent Review", () => {
     await act(async () => {
       b3Root.unmount()
     })
+  })
+
+  test("F2 & N1 wire DTO contract: normalizes real Java Hub GateCheckItem (name/reason), HarnessActor (kind), Consent (consenter/consentedAtEpochMs), and ArtifactDiffItem", async () => {
+    const javaClient = new ArtifactReviewClient({
+      baseUrl: "https://hub.example.internal",
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url.endsWith("/submissions/sub_java_1")) {
+          return makeJsonResponse({
+            submissionId: "sub_java_1",
+            taskId: "task-java-1",
+            submissionVersion: 1,
+            submissionDigest: "sha256:9999888877776666",
+            submitter: { kind: "agent", id: "coder-bot" },
+            status: "SUBMITTED",
+            isCurrentSubmission: true,
+            currentSubmissionId: "sub_java_1",
+            currentSubmissionVersion: 1,
+            reviews: [
+              {
+                reviewId: "rev_java_1",
+                submissionId: "sub_java_1",
+                reviewer: { kind: "human", id: "bob-reviewer" },
+                verdict: "APPROVED",
+                findingsSummary: "LGTM",
+              },
+            ],
+            consents: [
+              {
+                consentId: "con_java_1",
+                submissionId: "sub_java_1",
+                consenter: { kind: "owner", id: "carol-owner" },
+                approved: true,
+                rationale: "signed off",
+                consentedAtEpochMs: 1700000001234,
+              },
+            ],
+            gateSummary: {
+              ready: false,
+              requiredCount: 3,
+              satisfiedCount: 2,
+              missingGates: ["witness:mvn-verify"],
+              failedGates: [],
+              gates: [
+                { name: "independent_review", category: "review", required: true, satisfied: true, status: "PASS", reason: "ExecutionReview APPROVED", evidenceId: "rev_java_1" },
+                { name: "owner_consent", category: "consent", required: true, satisfied: true, status: "PASS", reason: "Owner consent pinned", evidenceId: "con_java_1" },
+                { name: "witness:mvn-verify", category: "witness", required: true, satisfied: false, status: "MISSING", reason: "required Witness gate run is missing: mvn-verify", evidenceId: null },
+              ],
+            },
+            artifacts: [],
+            versions: [
+              { submissionId: "sub_java_1", submissionVersion: 1, submissionDigest: "sha256:9999888877776666", isCurrentSubmission: true, status: "SUBMITTED" },
+            ],
+            completed: false,
+            autoMerged: false,
+            autoPublished: false,
+          })
+        }
+        if (url.endsWith("/submissions/sub_java_1/diff")) {
+          return makeJsonResponse({
+            fromSubmissionId: null,
+            toSubmissionId: "sub_java_1",
+            fromVersion: 0,
+            toVersion: 1,
+            addedArtifacts: [
+              {
+                changeType: "ADDED",
+                name: "late-evidence.txt",
+                beforeArtifactId: null,
+                afterArtifactId: "art-f1-late",
+                beforeSha256: null,
+                afterSha256: "abcdef0123456789",
+                beforeSizeBytes: 0,
+                afterSizeBytes: 128,
+                beforeScope: null,
+                afterScope: "CENTER_PUBLISHED",
+              },
+            ],
+            removedArtifacts: [],
+            changedArtifacts: [],
+            diffText: "+added line",
+          })
+        }
+        return makeJsonResponse({}, 404)
+      },
+    })
+
+    const detail = await javaClient.getSubmission("sub_java_1")
+    expect(formatActorLabel(detail.submitter)).toBe("agent:coder-bot")
+    expect(formatActorLabel(detail.reviews[0].reviewer)).toBe("human:bob-reviewer")
+    expect(detail.consents[0].consenter).toEqual({ kind: "owner", id: "carol-owner" })
+    expect(formatActorLabel(detail.consents[0].approver)).toBe("owner:carol-owner")
+    expect(detail.consents[0].consentedAtEpochMs).toBe(1700000001234)
+    expect(detail.consents[0].createdAtEpochMs).toBe(1700000001234)
+
+    expect(detail.gateSummary.gates.map((g) => g.gate)).toEqual([
+      "independent_review",
+      "owner_consent",
+      "witness:mvn-verify",
+    ])
+    expect(detail.gateSummary.gates[2].reason).toContain("mvn-verify")
+    expect(detail.gateSummary.gates[2].detail).toContain("mvn-verify")
+
+    const diff = await javaClient.getSubmissionDiff("sub_java_1")
+    expect(diff.addedArtifacts).toHaveLength(1)
+    expect(diff.addedArtifacts[0].changeType).toBe("ADDED")
+    expect(diff.addedArtifacts[0].artifactId).toBe("art-f1-late")
+    expect(diff.addedArtifacts[0].afterArtifactId).toBe("art-f1-late")
+    expect(diff.addedArtifacts[0].toSha256).toBe("abcdef0123456789")
+    expect(diff.addedArtifacts[0].toSizeBytes).toBe(128)
+    expect(diff.addedArtifacts[0].availabilityScope).toBe("CENTER_PUBLISHED")
+
+    // Render GateWitnessCompletionPanel with exact real Java Hub payload -> non-empty gate names & valid testids!
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <GateWitnessCompletionPanel
+          client={javaClient}
+          detail={detail}
+          onReload={() => {}}
+          onToast={() => {}}
+          onError={() => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(html).toContain('data-testid="w10-gate-row-independent_review"')
+    expect(html).toContain('data-testid="w10-gate-row-owner_consent"')
+    expect(html).toContain('data-testid="w10-gate-row-witness:mvn-verify"')
+    expect(html).not.toContain('data-testid="w10-gate-row-undefined"')
+    expect(html).toContain("2 / 3")
   })
 })

@@ -184,31 +184,34 @@ export function GateWitnessCompletionPanel({
 
       {summary.gates.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          {summary.gates.map((item) => (
-            <div
-              key={item.gate}
-              data-testid={`w10-gate-row-${item.gate}`}
-              className="flex items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px]"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                {item.satisfied ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--radix-green-11)]" />
-                ) : item.status === "FAIL" ? (
-                  <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--radix-red-11)]" />
-                ) : (
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--radix-amber-11)]" />
-                )}
-                <span className="truncate font-mono font-medium text-[var(--ai4j-text-primary)]">{item.gate}</span>
+          {summary.gates.map((item, idx) => {
+            const gateName = item.name || item.gate || `gate-${idx}`
+            return (
+              <div
+                key={`${gateName}:${idx}`}
+                data-testid={`w10-gate-row-${gateName}`}
+                className="flex items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px]"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  {item.satisfied ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--radix-green-11)]" />
+                  ) : item.status === "FAIL" ? (
+                    <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--radix-red-11)]" />
+                  ) : (
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--radix-amber-11)]" />
+                  )}
+                  <span className="truncate font-mono font-medium text-[var(--ai4j-text-primary)]">{gateName}</span>
+                </div>
+                <Badge variant={item.satisfied ? "emerald" : item.status === "FAIL" ? "rose" : "amber"}>
+                  {item.satisfied
+                    ? t("artifactReview.completion.gatePassed")
+                    : item.status === "FAIL"
+                      ? t("artifactReview.completion.gateFailed")
+                      : t("artifactReview.completion.gateMissing")}
+                </Badge>
               </div>
-              <Badge variant={item.satisfied ? "emerald" : item.status === "FAIL" ? "rose" : "amber"}>
-                {item.satisfied
-                  ? t("artifactReview.completion.gatePassed")
-                  : item.status === "FAIL"
-                    ? t("artifactReview.completion.gateFailed")
-                    : t("artifactReview.completion.gateMissing")}
-              </Badge>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
 

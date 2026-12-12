@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
 import io.github.lnyocly.ai4j.harness.FindingDisposition;
+import io.github.lnyocly.ai4j.harness.HarnessDigests;
 import io.github.lnyocly.ai4j.harness.HarnessStoreException;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
@@ -104,7 +105,7 @@ public final class HarnessArtifactReviewService {
                         out.put("submission", submission);
                         out.put("submissionId", submission.getSubmissionId());
                         out.put("submissionVersion", Integer.valueOf(submission.effectiveSubmissionVersion()));
-                        out.put("submissionDigest", submission.getSubmissionDigest());
+                        out.put("submissionDigest", HarnessDigests.computeSubmissionDigest(submission));
                         out.put("previousSubmissionId", submission.getPreviousSubmissionId());
                         if (HarnessCenterSupport.asBoolean(body.get("autoDispatchReview"), false)) {
                             ReviewDispatchResult reviewDispatch = dispatchService.dispatchReview(
@@ -162,7 +163,7 @@ public final class HarnessArtifactReviewService {
                                     .submissionId(submissionId)
                                     .expectedSubmissionVersion(expectedVersion)
                                     .submissionDigest(HarnessCenterSupport.firstNonBlank(
-                                            requestedDigest, submission.getSubmissionDigest()))
+                                            requestedDigest, HarnessDigests.computeSubmissionDigest(submission)))
                                     .verdict(verdict)
                                     .findingsSummary(HarnessCenterSupport.firstNonBlank(
                                             HarnessCenterSupport.asString(body.get("findingsSummary")),
@@ -206,7 +207,7 @@ public final class HarnessArtifactReviewService {
                                 .submissionId(submissionId)
                                 .expectedSubmissionVersion(expectedVersion)
                                 .submissionDigest(HarnessCenterSupport.firstNonBlank(
-                                        requestedDigest, submission.getSubmissionDigest()))
+                                        requestedDigest, HarnessDigests.computeSubmissionDigest(submission)))
                                 .approved(HarnessCenterSupport.asBoolean(body.get("approved"), true))
                                 .rationale(HarnessCenterSupport.asString(body.get("rationale")))
                                 .dispositions(HarnessCenterSupport.convertList(body.get("dispositions"), FindingDisposition.class))
@@ -283,7 +284,7 @@ public final class HarnessArtifactReviewService {
                                 out.put("taskId", completed.getTaskId());
                                 out.put("submissionId", submissionId);
                                 out.put("submissionVersion", Integer.valueOf(submission.effectiveSubmissionVersion()));
-                                out.put("submissionDigest", submission.getSubmissionDigest());
+                                out.put("submissionDigest", HarnessDigests.computeSubmissionDigest(submission));
                                 out.put("status", "COMPLETED");
                                 out.put("taskStatus", completed.getStatus() == null ? "DONE" : completed.getStatus().name());
                                 out.put("completed", Boolean.TRUE);
@@ -366,7 +367,7 @@ public final class HarnessArtifactReviewService {
         out.put("executionId", submission.getExecutionId());
         out.put("scopeKey", task == null ? null : task.getScopeKey());
         out.put("submissionVersion", Integer.valueOf(submission.effectiveSubmissionVersion()));
-        out.put("submissionDigest", submission.getSubmissionDigest());
+        out.put("submissionDigest", HarnessDigests.computeSubmissionDigest(submission));
         out.put("previousSubmissionId", submission.getPreviousSubmissionId());
         out.put("supersededBySubmissionId", submission.getSupersededBySubmissionId());
         out.put("submitter", submission.getSubmitter());
@@ -519,19 +520,21 @@ public final class HarnessArtifactReviewService {
         SubmissionRecord currentSub = currentId == null ? null : support.gateway.getSubmission(currentId);
         int submittedVer = submission.effectiveSubmissionVersion();
         int currentVer = currentSub != null ? currentSub.effectiveSubmissionVersion() : submittedVer;
+        String canonicalDigest = HarnessDigests.computeSubmissionDigest(submission);
+        String currentDigest = currentSub == null ? null : HarnessDigests.computeSubmissionDigest(currentSub);
         if (!submission.getSubmissionId().equals(currentId)) {
             return staleSubmissionResponse(submission.getSubmissionId(), submittedVer, currentVer,
-                    currentId, currentSub == null ? null : currentSub.getSubmissionDigest(),
+                    currentId, currentDigest,
                     "submission is no longer the current task submission: " + submission.getSubmissionId());
         }
         if (expectedVersion != null && expectedVersion.intValue() != submittedVer) {
             return staleSubmissionResponse(submission.getSubmissionId(), expectedVersion.intValue(), currentVer,
-                    currentId, submission.getSubmissionDigest(),
+                    currentId, canonicalDigest,
                     "stale submission version: expected v" + expectedVersion + " but current is v" + currentVer);
         }
-        if (requestedDigest != null && !requestedDigest.equals(submission.getSubmissionDigest())) {
+        if (requestedDigest != null && !requestedDigest.equals(canonicalDigest)) {
             return staleSubmissionResponse(submission.getSubmissionId(), submittedVer, currentVer,
-                    currentId, submission.getSubmissionDigest(),
+                    currentId, canonicalDigest,
                     "submissionDigest mismatch for " + submission.getSubmissionId());
         }
         return null;

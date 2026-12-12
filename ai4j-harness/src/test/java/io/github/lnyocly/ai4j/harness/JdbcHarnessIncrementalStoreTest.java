@@ -152,7 +152,7 @@ public class JdbcHarnessIncrementalStoreTest {
                             .evidenceIds(Collections.singletonList("ev-1"))
                             .build(), human);
             ReviewRecord rev = gateway.reviewSubmission(sub.getSubmissionId(),
-                    ReviewVerdict.APPROVED, "Clean", "LGTM", human);
+                    ReviewVerdict.APPROVED, "Clean", "LGTM", HarnessActor.human("reviewer-1"));
             Assert.assertEquals(ReviewVerdict.APPROVED, rev.getVerdict());
 
             Assert.assertEquals("hot paths must not call full-state load()", 0, spyStore.loadCalls);

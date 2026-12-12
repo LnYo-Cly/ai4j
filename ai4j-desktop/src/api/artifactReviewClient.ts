@@ -20,279 +20,159 @@ export const ARTIFACT_REVIEW_ERROR_CODES = {
 
 export interface ArtifactMetaRecord {
   artifactId: string
-  scopeKey?: string | null
-  taskId?: string | null
-  executionId?: string | null
-  submissionId?: string | null
-  submissionVersion?: number
-  name: string
-  kind?: string
-  contentType?: string
-  sizeBytes: number
-  sha256?: string | null
-  blobUri?: string | null
-  availabilityScope: ArtifactAvailabilityScope
-  repoRef?: string | null
-  downloadable: boolean
-  remediationHint?: string | null
-  remediationActions?: string[]
-  createdBy?: unknown
-  createdAtEpochMs?: number
-  metadata?: Record<string, unknown>
+  scopeKey?: string | null; taskId?: string | null; executionId?: string | null
+  submissionId?: string | null; submissionVersion?: number
+  name: string; kind?: string; contentType?: string
+  sizeBytes: number; sha256?: string | null; blobUri?: string | null
+  availabilityScope: ArtifactAvailabilityScope; repoRef?: string | null
+  downloadable: boolean; remediationHint?: string | null; remediationActions?: string[]
+  createdBy?: unknown; createdAtEpochMs?: number; metadata?: Record<string, unknown>
 }
 
 export interface ArtifactDownloadResult {
-  artifactId: string
-  bytes: Uint8Array
-  contentType: string
-  etag?: string | null
-  sha256?: string | null
+  artifactId: string; bytes: Uint8Array; contentType: string
+  etag?: string | null; sha256?: string | null
 }
 
 export interface ArtifactDiffChange {
-  artifactId: string
-  name: string
-  fromSha256?: string | null
-  toSha256?: string | null
-  fromSizeBytes: number
-  toSizeBytes: number
+  changeType?: string; artifactId: string; name: string
+  beforeArtifactId?: string | null; afterArtifactId?: string | null
+  fromSha256?: string | null; toSha256?: string | null
+  beforeSha256?: string | null; afterSha256?: string | null
+  fromSizeBytes: number; toSizeBytes: number
+  beforeSizeBytes?: number; afterSizeBytes?: number
   availabilityScope: ArtifactAvailabilityScope
+  beforeScope?: ArtifactAvailabilityScope | null; afterScope?: ArtifactAvailabilityScope | null
 }
 
 export interface SubmissionDiffResponse {
-  fromSubmissionId?: string | null
-  toSubmissionId: string
-  fromVersion: number
-  toVersion: number
-  addedArtifacts: ArtifactDiffChange[]
-  removedArtifacts: ArtifactDiffChange[]
-  changedArtifacts: ArtifactDiffChange[]
-  diffText?: string | null
-  diffBlobId?: string | null
+  fromSubmissionId?: string | null; toSubmissionId: string
+  fromVersion: number; toVersion: number
+  addedArtifacts: ArtifactDiffChange[]; removedArtifacts: ArtifactDiffChange[]; changedArtifacts: ArtifactDiffChange[]
+  diffText?: string | null; diffBlobId?: string | null
 }
 
 export interface GateCheckItem {
-  gate: string
-  category: string
-  required: boolean
-  satisfied: boolean
-  status: string
-  detail?: string | null
+  gate: string; name?: string; category: string
+  required: boolean; satisfied: boolean; status: string
+  detail?: string | null; reason?: string | null; evidenceId?: string | null
 }
 
 export interface GateSummary {
-  ready: boolean
-  requiredCount: number
-  satisfiedCount: number
-  missingGates: string[]
-  failedGates: string[]
-  gates: GateCheckItem[]
+  ready: boolean; requiredCount: number; satisfiedCount: number
+  missingGates: string[]; failedGates: string[]; gates: GateCheckItem[]
 }
 
 export interface SubmissionVersionSummary {
-  submissionId: string
-  submissionVersion: number
-  submissionDigest?: string | null
-  isCurrentSubmission: boolean
-  supersededBySubmissionId?: string | null
-  status: string
-  createdAtEpochMs?: number
+  submissionId: string; submissionVersion: number; submissionDigest?: string | null
+  isCurrentSubmission: boolean; supersededBySubmissionId?: string | null
+  status: string; createdAtEpochMs?: number
 }
 
 export interface SubmissionActorLike {
-  type?: string
-  id?: string
-  displayName?: string
+  kind?: string; type?: string; id?: string; displayName?: string
 }
 
 export interface SubmissionReviewItem {
-  reviewId: string
-  type?: string
-  submissionId: string
-  submissionDigest?: string | null
-  reviewer?: SubmissionActorLike | string | null
-  verdict: ReviewVerdict | string
-  findingsSummary?: string | null
-  rationale?: string | null
-  createdAtEpochMs?: number
+  reviewId: string; type?: string; submissionId: string; submissionDigest?: string | null
+  reviewer?: SubmissionActorLike | string | null; verdict: ReviewVerdict | string
+  findingsSummary?: string | null; rationale?: string | null; createdAtEpochMs?: number
 }
 
 export interface SubmissionConsentItem {
-  consentId: string
-  submissionId: string
-  submissionDigest?: string | null
-  approver?: SubmissionActorLike | string | null
-  approved: boolean
-  rationale?: string | null
-  createdAtEpochMs?: number
+  consentId: string; submissionId: string; submissionDigest?: string | null
+  consenter?: SubmissionActorLike | string | null; approver?: SubmissionActorLike | string | null
+  approved: boolean; rationale?: string | null
+  consentedAtEpochMs?: number; createdAtEpochMs?: number
 }
 
 export interface SubmissionDetailResponse {
-  submissionId: string
-  taskId: string
-  executionId?: string | null
-  scopeKey?: string | null
-  submissionVersion: number
-  submissionDigest?: string | null
-  previousSubmissionId?: string | null
-  supersededBySubmissionId?: string | null
+  submissionId: string; taskId: string; executionId?: string | null; scopeKey?: string | null
+  submissionVersion: number; submissionDigest?: string | null
+  previousSubmissionId?: string | null; supersededBySubmissionId?: string | null
   submitter?: SubmissionActorLike | string | null
-  completionClaim?: string | null
-  verificationNotes?: string | null
-  commitSha?: string | null
-  status: string
-  taskStatus?: string | null
-  isCurrentSubmission: boolean
-  currentSubmissionId?: string | null
-  currentSubmissionVersion?: number
-  reviews: SubmissionReviewItem[]
-  consents: SubmissionConsentItem[]
-  gateSummary: GateSummary
-  artifacts: ArtifactMetaRecord[]
-  versions: SubmissionVersionSummary[]
-  completed: boolean
-  completedAtEpochMs?: number | null
-  autoMerged: boolean
-  autoPublished: boolean
-  createdAtEpochMs?: number
+  completionClaim?: string | null; verificationNotes?: string | null; commitSha?: string | null
+  status: string; taskStatus?: string | null
+  isCurrentSubmission: boolean; currentSubmissionId?: string | null; currentSubmissionVersion?: number
+  reviews: SubmissionReviewItem[]; consents: SubmissionConsentItem[]; gateSummary: GateSummary
+  artifacts: ArtifactMetaRecord[]; versions: SubmissionVersionSummary[]
+  completed: boolean; completedAtEpochMs?: number | null
+  autoMerged: boolean; autoPublished: boolean; createdAtEpochMs?: number
 }
 
 export interface SubmissionArtifactsResponse {
-  submissionId: string
-  taskId: string
-  submissionVersion: number
-  isCurrentSubmission: boolean
-  count: number
-  artifacts: ArtifactMetaRecord[]
+  submissionId: string; taskId: string; submissionVersion: number
+  isCurrentSubmission: boolean; count: number; artifacts: ArtifactMetaRecord[]
 }
 
 export interface TaskReadbackResponse {
-  taskId: string
-  status: string
-  taskStatus?: string | null
-  submissionId?: string | null
-  currentSubmissionId?: string | null
-  currentSubmissionVersion?: number
-  completed: boolean
-  completedAtEpochMs?: number | null
-  autoMerged: boolean
-  autoPublished: boolean
+  taskId: string; status: string; taskStatus?: string | null
+  submissionId?: string | null; currentSubmissionId?: string | null; currentSubmissionVersion?: number
+  completed: boolean; completedAtEpochMs?: number | null; autoMerged: boolean; autoPublished: boolean
 }
 
 export interface TaskSubmissionsResponse extends TaskReadbackResponse {
-  count: number
-  submissions: SubmissionVersionSummary[]
+  count: number; submissions: SubmissionVersionSummary[]
 }
 
 export interface CompleteTaskResponse {
-  taskId: string
-  submissionId: string
-  submissionVersion?: number
-  submissionDigest?: string | null
-  status: string
-  taskStatus?: string | null
-  completed: boolean
-  completedAtEpochMs?: number | null
-  autoMerged: boolean
-  autoPublished: boolean
-  idempotentReplay?: boolean
-  gateSummary?: GateSummary
+  taskId: string; submissionId: string; submissionVersion?: number; submissionDigest?: string | null
+  status: string; taskStatus?: string | null; completed: boolean; completedAtEpochMs?: number | null
+  autoMerged: boolean; autoPublished: boolean; idempotentReplay?: boolean; gateSummary?: GateSummary
 }
 
 export interface UploadArtifactRequest {
-  artifactId?: string
-  scopeKey?: string
-  taskId?: string
-  executionId?: string
-  submissionId?: string
-  submissionVersion?: number
-  name: string
-  kind?: string
-  contentType?: string
-  contentBase64?: string
-  contentText?: string
-  sizeBytes?: number
-  availabilityScope?: ArtifactAvailabilityScope
-  repoRef?: string
-  remediationHint?: string
-  metadata?: Record<string, unknown>
+  artifactId?: string; scopeKey?: string; taskId?: string; executionId?: string
+  submissionId?: string; submissionVersion?: number
+  name: string; kind?: string; contentType?: string
+  contentBase64?: string; contentText?: string; sizeBytes?: number
+  availabilityScope?: ArtifactAvailabilityScope; repoRef?: string
+  remediationHint?: string; metadata?: Record<string, unknown>
 }
 
 export interface SubmitReviewRequest {
-  verdict: ReviewVerdict
-  expectedSubmissionVersion?: number
-  submissionDigest?: string
-  findingsSummary?: string
-  rationale?: string
-  executionReview?: boolean
+  verdict: ReviewVerdict; expectedSubmissionVersion?: number; submissionDigest?: string
+  findingsSummary?: string; rationale?: string; executionReview?: boolean
 }
 
 export interface GrantConsentRequest {
-  approved?: boolean
-  expectedSubmissionVersion?: number
-  submissionDigest?: string
-  rationale?: string
+  approved?: boolean; expectedSubmissionVersion?: number; submissionDigest?: string; rationale?: string
 }
 
 export interface CompleteTaskRequest {
-  submissionId: string
-  expectedSubmissionVersion?: number
-  submissionDigest?: string
+  submissionId: string; expectedSubmissionVersion?: number; submissionDigest?: string
 }
 
 export interface ArtifactReviewErrorFields {
-  status: number
-  code: string
-  message: string
-  submittedVersion?: number
-  currentVersion?: number
-  currentSubmissionId?: string
-  currentSubmissionDigest?: string
-  missingGates?: string[]
-  failedGates?: string[]
-  gateSummary?: GateSummary
-  remediationHint?: string
-  remediationActions?: string[]
-  artifactId?: string
-  raw?: unknown
+  status: number; code: string; message: string
+  submittedVersion?: number; currentVersion?: number
+  currentSubmissionId?: string; currentSubmissionDigest?: string
+  missingGates?: string[]; failedGates?: string[]; gateSummary?: GateSummary
+  remediationHint?: string; remediationActions?: string[]; artifactId?: string; raw?: unknown
 }
 
 export class ArtifactReviewApiError extends Error {
-  readonly status: number
-  readonly code: string
-  readonly submittedVersion?: number
-  readonly currentVersion?: number
-  readonly currentSubmissionId?: string
-  readonly currentSubmissionDigest?: string
-  readonly missingGates: string[]
-  readonly failedGates: string[]
-  readonly gateSummary?: GateSummary
-  readonly remediationHint?: string
-  readonly remediationActions: string[]
-  readonly artifactId?: string
-  readonly raw?: unknown
+  readonly status: number; readonly code: string
+  readonly submittedVersion?: number; readonly currentVersion?: number
+  readonly currentSubmissionId?: string; readonly currentSubmissionDigest?: string
+  readonly missingGates: string[]; readonly failedGates: string[]; readonly gateSummary?: GateSummary
+  readonly remediationHint?: string; readonly remediationActions: string[]
+  readonly artifactId?: string; readonly raw?: unknown
 
   constructor(fields: ArtifactReviewErrorFields) {
     super(fields.message)
     this.name = "ArtifactReviewApiError"
-    this.status = fields.status
-    this.code = fields.code
-    this.submittedVersion = fields.submittedVersion
-    this.currentVersion = fields.currentVersion
-    this.currentSubmissionId = fields.currentSubmissionId
-    this.currentSubmissionDigest = fields.currentSubmissionDigest
-    this.missingGates = fields.missingGates ?? []
-    this.failedGates = fields.failedGates ?? []
-    this.gateSummary = fields.gateSummary
-    this.remediationHint = fields.remediationHint
+    this.status = fields.status; this.code = fields.code
+    this.submittedVersion = fields.submittedVersion; this.currentVersion = fields.currentVersion
+    this.currentSubmissionId = fields.currentSubmissionId; this.currentSubmissionDigest = fields.currentSubmissionDigest
+    this.missingGates = fields.missingGates ?? []; this.failedGates = fields.failedGates ?? []
+    this.gateSummary = fields.gateSummary; this.remediationHint = fields.remediationHint
     this.remediationActions = fields.remediationActions ?? []
-    this.artifactId = fields.artifactId
-    this.raw = fields.raw
+    this.artifactId = fields.artifactId; this.raw = fields.raw
   }
 
   isSelfReviewForbidden(): boolean {
-    return this.code === ARTIFACT_REVIEW_ERROR_CODES.SELF_REVIEW_FORBIDDEN
-      || this.code === "AUTH_SELF_REVIEW_DENIED"
+    return this.code === ARTIFACT_REVIEW_ERROR_CODES.SELF_REVIEW_FORBIDDEN || this.code === "AUTH_SELF_REVIEW_DENIED"
   }
 
   isStaleSubmissionVersion(): boolean {
@@ -314,15 +194,15 @@ export function isHostLocalPath(raw?: string | null): boolean {
   if (s.toLowerCase().startsWith("file:")) return true
   if (/^[a-zA-Z]:[\\/]/.test(s)) return true
   if (s.startsWith("\\\\")) return true
-  if (s.startsWith("/") && !s.startsWith("/api/")) return true
-  return false
+  return s.startsWith("/") && !s.startsWith("/api/")
 }
 
 export function formatActorLabel(actor?: SubmissionActorLike | string | null): string {
   if (!actor) return "-"
   if (typeof actor === "string") return actor
   if (actor.displayName && actor.displayName.trim()) return actor.displayName.trim()
-  if (actor.type && actor.id) return `${actor.type.toLowerCase()}:${actor.id}`
+  const actorKind = actor.kind || actor.type
+  if (actorKind && actor.id) return `${actorKind.toLowerCase()}:${actor.id}`
   return actor.id || "-"
 }
 
@@ -336,21 +216,18 @@ export function parseArtifactReviewError(status: number, body: unknown, fallback
   const rec = (body && typeof body === "object" ? body : {}) as Record<string, unknown>
   const nested = (rec.error && typeof rec.error === "object" ? rec.error : {}) as Record<string, unknown>
   const rawCode = asStr(nested.code) || asStr(rec.errorCode) || `HTTP_${status}`
-  const code = rawCode === "AUTH_SELF_REVIEW_DENIED"
-    ? ARTIFACT_REVIEW_ERROR_CODES.SELF_REVIEW_FORBIDDEN
-    : rawCode
+  const code = rawCode === "AUTH_SELF_REVIEW_DENIED" ? ARTIFACT_REVIEW_ERROR_CODES.SELF_REVIEW_FORBIDDEN : rawCode
   const message = asStr(nested.message) || asStr(rec.message) || fallbackText || `Request failed (${status})`
   return new ArtifactReviewApiError({
-    status,
-    code,
-    message,
+    status, code, message,
     submittedVersion: asNum(nested.submittedVersion ?? rec.submittedVersion),
     currentVersion: asNum(nested.currentVersion ?? rec.currentVersion),
     currentSubmissionId: asStr(nested.currentSubmissionId ?? rec.currentSubmissionId),
     currentSubmissionDigest: asStr(nested.currentSubmissionDigest ?? rec.currentSubmissionDigest),
     missingGates: asStrArray(nested.missingGates ?? rec.missingGates),
     failedGates: asStrArray(nested.failedGates ?? rec.failedGates),
-    gateSummary: (rec.gateSummary && typeof rec.gateSummary === "object" ? rec.gateSummary : undefined) as GateSummary | undefined,
+    gateSummary: rec.gateSummary && typeof rec.gateSummary === "object"
+      ? normalizeGateSummary(rec.gateSummary as Record<string, unknown>) : undefined,
     remediationHint: asStr(nested.remediationHint ?? rec.remediationHint),
     remediationActions: asStrArray(nested.remediationActions ?? rec.remediationActions),
     artifactId: asStr(nested.artifactId ?? rec.artifactId),
@@ -359,12 +236,8 @@ export function parseArtifactReviewError(status: number, body: unknown, fallback
 }
 
 export interface ArtifactReviewClientOptions {
-  baseUrl?: string
-  basePath?: string
-  accessToken?: string
-  tenantId?: string
-  fetchImpl?: typeof fetch
-  locationLike?: BrowserLocationLike | null
+  baseUrl?: string; basePath?: string; accessToken?: string; tenantId?: string
+  fetchImpl?: typeof fetch; locationLike?: BrowserLocationLike | null
 }
 
 interface M2RuntimeAccessor {
@@ -392,11 +265,8 @@ export class ArtifactReviewClient {
 
   static fromCenterClient(client: HarnessCenterClient, fetchImpl?: typeof fetch): ArtifactReviewClient {
     const instance = new ArtifactReviewClient({
-      baseUrl: client.getEndpoint().origin,
-      basePath: client.getEndpoint().basePath,
-      accessToken: client.getAccessToken(),
-      tenantId: client.getTenantId(),
-      fetchImpl,
+      baseUrl: client.getEndpoint().origin, basePath: client.getEndpoint().basePath,
+      accessToken: client.getAccessToken(), tenantId: client.getTenantId(), fetchImpl,
     })
     return Object.assign(instance, {
       getEndpointFn: () => client.getEndpoint(),
@@ -407,12 +277,9 @@ export class ArtifactReviewClient {
 
   static fromM2Client(m2Client: HarnessCenterM2Client, fetchImpl?: typeof fetch): ArtifactReviewClient {
     const raw = m2Client as unknown as M2RuntimeAccessor
-    const endpoint = typeof raw.getEndpointFn === "function"
-      ? raw.getEndpointFn()
-      : resolveCenterBaseUrl("", "/api/harness")
+    const endpoint = typeof raw.getEndpointFn === "function" ? raw.getEndpointFn() : resolveCenterBaseUrl("", "/api/harness")
     const instance = new ArtifactReviewClient({
-      baseUrl: endpoint.origin,
-      basePath: endpoint.basePath,
+      baseUrl: endpoint.origin, basePath: endpoint.basePath,
       accessToken: typeof raw.getAccessTokenFn === "function" ? raw.getAccessTokenFn() : "",
       tenantId: typeof raw.getTenantIdFn === "function" ? raw.getTenantIdFn() : "",
       fetchImpl: fetchImpl ?? raw.fetchFn,
@@ -432,27 +299,17 @@ export class ArtifactReviewClient {
 
   async downloadArtifactContent(artifactId: string): Promise<ArtifactDownloadResult> {
     const url = `${this.getEndpointFn().apiBaseUrl}/artifacts/${enc(artifactId)}/content`
-    const res = await this.fetchFn(url, {
-      method: "GET",
-      headers: this.buildHeaders(),
-    })
+    const res = await this.fetchFn(url, { method: "GET", headers: this.buildHeaders() })
     if (!res.ok) {
       const text = await res.text().catch(() => "")
       let parsed: unknown = null
-      try {
-        parsed = text ? JSON.parse(text) : null
-      } catch {
-        parsed = null
-      }
+      try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
       throw parseArtifactReviewError(res.status, parsed, res.statusText || text)
     }
-    const buf = new Uint8Array(await res.arrayBuffer())
     return {
-      artifactId,
-      bytes: buf,
+      artifactId, bytes: new Uint8Array(await res.arrayBuffer()),
       contentType: res.headers.get("content-type") || "application/octet-stream",
-      etag: res.headers.get("etag"),
-      sha256: res.headers.get("x-ai4j-artifact-sha256"),
+      etag: res.headers.get("etag"), sha256: res.headers.get("x-ai4j-artifact-sha256"),
     }
   }
 
@@ -462,42 +319,38 @@ export class ArtifactReviewClient {
   getTaskReadback = (taskId: string): Promise<TaskReadbackResponse> =>
     this.requestJson("GET", `/tasks/${enc(taskId)}`)
 
-  getSubmission = (submissionId: string): Promise<SubmissionDetailResponse> =>
-    this.requestJson("GET", `/submissions/${enc(submissionId)}`)
+  getSubmission = async (submissionId: string): Promise<SubmissionDetailResponse> =>
+    normalizeSubmissionDetail(await this.requestJson<Record<string, unknown>>("GET", `/submissions/${enc(submissionId)}`))
 
   listSubmissionArtifacts = (submissionId: string): Promise<SubmissionArtifactsResponse> =>
     this.requestJson("GET", `/submissions/${enc(submissionId)}/artifacts`)
 
-  getSubmissionDiff = (submissionId: string): Promise<SubmissionDiffResponse> =>
-    this.requestJson("GET", `/submissions/${enc(submissionId)}/diff`)
+  getSubmissionDiff = async (submissionId: string): Promise<SubmissionDiffResponse> =>
+    normalizeSubmissionDiff(await this.requestJson<Record<string, unknown>>("GET", `/submissions/${enc(submissionId)}/diff`))
 
   submitTaskVersion = (
-    taskId: string,
-    req: Record<string, unknown>,
-    idempotencyKey?: string,
+    taskId: string, req: Record<string, unknown>, idempotencyKey?: string,
   ): Promise<{ submissionId: string; submissionVersion: number; submissionDigest: string; previousSubmissionId?: string | null }> =>
     this.requestJson("POST", `/tasks/${enc(taskId)}/submit`, req, idempotencyKey || generateIdempotencyKey("submit"))
 
   submitReview = (
-    submissionId: string,
-    req: SubmitReviewRequest,
-    idempotencyKey?: string,
+    submissionId: string, req: SubmitReviewRequest, idempotencyKey?: string,
   ): Promise<{ review: SubmissionReviewItem }> =>
     this.requestJson("POST", `/submissions/${enc(submissionId)}/reviews`, req, idempotencyKey || generateIdempotencyKey("review"))
 
   grantConsent = (
-    submissionId: string,
-    req: GrantConsentRequest,
-    idempotencyKey?: string,
+    submissionId: string, req: GrantConsentRequest, idempotencyKey?: string,
   ): Promise<{ consent: SubmissionConsentItem }> =>
     this.requestJson("POST", `/submissions/${enc(submissionId)}/consents`, req, idempotencyKey || generateIdempotencyKey("consent"))
 
-  completeTask = (
-    taskId: string,
-    req: CompleteTaskRequest,
-    idempotencyKey?: string,
-  ): Promise<CompleteTaskResponse> =>
-    this.requestJson("POST", `/tasks/${enc(taskId)}/complete`, req, idempotencyKey || generateIdempotencyKey("complete"))
+  completeTask = async (
+    taskId: string, req: CompleteTaskRequest, idempotencyKey?: string,
+  ): Promise<CompleteTaskResponse> => {
+    const raw = await this.requestJson<CompleteTaskResponse>(
+      "POST", `/tasks/${enc(taskId)}/complete`, req, idempotencyKey || generateIdempotencyKey("complete"),
+    )
+    return raw.gateSummary ? { ...raw, gateSummary: normalizeGateSummary(raw.gateSummary as unknown as Record<string, unknown>) } : raw
+  }
 
   private buildHeaders(idempotencyKey?: string, hasJsonBody = false): Record<string, string> {
     const headers: Record<string, string> = { Accept: "application/json" }
@@ -514,21 +367,85 @@ export class ArtifactReviewClient {
     const url = `${this.getEndpointFn().apiBaseUrl}${path}`
     const hasBody = body !== undefined && method !== "GET"
     const res = await this.fetchFn(url, {
-      method,
-      headers: this.buildHeaders(idempotencyKey, hasBody),
+      method, headers: this.buildHeaders(idempotencyKey, hasBody),
       body: hasBody ? JSON.stringify(body) : undefined,
     })
     const text = await res.text().catch(() => "")
     let parsed: unknown = null
-    try {
-      parsed = text ? JSON.parse(text) : null
-    } catch {
-      parsed = null
-    }
-    if (!res.ok) {
-      throw parseArtifactReviewError(res.status, parsed, res.statusText || text)
-    }
+    try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
+    if (!res.ok) throw parseArtifactReviewError(res.status, parsed, res.statusText || text)
     return (parsed ?? {}) as T
+  }
+}
+
+export function normalizeGateCheckItem(raw: Record<string, unknown>): GateCheckItem {
+  const gateName = asStr(raw.name) || asStr(raw.gate) || ""
+  const detail = asStr(raw.reason) ?? asStr(raw.detail) ?? null
+  return {
+    gate: gateName, name: gateName, category: asStr(raw.category) || "gate",
+    required: raw.required !== false, satisfied: Boolean(raw.satisfied),
+    status: asStr(raw.status) || (raw.satisfied ? "PASS" : "MISSING"),
+    detail, reason: detail, evidenceId: asStr(raw.evidenceId) ?? null,
+  }
+}
+
+export function normalizeGateSummary(raw?: Record<string, unknown> | null): GateSummary {
+  const src = raw || {}
+  const gates = Array.isArray(src.gates) ? src.gates.map((g) => normalizeGateCheckItem((g || {}) as Record<string, unknown>)) : []
+  return {
+    ready: Boolean(src.ready),
+    requiredCount: asNum(src.requiredCount) ?? gates.length,
+    satisfiedCount: asNum(src.satisfiedCount) ?? gates.filter((g) => g.satisfied).length,
+    missingGates: asStrArray(src.missingGates), failedGates: asStrArray(src.failedGates), gates,
+  }
+}
+
+export function normalizeConsentItem(raw: Record<string, unknown>): SubmissionConsentItem {
+  const actor = (raw.consenter ?? raw.approver ?? null) as SubmissionActorLike | string | null
+  const ts = asNum(raw.consentedAtEpochMs) ?? asNum(raw.createdAtEpochMs)
+  return {
+    consentId: asStr(raw.consentId) || "", submissionId: asStr(raw.submissionId) || "",
+    submissionDigest: asStr(raw.submissionDigest) ?? null, consenter: actor, approver: actor,
+    approved: Boolean(raw.approved), rationale: asStr(raw.rationale) ?? null,
+    consentedAtEpochMs: ts, createdAtEpochMs: ts,
+  }
+}
+
+export function normalizeArtifactDiffItem(raw: Record<string, unknown>): ArtifactDiffChange {
+  const beforeScope = (asStr(raw.beforeScope) ?? null) as ArtifactAvailabilityScope | null
+  const afterScope = (asStr(raw.afterScope) ?? null) as ArtifactAvailabilityScope | null
+  const scope = afterScope || beforeScope || (asStr(raw.availabilityScope) as ArtifactAvailabilityScope) || "LOCAL_ONLY"
+  const fromSize = asNum(raw.beforeSizeBytes) ?? asNum(raw.fromSizeBytes) ?? 0
+  const toSize = asNum(raw.afterSizeBytes) ?? asNum(raw.toSizeBytes) ?? 0
+  const fromSha = asStr(raw.beforeSha256) ?? asStr(raw.fromSha256) ?? null
+  const toSha = asStr(raw.afterSha256) ?? asStr(raw.toSha256) ?? null
+  return {
+    changeType: asStr(raw.changeType),
+    artifactId: asStr(raw.afterArtifactId) || asStr(raw.beforeArtifactId) || asStr(raw.artifactId) || asStr(raw.name) || "",
+    name: asStr(raw.name) || asStr(raw.afterArtifactId) || asStr(raw.beforeArtifactId) || "",
+    beforeArtifactId: asStr(raw.beforeArtifactId) ?? null, afterArtifactId: asStr(raw.afterArtifactId) ?? null,
+    fromSha256: fromSha, toSha256: toSha, beforeSha256: fromSha, afterSha256: toSha,
+    fromSizeBytes: fromSize, toSizeBytes: toSize, beforeSizeBytes: fromSize, afterSizeBytes: toSize,
+    availabilityScope: scope, beforeScope, afterScope,
+  }
+}
+
+function normalizeSubmissionDetail(raw: Record<string, unknown>): SubmissionDetailResponse {
+  const consents = Array.isArray(raw.consents) ? raw.consents.map((c) => normalizeConsentItem((c || {}) as Record<string, unknown>)) : []
+  return {
+    ...(raw as unknown as SubmissionDetailResponse),
+    consents,
+    gateSummary: normalizeGateSummary((raw.gateSummary || null) as Record<string, unknown> | null),
+  }
+}
+
+function normalizeSubmissionDiff(raw: Record<string, unknown>): SubmissionDiffResponse {
+  const mapList = (v: unknown) => Array.isArray(v) ? v.map((x) => normalizeArtifactDiffItem((x || {}) as Record<string, unknown>)) : []
+  return {
+    ...(raw as unknown as SubmissionDiffResponse),
+    addedArtifacts: mapList(raw.addedArtifacts),
+    removedArtifacts: mapList(raw.removedArtifacts),
+    changedArtifacts: mapList(raw.changedArtifacts),
   }
 }
 
@@ -541,6 +458,5 @@ function asNum(v: unknown): number | undefined {
 }
 
 function asStrArray(v: unknown): string[] {
-  if (!Array.isArray(v)) return []
-  return v.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim().length > 0) : []
 }

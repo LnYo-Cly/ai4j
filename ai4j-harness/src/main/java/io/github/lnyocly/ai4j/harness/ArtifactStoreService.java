@@ -64,8 +64,26 @@ public final class ArtifactStoreService {
                         VersionedGovernanceSupport.ERROR_SUBMISSION_NOT_FOUND,
                         "submission not found: " + submissionId);
             }
+            if (HarnessSupport.trimToNull(linkedSubmission.getSupersededBySubmissionId()) != null) {
+                throw new HarnessConflictException(
+                        VersionedGovernanceSupport.ERROR_STALE_SUBMISSION_VERSION,
+                        "cannot attach artifact to superseded submission: " + submissionId);
+            }
             if (taskId == null) {
                 taskId = linkedSubmission.getTaskId();
+            }
+            TaskRecord linkedTask = taskId == null ? null : gateway.getTask(taskId);
+            if (linkedTask != null && TaskStatus.DONE.equals(linkedTask.getStatus())) {
+                throw new HarnessConflictException(
+                        "SUBMISSION_FINALIZED",
+                        "cannot attach artifact to completed task submission: " + submissionId);
+            }
+            for (ContentPinnedConsentRecord consent : gateway.listConsents(submissionId)) {
+                if (consent != null && consent.isApproved()) {
+                    throw new HarnessConflictException(
+                            "SUBMISSION_CONSENTED",
+                            "cannot attach artifact after approved owner consent pinned submission: " + submissionId);
+                }
             }
             if (executionId == null) {
                 executionId = linkedSubmission.getExecutionId();
@@ -425,10 +443,17 @@ public final class ArtifactStoreService {
                                     if (!ids.contains(record.getArtifactId())) {
                                         ids.add(record.getArtifactId());
                                         latestSub.setArtifactIds(ids);
+                                        latestSub.setSubmissionDigest(HarnessDigests.computeSubmissionDigest(latestSub));
                                         HarnessEntityRecord updatedSub = HarnessEntityIndex.fromSubmission(
                                                 ctx.getTenantId(), ctx.getHarnessId(), latestSub);
                                         updatedSub.setEntityVersion(subRow.getEntityVersion() + 1L);
                                         ctx.updateEntityOptimistic(updatedSub, subRow.getEntityVersion());
+                                        ctx.appendEvent("submission.updated", HarnessEntityIndex.TYPE_SUBMISSION,
+                                                latestSub.getSubmissionId(), updatedSub.getEntityVersion(), actorKey,
+                                                HarnessSupport.mapOf("taskId", latestSub.getTaskId(),
+                                                        "artifactId", record.getArtifactId(),
+                                                        "submissionDigest", latestSub.getSubmissionDigest()),
+                                                updatedSub.getPayloadJson(), null);
                                     }
                                 }
                             }
@@ -449,6 +474,7 @@ public final class ArtifactStoreService {
                         }
                         if (!latestSub.getArtifactIds().contains(record.getArtifactId())) {
                             latestSub.getArtifactIds().add(record.getArtifactId());
+                            latestSub.setSubmissionDigest(HarnessDigests.computeSubmissionDigest(latestSub));
                         }
                     }
                 }

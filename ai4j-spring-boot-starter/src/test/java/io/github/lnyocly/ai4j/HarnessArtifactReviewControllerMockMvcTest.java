@@ -525,6 +525,164 @@ public class HarnessArtifactReviewControllerMockMvcTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void postSubmissionArtifactUploadRecomputesDigestAndWireDtosMatchContract() throws Exception {
+        final String taskId = "task-w10-f1-f2";
+        final String execId = "exec-w10-f1-f2";
+        try (TenantContext.Scope ignored = TenantContext.open(TENANT_A)) {
+            TaskRecord t = gateway.createTask(HarnessTaskSpec.builder()
+                    .taskId(taskId).scopeKey("repo-m2").title("F1/F2 Wire Test").build(), HarnessActor.human("alice-dev"));
+            ExecutionRecord e = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .executionId(execId).taskId(t.getTaskId()).scopeKey("repo-m2").build());
+            ExecutionRecord claimed = gateway.claimExecution(e.getExecutionId(), "worker-f1", 60_000L);
+            gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("ok")
+                    .build());
+        }
+
+        // Submit v1 first with no artifacts
+        Map<String, Object> subReq = new LinkedHashMap<String, Object>();
+        subReq.put("executionId", execId);
+        subReq.put("completionClaim", "v1 before post-upload");
+        MvcResult subRes = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/" + taskId + "/submit")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + submitterToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-f1-sub")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(subReq)))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Map<String, Object> subMap = HarnessJson.parseMap(subRes.getResponse().getContentAsString());
+        String subId = String.valueOf(subMap.get("submissionId"));
+        String oldDigest = String.valueOf(subMap.get("submissionDigest"));
+
+        // Upload artifact referencing submissionId AFTER submitTask
+        Map<String, Object> lateUpload = new LinkedHashMap<String, Object>();
+        lateUpload.put("artifactId", "art-f1-late");
+        lateUpload.put("taskId", taskId);
+        lateUpload.put("submissionId", subId);
+        lateUpload.put("scopeKey", "repo-m2");
+        lateUpload.put("name", "late-evidence.txt");
+        lateUpload.put("contentType", "text/plain");
+        lateUpload.put("availabilityScope", "CENTER_PUBLISHED");
+        lateUpload.put("contentBase64", Base64.getEncoder().encodeToString("late-bytes".getBytes(StandardCharsets.UTF_8)));
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/artifacts/upload")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + submitterToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(lateUpload)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        // GET /submissions/{subId} MUST return updated submissionDigest + exact Java wire DTO shapes (F2/N1)
+        MvcResult detailRes = mockMvc.perform(MockMvcRequestBuilders.get("/api/harness/submissions/" + subId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reviewerToken))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Map<String, Object> detail = HarnessJson.parseMap(detailRes.getResponse().getContentAsString());
+        String updatedDigest = String.valueOf(detail.get("submissionDigest"));
+        Assert.assertNotEquals("Post-submit upload must recompute submissionDigest", oldDigest, updatedDigest);
+
+        Map<String, Object> submitterObj = (Map<String, Object>) detail.get("submitter");
+        Assert.assertNotNull(submitterObj.get("kind"));
+        Map<String, Object> gateSummary = (Map<String, Object>) detail.get("gateSummary");
+        List<Map<String, Object>> gates = (List<Map<String, Object>>) gateSummary.get("gates");
+        Assert.assertFalse(gates.isEmpty());
+        Assert.assertNotNull("GateCheckItem serializes 'name'", gates.get(0).get("name"));
+        Assert.assertNotNull("GateCheckItem serializes 'reason'", gates.get(0).get("reason"));
+
+        // Verify GET /submissions/{subId}/diff serializes ArtifactDiffItem fields
+        MvcResult diffRes = mockMvc.perform(MockMvcRequestBuilders.get("/api/harness/submissions/" + subId + "/diff")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reviewerToken))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Map<String, Object> diffMap = HarnessJson.parseMap(diffRes.getResponse().getContentAsString());
+        List<Map<String, Object>> added = (List<Map<String, Object>>) diffMap.get("addedArtifacts");
+        Assert.assertEquals(1, added.size());
+        Assert.assertEquals("ADDED", added.get(0).get("changeType"));
+        Assert.assertEquals("art-f1-late", added.get(0).get("afterArtifactId"));
+        Assert.assertEquals("CENTER_PUBLISHED", added.get(0).get("afterScope"));
+
+        // Stale pre-upload digest MUST be rejected with 409 STALE_SUBMISSION_VERSION
+        Map<String, Object> staleRevReq = new LinkedHashMap<String, Object>();
+        staleRevReq.put("verdict", "APPROVED");
+        staleRevReq.put("expectedSubmissionVersion", Integer.valueOf(1));
+        staleRevReq.put("submissionDigest", oldDigest);
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/submissions/" + subId + "/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reviewerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-f1-stale")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(staleRevReq)))
+                .andExpect(MockMvcResultMatchers.status().isConflict());
+
+        // Independent review + owner consent + witness + complete using updatedDigest MUST ALL SUCCEED!
+        Map<String, Object> okRevReq = new LinkedHashMap<String, Object>();
+        okRevReq.put("verdict", "APPROVED");
+        okRevReq.put("expectedSubmissionVersion", Integer.valueOf(1));
+        okRevReq.put("submissionDigest", updatedDigest);
+        okRevReq.put("findingsSummary", "post-upload verified");
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/submissions/" + subId + "/reviews")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reviewerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-f1-rev")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(okRevReq)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        Map<String, Object> okConsentReq = new LinkedHashMap<String, Object>();
+        okConsentReq.put("approved", Boolean.TRUE);
+        okConsentReq.put("expectedSubmissionVersion", Integer.valueOf(1));
+        okConsentReq.put("submissionDigest", updatedDigest);
+        okConsentReq.put("rationale", "owner approved updated digest");
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/submissions/" + subId + "/consents")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-f1-consent")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(okConsentReq)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        // Verify ContentPinnedConsentRecord wire DTO fields (consenter / consentedAtEpochMs)
+        MvcResult afterConsentRes = mockMvc.perform(MockMvcRequestBuilders.get("/api/harness/submissions/" + subId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        List<Map<String, Object>> consents = (List<Map<String, Object>>) HarnessJson.parseMap(
+                afterConsentRes.getResponse().getContentAsString()).get("consents");
+        Assert.assertEquals(1, consents.size());
+        Assert.assertNotNull("ContentPinnedConsentRecord serializes 'consenter'", consents.get(0).get("consenter"));
+        Assert.assertNotNull("ContentPinnedConsentRecord serializes 'consentedAtEpochMs'", consents.get(0).get("consentedAtEpochMs"));
+
+        // Post-consent artifact upload MUST be rejected with HTTP 409
+        Map<String, Object> tamperUpload = new LinkedHashMap<String, Object>(lateUpload);
+        tamperUpload.put("artifactId", "art-f1-tamper");
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/artifacts/upload")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + submitterToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(tamperUpload)))
+                .andExpect(MockMvcResultMatchers.status().isConflict());
+
+        try (TenantContext.Scope ignored = TenantContext.open(TENANT_A)) {
+            gateway.witnessRerun(WitnessRunSpec.builder()
+                    .taskId(taskId).executionId(execId).gateName("mvn-verify").command("mvn test").build(),
+                    req -> WitnessResult.builder().passed(true).exitCode(0).output("ok").summary("ok").build(),
+                    HarnessActor.system("ci-witness"));
+        }
+
+        Map<String, Object> completeReq = new LinkedHashMap<String, Object>();
+        completeReq.put("submissionId", subId);
+        completeReq.put("expectedSubmissionVersion", Integer.valueOf(1));
+        completeReq.put("submissionDigest", updatedDigest);
+        MvcResult completeRes = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/" + taskId + "/complete")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-f1-complete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(completeReq)))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Assert.assertEquals("COMPLETED", HarnessJson.parseMap(completeRes.getResponse().getContentAsString()).get("status"));
+    }
+
+    @Test
     public void springAutoConfigurationWiresBlobStoreArtifactServiceAndController() {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(

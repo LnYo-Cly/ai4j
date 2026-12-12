@@ -480,4 +480,106 @@ public class W10ArtifactAndVersionedReviewTest {
             Assert.assertTrue(expected.getMessage().contains("host OS local paths"));
         }
     }
+
+    @Test
+    public void postSubmissionArtifactUploadRecomputesDigestAcrossJdbcAndFileStoresAndBlocksPostConsentMutation() {
+        HarnessContract contract = HarnessContract.builder()
+                .requiresIndependentReview(true)
+                .requiresApprovedReview(true)
+                .requiresContentPinnedConsent(true)
+                .requiresCompletionEvidence(false)
+                .build();
+
+        // Test both JdbcHarnessStore (incremental path) and FileHarnessStore (full-state path)
+        FileHarnessStore fileStore = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(tempDir.resolve("file-f1-store"))
+                .harnessId("file-f1")
+                .build());
+        HarnessCommandGateway fileGw = new HarnessCommandGateway(fileStore, contract, HarnessActor.agent("center"));
+        fileGw.setBlobStore(new LocalHarnessBlobStore(tempDir.resolve("blobs-file-f1")));
+
+        for (HarnessCommandGateway gw : Arrays.asList(newJdbcGateway(contract), fileGw)) {
+            ArtifactStoreService artifactService = new ArtifactStoreService(gw);
+            HarnessActor builder = HarnessActor.agent("builder-f1");
+            HarnessActor reviewer = HarnessActor.agent("reviewer-f1");
+            HarnessActor owner = HarnessActor.owner("owner-f1");
+
+            TaskRecord task = gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-f1-post").scopeKey("repo-f1").title("Post-submit artifact").build(), builder);
+            ExecutionRecord exec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exec-f1-post").taskId(task.getTaskId()).scopeKey("repo-f1").build());
+            ExecutionRecord claimed = gw.claimExecution(exec.getExecutionId(), "worker-f1", 60_000L);
+            gw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("done")
+                    .build());
+            SubmissionRecord subBefore = gw.submitTask(task.getTaskId(), exec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("initial submission").build(), builder);
+            String digestBefore = subBefore.getSubmissionDigest();
+
+            // Attach artifact AFTER submitTask referencing submissionId
+            TypedArtifactRecord lateArt = artifactService.publishArtifact(
+                    ArtifactStoreService.PublishArtifactRequest.builder()
+                            .artifactId("art-post-1")
+                            .scopeKey("repo-f1")
+                            .taskId(task.getTaskId())
+                            .submissionId(subBefore.getSubmissionId())
+                            .name("late-log.txt")
+                            .contentType("text/plain")
+                            .content("late artifact bytes".getBytes(StandardCharsets.UTF_8))
+                            .availabilityScope(ArtifactAvailabilityScope.CENTER_PUBLISHED)
+                            .build(), builder);
+            Assert.assertEquals(subBefore.getSubmissionId(), lateArt.getSubmissionId());
+
+            SubmissionRecord subAfter = gw.getSubmission(subBefore.getSubmissionId());
+            Assert.assertNotNull(subAfter);
+            Assert.assertTrue(subAfter.getArtifactIds().contains("art-post-1"));
+            String expectedDigest = HarnessDigests.computeSubmissionDigest(subAfter);
+            Assert.assertEquals(expectedDigest, subAfter.getSubmissionDigest());
+            Assert.assertNotEquals("Attaching artifact must recompute submissionDigest", digestBefore, expectedDigest);
+
+            // Review + Consent + Complete using the synchronized digest MUST succeed cleanly
+            ExecutionReviewRecord rev = gw.submitExecutionReview(ExecutionReviewSpec.builder()
+                    .submissionId(subAfter.getSubmissionId())
+                    .expectedSubmissionVersion(Integer.valueOf(1))
+                    .submissionDigest(subAfter.getSubmissionDigest())
+                    .verdict(ReviewVerdict.APPROVED)
+                    .findingsSummary("post-upload verified")
+                    .build(), reviewer);
+            Assert.assertEquals(ReviewVerdict.APPROVED, rev.getVerdict());
+
+            ContentPinnedConsentRecord consent = gw.reviewConsent(ContentPinnedConsentSpec.builder()
+                    .submissionId(subAfter.getSubmissionId())
+                    .expectedSubmissionVersion(Integer.valueOf(1))
+                    .submissionDigest(subAfter.getSubmissionDigest())
+                    .approved(true)
+                    .rationale("approved post-upload digest")
+                    .build(), owner);
+            Assert.assertTrue(consent.isApproved());
+
+            // Attaching another artifact AFTER approved owner consent MUST be rejected with conflict
+            try {
+                artifactService.publishArtifact(
+                        ArtifactStoreService.PublishArtifactRequest.builder()
+                                .artifactId("art-post-after-consent")
+                                .scopeKey("repo-f1")
+                                .taskId(task.getTaskId())
+                                .submissionId(subAfter.getSubmissionId())
+                                .name("tamper.txt")
+                                .contentType("text/plain")
+                                .content("tamper".getBytes(StandardCharsets.UTF_8))
+                                .availabilityScope(ArtifactAvailabilityScope.CENTER_PUBLISHED)
+                                .build(), builder);
+                Assert.fail("Attaching artifact after owner consent must be rejected");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals("SUBMISSION_CONSENTED", expected.getErrorCode());
+            }
+
+            TaskRecord done = gw.completeTask(task.getTaskId(), subAfter.getSubmissionId(), owner);
+            Assert.assertEquals(TaskStatus.DONE, done.getStatus());
+        }
+    }
 }
