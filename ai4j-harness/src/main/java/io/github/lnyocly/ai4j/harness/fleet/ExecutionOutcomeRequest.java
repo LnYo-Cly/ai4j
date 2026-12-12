@@ -15,4 +15,7 @@ public class ExecutionOutcomeRequest {
     private String nodeId;
     private String credentialToken;
     private HarnessExecutionOutcome outcome;
+    private long leaseEpoch;
+    private String sourceEventId;
+    private String idempotencyKey;
 }

@@ -6,12 +6,48 @@ export type CoreSidePanelTarget =
   | "changes" | "files" | "preview" | "deliverables" | "task"
   | "jobs" | "decisions" | "agents" | "side-question" | "worker"
 export type SidePanelTarget = CoreSidePanelTarget | "knowledge" | `file:${string}` | string
-export type SyncConflictResolution = "keep-local" | "adopt-remote" | "branch-resolve"
+export type SyncConflictResolution = "keep-local" | "adopt-remote" | "branch-resolve" | "merge-fields"
+export type SyncConflictState = "pending" | "accepted_syncing" | "resolved" | "failed"
+export type SyncConflictResolutionStatus = "resolved" | "accepted_syncing" | "failed"
+
+export interface SyncFieldConflict {
+  field: string
+  fieldLabel?: string
+  baseValue?: string | null
+  localValue?: string | null
+  remoteValue?: string | null
+  localAuthor?: string | null
+  remoteAuthor?: string | null
+  diffSummary?: string | null
+  baseVersion?: number
+  localVersion?: number
+  remoteVersion?: number
+}
+
+export interface SyncFieldDecision {
+  choice: "local" | "remote" | "custom"
+  value: string
+}
+
+export interface ConflictResolutionOptions {
+  fieldDecisions?: Record<string, SyncFieldDecision>
+}
+
+export interface SyncConflictResolutionResult {
+  handled: boolean
+  status: SyncConflictResolutionStatus
+  branch?: string
+  error?: string
+  acceptedEventSeq?: number
+}
 
 export interface AsyncSyncConflictItem {
-  id: string; code: "EPOCH_FENCED" | "STALE_READ_SET" | string; title: string; summary?: string | null
+  id: string; code: "EPOCH_FENCED" | "STALE_READ_SET" | "FIELD_CONFLICT" | string; title: string; summary?: string | null
   workspacePath?: string | null; workspaceName?: string; taskId?: string | null; primarySessionId?: string | null
   localBranch?: string | null; remoteBranch?: string | null; centerName?: string | null; occurredAtEpochMs?: number
+  takenOverBy?: string | null; staleLeaseEpoch?: number | null; currentLeaseEpoch?: number | null
+  localWorkPreserved?: boolean; hasLocalChanges?: boolean; fieldConflicts?: SyncFieldConflict[]
+  syncState?: SyncConflictState; error?: string | null
 }
 export interface SessionSkillUsage { name: string; description?: string; count: number }
 export interface DiffTotals { fileCount: number; added: number; removed: number }
@@ -25,13 +61,22 @@ export interface ConflictResolutionDeps {
   daemonClient?: {
     transitionHarnessTask?(taskId: string, status: string, reason?: string): Promise<unknown>
     steerExecution?(executionId: string, instructions: string): Promise<unknown>
+    resolveSyncConflict?(conflictId: string, payload: Record<string, unknown>): Promise<unknown>
   }
   activeExecutionId?: string | null
   refreshAll: () => Promise<void> | void
   openControlPlane: () => void
   inspectTask?: (taskId: string) => void
   showToast: (msg: string) => void
-  messages: { branchCreated: (branch: string) => string; branchFallback: string; adoptedRemote: string; keptLocal: string }
+  messages: {
+    branchCreated: (branch: string) => string
+    branchFallback: string
+    adoptedRemote: string
+    keptLocal: string
+    acceptedSyncing?: string
+    fieldsMerged?: string
+    resolutionFailed?: (error: string) => string
+  }
 }
 
 type DiffEntry = { path: string; added: number; removed: number }
@@ -174,43 +219,171 @@ export function mergeInboxItems(localItems: IcebergInboxItem[], globalItems: Ice
 export const buildConflictBranchName = (conflict: AsyncSyncConflictItem): string =>
   `resolve/${(conflict.taskId || conflict.id || "conflict").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "sync-conflict"}`
 
-export async function executeSyncConflictResolution(
-  conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution, deps: ConflictResolutionDeps,
-): Promise<{ handled: boolean; branch?: string }> {
-  const transitionActive = (reason: string) =>
-    conflict.taskId && deps.daemonClient?.transitionHarnessTask
-      ? deps.daemonClient.transitionHarnessTask(conflict.taskId, "ACTIVE", reason).catch(() => {})
-      : undefined
+export function requiresLocalDiscardConfirmation(
+  conflict: AsyncSyncConflictItem,
+  resolution: SyncConflictResolution,
+): boolean {
+  if (resolution !== "adopt-remote") return false
+  if (conflict.hasLocalChanges === false) return false
+  return Boolean(
+    conflict.hasLocalChanges
+    || conflict.localBranch
+    || conflict.localWorkPreserved
+    || (conflict.fieldConflicts && conflict.fieldConflicts.length > 0),
+  )
+}
 
-  if (resolution === "branch-resolve") {
-    const branch = buildConflictBranchName(conflict)
-    if (deps.gitClient && (await deps.gitClient.getGitState().catch(() => ({ isGitRepo: false }))).isGitRepo) {
-      try {
-        await deps.gitClient.createWorktree(branch, conflict.localBranch || undefined)
-      } catch {
-        await deps.gitClient.checkoutBranch(branch, true)
+function inspectAcceptedSyncing(res: unknown): { syncing: boolean; acceptedEventSeq?: number } {
+  if (!res || typeof res !== "object") return { syncing: false }
+  const rec = res as Record<string, unknown>
+  const statusStr = String(rec.syncState ?? rec.status ?? rec.state ?? "").toLowerCase()
+  const seq = typeof rec.acceptedEventSeq === "number"
+    ? rec.acceptedEventSeq
+    : (typeof rec.durableEventSeq === "number" ? rec.durableEventSeq : undefined)
+  if (
+    statusStr === "accepted_syncing"
+    || rec.acceptedSyncing === true
+    || rec.pendingProjection === true
+    || rec.projectionCaughtUp === false
+    || rec.projectionSynced === false
+  ) {
+    return { syncing: true, acceptedEventSeq: seq }
+  }
+  return { syncing: false }
+}
+
+function formatErrorMessage(err: unknown): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim()
+  if (typeof err === "string" && err.trim()) return err.trim()
+  return "Sync conflict resolution failed"
+}
+
+export async function executeSyncConflictResolution(
+  conflict: AsyncSyncConflictItem,
+  resolution: SyncConflictResolution,
+  deps: ConflictResolutionDeps,
+  options?: ConflictResolutionOptions,
+): Promise<SyncConflictResolutionResult> {
+  const fail = (err: unknown): SyncConflictResolutionResult => {
+    const error = formatErrorMessage(err)
+    if (deps.messages.resolutionFailed) deps.showToast(deps.messages.resolutionFailed(error))
+    return { handled: false, status: "failed", error }
+  }
+
+  try {
+    if (resolution === "branch-resolve") {
+      const branch = buildConflictBranchName(conflict)
+      if (deps.gitClient) {
+        const gitState = await deps.gitClient.getGitState()
+        if (gitState.isGitRepo) {
+          try {
+            await deps.gitClient.createWorktree(branch, conflict.localBranch || undefined)
+          } catch (worktreeErr) {
+            try {
+              await deps.gitClient.checkoutBranch(branch, true)
+            } catch (checkoutErr) {
+              throw checkoutErr instanceof Error ? checkoutErr : worktreeErr
+            }
+          }
+          await deps.refreshAll()
+          deps.showToast(deps.messages.branchCreated(branch))
+          return { handled: true, status: "resolved", branch }
+        }
       }
-      deps.showToast(deps.messages.branchCreated(branch))
       await deps.refreshAll()
-      return { handled: true, branch }
+      deps.showToast(deps.messages.branchFallback)
+      deps.openControlPlane()
+      return { handled: true, status: "resolved" }
     }
-    deps.showToast(deps.messages.branchFallback)
-    deps.openControlPlane()
-  } else if (resolution === "adopt-remote") {
-    await transitionActive("Adopted remote state after EPOCH_FENCED conflict")
-    deps.showToast(deps.messages.adoptedRemote)
-    deps.openControlPlane()
-  } else {
-    if (deps.activeExecutionId && deps.daemonClient?.steerExecution) {
-      await deps.daemonClient.steerExecution(deps.activeExecutionId, `Preserve local branch for ${conflict.taskId || conflict.id} after EPOCH_FENCED conflict`).catch(() => {})
+
+    let serverResponse: unknown
+    if (resolution === "merge-fields") {
+      const fieldDecisions = options?.fieldDecisions ?? {}
+      const mergedKeys = Object.keys(fieldDecisions)
+      if (deps.daemonClient?.resolveSyncConflict) {
+        serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
+          resolution: "merge-fields",
+          taskId: conflict.taskId ?? undefined,
+          fieldDecisions,
+        })
+      } else if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
+        const summary = mergedKeys.length > 0
+          ? `Merged conflicting fields (${mergedKeys.join(", ")}) for ${conflict.taskId}`
+          : `Resolved field conflict for ${conflict.taskId}`
+        serverResponse = await deps.daemonClient.transitionHarnessTask(conflict.taskId, "ACTIVE", summary)
+      } else {
+        throw new Error("No server handler available to apply merged fields")
+      }
+      const syncCheck = inspectAcceptedSyncing(serverResponse)
+      await deps.refreshAll()
+      if (syncCheck.syncing) {
+        if (deps.messages.acceptedSyncing) deps.showToast(deps.messages.acceptedSyncing)
+        return { handled: false, status: "accepted_syncing", acceptedEventSeq: syncCheck.acceptedEventSeq }
+      }
+      deps.showToast(deps.messages.fieldsMerged || deps.messages.keptLocal)
+      return { handled: true, status: "resolved" }
+    }
+
+    if (resolution === "adopt-remote") {
+      if (deps.daemonClient?.resolveSyncConflict) {
+        serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
+          resolution: "adopt-remote",
+          taskId: conflict.taskId ?? undefined,
+        })
+      } else if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
+        serverResponse = await deps.daemonClient.transitionHarnessTask(
+          conflict.taskId,
+          "ACTIVE",
+          "Adopted remote state after EPOCH_FENCED conflict",
+        )
+      } else {
+        throw new Error("No server handler available to adopt remote state")
+      }
+      const syncCheck = inspectAcceptedSyncing(serverResponse)
+      await deps.refreshAll()
+      if (syncCheck.syncing) {
+        if (deps.messages.acceptedSyncing) deps.showToast(deps.messages.acceptedSyncing)
+        return { handled: false, status: "accepted_syncing", acceptedEventSeq: syncCheck.acceptedEventSeq }
+      }
+      deps.showToast(deps.messages.adoptedRemote)
+      deps.openControlPlane()
+      return { handled: true, status: "resolved" }
+    }
+
+    // resolution === "keep-local"
+    if (deps.daemonClient?.resolveSyncConflict) {
+      serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
+        resolution: "keep-local",
+        taskId: conflict.taskId ?? undefined,
+        localBranch: conflict.localBranch ?? undefined,
+      })
+    } else if (deps.activeExecutionId && deps.daemonClient?.steerExecution) {
+      serverResponse = await deps.daemonClient.steerExecution(
+        deps.activeExecutionId,
+        `Preserve local branch for ${conflict.taskId || conflict.id} after EPOCH_FENCED conflict`,
+      )
+    } else if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
+      serverResponse = await deps.daemonClient.transitionHarnessTask(
+        conflict.taskId,
+        "ACTIVE",
+        "Preserved local branch after EPOCH_FENCED conflict",
+      )
     } else {
-      await transitionActive("Preserved local branch after EPOCH_FENCED conflict")
+      throw new Error("No server handler available to preserve local branch")
+    }
+
+    const syncCheck = inspectAcceptedSyncing(serverResponse)
+    await deps.refreshAll()
+    if (syncCheck.syncing) {
+      if (deps.messages.acceptedSyncing) deps.showToast(deps.messages.acceptedSyncing)
+      return { handled: false, status: "accepted_syncing", acceptedEventSeq: syncCheck.acceptedEventSeq }
     }
     if (conflict.taskId) deps.inspectTask?.(conflict.taskId)
     deps.showToast(deps.messages.keptLocal)
+    return { handled: true, status: "resolved" }
+  } catch (err) {
+    return fail(err)
   }
-  await deps.refreshAll()
-  return { handled: true }
 }
 
 export function resolveLivePreviewSource(

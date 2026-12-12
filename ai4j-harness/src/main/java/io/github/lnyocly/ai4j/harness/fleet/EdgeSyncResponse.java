@@ -20,6 +20,10 @@ public class EdgeSyncResponse {
     private boolean hasConflicts;
     private long newBaseSeq;
     private long writerEpoch;
+    private int acceptedEventCount;
+    private int deduplicatedEventCount;
+    @Builder.Default
+    private String syncState = LeaseEpochFencingSupport.SYNC_STATE_SYNCED;
 
     @Builder.Default
     private List<EdgeSyncResolution> resolutions = new ArrayList<EdgeSyncResolution>();
@@ -32,4 +36,8 @@ public class EdgeSyncResponse {
 
     @Builder.Default
     private List<HarnessEventRecord> eventsSinceBase = new ArrayList<HarnessEventRecord>();
+
+    @Builder.Default
+    private List<LeaseEpochFencingSupport.FencedWriteRecord> fencedWrites =
+            new ArrayList<LeaseEpochFencingSupport.FencedWriteRecord>();
 }

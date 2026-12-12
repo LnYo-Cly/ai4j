@@ -20,6 +20,9 @@ public class EdgeSyncRequest {
     private String credentialToken;
     private long writerEpoch;
     private long baseSyncSeq;
+    private String localAuthor;
+    @Builder.Default
+    private long projectedEventSeq = -1L;
     @Builder.Default
     private EdgeSyncConflictPolicy conflictPolicy = EdgeSyncConflictPolicy.DETECT_AND_REPORT;
 

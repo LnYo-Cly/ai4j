@@ -175,6 +175,8 @@ public class FleetCenterService implements FleetTransport {
         List<HarnessEntityRecord> mergedEntities = new ArrayList<HarnessEntityRecord>();
         HarnessActor syncActor = HarnessActor.worker("fleet-node:" + node.getNodeId());
 
+        String localAuthor = HarnessSupport.trimToNull(request.getLocalAuthor()) != null
+                ? request.getLocalAuthor().trim() : node.getDisplayName();
         for (String key : allKeys) {
             HarnessEntityRecord base = baseMap.get(key);
             HarnessEntityRecord local = localMap.get(key);
@@ -186,7 +188,7 @@ public class FleetCenterService implements FleetTransport {
             }
 
             ThreeWayEntityMerger.MergeOutcome outcome = ThreeWayEntityMerger.merge(
-                    base, local, center, request.getConflictPolicy());
+                    base, local, center, request.getConflictPolicy(), localAuthor, "center");
 
             if (!outcome.getConflicts().isEmpty()) {
                 conflicts.addAll(outcome.getConflicts());
@@ -212,6 +214,9 @@ public class FleetCenterService implements FleetTransport {
             }
         }
 
+        LeaseEpochFencingSupport.EdgeCatchupResult eventCatchup = LeaseEpochFencingSupport.ingestEdgeSyncEvents(
+                gateway, node.getNodeId(), request.getLocalEvents(), request.getProjectedEventSeq());
+
         List<HarnessEventRecord> eventsSinceBase = gateway.eventsSince(Math.max(0L, request.getBaseSyncSeq()), 500);
         final WriterEpochFence currentFence = gateway.currentWriterEpoch();
         final long currentEpoch = currentFence == null ? 0L : currentFence.getEpoch();
@@ -235,15 +240,26 @@ public class FleetCenterService implements FleetTransport {
             }
         });
 
+        List<LeaseEpochFencingSupport.FencedWriteRecord> fencedWrites = eventCatchup.getFencedRecords();
+        String syncState = !conflicts.isEmpty()
+                ? LeaseEpochFencingSupport.SYNC_STATE_CONFLICT
+                : (!fencedWrites.isEmpty() && eventCatchup.getAcceptedCount() == 0
+                ? LeaseEpochFencingSupport.SYNC_STATE_FENCED
+                : LeaseEpochFencingSupport.evaluateSyncState(newBaseSeq, request.getProjectedEventSeq()));
+
         return EdgeSyncResponse.builder()
-                .synced(conflicts.isEmpty())
+                .synced(conflicts.isEmpty() && fencedWrites.isEmpty())
                 .hasConflicts(!conflicts.isEmpty())
                 .newBaseSeq(newBaseSeq)
                 .writerEpoch(currentEpoch)
+                .acceptedEventCount(eventCatchup.getAcceptedCount())
+                .deduplicatedEventCount(eventCatchup.getDeduplicatedCount())
+                .syncState(syncState)
                 .resolutions(resolutions)
                 .conflicts(conflicts)
                 .mergedEntities(mergedEntities)
                 .eventsSinceBase(eventsSinceBase)
+                .fencedWrites(fencedWrites)
                 .build();
     }
 
@@ -393,9 +409,22 @@ public class FleetCenterService implements FleetTransport {
             throw new HarnessValidationException("execution outcome request is required");
         }
         final FleetNodeRecord node = authenticateNode(request.getNodeId(), request.getCredentialToken(), null, true);
-        ExecutionRecord updated = gateway.persistExecutionOutcome(request.getOutcome());
+        ExecutionRecord updated = LeaseEpochFencingSupport.persistOutcomeFenced(gateway, node.getNodeId(), request);
         recalculateActiveExecutions(node.getNodeId());
         return updated;
+    }
+
+    public LeaseEpochFencingSupport.EdgeCatchupResult ingestOfflineEvents(
+            String nodeId,
+            String credentialToken,
+            List<LeaseEpochFencingSupport.EdgeProgressEvent> events,
+            long clientProjectedSeq) {
+        FleetNodeRecord node = authenticateNode(nodeId, credentialToken, null, true);
+        return LeaseEpochFencingSupport.ingestOfflineEvents(gateway, node.getNodeId(), events, clientProjectedSeq);
+    }
+
+    public List<LeaseEpochFencingSupport.FencedWriteRecord> listFencedHistory(String executionId) {
+        return LeaseEpochFencingSupport.listFencedHistory(gateway, executionId);
     }
 
     @Override

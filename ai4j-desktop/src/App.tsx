@@ -37,7 +37,7 @@ import { useSessionActions } from "@/hooks/useSessionActions"
 import { useRightDockFocusState, useShellChrome } from "@/hooks/useShellChrome"
 import { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
-import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
+import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution } from "@/lib/workbenchOverview"
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { BackgroundJobItem, DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeCitationItem, KnowledgeFocusTarget } from "@/types/knowledge"
@@ -278,16 +278,15 @@ export default function App() {
     void knowledge.refreshDatasets()
     setNavPage("knowledge")
   }, [knowledge.refreshDatasets])
-  const handleResolveConflict = useCallback(async (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => {
+  const handleResolveConflict = useCallback(async (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution, options?: ConflictResolutionOptions) => {
     const activeExec = (session.harnessOverview?.executions ?? []).find((ex) => ex.taskId === conflict.taskId && ACTIVE_EXEC_STATUSES.has((ex.status || "").toUpperCase()))
-    await executeSyncConflictResolution(conflict, resolution, {
+    return executeSyncConflictResolution(conflict, resolution, {
       gitClient: gitWorktreeClient, daemonClient: client, activeExecutionId: activeExec?.executionId ?? null,
       refreshAll: async () => { await Promise.all([daemon.refreshHarnessOverview(), iceberg.refreshGlobalInbox()]) },
       openControlPlane, inspectTask: (tid) => void iceberg.handleInspectTask({ taskId: tid, workspacePath: conflict.workspacePath ?? session.activeWorkspacePath, source: "local" }), showToast,
-      messages: { branchCreated: (b) => t("overviewPanel.conflictBranchCreated", { branch: b }), branchFallback: t("overviewPanel.conflictBranchFallback"), adoptedRemote: t("overviewPanel.conflictAdoptedRemote"), keptLocal: t("overviewPanel.conflictKeptLocal") },
-    })
+      messages: { branchCreated: (b) => t("overviewPanel.conflictBranchCreated", { branch: b }), branchFallback: t("overviewPanel.conflictBranchFallback"), adoptedRemote: t("overviewPanel.conflictAdoptedRemote"), keptLocal: t("overviewPanel.conflictKeptLocal"), acceptedSyncing: t("overviewPanel.conflictAcceptedSyncing"), fieldsMerged: t("overviewPanel.conflictFieldsMerged"), resolutionFailed: (error) => t("overviewPanel.conflictResolutionFailed", { error }) },
+    }, options)
   }, [client, daemon, gitWorktreeClient, iceberg, openControlPlane, session.activeWorkspacePath, session.harnessOverview?.executions, showToast, t])
-
   const poolAlerts = session.harnessOverview?.runtimePool?.activeAlerts ?? []
   const rawProcMode = session.settings?.values?.general?.chatProcessMode
   const chatProcessMode: ChatProcessMode = rawProcMode === "standard" || rawProcMode === "detailed" || rawProcMode === "expanded" ? rawProcMode : "concise"

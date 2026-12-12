@@ -216,6 +216,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     private final CancellableExecutionHandler handler;
     private final OkHttpClient ownedHttpClient;
     private final EdgeOutcomeOutbox outbox;
+    private final EdgeFencingConflictSupport.ConflictStore conflictStore;
     private final Path ephemeralStateDir;
     private final LongSupplier clock;
 
@@ -255,7 +256,9 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         this.centerClient = new FleetEdgeCenterClients.LegacyFleetTransportEdgeClient(
                 this.nodeId, this.displayName, this.tags, legacyTransport);
         this.ephemeralStateDir = null;
-        this.outbox = new EdgeOutcomeOutbox(FleetEdgeCenterClients.defaultStateDir(this.nodeId));
+        Path resolvedDir = FleetEdgeCenterClients.defaultStateDir(this.nodeId);
+        this.outbox = new EdgeOutcomeOutbox(resolvedDir);
+        this.conflictStore = new EdgeFencingConflictSupport.ConflictStore(resolvedDir);
         this.clock = System::currentTimeMillis;
     }
 
@@ -280,6 +283,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         this.handler = adaptHandler(handler);
         this.ephemeralStateDir = FleetEdgeCenterClients.createEphemeralStateDir();
         this.outbox = new EdgeOutcomeOutbox(this.ephemeralStateDir);
+        this.conflictStore = new EdgeFencingConflictSupport.ConflictStore(this.ephemeralStateDir);
         this.clock = System::currentTimeMillis;
     }
 
@@ -319,14 +323,10 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         this.ownedHttpClient = null;
         this.centerClient = centerClient;
         this.handler = handler;
-        if (stateDir != null) {
-            this.ephemeralStateDir = null;
-            this.outbox = new EdgeOutcomeOutbox(stateDir, outboxInitialBackoffMs, outboxMaxBackoffMs);
-        } else {
-            this.ephemeralStateDir = null;
-            this.outbox = new EdgeOutcomeOutbox(
-                    FleetEdgeCenterClients.defaultStateDir(this.nodeId), outboxInitialBackoffMs, outboxMaxBackoffMs);
-        }
+        this.ephemeralStateDir = null;
+        Path resolvedStateDir = stateDir != null ? stateDir : FleetEdgeCenterClients.defaultStateDir(this.nodeId);
+        this.outbox = new EdgeOutcomeOutbox(resolvedStateDir, outboxInitialBackoffMs, outboxMaxBackoffMs);
+        this.conflictStore = new EdgeFencingConflictSupport.ConflictStore(resolvedStateDir);
         this.clock = clock == null ? System::currentTimeMillis : clock;
     }
 
@@ -363,17 +363,12 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                 EdgeOutcomeOutbox.DEFAULT_MAX_BACKOFF_MS, httpClient, handler, System::currentTimeMillis);
     }
 
-    EdgeOutcomeOutbox getOutbox() {
-        return outbox;
-    }
-
-    boolean isProtocolUnsupported() {
-        return protocolUnsupported.get();
-    }
-
-    String getProtocolUpgradeGuidance() {
-        return protocolUpgradeGuidance;
-    }
+    EdgeOutcomeOutbox getOutbox() { return outbox; }
+    List<EdgeFencingConflictSupport.EdgeSyncConflictRecord> listConflicts() { return conflictStore.listAll(); }
+    List<EdgeOutcomeOutbox.OutboxEntry> listAcceptedSyncingEntries() { return outbox.listAcceptedSyncing(); }
+    int confirmProjectionSynced(long projectedEventSeq) { return outbox.confirmProjectionSynced(projectedEventSeq); }
+    boolean isProtocolUnsupported() { return protocolUnsupported.get(); }
+    String getProtocolUpgradeGuidance() { return protocolUpgradeGuidance; }
 
     void start() {
         if (!running.compareAndSet(false, true)) {
@@ -472,6 +467,10 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         for (EdgeOutcomeOutbox.OutboxEntry entry : pending) {
             if (protocolUnsupported.get()) {
                 return new OutboxFlushResult(delivered, false);
+            }
+            if (EdgeOutcomeOutbox.STATE_ACCEPTED_SYNCING.equals(entry.getDeliveryState())) {
+                // Already durably accepted by center; block duplicate resubmission until projection catches up.
+                continue;
             }
             if (entry.getNextRetryAtEpochMs() > now) {
                 // Head-of-line entry is still in retry backoff; hold later entries and
@@ -633,6 +632,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     private void handleFencedStopLoss(ExecutionRecord exec, String reason) {
         fencedCount.incrementAndGet();
         outbox.dropByExecution(exec.getExecutionId(), exec.getFencingToken());
+        conflictStore.record(EdgeFencingConflictSupport.buildFromExecution(nodeId, exec, reason, clock.getAsLong()));
         lastError = "Execution " + exec.getExecutionId() + " fenced ("
                 + (reason == null ? HarnessLeaseCoordinator.ERROR_EPOCH_FENCED : reason)
                 + "); cancelled gracefully and preserved local workspace.";
@@ -652,11 +652,18 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
             recordProtocolUnsupported(ex);
             return DeliveryOutcome.PROTOCOL_UNSUPPORTED;
         } catch (Exception ex) {
+            EdgeFencingConflictSupport.AcceptedSyncingException syncing = EdgeFencingConflictSupport.findAcceptedSyncing(ex);
+            if (syncing != null) {
+                outbox.markAcceptedSyncing(entry.getIdempotencyKey(), syncing.getAcceptedEventSeq(), clock.getAsLong());
+                lastError = null;
+                return DeliveryOutcome.ACCEPTED_SYNCING;
+            }
             if (isProtocolUnsupportedException(ex)) {
                 recordProtocolUnsupported(toProtocolException(ex, protocolVersion));
                 return DeliveryOutcome.PROTOCOL_UNSUPPORTED;
             }
             if (isFencedException(ex)) {
+                conflictStore.record(EdgeFencingConflictSupport.buildFromOutboxEntry(nodeId, entry, ex, clock.getAsLong()));
                 outbox.markFencedAndDrop(entry.getIdempotencyKey());
                 fencedCount.incrementAndGet();
                 lastError = "Dropped fenced outbox entry " + entry.getIdempotencyKey()
@@ -705,6 +712,8 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         m.put("fencedCount", Long.valueOf(fencedCount.get()));
         m.put("deliveredOutboxCount", Long.valueOf(deliveredOutboxCount.get()));
         m.put("outboxPendingCount", Integer.valueOf(outbox.size()));
+        m.put("acceptedSyncingCount", Integer.valueOf(outbox.acceptedSyncingCount()));
+        m.put("pendingConflictCount", Integer.valueOf(conflictStore.pendingCount()));
         m.put("outboxDir", outbox.getOutboxDir().toString());
         m.put("lastPollEpochMs", Long.valueOf(lastPollEpochMs));
         if (lastError != null) {
@@ -762,12 +771,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         };
     }
 
-    private enum DeliveryOutcome {
-        DELIVERED,
-        FENCED_DROPPED,
-        PROTOCOL_UNSUPPORTED,
-        TRANSIENT_FAILURE
-    }
+    private enum DeliveryOutcome { DELIVERED, ACCEPTED_SYNCING, FENCED_DROPPED, PROTOCOL_UNSUPPORTED, TRANSIENT_FAILURE }
 
     private static final class OutboxFlushResult {
         final int deliveredCount;
