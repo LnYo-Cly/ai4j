@@ -4,27 +4,42 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 
+import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 /**
  * Durable per-workspace session metadata store ({@code <workspace>/.ai4j/session-meta.json}).
  *
- * <p>Stores user or LLM-generated session titles, manual rename locks, pin state, and archive flags,
- * and sanitizes legacy checkpoint summaries so system boilerplate (e.g. "Constraints &amp; Preferences")
- * never leaks into the sidebar session list.
+ * <p>Stores user or LLM-generated session titles, manual rename locks, pin state, archive flags
+ * ({@code archived}, {@code archivedAt}), weak session-to-task reference indexes ({@code linkedTaskIds},
+ * {@code lastTaskId}), and sanitizes legacy checkpoint summaries so system boilerplate
+ * (e.g. "Constraints &amp; Preferences") never leaks into the sidebar session list.
+ *
+ * <p><strong>Non-cascading lifecycle invariant:</strong> archiving or deleting a session ONLY updates
+ * or removes session-side metadata in {@code session-meta.json} and NEVER cascades to close, cancel,
+ * or mutate any governed Harness task, execution, submission, or evidence in the project ledger.
  */
 final class SessionMetadataStore {
 
     static final String SOURCE_USER = "user";
     static final String SOURCE_LLM = "llm";
     static final String SOURCE_FALLBACK = "fallback";
+
+    private static final ConcurrentMap<String, WeakReference<SessionMetadataStore>> LIVE_STORES =
+            new ConcurrentHashMap<String, WeakReference<SessionMetadataStore>>();
 
     private static final Pattern XML_BLOCK_PATTERN = Pattern.compile(
             "<(?:goal_activated|goal_round|plan_mode|attachments|system|context)[^>]*>[\\s\\S]*?</(?:goal_activated|goal_round|plan_mode|attachments|system|context)>",
@@ -41,13 +56,65 @@ final class SessionMetadataStore {
 
     private final Object lock = new Object();
     private final Path metaFile;
+    private final String scopeKey;
     private final Map<String, SessionMeta> entries = new LinkedHashMap<String, SessionMeta>();
 
     SessionMetadataStore(Path workspacePath) {
-        this.metaFile = workspacePath == null
-                ? null
-                : workspacePath.toAbsolutePath().normalize().resolve(".ai4j").resolve("session-meta.json");
+        Path normalized = workspacePath == null ? null : workspacePath.toAbsolutePath().normalize();
+        this.metaFile = normalized == null ? null : normalized.resolve(".ai4j").resolve("session-meta.json");
+        this.scopeKey = normalized == null ? null : normalizeScopeKey(normalized.toString());
         loadFromDisk();
+        if (this.scopeKey != null) {
+            LIVE_STORES.put(this.scopeKey, new WeakReference<SessionMetadataStore>(this));
+        }
+    }
+
+    static SessionMetadataStore resolveForScope(String scopeKey) {
+        String norm = normalizeScopeKey(scopeKey);
+        if (norm == null) {
+            return null;
+        }
+        WeakReference<SessionMetadataStore> ref = LIVE_STORES.get(norm);
+        SessionMetadataStore live = ref == null ? null : ref.get();
+        if (live != null) {
+            return live;
+        }
+        try {
+            Path ws = Paths.get(scopeKey.trim()).toAbsolutePath().normalize();
+            Path diskMeta = ws.resolve(".ai4j").resolve("session-meta.json");
+            if (Files.isRegularFile(diskMeta)) {
+                return new SessionMetadataStore(ws);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    static void linkTaskForScope(String scopeKey, String sessionId, String taskId) {
+        String cleanSid = trimToNull(sessionId);
+        String cleanTid = trimToNull(taskId);
+        if (cleanSid == null || cleanTid == null) {
+            return;
+        }
+        String norm = normalizeScopeKey(scopeKey);
+        if (norm == null) {
+            return;
+        }
+        WeakReference<SessionMetadataStore> ref = LIVE_STORES.get(norm);
+        SessionMetadataStore store = ref == null ? null : ref.get();
+        if (store == null) {
+            try {
+                Path ws = Paths.get(scopeKey.trim()).toAbsolutePath().normalize();
+                if (Files.isDirectory(ws)) {
+                    store = new SessionMetadataStore(ws);
+                }
+            } catch (RuntimeException ignored) {
+                return;
+            }
+        }
+        if (store != null) {
+            store.linkTask(cleanSid, cleanTid);
+        }
     }
 
     SessionMeta get(String sessionId) {
@@ -165,6 +232,13 @@ final class SessionMetadataStore {
         }
     }
 
+    /**
+     * Marks a session archived or active.
+     *
+     * <p><strong>Non-cascading guarantee:</strong> only updates session metadata ({@code archived},
+     * {@code archivedAt}, {@code pinned}, {@code updatedAt}); weak task links ({@code linkedTaskIds},
+     * {@code lastTaskId}) remain intact and no Harness task or execution is ever closed or mutated.
+     */
     SessionMeta setArchived(String sessionId, boolean archived) {
         String id = requireId(sessionId);
         synchronized (lock) {
@@ -173,13 +247,165 @@ final class SessionMetadataStore {
                 m = new SessionMeta();
                 entries.put(id, m);
             }
+            long now = System.currentTimeMillis();
             m.archived = archived;
             if (archived) {
                 m.pinned = false;
+                if (m.archivedAt <= 0L) {
+                    m.archivedAt = now;
+                }
+            } else {
+                m.archivedAt = 0L;
             }
+            m.updatedAt = now;
+            saveToDiskLocked();
+            return m.copy();
+        }
+    }
+
+    /**
+     * Records a weak reference from {@code sessionId} to governed {@code taskId}.
+     */
+    SessionMeta linkTask(String sessionId, String taskId) {
+        String id = requireId(sessionId);
+        String cleanTaskId = trimToNull(taskId);
+        if (cleanTaskId == null) {
+            return get(id);
+        }
+        synchronized (lock) {
+            SessionMeta m = entries.get(id);
+            if (m == null) {
+                m = new SessionMeta();
+                entries.put(id, m);
+            }
+            if (m.linkedTaskIds == null) {
+                m.linkedTaskIds = new ArrayList<String>();
+            }
+            if (!m.linkedTaskIds.contains(cleanTaskId)) {
+                m.linkedTaskIds.add(cleanTaskId);
+            }
+            m.lastTaskId = cleanTaskId;
             m.updatedAt = System.currentTimeMillis();
             saveToDiskLocked();
             return m.copy();
+        }
+    }
+
+    /**
+     * Removes a weak reference from {@code sessionId} to {@code taskId} without mutating the task itself.
+     */
+    SessionMeta unlinkTask(String sessionId, String taskId) {
+        String id = requireId(sessionId);
+        String cleanTaskId = trimToNull(taskId);
+        if (cleanTaskId == null) {
+            return get(id);
+        }
+        synchronized (lock) {
+            SessionMeta m = entries.get(id);
+            if (m == null) {
+                return null;
+            }
+            boolean changed = m.linkedTaskIds != null && m.linkedTaskIds.remove(cleanTaskId);
+            if (cleanTaskId.equals(m.lastTaskId)) {
+                m.lastTaskId = (m.linkedTaskIds != null && !m.linkedTaskIds.isEmpty())
+                        ? m.linkedTaskIds.get(m.linkedTaskIds.size() - 1)
+                        : null;
+                changed = true;
+            }
+            if (changed) {
+                m.updatedAt = System.currentTimeMillis();
+                saveToDiskLocked();
+            }
+            return m.copy();
+        }
+    }
+
+    /**
+     * Finds all session IDs (active and archived) weakly linked to {@code taskId}, newest first.
+     */
+    List<String> findSessionsForTask(String taskId) {
+        List<SessionTaskRecoverySupport.SessionTaskLink> links = findSessionLinksForTask(taskId);
+        List<String> out = new ArrayList<String>(links.size());
+        for (SessionTaskRecoverySupport.SessionTaskLink link : links) {
+            out.add(link.sessionId);
+        }
+        return out;
+    }
+
+    /**
+     * Finds rich weak-link descriptors for all sessions linked to {@code taskId}, newest first.
+     */
+    List<SessionTaskRecoverySupport.SessionTaskLink> findSessionLinksForTask(String taskId) {
+        return SessionTaskRecoverySupport.findSessionLinksForTask(snapshotEntries(), taskId);
+    }
+
+    /**
+     * Lists distinct task IDs weakly referenced across workspace sessions (including archived ones),
+     * ordered by most recent session activity first.
+     */
+    List<String> findResumableTaskIds() {
+        List<Map<String, Object>> refs = findResumableTasks();
+        List<String> out = new ArrayList<String>(refs.size());
+        for (Map<String, Object> ref : refs) {
+            Object tid = ref.get("taskId");
+            if (tid instanceof String && !((String) tid).isEmpty()) {
+                out.add((String) tid);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Lists workspace-level weak task references across all sessions (active and archived)
+     * so a brand-new session can discover and recover governed tasks from archived sessions.
+     */
+    List<Map<String, Object>> findResumableTasks() {
+        return SessionTaskRecoverySupport.findResumableTasks(snapshotEntries());
+    }
+
+    private Map<String, SessionMeta> snapshotEntries() {
+        Map<String, SessionMeta> copy = new LinkedHashMap<String, SessionMeta>();
+        synchronized (lock) {
+            for (Map.Entry<String, SessionMeta> e : entries.entrySet()) {
+                if (e.getValue() != null) {
+                    copy.put(e.getKey(), e.getValue().copy());
+                }
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * Populates session list row metadata (pin, archive, archive timestamp, fork lineage, and weak task links).
+     */
+    static void applySessionListMeta(Map<String, Object> row, SessionMeta meta, String fallbackParentSessionId) {
+        if (row == null) {
+            return;
+        }
+        boolean pinned = meta != null && meta.pinned;
+        boolean archived = meta != null && meta.archived;
+        row.put("pinned", Boolean.valueOf(pinned));
+        row.put("archived", Boolean.valueOf(archived));
+        if (archived && meta.archivedAt > 0L) {
+            row.put("archivedAt", Long.valueOf(meta.archivedAt));
+        }
+        String parentSid = meta != null && trimToNull(meta.parentSessionId) != null
+                ? meta.parentSessionId
+                : trimToNull(fallbackParentSessionId);
+        if (parentSid != null) {
+            row.put("parentSessionId", parentSid);
+        }
+        if (meta != null && trimToNull(meta.forkedFromTurnId) != null) {
+            row.put("forkedFromTurnId", meta.forkedFromTurnId);
+        }
+        if (meta != null && trimToNull(meta.worktreePath) != null) {
+            row.put("worktreePath", meta.worktreePath);
+        }
+        if (meta != null && trimToNull(meta.lastTaskId) != null) {
+            row.put("lastTaskId", meta.lastTaskId);
+        }
+        if (meta != null && meta.linkedTaskIds != null && !meta.linkedTaskIds.isEmpty()) {
+            row.put("linkedTaskIds", new ArrayList<String>(meta.linkedTaskIds));
         }
     }
 
@@ -218,6 +444,12 @@ final class SessionMetadataStore {
         }
     }
 
+    /**
+     * Removes a session entry from {@code session-meta.json}.
+     *
+     * <p><strong>Non-cascading guarantee:</strong> strictly deletes session-side metadata only and
+     * never closes, cancels, or mutates any linked Harness task or execution in the project ledger.
+     */
     void remove(String sessionId) {
         String id = trimToNull(sessionId);
         if (id == null) {
@@ -412,10 +644,23 @@ final class SessionMetadataStore {
                     m.titleSource = trimToNull(CliJson.getString(obj, "titleSource"));
                     m.pinned = obj.has("pinned") && obj.get("pinned").asBoolean(false);
                     m.archived = obj.has("archived") && obj.get("archived").asBoolean(false);
+                    m.archivedAt = obj.has("archivedAt") ? obj.get("archivedAt").asLong(0L) : 0L;
                     m.updatedAt = obj.has("updatedAt") ? obj.get("updatedAt").asLong(0L) : 0L;
                     m.parentSessionId = trimToNull(CliJson.getString(obj, "parentSessionId"));
                     m.forkedFromTurnId = trimToNull(CliJson.getString(obj, "forkedFromTurnId"));
                     m.worktreePath = trimToNull(CliJson.getString(obj, "worktreePath"));
+                    m.lastTaskId = trimToNull(CliJson.getString(obj, "lastTaskId"));
+                    if (obj.has("linkedTaskIds") && obj.get("linkedTaskIds").isArray()) {
+                        for (JsonNode tidNode : obj.get("linkedTaskIds")) {
+                            String tid = tidNode == null || tidNode.isNull() ? null : trimToNull(tidNode.asText());
+                            if (tid != null && !m.linkedTaskIds.contains(tid)) {
+                                m.linkedTaskIds.add(tid);
+                            }
+                        }
+                    }
+                    if (m.lastTaskId != null && !m.linkedTaskIds.contains(m.lastTaskId)) {
+                        m.linkedTaskIds.add(m.lastTaskId);
+                    }
                     entries.put(e.getKey(), m);
                 }
             } catch (IOException | RuntimeException ignored) {
@@ -440,10 +685,15 @@ final class SessionMetadataStore {
                 if (m.titleSource != null) row.put("titleSource", m.titleSource);
                 if (m.pinned) row.put("pinned", Boolean.TRUE);
                 if (m.archived) row.put("archived", Boolean.TRUE);
+                if (m.archived && m.archivedAt > 0L) row.put("archivedAt", Long.valueOf(m.archivedAt));
                 if (m.updatedAt > 0L) row.put("updatedAt", Long.valueOf(m.updatedAt));
                 if (m.parentSessionId != null) row.put("parentSessionId", m.parentSessionId);
                 if (m.forkedFromTurnId != null) row.put("forkedFromTurnId", m.forkedFromTurnId);
                 if (m.worktreePath != null) row.put("worktreePath", m.worktreePath);
+                if (m.lastTaskId != null) row.put("lastTaskId", m.lastTaskId);
+                if (m.linkedTaskIds != null && !m.linkedTaskIds.isEmpty()) {
+                    row.put("linkedTaskIds", new ArrayList<String>(m.linkedTaskIds));
+                }
                 serialized.put(e.getKey(), row);
             }
             Map<String, Object> root = new LinkedHashMap<String, Object>();
@@ -451,6 +701,18 @@ final class SessionMetadataStore {
             Files.write(metaFile, CliJson.toPrettyJsonBytes(root));
         } catch (IOException ignored) {
         }
+    }
+
+    static String normalizeScopeKey(String raw) {
+        String clean = trimToNull(raw);
+        if (clean == null) {
+            return null;
+        }
+        String norm = clean.replace('\\', '/');
+        while (norm.length() > 1 && norm.endsWith("/")) {
+            norm = norm.substring(0, norm.length() - 1);
+        }
+        return File.separatorChar == '\\' ? norm.toLowerCase(Locale.ROOT) : norm;
     }
 
     private static String requireId(String sessionId) {
@@ -472,10 +734,13 @@ final class SessionMetadataStore {
         String titleSource;
         boolean pinned;
         boolean archived;
+        long archivedAt;
         long updatedAt;
         String parentSessionId;
         String forkedFromTurnId;
         String worktreePath;
+        String lastTaskId;
+        List<String> linkedTaskIds = new ArrayList<String>();
 
         SessionMeta copy() {
             SessionMeta c = new SessionMeta();
@@ -483,10 +748,15 @@ final class SessionMetadataStore {
             c.titleSource = this.titleSource;
             c.pinned = this.pinned;
             c.archived = this.archived;
+            c.archivedAt = this.archivedAt;
             c.updatedAt = this.updatedAt;
             c.parentSessionId = this.parentSessionId;
             c.forkedFromTurnId = this.forkedFromTurnId;
             c.worktreePath = this.worktreePath;
+            c.lastTaskId = this.lastTaskId;
+            c.linkedTaskIds = this.linkedTaskIds == null
+                    ? new ArrayList<String>()
+                    : new ArrayList<String>(this.linkedTaskIds);
             return c;
         }
     }

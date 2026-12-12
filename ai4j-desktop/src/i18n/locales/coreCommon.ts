@@ -56,7 +56,7 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     removeWorkspace: ["从列表移除工作区", "Remove workspace from list"],
     confirmRemoveWorkspace: ["确认移除工作区", "Remove workspace"],
     removeWorkspaceDesc: ["仅从 AI4J Studio 侧边栏列表中移除该工作区，不会删除磁盘上的任何本地文件。", "This only removes the workspace from the AI4J Studio sidebar list. Local files on disk will not be deleted."],
-    deleteSessionDesc: ["此操作将永久删除该会话及其对话历史记录，删除后无法恢复。", "This will permanently delete this session and its conversation history. This action cannot be undone."],
+    deleteSessionDesc: ["仅删除该会话的对话记录，不会关闭或删除关联的项目任务与证据。", "Deletes only this session's chat history. Linked governed tasks and evidence remain intact."],
     loadingSessions: ["正在加载会话…", "Loading sessions…"],
     noMatchingSessions: ["未找到匹配的会话", "No matching sessions"],
     noArchivedSessions: ["暂无已归档会话", "No archived sessions"],

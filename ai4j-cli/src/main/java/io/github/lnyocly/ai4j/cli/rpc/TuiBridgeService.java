@@ -2481,22 +2481,9 @@ public class TuiBridgeService implements Closeable {
             if (titleSource != null) {
                 row.put("titleSource", titleSource);
             }
-            row.put("pinned", Boolean.valueOf(pinned));
-            row.put("archived", Boolean.valueOf(archived));
             row.put("status", liveStatus);
             row.put("running", Boolean.valueOf(isRunning));
-            String parentSid = meta != null && !isBlank(meta.parentSessionId)
-                    ? meta.parentSessionId
-                    : trimToNull(descriptor.getParentSessionId());
-            if (!isBlank(parentSid)) {
-                row.put("parentSessionId", parentSid);
-            }
-            if (meta != null && !isBlank(meta.forkedFromTurnId)) {
-                row.put("forkedFromTurnId", meta.forkedFromTurnId);
-            }
-            if (meta != null && !isBlank(meta.worktreePath)) {
-                row.put("worktreePath", meta.worktreePath);
-            }
+            SessionMetadataStore.applySessionListMeta(row, meta, descriptor.getParentSessionId());
             row.put("provider", descriptor.getProvider());
             row.put("model", descriptor.getModel());
             row.put("createdAt", Long.valueOf(descriptor.getCreatedAtEpochMs()));
@@ -2526,19 +2513,9 @@ public class TuiBridgeService implements Closeable {
             if (titleSource != null) {
                 liveRow.put("titleSource", titleSource);
             }
-            liveRow.put("pinned", Boolean.valueOf(pinned));
-            liveRow.put("archived", Boolean.valueOf(archived));
             liveRow.put("status", liveEntry.getValue());
             liveRow.put("running", Boolean.valueOf(Boolean.TRUE.equals(liveRunningBySid.get(liveSid))));
-            if (meta != null && !isBlank(meta.parentSessionId)) {
-                liveRow.put("parentSessionId", meta.parentSessionId);
-            }
-            if (meta != null && !isBlank(meta.forkedFromTurnId)) {
-                liveRow.put("forkedFromTurnId", meta.forkedFromTurnId);
-            }
-            if (meta != null && !isBlank(meta.worktreePath)) {
-                liveRow.put("worktreePath", meta.worktreePath);
-            }
+            SessionMetadataStore.applySessionListMeta(liveRow, meta, null);
             liveRow.put("provider", optsForList == null || optsForList.getProvider() == null ? null : optsForList.getProvider().getPlatform());
             liveRow.put("model", optsForList == null ? null : optsForList.getModel());
             liveRow.put("createdAt", Long.valueOf(now));
@@ -2591,6 +2568,7 @@ public class TuiBridgeService implements Closeable {
         boolean archived = params != null && params.has("archived") && params.get("archived").asBoolean(false);
         sessionMetadataStore.setArchived(sessionId, archived);
         Map<String, Object> list = handleListSessions();
+        list.put("tasksPreserved", Boolean.TRUE);
         emitEvent("sessions.updated", list);
         return list;
     }
@@ -2985,6 +2963,7 @@ public class TuiBridgeService implements Closeable {
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("deleted", Boolean.TRUE);
         result.put("sessionId", sessionId);
+        result.put("tasksPreserved", Boolean.TRUE);
         return result;
     }
 
@@ -7332,6 +7311,7 @@ public class TuiBridgeService implements Closeable {
         }
         if ("harness.task.create".equals(method)) {
             Map<String, Object> created = harnessControlPlane.createTask(params);
+            SessionTaskRecoverySupport.recordWeakLinkFromTaskResult(sessionMetadataStore, created);
             harnessOrchestrator.getAutoClaimScheduler().triggerNow();
             return created;
         }

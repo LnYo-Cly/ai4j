@@ -1,10 +1,11 @@
-import { ArrowRight, FileText, GitBranch, Loader2, PanelRight, Redo2 } from "lucide-react"
+import { Archive, ArrowRight, FileText, GitBranch, Loader2, PanelRight, Redo2 } from "lucide-react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { Kbd } from "@/components/ui/kbd"
 import { BrandMark } from "@/components/workbench/studioMeta"
 import { WorkspacePickerPopover, type WorkspacePickerPopoverProps } from "@/components/workbench/WorkspacePickerPopover"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
+import { deriveResumableTasks } from "@/lib/sessionTaskRecovery"
 import type { HarnessOverview } from "@/types"
 
 interface EmptyLandingHeroProps extends Partial<Pick<WorkspacePickerPopoverProps, "workspaces" | "switchingWorkspacePath" | "onSwitchWorkspace" | "onSelectNoProject" | "onOpenCreateWorkspace">> {
@@ -30,6 +31,9 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
   const { t } = useTranslation()
   const brief = p.harnessOverview?.ambient?.dream?.morningBrief
   const isNoProject = isNoProjectWorkspace(p.activeWorkspacePath)
+  const topArchivedResumable = !isNoProject
+    ? deriveResumableTasks(p.harnessOverview).find((tk) => tk.originSessionArchived || (tk.status || "").toUpperCase() !== "DONE")
+    : undefined
   const starterPrompts = isNoProject
     ? [t("workspacePicker.generalStarterBrainstorm"), t("workspacePicker.generalStarterExplain"), t("workspacePicker.generalStarterWrite")]
     : [...(p.gitChangedFilesCount > 0 ? [t("chat.starterReviewChanges")] : []), t("chat.starterArch"), t("chat.starterSkills"), t("chat.starterRegression")]
@@ -47,6 +51,19 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
             <FileText className="h-3.5 w-3.5 shrink-0" /><span className="font-medium">{t("chat.morningBriefPill", { date: brief.date })}</span>
             <span className="truncate font-mono text-[12px] tabular-nums opacity-85">{t("chat.morningBriefStats", { facts: brief.activeFactsCount ?? 0, review: brief.inReviewTasks ?? 0 })}</span>
             <ArrowRight className="h-3 w-3 shrink-0 opacity-75" />
+          </button>
+        )}
+        {!brief && topArchivedResumable && (
+          <button
+            type="button"
+            data-testid="landing-resume-task-pill"
+            onClick={p.onOpenHarnessBrief}
+            className="mb-4 inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]"
+          >
+            <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
+            <span className="truncate font-medium">{t("iceberg.landingResumeTask", { title: topArchivedResumable.title })}</span>
+            <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{topArchivedResumable.status}</span>
+            <ArrowRight className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
           </button>
         )}
         <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-[var(--ai4j-text-muted)]">

@@ -6,12 +6,16 @@ import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.DecisionRecord;
 import io.github.lnyocly.ai4j.harness.EscalationRecord;
+import io.github.lnyocly.ai4j.harness.EvidenceRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
+import io.github.lnyocly.ai4j.harness.FactRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionContext;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessToolNames;
+import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 
 import java.util.ArrayList;
@@ -105,11 +109,14 @@ final class HarnessPrimarySessionSupport {
             return null;
         }
         if (requested.equals(extractPrimarySessionId(existing))) {
+            SessionMetadataStore.linkTaskForScope(existing.getScopeKey(), requested, cleanTaskId);
             return existing;
         }
         Map<String, Object> merged = copyMetadata(existing.getMetadata());
         merged.put(METADATA_KEY, requested);
-        return gateway.updateTask(cleanTaskId, null, null, null, merged, actor);
+        TaskRecord updated = gateway.updateTask(cleanTaskId, null, null, null, merged, actor);
+        SessionMetadataStore.linkTaskForScope(existing.getScopeKey(), requested, cleanTaskId);
+        return updated;
     }
 
     static void bindToolCreatedTaskSession(HarnessCommandGateway gateway,
@@ -136,12 +143,18 @@ final class HarnessPrimarySessionSupport {
             return;
         }
         TaskRecord task = gateway.getTask(taskId);
-        if (task == null || extractPrimarySessionId(task) != null) {
+        if (task == null) {
+            return;
+        }
+        String existingPrimary = extractPrimarySessionId(task);
+        if (existingPrimary != null) {
+            SessionMetadataStore.linkTaskForScope(task.getScopeKey(), existingPrimary, taskId);
             return;
         }
         Map<String, Object> merged = copyMetadata(task.getMetadata());
         merged.put(METADATA_KEY, sessionId);
         gateway.updateTask(taskId, null, null, null, merged, ctx.getActor());
+        SessionMetadataStore.linkTaskForScope(task.getScopeKey(), sessionId, taskId);
     }
 
     static Map<String, Object> updateTask(HarnessCommandGateway gateway,
@@ -180,6 +193,10 @@ final class HarnessPrimarySessionSupport {
             }
         }
         TaskRecord updated = gateway.updateTask(taskId, title, goal, plan, mergedMeta, actor);
+        String linkedPrimary = extractPrimarySessionId(updated);
+        if (linkedPrimary != null) {
+            SessionMetadataStore.linkTaskForScope(updated.getScopeKey(), linkedPrimary, taskId);
+        }
         if (materializer != null) {
             materializer.accept(taskId);
         }
@@ -265,12 +282,35 @@ final class HarnessPrimarySessionSupport {
     }
 
     static Map<String, Object> toTaskMap(TaskRecord task, Collection<ExecutionRecord> executions) {
+        SessionMetadataStore store = task == null ? null : SessionMetadataStore.resolveForScope(task.getScopeKey());
+        return toTaskMap(task, executions, store);
+    }
+
+    static Map<String, Object> toTaskMap(TaskRecord task,
+                                         Collection<ExecutionRecord> executions,
+                                         SessionMetadataStore metadataStore) {
         if (task == null) {
             return null;
         }
         Map<String, Object> map = toPlainMap(task);
-        applyPrimarySessionField(map, resolveForTask(task, null, executions));
+        String primarySessionId = resolveForTask(task, null, executions);
+        applyPrimarySessionField(map, primarySessionId);
+        String status = task.getStatus() == null ? null : task.getStatus().name();
+        SessionTaskRecoverySupport.applySessionLinkRecoveryFields(
+                map, task.getTaskId(), primarySessionId, status, metadataStore);
         return map;
+    }
+
+    static Map<String, Object> buildTaskRecoverySnapshot(TaskRecord task,
+                                                         Collection<ExecutionRecord> executions,
+                                                         Collection<SubmissionRecord> submissions,
+                                                         Collection<EvidenceRecord> evidence,
+                                                         Collection<DecisionRecord> decisions,
+                                                         Collection<FactRecord> facts,
+                                                         Collection<ExecutionReviewRecord> reviews,
+                                                         SessionMetadataStore metadataStore) {
+        return SessionTaskRecoverySupport.buildTaskRecoverySnapshot(
+                task, executions, submissions, evidence, decisions, facts, reviews, metadataStore);
     }
 
     static List<Map<String, Object>> enrichEscalations(List<EscalationRecord> escalations,
