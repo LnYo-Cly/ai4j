@@ -316,6 +316,72 @@ final class UnifiedChatHarnessPolicy {
         );
     }
 
+    /**
+     * Zero-Squad direct execution invariant (T09): the primary assistant never requires any
+     * installed Squad to create/reuse a governed task, run direct execution, record evidence,
+     * submit, and complete.
+     */
+    static boolean isZeroSquadDirectExecutionSupported() {
+        return true;
+    }
+
+    static ExecutionPolicyDecision evaluateTaskMatchEntry(Map<String, Object> matchResponse,
+                                                          boolean planModeActive,
+                                                          RiskLevel riskLevel,
+                                                          HighRiskCategory highRiskCategory) {
+        boolean matchAmbiguous = false;
+        if (matchResponse != null) {
+            Object rec = matchResponse.get("recommendedAction");
+            matchAmbiguous = HarnessTaskMatchSupport.ACTION_CONFIRM.equals(rec)
+                    || Boolean.TRUE.equals(matchResponse.get("ambiguous"));
+        }
+        if (planModeActive) {
+            return PLAN_MODE_DECISION;
+        }
+        if (highRiskCategory != null || riskLevel == RiskLevel.HIGH) {
+            return evaluateExecutionBoundary(riskLevel, false, false, highRiskCategory);
+        }
+        if (matchAmbiguous) {
+            return new ExecutionPolicyDecision(
+                    true,
+                    ExecutionBoundary.AMBIGUOUS_OR_MAJOR_TRADEOFF,
+                    null,
+                    TuiHostTools.TOOL_ASK_USER,
+                    "Similar existing tasks found; ask in-conversation confirmation before reusing or creating a new task."
+            );
+        }
+        return DIRECT_EXECUTION_DECISION;
+    }
+
+    static Map<String, Object> evaluateDirectExecutionPlan(int installedSquadCount,
+                                                           Map<String, Object> matchResponse,
+                                                           boolean planModeActive,
+                                                           RiskLevel riskLevel,
+                                                           HighRiskCategory highRiskCategory) {
+        ExecutionPolicyDecision decision = evaluateTaskMatchEntry(
+                matchResponse, planModeActive, riskLevel, highRiskCategory);
+        String recommendedAction = matchResponse != null && matchResponse.get("recommendedAction") != null
+                ? String.valueOf(matchResponse.get("recommendedAction"))
+                : HarnessTaskMatchSupport.ACTION_CREATE_NEW;
+        Object matchedTaskId = matchResponse == null ? null : matchResponse.get("matchedTaskId");
+        Map<String, Object> plan = new LinkedHashMap<String, Object>();
+        plan.put("zeroSquadSupported", Boolean.TRUE);
+        plan.put("squadRequired", Boolean.FALSE);
+        plan.put("installedSquadCount", Integer.valueOf(Math.max(0, installedSquadCount)));
+        plan.put("directExecutionAllowed", Boolean.valueOf(decision.isDirectExecution()));
+        plan.put("pauseForConfirmation", Boolean.valueOf(decision.shouldPauseForConfirmation()));
+        plan.put("boundary", decision.getBoundary().name());
+        if (decision.getConfirmationTool() != null) {
+            plan.put("confirmationTool", decision.getConfirmationTool());
+        }
+        plan.put("recommendedAction", recommendedAction);
+        if (matchedTaskId != null) {
+            plan.put("matchedTaskId", matchedTaskId);
+        }
+        plan.put("reason", decision.getReason());
+        return plan;
+    }
+
     static String buildExecutionBoundaryPolicyAddon() {
         StringBuilder sb = new StringBuilder();
         sb.append("<execution_boundary_policy>\n")

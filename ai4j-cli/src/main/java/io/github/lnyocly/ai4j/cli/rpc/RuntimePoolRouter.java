@@ -90,6 +90,7 @@ public final class RuntimePoolRouter {
     private volatile RuntimeEventSink eventSink;
     private volatile MachineConcurrencyLimiter machineLimiter =
             new MachineConcurrencyLimiter(MachineConcurrencyLimiter.DEFAULT_MAX_CONCURRENT);
+    private volatile RuntimeDispatchGuard dispatchGuard = new RuntimeDispatchGuard();
 
     public RuntimePoolRouter() {
         this(System::currentTimeMillis, DEFAULT_BASE_COOLDOWN_MS, DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_TRANSIENT_THRESHOLD);
@@ -124,9 +125,34 @@ public final class RuntimePoolRouter {
         return machineLimiter.hasAvailableSlot();
     }
 
-    public void setEventSink(RuntimeEventSink sink) {
-        this.eventSink = sink;
+    public void setEventSink(RuntimeEventSink sink) { this.eventSink = sink; }
+    public RuntimeDispatchGuard getDispatchGuard() { return dispatchGuard; }
+    public void setDispatchGuard(RuntimeDispatchGuard guard) { if (guard != null) this.dispatchGuard = guard; }
+    public long currentTimeMs() { return clockMs.getAsLong(); }
+
+    public int getInFlightCount(String runtimeId) {
+        String id = safeTrim(runtimeId);
+        InstanceState st = id == null ? null : statesById.get(id);
+        return st == null ? 0 : st.inFlight.get();
     }
+
+    public RuntimeDispatchGuard.DispatchDecision evaluateDispatch(RuntimeDispatchGuard.DispatchRequest request,
+                                                                  List<Map<String, Object>> rawInstances,
+                                                                  ProjectIsolationPolicyStore projectPolicy,
+                                                                  String activeWorkspaceProfile) {
+        return dispatchGuard.evaluateDispatch(request, rawInstances, this, projectPolicy, activeWorkspaceProfile);
+    }
+
+    public <T> T executePinned(String executionId, List<Map<String, Object>> storedInstances,
+                               Function<Map<String, Object>, Map<String, Object>> hydrator,
+                               RuntimeInvocation<T> invocation) throws Exception {
+        RuntimeDispatchGuard.InFlightPin pin = dispatchGuard.getInFlightPin(executionId);
+        if (pin == null) throw new IllegalStateException("No in-flight runtime pin found for execution: " + executionId);
+        Map<String, Object> runtime = dispatchGuard.resolvePinnedRuntimeMap(pin, storedInstances);
+        return invocation.invoke(hydrator == null ? runtime : hydrator.apply(runtime));
+    }
+
+    void rankCandidates(List<Map<String, Object>> list, int minTier) { sortRanked(list, minTier); }
 
     public static FailureKind classifyFailure(Throwable error) {
         return RuntimePoolFailureClassifier.classify(error);

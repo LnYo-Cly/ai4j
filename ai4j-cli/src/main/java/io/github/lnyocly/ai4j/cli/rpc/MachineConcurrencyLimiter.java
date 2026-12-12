@@ -8,9 +8,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -73,9 +78,85 @@ public final class MachineConcurrencyLimiter {
         }
     }
 
+    public static final class ResourceWaitEntry {
+        private final String queueId;
+        private final String ledgerKey;
+        private final String taskId;
+        private final String executionId;
+        private final String dispatchKind;
+        private final String reason;
+        private final List<Map<String, Object>> unmetConstraints;
+        private final long queuedAtEpochMs;
+        private final int position;
+
+        ResourceWaitEntry(String queueId,
+                          String ledgerKey,
+                          String taskId,
+                          String executionId,
+                          String dispatchKind,
+                          String reason,
+                          List<Map<String, Object>> unmetConstraints,
+                          long queuedAtEpochMs,
+                          int position) {
+            this.queueId = queueId;
+            this.ledgerKey = ledgerKey;
+            this.taskId = taskId;
+            this.executionId = executionId;
+            this.dispatchKind = dispatchKind;
+            this.reason = reason;
+            this.unmetConstraints = copyConstraints(unmetConstraints);
+            this.queuedAtEpochMs = queuedAtEpochMs;
+            this.position = position;
+        }
+
+        public String getQueueId() { return queueId; }
+        public String getLedgerKey() { return ledgerKey; }
+        public String getTaskId() { return taskId; }
+        public String getExecutionId() { return executionId; }
+        public String getDispatchKind() { return dispatchKind; }
+        public String getReason() { return reason; }
+        public List<Map<String, Object>> getUnmetConstraints() { return unmetConstraints; }
+        public long getQueuedAtEpochMs() { return queuedAtEpochMs; }
+        public int getPosition() { return position; }
+
+        ResourceWaitEntry withPosition(int pos) {
+            return new ResourceWaitEntry(queueId, ledgerKey, taskId, executionId, dispatchKind,
+                    reason, unmetConstraints, queuedAtEpochMs, pos);
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("queueId", queueId);
+            m.put("status", "WAITING_RESOURCE");
+            m.put("ledgerKey", ledgerKey);
+            if (taskId != null) m.put("taskId", taskId);
+            if (executionId != null) m.put("executionId", executionId);
+            if (dispatchKind != null) m.put("dispatchKind", dispatchKind);
+            if (reason != null) m.put("reason", reason);
+            m.put("unmetConstraints", unmetConstraints);
+            m.put("queuedAtEpochMs", Long.valueOf(queuedAtEpochMs));
+            m.put("queuePosition", Integer.valueOf(position));
+            return m;
+        }
+
+        private static List<Map<String, Object>> copyConstraints(List<Map<String, Object>> raw) {
+            if (raw == null || raw.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<Map<String, Object>> out = new ArrayList<Map<String, Object>>(raw.size());
+            for (Map<String, Object> item : raw) {
+                if (item != null) {
+                    out.add(Collections.unmodifiableMap(new LinkedHashMap<String, Object>(item)));
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+    }
+
     private final Path policyFile;
     private final ReentrantLock lock = new ReentrantLock(true);
     private final Deque<Waiter> waitQueue = new ArrayDeque<Waiter>();
+    private final Deque<ResourceWaitEntry> resourceWaitQueue = new ArrayDeque<ResourceWaitEntry>();
     private final Map<String, Integer> activeByLedger = new LinkedHashMap<String, Integer>();
 
     private int maxConcurrent;
@@ -148,7 +229,93 @@ public final class MachineConcurrencyLimiter {
     public int getQueuedCount() {
         lock.lock();
         try {
-            return waitQueue.size();
+            return waitQueue.size() + resourceWaitQueue.size();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int getResourceQueuedCount() {
+        lock.lock();
+        try {
+            return resourceWaitQueue.size();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public ResourceWaitEntry enqueueResourceWait(String ledgerKey,
+                                                 String taskId,
+                                                 String executionId,
+                                                 String dispatchKind,
+                                                 String reason,
+                                                 List<Map<String, Object>> unmetConstraints) {
+        String normLedger = normalizeLedgerKey(ledgerKey);
+        lock.lock();
+        try {
+            String queueId = "rq_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+            int position = resourceWaitQueue.size() + 1;
+            ResourceWaitEntry entry = new ResourceWaitEntry(
+                    queueId, normLedger, taskId, executionId, dispatchKind,
+                    reason, unmetConstraints, System.currentTimeMillis(), position);
+            resourceWaitQueue.addLast(entry);
+            totalQueuedDispatches++;
+            return entry;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public boolean removeResourceWait(String queueId) {
+        if (queueId == null || queueId.trim().isEmpty()) {
+            return false;
+        }
+        String target = queueId.trim();
+        lock.lock();
+        try {
+            Iterator<ResourceWaitEntry> it = resourceWaitQueue.iterator();
+            while (it.hasNext()) {
+                ResourceWaitEntry e = it.next();
+                if (target.equals(e.getQueueId())) {
+                    it.remove();
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int getResourceWaitPosition(String queueId) {
+        if (queueId == null || queueId.trim().isEmpty()) {
+            return -1;
+        }
+        String target = queueId.trim();
+        lock.lock();
+        try {
+            int pos = 1;
+            for (ResourceWaitEntry e : resourceWaitQueue) {
+                if (target.equals(e.getQueueId())) {
+                    return pos;
+                }
+                pos++;
+            }
+            return -1;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public List<ResourceWaitEntry> listResourceWaits() {
+        lock.lock();
+        try {
+            List<ResourceWaitEntry> out = new ArrayList<ResourceWaitEntry>(resourceWaitQueue.size());
+            int pos = 1;
+            for (ResourceWaitEntry e : resourceWaitQueue) {
+                out.add(e.withPosition(pos++));
+            }
+            return Collections.unmodifiableList(out);
         } finally {
             lock.unlock();
         }
@@ -269,10 +436,18 @@ public final class MachineConcurrencyLimiter {
     public Map<String, Object> snapshot() {
         lock.lock();
         try {
+            int totalQueued = waitQueue.size() + resourceWaitQueue.size();
+            List<Map<String, Object>> resourceWaits = new ArrayList<Map<String, Object>>(resourceWaitQueue.size());
+            int pos = 1;
+            for (ResourceWaitEntry e : resourceWaitQueue) {
+                resourceWaits.add(e.withPosition(pos++).toMap());
+            }
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("machineMaxConcurrent", Integer.valueOf(maxConcurrent));
             out.put("machineActiveWorkers", Integer.valueOf(activeCount));
-            out.put("machineQueuedWorkers", Integer.valueOf(waitQueue.size()));
+            out.put("machineQueuedWorkers", Integer.valueOf(totalQueued));
+            out.put("resourceQueuedWorkers", Integer.valueOf(resourceWaitQueue.size()));
+            out.put("resourceWaitQueue", resourceWaits);
             out.put("peakMachineActiveWorkers", Integer.valueOf(peakActiveCount));
             out.put("totalQueuedDispatches", Long.valueOf(totalQueuedDispatches));
             out.put("activeByLedger", new LinkedHashMap<String, Integer>(activeByLedger));

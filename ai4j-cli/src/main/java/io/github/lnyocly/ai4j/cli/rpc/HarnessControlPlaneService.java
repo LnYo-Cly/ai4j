@@ -133,6 +133,7 @@ final class HarnessControlPlaneService implements Closeable {
     private final HarnessCommandGateway gateway;
     private final FleetCenterService fleetCenter;
     private final HarnessDecisionsRuntimeService decisionsRuntime;
+    private final RuntimeDispatchGuard dispatchGuard = new RuntimeDispatchGuard();
     private final HarnessToolRegistry toolRegistry;
     private final Supplier<String> sessionIdSupplier;
     private final Supplier<String> actorIdSupplier;
@@ -268,6 +269,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     HarnessDecisionsRuntimeService getDecisionsRuntime() { return decisionsRuntime; }
+    RuntimeDispatchGuard getDispatchGuard() { return dispatchGuard; }
 
     String getScopeKey() {
         return scopeKey;
@@ -809,6 +811,7 @@ final class HarnessControlPlaneService implements Closeable {
                     activeExecutionId = null;
                 }
             }
+            dispatchGuard.releaseInFlightPin(executionId);
         }
     }
 
@@ -1021,8 +1024,12 @@ final class HarnessControlPlaneService implements Closeable {
         }
 
         ExecutionRecord execution = null;
+        RuntimeDispatchGuard.InFlightPin pin = null;
         if (params != null && params.path("autoStart").asBoolean(false)) {
-            execution = startExecutionInternal(task.getTaskId(), targetNodeId, assignedAgentId, actor);
+            String targetModel = optionalString(params, "targetModel");
+            if (targetModel == null) targetModel = optionalString(params, "model");
+            execution = startExecutionInternal(task.getTaskId(), targetNodeId, assignedAgentId, targetModel, actor);
+            pin = dispatchGuard.pinFromParams(execution, params);
         }
 
         materializeTaskPackage(task.getTaskId(), execution != null ? "Task created and started." : "Task created.");
@@ -1030,6 +1037,7 @@ final class HarnessControlPlaneService implements Closeable {
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("task", HarnessPrimarySessionSupport.toTaskMap(task, execution == null ? null : Collections.singletonList(execution)));
         if (execution != null) res.put("execution", toPlainObject(execution));
+        if (pin != null) res.put("inFlightPin", pin.toMap());
         HarnessOverlapBridgeSupport.attachCreateReceiptOverlaps(res, gateway, scopeKey, task, optionalString(params, "parentTaskId"));
         return res;
     }
@@ -1039,6 +1047,13 @@ final class HarnessControlPlaneService implements Closeable {
                 this::notifyChanged, id -> materializeTaskPackage(id, "Task updated."));
     }
 
+    Map<String, Object> matchTasks(ObjectNode params) { return HarnessTaskMatchSupport.matchTasks(gateway.listTasks(scopeKey), params); }
+    Map<String, Object> recordEvidence(ObjectNode params) {
+        Map<String, Object> res = HarnessTaskMatchSupport.recordEvidence(gateway, scopeKey, activeExecutionId, params, resolveActor(params, HarnessActor.agent("ai4j-agent")));
+        if (res.get("taskId") instanceof String) materializeTaskPackage((String) res.get("taskId"), "Evidence recorded.");
+        notifyChanged();
+        return res;
+    }
     Map<String, Object> previewTaskOverlaps(ObjectNode params) { return HarnessOverlapBridgeSupport.previewCreateOverlaps(gateway, scopeKey, params); }
     Map<String, Object> addTaskRelation(ObjectNode params) { return HarnessOverlapBridgeSupport.addTaskRelation(gateway, scopeKey, params, resolveActor(params, HarnessActor.human("owner")), this::notifyChanged); }
 
@@ -1046,21 +1061,26 @@ final class HarnessControlPlaneService implements Closeable {
         String taskId = requiredString(params, "taskId");
         String targetNodeId = optionalString(params, "targetNodeId");
         String workerId = optionalString(params, "workerId");
+        String targetModel = optionalString(params, "targetModel");
+        if (targetModel == null) targetModel = optionalString(params, "model");
         HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
         HarnessPrimarySessionSupport.bindPrimarySessionIfRequested(gateway, taskId, params, actor);
-        ExecutionRecord exec = startExecutionInternal(taskId, targetNodeId, workerId, actor);
+        ExecutionRecord exec = startExecutionInternal(taskId, targetNodeId, workerId, targetModel, actor);
+        RuntimeDispatchGuard.InFlightPin pin = dispatchGuard.pinFromParams(exec, params);
         materializeTaskPackage(taskId, "Execution started (" + exec.getExecutionId() + ").");
         notifyChanged();
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("execution", toPlainObject(exec));
+        if (pin != null) res.put("inFlightPin", pin.toMap());
         res.put("task", HarnessPrimarySessionSupport.toTaskMap(gateway.getTask(taskId), Collections.singletonList(exec)));
         return res;
     }
 
-    private ExecutionRecord startExecutionInternal(String taskId,
-                                                   String targetNodeId,
-                                                   String workerId,
-                                                   HarnessActor actor) {
+    private ExecutionRecord startExecutionInternal(String taskId, String targetNodeId, String workerId, HarnessActor actor) {
+        return startExecutionInternal(taskId, targetNodeId, workerId, null, actor);
+    }
+
+    private ExecutionRecord startExecutionInternal(String taskId, String targetNodeId, String workerId, String targetModel, HarnessActor actor) {
         String effectiveTargetNode = (targetNodeId == null || targetNodeId.trim().isEmpty()) ? "local" : targetNodeId.trim();
         TaskRecord task = gateway.getTask(taskId);
         String summary = (task != null && task.getGoal() != null && !task.getGoal().trim().isEmpty())
@@ -1070,6 +1090,7 @@ final class HarnessControlPlaneService implements Closeable {
                 .scopeKey(scopeKey)
                 .taskId(taskId)
                 .targetNodeId(effectiveTargetNode)
+                .targetModel(targetModel)
                 .inputSummary(summary)
                 .build(), actor);
         // Remote Fleet Edge targets remain READY so the edge daemon can pull & claim via /fleet/executions/pull
@@ -2023,52 +2044,32 @@ final class HarnessControlPlaneService implements Closeable {
 
     private List<WorkRecord> filterWorksInScope(HarnessState state) {
         List<WorkRecord> list = new ArrayList<WorkRecord>();
-        for (WorkRecord w : state.getWorks().values()) {
-            if (w != null && scopeMatches(w.getScopeKey())) {
-                list.add(w);
-            }
-        }
+        for (WorkRecord w : state.getWorks().values()) { if (w != null && scopeMatches(w.getScopeKey())) list.add(w); }
         return list;
     }
 
     private List<TodoRecord> filterTodosInScope(HarnessState state) {
         List<TodoRecord> list = new ArrayList<TodoRecord>();
-        for (TodoRecord t : state.getTodos().values()) {
-            if (t != null && scopeMatches(t.getScopeKey())) {
-                list.add(t);
-            }
-        }
+        for (TodoRecord t : state.getTodos().values()) { if (t != null && scopeMatches(t.getScopeKey())) list.add(t); }
         return list;
     }
 
     private List<AgentBlueprintRecord> filterBlueprintsInScope(HarnessState state) {
         List<AgentBlueprintRecord> list = new ArrayList<AgentBlueprintRecord>();
-        for (AgentBlueprintRecord b : state.getAgentBlueprints().values()) {
-            if (b != null && scopeMatches(b.getScopeKey())) {
-                list.add(b);
-            }
-        }
+        for (AgentBlueprintRecord b : state.getAgentBlueprints().values()) { if (b != null && scopeMatches(b.getScopeKey())) list.add(b); }
         return list;
     }
 
     private List<SquadRunRecord> filterSquadRunsInScope(HarnessState state) {
         List<SquadRunRecord> list = new ArrayList<SquadRunRecord>();
-        for (SquadRunRecord s : state.getSquadRuns().values()) {
-            if (s != null && scopeMatches(s.getScopeKey())) {
-                list.add(s);
-            }
-        }
+        for (SquadRunRecord s : state.getSquadRuns().values()) { if (s != null && scopeMatches(s.getScopeKey())) list.add(s); }
         return list;
     }
 
     private List<ScheduleRecord> filterSchedulesInScope(HarnessState state) {
         List<ScheduleRecord> list = new ArrayList<ScheduleRecord>();
         if (state.getSchedules() != null) {
-            for (ScheduleRecord s : state.getSchedules().values()) {
-                if (s != null && scopeMatches(s.getScopeKey())) {
-                    list.add(s);
-                }
-            }
+            for (ScheduleRecord s : state.getSchedules().values()) { if (s != null && scopeMatches(s.getScopeKey())) list.add(s); }
         }
         return list;
     }
@@ -2076,32 +2077,19 @@ final class HarnessControlPlaneService implements Closeable {
     private List<ScheduleRunRecord> filterScheduleRunsInScope(HarnessState state) {
         List<ScheduleRunRecord> list = new ArrayList<ScheduleRunRecord>();
         if (state.getScheduleRuns() != null) {
-            for (ScheduleRunRecord r : state.getScheduleRuns().values()) {
-                if (r != null && scopeMatches(r.getScopeKey())) {
-                    list.add(r);
-                }
-            }
+            for (ScheduleRunRecord r : state.getScheduleRuns().values()) { if (r != null && scopeMatches(r.getScopeKey())) list.add(r); }
         }
         Collections.sort(list, new Comparator<ScheduleRunRecord>() {
             @Override
-            public int compare(ScheduleRunRecord a, ScheduleRunRecord b) {
-                return Long.compare(b.getCreatedAtEpochMs(), a.getCreatedAtEpochMs());
-            }
+            public int compare(ScheduleRunRecord a, ScheduleRunRecord b) { return Long.compare(b.getCreatedAtEpochMs(), a.getCreatedAtEpochMs()); }
         });
-        if (list.size() > 60) {
-            return new ArrayList<ScheduleRunRecord>(list.subList(0, 60));
-        }
-        return list;
+        return list.size() > 60 ? new ArrayList<ScheduleRunRecord>(list.subList(0, 60)) : list;
     }
 
     private List<HarnessRule> filterLearnedRulesInScope(HarnessState state) {
         List<HarnessRule> list = new ArrayList<HarnessRule>();
         if (state.getLearnedRules() != null) {
-            for (HarnessRule r : state.getLearnedRules().values()) {
-                if (r != null && scopeMatches(r.getScopeKey())) {
-                    list.add(r);
-                }
-            }
+            for (HarnessRule r : state.getLearnedRules().values()) { if (r != null && scopeMatches(r.getScopeKey())) list.add(r); }
         }
         return list;
     }

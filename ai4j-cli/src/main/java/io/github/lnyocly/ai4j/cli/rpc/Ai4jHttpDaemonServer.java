@@ -826,8 +826,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
             }
             String rpcMethod = CliJson.getString(body, "method");
             ObjectNode params = CliJson.getObject(body, "params");
-            Map<String, Object> result = service.handleRequest(rpcMethod, params);
-            writeJsonResponse(out, 200, "OK", result, origin);
+            Map<String, Object> direct = HarnessTaskMatchSupport.handleDirectRpc(rpcMethod, params, service.getHarnessControlPlane());
+            writeJsonResponse(out, 200, "OK", direct != null ? direct : service.handleRequest(rpcMethod, params), origin);
             return;
         }
         if ("GET".equals(method) && "/initialize".equals(path)) {
@@ -1178,22 +1178,13 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("harness.overview", params), origin);
             return;
         }
-        if ("GET".equals(method) && "/harness/nodes".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.node.list", null), origin);
-            return;
-        }
-        if ("GET".equals(method) && "/harness/settings".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.settings.get", null), origin);
-            return;
-        }
-        if ("GET".equals(method) && "/harness/goal".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.goal.get", null), origin);
-            return;
-        }
-        if ("GET".equals(method) && "/harness/agents".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.agents.snapshot", null), origin);
-            return;
-        }
+        if ("GET".equals(method) && "/harness/tasks/match".equals(path)) { writeJsonResponse(out, 200, "OK", service.getHarnessControlPlane().matchTasks(HarnessTaskMatchSupport.paramsFromQuery(req.query)), origin); return; }
+        if ("POST".equals(method) && "/harness/tasks/match".equals(path)) { writeJsonResponse(out, 200, "OK", service.getHarnessControlPlane().matchTasks(body), origin); return; }
+        if ("POST".equals(method) && "/harness/evidence/record".equals(path)) { writeJsonResponse(out, 200, "OK", service.getHarnessControlPlane().recordEvidence(body), origin); return; }
+        if ("GET".equals(method) && "/harness/nodes".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("harness.node.list", null), origin); return; }
+        if ("GET".equals(method) && "/harness/settings".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("harness.settings.get", null), origin); return; }
+        if ("GET".equals(method) && "/harness/goal".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("harness.goal.get", null), origin); return; }
+        if ("GET".equals(method) && "/harness/agents".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("harness.agents.snapshot", null), origin); return; }
         if ("GET".equals(method) && "/harness/runtimes".equals(path)) {
             ObjectNode params = CliJson.newObject();
             String refresh = req.query.get("refresh");
