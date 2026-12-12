@@ -298,6 +298,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     public String getAuthToken() { return authToken; }
 
     private volatile FleetEdgeWorkerRunner fleetEdgeRunner;
+    void setFleetEdgeRunner(FleetEdgeWorkerRunner runner) { this.fleetEdgeRunner = runner; }
 
     public void attachFleetEdgeRunner(String centerUrl,
                                       String centerToken,
@@ -718,7 +719,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             }
         } catch (HarnessConflictException ex) {
             try {
-                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex), requestOrigin);
+                if (ex instanceof io.github.lnyocly.ai4j.harness.fleet.LeaseEpochFencingSupport.LeaseEpochFencedException) {
+                    writeJsonResponse(socket.getOutputStream(), 409, "Conflict", ((io.github.lnyocly.ai4j.harness.fleet.LeaseEpochFencingSupport.LeaseEpochFencedException) ex).toErrorPayload(), requestOrigin);
+                } else {
+                    writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex), requestOrigin);
+                }
             } catch (IOException ignored) {
             }
         } catch (IllegalArgumentException ex) {
@@ -1167,6 +1172,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if (path.startsWith("/harness/decisions/")) {
             HarnessDecisionsRoutes.Response decResp = HarnessDecisionsRoutes.handleHttp(method, path, body, service.getHarnessControlPlane().getDecisionsRuntime());
             writeJsonResponse(out, decResp.status, decResp.statusText, decResp.payload, origin);
+            return;
+        }
+        if ("POST".equals(method) && "/harness/conflict/resolve".equals(path)) {
+            HarnessConflictRoutes.Response cr = HarnessConflictRoutes.handleResolve(body, service.getHarnessControlPlane(), fleetEdgeRunner);
+            writeJsonResponse(out, cr.status, cr.statusText, cr.payload, origin);
             return;
         }
         if ("GET".equals(method) && "/harness/overview".equals(path)) {

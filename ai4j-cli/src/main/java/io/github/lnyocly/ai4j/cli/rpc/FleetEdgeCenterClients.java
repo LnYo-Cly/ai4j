@@ -6,17 +6,23 @@ import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
+import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
+import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.fleet.ClaimPullRequest;
 import io.github.lnyocly.ai4j.harness.fleet.ClaimPullResponse;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinRequest;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinResponse;
+import io.github.lnyocly.ai4j.harness.fleet.EdgeSyncRequest;
+import io.github.lnyocly.ai4j.harness.fleet.EdgeSyncResponse;
 import io.github.lnyocly.ai4j.harness.fleet.ExecutionOutcomeRequest;
+import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.FleetEdgeMirror;
 import io.github.lnyocly.ai4j.harness.fleet.FleetTopology;
 import io.github.lnyocly.ai4j.harness.fleet.FleetTransport;
+import io.github.lnyocly.ai4j.harness.fleet.LeaseEpochFencingSupport;
 import okhttp3.Interceptor;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -325,11 +331,69 @@ final class FleetEdgeCenterClients {
                                   String idempotencyKey,
                                   HarnessExecutionOutcome outcome,
                                   int protocolVersion) {
+            long leaseEpoch = outcome == null ? 0L : Math.max(0L, outcome.getFencingToken());
+            String sourceEventId = EdgeOutcomeOutbox.resolveSourceEventId(outcome, null);
+            String effectiveKey = (idempotencyKey != null && !idempotencyKey.trim().isEmpty())
+                    ? idempotencyKey.trim()
+                    : EdgeOutcomeOutbox.compositeIdempotencyKey(
+                            outcome == null ? "unknown" : outcome.getExecutionId(), leaseEpoch, sourceEventId);
             transport.persistOutcome(ExecutionOutcomeRequest.builder()
                     .nodeId(nodeId)
                     .credentialToken(mirror.getCredentialToken())
+                    .leaseEpoch(leaseEpoch)
+                    .sourceEventId(sourceEventId)
+                    .idempotencyKey(effectiveKey)
                     .outcome(outcome)
                     .build());
+        }
+
+        @Override
+        public void reportProgressOrEvidence(String nodeId,
+                                             String idempotencyKey,
+                                             String executionId,
+                                             long leaseEpoch,
+                                             String sourceEventId,
+                                             String entryKind,
+                                             Map<String, Object> eventPayload,
+                                             int protocolVersion) {
+            if (mirror.getCredentialToken() == null) {
+                ensureReady();
+            }
+            Map<String, Object> payload = eventPayload == null
+                    ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(eventPayload);
+            payload.put("executionId", executionId);
+            payload.put("leaseEpoch", Long.valueOf(Math.max(0L, leaseEpoch)));
+            payload.put("sourceEventId", sourceEventId);
+            payload.put("kind", entryKind == null ? EdgeOutcomeOutbox.KIND_PROGRESS : entryKind);
+            String eventType = EdgeOutcomeOutbox.KIND_EVIDENCE.equalsIgnoreCase(entryKind)
+                    ? "execution.evidence" : "execution.progress";
+            HarnessEventRecord evt = HarnessEventRecord.builder()
+                    .eventId(sourceEventId)
+                    .entityType("EXECUTION")
+                    .entityId(executionId)
+                    .eventType(eventType)
+                    .writerEpoch(Math.max(0L, leaseEpoch))
+                    .idempotencyKey(idempotencyKey)
+                    .timestampEpochMs(HarnessSupport.now())
+                    .payload(payload)
+                    .build();
+            EdgeSyncResponse resp = transport.edgeSync(EdgeSyncRequest.builder()
+                    .nodeId(nodeId)
+                    .credentialToken(mirror.getCredentialToken())
+                    .writerEpoch(mirror.getWriterEpoch())
+                    .baseSyncSeq(mirror.getBaseSyncSeq())
+                    .localEvents(Collections.singletonList(evt))
+                    .build());
+            if (resp != null && resp.getFencedWrites() != null && !resp.getFencedWrites().isEmpty()) {
+                throw new LeaseEpochFencingSupport.LeaseEpochFencedException(
+                        resp.getFencedWrites().get(0),
+                        "Offline " + entryKind + " event fenced by center");
+            }
+            if (resp != null && LeaseEpochFencingSupport.SYNC_STATE_ACCEPTED_SYNCING.equalsIgnoreCase(resp.getSyncState())) {
+                throw new EdgeFencingConflictSupport.AcceptedSyncingException(
+                        resp.getNewBaseSeq(),
+                        "Offline " + entryKind + " accepted by center, awaiting projection sync");
+            }
         }
 
         @Override
@@ -473,11 +537,65 @@ final class FleetEdgeCenterClients {
                                   String idempotencyKey,
                                   HarnessExecutionOutcome outcome,
                                   int protocolVersion) throws Exception {
+            long leaseEpoch = outcome == null ? 0L : Math.max(0L, outcome.getFencingToken());
+            String sourceEventId = EdgeOutcomeOutbox.resolveSourceEventId(outcome, null);
             Map<String, Object> body = new LinkedHashMap<String, Object>();
             body.put("idempotencyKey", idempotencyKey);
             body.put("nodeId", nodeId);
+            body.put("leaseEpoch", Long.valueOf(leaseEpoch));
+            body.put("sourceEventId", sourceEventId);
             body.put("outcome", outcome);
-            postJson("/edge/outcome", body, idempotencyKey, protocolVersion);
+            JsonNode parsed = postJson("/edge/outcome", body, idempotencyKey, protocolVersion);
+            throwIfAcceptedSyncing(parsed);
+        }
+
+        @Override
+        public void reportProgressOrEvidence(String nodeId,
+                                             String idempotencyKey,
+                                             String executionId,
+                                             long leaseEpoch,
+                                             String sourceEventId,
+                                             String entryKind,
+                                             Map<String, Object> eventPayload,
+                                             int protocolVersion) throws Exception {
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("idempotencyKey", idempotencyKey);
+            body.put("nodeId", nodeId);
+            body.put("executionId", executionId);
+            body.put("leaseEpoch", Long.valueOf(Math.max(0L, leaseEpoch)));
+            body.put("fencingToken", Long.valueOf(Math.max(0L, leaseEpoch)));
+            body.put("sourceEventId", sourceEventId);
+            body.put("entryKind", entryKind);
+            body.put("kind", entryKind);
+            Map<String, Object> payloadCopy = eventPayload == null
+                    ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(eventPayload);
+            body.put("eventPayload", payloadCopy);
+            body.put("payload", payloadCopy);
+            JsonNode parsed = postJson("/edge/events", body, idempotencyKey, protocolVersion);
+            throwIfAcceptedSyncing(parsed);
+        }
+
+        private static void throwIfAcceptedSyncing(JsonNode parsed) {
+            if (parsed == null || !parsed.isObject()) {
+                return;
+            }
+            String syncState = parsed.path("syncState").asText("");
+            String status = parsed.path("status").asText("");
+            String state = parsed.path("state").asText("");
+            boolean syncing = LeaseEpochFencingSupport.SYNC_STATE_ACCEPTED_SYNCING.equalsIgnoreCase(syncState)
+                    || LeaseEpochFencingSupport.SYNC_STATE_ACCEPTED_SYNCING.equalsIgnoreCase(status)
+                    || LeaseEpochFencingSupport.SYNC_STATE_ACCEPTED_SYNCING.equalsIgnoreCase(state)
+                    || parsed.path("acceptedSyncing").asBoolean(false)
+                    || parsed.path("pendingProjection").asBoolean(false)
+                    || (parsed.has("projectionCaughtUp") && !parsed.get("projectionCaughtUp").asBoolean(true))
+                    || (parsed.has("projectionSynced") && !parsed.get("projectionSynced").asBoolean(true));
+            if (syncing) {
+                long seq = parsed.path("acceptedEventSeq").asLong(
+                        parsed.path("durableEventSeq").asLong(
+                                parsed.path("eventSeq").asLong(parsed.path("seq").asLong(0L))));
+                String msg = parsed.path("message").asText("Accepted by center, awaiting projection sync");
+                throw new EdgeFencingConflictSupport.AcceptedSyncingException(seq, msg);
+            }
         }
 
         private JsonNode postJson(String suffix,
@@ -528,6 +646,12 @@ final class FleetEdgeCenterClients {
                     String msg = parsed != null && parsed.has("message")
                             ? parsed.get("message").asText("HTTP 409 " + errCode)
                             : "HTTP 409 " + errCode;
+                    if (FleetCenterService.ERROR_EPOCH_FENCED.equalsIgnoreCase(errCode) && parsed != null) {
+                        Map<String, Object> rawMap = HarnessJson.parseMap(raw);
+                        if (rawMap != null) {
+                            throw LeaseEpochFencingSupport.parseFencedException(rawMap, msg);
+                        }
+                    }
                     throw new HarnessConflictException(errCode, msg);
                 }
                 if (status < 200 || status >= 300) {

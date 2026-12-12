@@ -291,13 +291,40 @@ public final class ThreeWayEntityMerger {
         return c;
     }
 
+    public static String resolveEntityAuthor(HarnessEntityRecord entity, String fallback) {
+        return resolveAuthor(null, parsePayload(entity), fallback);
+    }
+
+    @SuppressWarnings("unchecked")
     private static String resolveAuthor(String explicitAuthor, Map<String, Object> payload, String fallback) {
         if (explicitAuthor != null && !explicitAuthor.trim().isEmpty()) {
             return explicitAuthor.trim();
         }
         String[] keys = new String[]{"updatedBy", "lastUpdatedBy", "author", "actor", "ownerId", "assignedAgentId"};
+        String found = firstAuthorKey(payload, keys);
+        if (found != null) {
+            return found;
+        }
+        Object metaObj = payload == null ? null : payload.get("metadata");
+        if (metaObj instanceof Map) {
+            found = firstAuthorKey((Map<String, Object>) metaObj, keys);
+            if (found != null) {
+                return found;
+            }
+        }
+        found = firstAuthorKey(payload, new String[]{"createdBy"});
+        if (found != null) {
+            return found;
+        }
+        return fallback;
+    }
+
+    private static String firstAuthorKey(Map<String, Object> map, String[] keys) {
+        if (map == null || map.isEmpty()) {
+            return null;
+        }
         for (String key : keys) {
-            Object val = payload.get(key);
+            Object val = map.get(key);
             if (val != null) {
                 String text = String.valueOf(val).trim();
                 if (!text.isEmpty()) {
@@ -305,7 +332,7 @@ public final class ThreeWayEntityMerger {
                 }
             }
         }
-        return fallback;
+        return null;
     }
 
     private static String buildDiffSummary(String field, Object baseVal, Object localVal, Object remoteVal) {

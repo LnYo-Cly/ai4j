@@ -205,9 +205,10 @@ public class HttpFleetTransport implements FleetTransport {
         String errorCode = null;
         String errorType = null;
         String message = rawBody;
+        Map<String, Object> parsed = null;
         try {
             if (rawBody != null && !rawBody.trim().isEmpty()) {
-                Map<String, Object> parsed = HarnessJson.parseMap(rawBody);
+                parsed = HarnessJson.parseMap(rawBody);
                 if (parsed != null) {
                     Object ec = parsed.get("errorCode");
                     Object et = parsed.get("errorType");
@@ -221,6 +222,9 @@ public class HttpFleetTransport implements FleetTransport {
             // Preserve rawBody as message
         }
         if (httpCode == 409 || "conflict".equals(errorType)) {
+            if (parsed != null && FleetCenterService.ERROR_EPOCH_FENCED.equalsIgnoreCase(errorCode)) {
+                return LeaseEpochFencingSupport.parseFencedException(parsed, message);
+            }
             return errorCode == null
                     ? new HarnessConflictException(message)
                     : new HarnessConflictException(errorCode, message);

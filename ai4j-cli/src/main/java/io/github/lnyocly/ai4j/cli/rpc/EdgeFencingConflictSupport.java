@@ -89,10 +89,18 @@ final class EdgeFencingConflictSupport {
                 && entry.getOutcome().getCheckpointState().get("taskId") != null) {
             taskId = String.valueOf(entry.getOutcome().getCheckpointState().get("taskId"));
         }
+        if (taskId == null && entry != null && entry.getEventPayload() != null
+                && entry.getEventPayload().get("taskId") != null) {
+            taskId = String.valueOf(entry.getEventPayload().get("taskId"));
+        }
         String localBranch = null;
         if (entry != null && entry.getOutcome() != null && entry.getOutcome().getCheckpointState() != null
                 && entry.getOutcome().getCheckpointState().get("localBranch") != null) {
             localBranch = String.valueOf(entry.getOutcome().getCheckpointState().get("localBranch"));
+        }
+        if (localBranch == null && entry != null && entry.getEventPayload() != null
+                && entry.getEventPayload().get("localBranch") != null) {
+            localBranch = String.valueOf(entry.getEventPayload().get("localBranch"));
         }
         long staleEpoch = entry == null ? 0L
                 : (entry.getLeaseEpoch() > 0L ? entry.getLeaseEpoch() : entry.getFencingToken());
@@ -153,12 +161,23 @@ final class EdgeFencingConflictSupport {
         private String archiveId;
         private String idempotencyKey;
         private String localBranch;
+        private String remoteBranch;
         private String workspacePath;
+        private String title;
+        private String summary;
+        @Builder.Default
+        private List<Map<String, Object>> fieldConflicts = new ArrayList<Map<String, Object>>();
         @Builder.Default
         private boolean localWorkPreserved = true;
         private String reason;
         @Builder.Default
         private String status = STATUS_PENDING;
+        private String resolvedStrategy;
+        @Builder.Default
+        private Map<String, Object> resolvedFields = new LinkedHashMap<String, Object>();
+        private String resolutionReason;
+        private long acceptedEventSeq;
+        private long resolvedAtEpochMs;
         private long occurredAtEpochMs;
 
         EdgeSyncConflictRecord copy() {
@@ -173,6 +192,18 @@ final class EdgeFencingConflictSupport {
         ConflictStore(Path stateDir) {
             this.conflictsDir = stateDir.toAbsolutePath().normalize().resolve("conflicts");
             loadFromDisk();
+        }
+
+        Path getConflictsDir() {
+            return conflictsDir;
+        }
+
+        synchronized EdgeSyncConflictRecord find(String conflictId) {
+            if (conflictId == null || conflictId.trim().isEmpty()) {
+                return null;
+            }
+            EdgeSyncConflictRecord existing = records.get(conflictId.trim());
+            return existing == null ? null : existing.copy();
         }
 
         synchronized EdgeSyncConflictRecord record(EdgeSyncConflictRecord record) {
@@ -222,6 +253,36 @@ final class EdgeFencingConflictSupport {
             return true;
         }
 
+        synchronized EdgeSyncConflictRecord updateResolution(String conflictId,
+                                                             String targetStatus,
+                                                             String strategy,
+                                                             Map<String, Object> appliedFields,
+                                                             String reason,
+                                                             long acceptedEventSeq,
+                                                             long nowEpochMs) {
+            EdgeSyncConflictRecord existing = conflictId == null ? null : records.get(conflictId.trim());
+            if (existing == null) {
+                return null;
+            }
+            EdgeSyncConflictRecord updated = existing.copy();
+            updated.setStatus(targetStatus == null ? STATUS_RESOLVED : targetStatus);
+            updated.setResolvedStrategy(strategy);
+            updated.setResolvedFields(appliedFields == null
+                    ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(appliedFields));
+            if (reason != null && !reason.trim().isEmpty()) {
+                updated.setResolutionReason(reason.trim());
+            }
+            if (acceptedEventSeq > 0L) {
+                updated.setAcceptedEventSeq(acceptedEventSeq);
+            }
+            if (STATUS_RESOLVED.equals(updated.getStatus())) {
+                updated.setResolvedAtEpochMs(nowEpochMs);
+            }
+            persistAtomically(updated);
+            records.put(updated.getConflictId(), updated);
+            return updated.copy();
+        }
+
         private void loadFromDisk() {
             if (!Files.isDirectory(conflictsDir)) {
                 return;
@@ -264,7 +325,9 @@ final class EdgeFencingConflictSupport {
                 } finally {
                     Files.deleteIfExists(tmp);
                 }
-            } catch (IOException ignored) {
+            } catch (IOException ex) {
+                throw new IllegalStateException("Failed to persist sync conflict "
+                        + rec.getConflictId() + ": " + ex.getMessage(), ex);
             }
         }
     }

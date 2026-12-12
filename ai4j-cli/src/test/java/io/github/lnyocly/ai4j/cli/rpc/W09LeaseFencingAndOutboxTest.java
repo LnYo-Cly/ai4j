@@ -1,5 +1,8 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import io.github.lnyocly.ai4j.harness.EntityKind;
 import io.github.lnyocly.ai4j.harness.EvidenceRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
@@ -7,6 +10,7 @@ import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
+import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
@@ -22,6 +26,7 @@ import io.github.lnyocly.ai4j.harness.fleet.EdgeSyncResolution;
 import io.github.lnyocly.ai4j.harness.fleet.ExecutionClaimRequest;
 import io.github.lnyocly.ai4j.harness.fleet.ExecutionOutcomeRequest;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
+import io.github.lnyocly.ai4j.harness.fleet.InMemoryFleetTransport;
 import io.github.lnyocly.ai4j.harness.fleet.LeaseEpochFencingSupport;
 import io.github.lnyocly.ai4j.harness.fleet.TakeoverOrphanRequest;
 import io.github.lnyocly.ai4j.harness.fleet.ThreeWayEntityMerger;
@@ -32,6 +37,11 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -339,5 +349,268 @@ public class W09LeaseFencingAndOutboxTest {
         Assert.assertEquals("alice", c.getLocalAuthor());
         Assert.assertEquals("bob", c.getRemoteAuthor());
         Assert.assertNotNull(c.getDiffSummary());
+    }
+
+    @Test
+    public void flushOutboxDeliversOfflineProgressAndEvidenceWithDedupFencingAndTransientRetry() throws Exception {
+        Path stateDir = temporaryFolder.newFolder("w09-f2-progress-evidence").toPath();
+        HarnessCommandGateway gw = new HarnessCommandGateway(
+                new FileHarnessStore(FileHarnessConfig.builder()
+                        .directory(temporaryFolder.newFolder("w09_f2_center").toPath())
+                        .harnessId("w09_f2_center").build()),
+                null, HarnessActor.agent("center"));
+        final FleetCenterService center = new FleetCenterService(gw);
+        InMemoryFleetTransport transport = new InMemoryFleetTransport(center);
+        FleetEdgeCenterClients.LegacyFleetTransportEdgeClient edgeClient =
+                new FleetEdgeCenterClients.LegacyFleetTransportEdgeClient(
+                        "edge-f2", "Edge F2", Collections.singletonList("java"), transport);
+        Assert.assertTrue(edgeClient.ensureReady());
+
+        HarnessActor owner = HarnessActor.owner("human:owner");
+        TaskRecord task = gw.createTask(HarnessTaskSpec.builder()
+                .taskId("task-f2").scopeKey("s-f2").title("F2 offline events")
+                .requiredTags(Collections.singletonList("java")).build(), owner);
+        ExecutionRecord exec = gw.createExecution(HarnessExecutionSpec.builder()
+                .executionId("exec-f2").taskId(task.getTaskId()).scopeKey("s-f2")
+                .requiredTags(Collections.singletonList("java")).build());
+        List<ExecutionRecord> claimedList = edgeClient.claimExecutions(
+                "edge-f2", "worker-f2", Collections.singletonList("java"), 1, 60_000L, 1);
+        Assert.assertEquals(1, claimedList.size());
+        long activeEpoch = claimedList.get(0).getFencingToken();
+
+        final AtomicLong clock = new AtomicLong(100_000L);
+        try (FleetEdgeWorkerRunner runner = new FleetEdgeWorkerRunner(
+                "in-memory://center", "edge-f2", "Edge F2", Collections.singletonList("java"),
+                50L, 60_000L, 5_000L, 1, stateDir, 50L, 500L,
+                edgeClient,
+                new FleetEdgeWorkerRunner.CancellableExecutionHandler() {
+                    @Override
+                    public FleetEdgeWorkerRunner.ExecutionOutput execute(
+                            ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) {
+                        return new FleetEdgeWorkerRunner.ExecutionOutput("ok", "ok", null);
+                    }
+                },
+                clock::get)) {
+            Map<String, Object> progPayload = new LinkedHashMap<String, Object>();
+            progPayload.put("taskId", task.getTaskId());
+            progPayload.put("leaseId", claimedList.get(0).getLeaseId());
+            progPayload.put("summary", "Step 1 offline progress");
+            progPayload.put("localBranch", "feature/f2-local");
+            runner.getOutbox().enqueueProgressOrEvidence(
+                    "edge-f2", exec.getExecutionId(), activeEpoch, "prog-evt-1",
+                    EdgeOutcomeOutbox.KIND_PROGRESS, progPayload, clock.get());
+
+            Map<String, Object> evPayload = new LinkedHashMap<String, Object>();
+            evPayload.put("taskId", task.getTaskId());
+            evPayload.put("leaseId", claimedList.get(0).getLeaseId());
+            evPayload.put("summary", "JUnit passed offline");
+            evPayload.put("detail", "target/surefire-reports/w09.xml");
+            evPayload.put("evidenceKind", "test_report");
+            runner.getOutbox().enqueueProgressOrEvidence(
+                    "edge-f2", exec.getExecutionId(), activeEpoch, "ev-evt-1",
+                    EdgeOutcomeOutbox.KIND_EVIDENCE, evPayload, clock.get());
+
+            Assert.assertEquals(2, runner.getOutbox().size());
+            int delivered = runner.flushOutboxOnce();
+            Assert.assertEquals("Both PROGRESS and EVIDENCE entries must deliver", 2, delivered);
+            Assert.assertEquals("Outbox must be empty after flush", 0, runner.getOutbox().size());
+            Assert.assertEquals(Integer.valueOf(0), runner.statusSnapshot().get("outboxPendingCount"));
+
+            List<HarnessEventRecord> syncedEvents = LeaseEpochFencingSupport.listSyncedExecutionEvents(gw, exec.getExecutionId());
+            Assert.assertEquals(2, syncedEvents.size());
+
+            // Replay exact same keys -> idempotently deduplicated on center (still strictly 2 events, 1 evidence)
+            clock.addAndGet(10L);
+            runner.getOutbox().enqueueProgressOrEvidence(
+                    "edge-f2", exec.getExecutionId(), activeEpoch, "prog-evt-1",
+                    EdgeOutcomeOutbox.KIND_PROGRESS, progPayload, clock.get());
+            runner.getOutbox().enqueueProgressOrEvidence(
+                    "edge-f2", exec.getExecutionId(), activeEpoch, "ev-evt-1",
+                    EdgeOutcomeOutbox.KIND_EVIDENCE, evPayload, clock.get());
+            Assert.assertEquals(2, runner.flushOutboxOnce());
+            Assert.assertEquals(0, runner.getOutbox().size());
+            Assert.assertEquals(2, LeaseEpochFencingSupport.listSyncedExecutionEvents(gw, exec.getExecutionId()).size());
+            int evidenceCount = 0;
+            for (EvidenceRecord er : gw.getState().getEvidence().values()) {
+                if (exec.getExecutionId().equals(er.getExecutionId())) {
+                    evidenceCount++;
+                }
+            }
+            Assert.assertEquals("Evidence must be persisted strictly once across replay", 1, evidenceCount);
+
+            // Takeover raises epoch; stale offline PROGRESS entry must be fenced, recorded as conflict, and cleared from outbox
+            EdgeJoinResponse takeoverNode = center.edgeJoin(EdgeJoinRequest.builder()
+                    .nodeId("edge-takeover").displayName("Takeover").tags(Collections.singletonList("java")).build());
+            UnregisterNodeResult unreg = center.unregisterNode(UnregisterNodeRequest.builder()
+                    .nodeId("edge-f2").force(true).reason("offline").actor(owner).build());
+            center.takeoverOrphan(TakeoverOrphanRequest.builder()
+                    .exportId(unreg.getOrphanExports().get(0).getExportId())
+                    .targetNodeId("edge-takeover").credentialToken(takeoverNode.getCredentialToken())
+                    .workerId("worker-takeover").leaseDurationMillis(60_000L).actor(owner).build());
+            // Re-join stale edge node so transport auth succeeds and fencing triggers
+            FleetEdgeCenterClients.LegacyFleetTransportEdgeClient rejoinedClient =
+                    new FleetEdgeCenterClients.LegacyFleetTransportEdgeClient(
+                            "edge-f2", "Edge F2", Collections.singletonList("java"), transport);
+            Assert.assertTrue(rejoinedClient.ensureReady());
+
+            Path fencedStateDir = temporaryFolder.newFolder("w09-f2-fenced").toPath();
+            try (FleetEdgeWorkerRunner fencedRunner = new FleetEdgeWorkerRunner(
+                    "in-memory://center", "edge-f2", "Edge F2", Collections.singletonList("java"),
+                    50L, 60_000L, 5_000L, 1, fencedStateDir, 50L, 500L,
+                    rejoinedClient,
+                    new FleetEdgeWorkerRunner.CancellableExecutionHandler() {
+                        @Override
+                        public FleetEdgeWorkerRunner.ExecutionOutput execute(
+                                ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) {
+                            return new FleetEdgeWorkerRunner.ExecutionOutput("ok", "ok", null);
+                        }
+                    },
+                    clock::get)) {
+                clock.addAndGet(20L);
+                fencedRunner.getOutbox().enqueueProgressOrEvidence(
+                        "edge-f2", exec.getExecutionId(), activeEpoch, "prog-stale-after-takeover",
+                        EdgeOutcomeOutbox.KIND_PROGRESS, progPayload, clock.get());
+                Assert.assertEquals(0, fencedRunner.flushOutboxOnce());
+                Assert.assertEquals(0, fencedRunner.getOutbox().size());
+                Assert.assertEquals(Long.valueOf(1L), fencedRunner.statusSnapshot().get("fencedCount"));
+                Assert.assertEquals(1, fencedRunner.listConflicts().size());
+                EdgeFencingConflictSupport.EdgeSyncConflictRecord rec = fencedRunner.listConflicts().get(0);
+                Assert.assertEquals("EPOCH_FENCED", rec.getCode());
+                Assert.assertEquals(task.getTaskId(), rec.getTaskId());
+                Assert.assertEquals("feature/f2-local", rec.getLocalBranch());
+                Assert.assertEquals("edge-takeover", rec.getTakenOverByNodeId());
+                Assert.assertTrue(rec.isLocalWorkPreserved());
+            }
+        }
+
+        // Transient network failure must retain PROGRESS/EVIDENCE in outbox for retry (zero data loss)
+        Path retryDir = temporaryFolder.newFolder("w09-f2-retry").toPath();
+        final AtomicInteger attempts = new AtomicInteger(0);
+        FleetEdgeWorkerRunner.EdgeCenterClient flakyClient = new FleetEdgeWorkerRunner.EdgeCenterClient() {
+            @Override public boolean ensureReady() { return true; }
+            @Override public List<ExecutionRecord> claimExecutions(String n, String w, List<String> t, int m, long l, int p) { return Collections.emptyList(); }
+            @Override public void heartbeat(String n, String e, String l, long f, long d, int p) {}
+            @Override public void reportOutcome(String n, String k, HarnessExecutionOutcome o, int p) {}
+            @Override
+            public void reportProgressOrEvidence(String n, String k, String e, long ep, String src, String kind, Map<String, Object> pl, int p) throws Exception {
+                if (attempts.incrementAndGet() == 1) {
+                    throw new IOException("simulated transient disconnect");
+                }
+            }
+            @Override public void close() {}
+        };
+        try (FleetEdgeWorkerRunner retryRunner = new FleetEdgeWorkerRunner(
+                "http://center.local", "edge-retry", "Retry", Collections.<String>emptyList(),
+                50L, 60_000L, 5_000L, 1, retryDir, 50L, 500L, flakyClient,
+                new FleetEdgeWorkerRunner.CancellableExecutionHandler() {
+                    @Override
+                    public FleetEdgeWorkerRunner.ExecutionOutput execute(ExecutionRecord e, FleetEdgeWorkerRunner.ExecutionContext c) {
+                        return new FleetEdgeWorkerRunner.ExecutionOutput("ok", "ok", null);
+                    }
+                }, clock::get)) {
+            retryRunner.getOutbox().enqueueProgressOrEvidence(
+                    "edge-retry", "exec-retry", 2L, "ev-retry-1", EdgeOutcomeOutbox.KIND_EVIDENCE,
+                    Collections.<String, Object>singletonMap("summary", "must retry"), clock.get());
+            Assert.assertEquals(0, retryRunner.flushOutboxOnce());
+            Assert.assertEquals("Transient failure must keep entry pending", 1, retryRunner.getOutbox().size());
+            clock.addAndGet(500L);
+            Assert.assertEquals(1, retryRunner.flushOutboxOnce());
+            Assert.assertEquals(0, retryRunner.getOutbox().size());
+        }
+    }
+
+    @Test
+    public void httpControlPlaneEdgeClientRoundTripsAcceptedSyncingStructured409AndEvents() throws Exception {
+        final List<String> seenBodies = new CopyOnWriteArrayList<String>();
+        final AtomicInteger mode = new AtomicInteger(0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/harness/edge/outcome", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                seenBodies.add(readAll(ex.getRequestBody()));
+                int m = mode.get();
+                byte[] resp;
+                int status;
+                if (m == 0) {
+                    status = 200;
+                    resp = "{\"syncState\":\"ACCEPTED_SYNCING\",\"acceptedEventSeq\":77,\"message\":\"awaiting projection\"}"
+                            .getBytes(StandardCharsets.UTF_8);
+                } else {
+                    status = 409;
+                    resp = ("{\"errorCode\":\"EPOCH_FENCED\",\"archiveId\":\"fenced_n1\",\"executionId\":\"exec-n1\","
+                            + "\"taskId\":\"task-n1\",\"staleLeaseEpoch\":2,\"currentLeaseEpoch\":5,"
+                            + "\"currentOwnerNodeId\":\"edge-owner-2\",\"currentOwnerWorkerId\":\"worker-2\","
+                            + "\"localWorkPreserved\":true,\"message\":\"stale epoch 2 fenced by 5\"}")
+                            .getBytes(StandardCharsets.UTF_8);
+                }
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(status, resp.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(resp);
+                }
+            }
+        });
+        server.createContext("/api/harness/edge/events", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                seenBodies.add(readAll(ex.getRequestBody()));
+                byte[] resp = "{\"accepted\":true,\"syncState\":\"SYNCED\"}".getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, resp.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(resp);
+                }
+            }
+        });
+        server.start();
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+        FleetEdgeCenterClients.HttpControlPlaneEdgeClient client =
+                new FleetEdgeCenterClients.HttpControlPlaneEdgeClient(baseUrl, "/api/harness", "t1", "edge-n1", "tok-1", 1);
+        try {
+            HarnessExecutionOutcome outcome = HarnessExecutionOutcome.builder()
+                    .executionId("exec-n1").leaseId("lease-n1").fencingToken(2L)
+                    .operationId("src-n1").status(ExecutionStatus.SUCCEEDED).outputText("done").build();
+            try {
+                client.reportOutcome("edge-n1", "edge-evt:exec-n1:2:src-n1", outcome, 1);
+                Assert.fail("Expected AcceptedSyncingException");
+            } catch (EdgeFencingConflictSupport.AcceptedSyncingException ex) {
+                Assert.assertEquals(77L, ex.getAcceptedEventSeq());
+            }
+            Assert.assertTrue(seenBodies.get(0).contains("\"leaseEpoch\":2"));
+            Assert.assertTrue(seenBodies.get(0).contains("\"sourceEventId\":\"src-n1\""));
+
+            mode.set(1);
+            try {
+                client.reportOutcome("edge-n1", "edge-evt:exec-n1:2:src-n1", outcome, 1);
+                Assert.fail("Expected LeaseEpochFencedException");
+            } catch (LeaseEpochFencingSupport.LeaseEpochFencedException ex) {
+                Assert.assertNotNull(ex.getArchivedRecord());
+                Assert.assertEquals("fenced_n1", ex.getArchivedRecord().getArchiveId());
+                Assert.assertEquals("edge-owner-2", ex.getArchivedRecord().getCurrentOwnerNodeId());
+                Assert.assertEquals(2L, ex.getArchivedRecord().getStaleLeaseEpoch());
+                Assert.assertEquals(5L, ex.getArchivedRecord().getCurrentLeaseEpoch());
+                Assert.assertTrue(ex.getArchivedRecord().isLocalWorkPreserved());
+            }
+
+            client.reportProgressOrEvidence("edge-n1", "edge-evt:exec-n1:5:prog-9", "exec-n1", 5L,
+                    "prog-9", EdgeOutcomeOutbox.KIND_PROGRESS,
+                    Collections.<String, Object>singletonMap("summary", "progress synced"), 1);
+            Assert.assertTrue(seenBodies.get(2).contains("\"sourceEventId\":\"prog-9\""));
+            Assert.assertTrue(seenBodies.get(2).contains("\"leaseEpoch\":5"));
+        } finally {
+            client.close();
+            server.stop(0);
+        }
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        if (in == null) return "";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            out.write(buf, 0, n);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 }

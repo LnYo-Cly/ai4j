@@ -62,6 +62,27 @@ public final class LeaseEpochFencingSupport {
         return KEY_PREFIX + exec + ":" + leaseEpoch + ":" + src;
     }
 
+    /** Reconstructs a structured {@link LeaseEpochFencedException} from an HTTP 409 JSON payload. */
+    public static LeaseEpochFencedException parseFencedException(Map<String, Object> parsed, String fallbackMessage) {
+        Map<String, Object> body = parsed == null ? Collections.<String, Object>emptyMap() : parsed;
+        String msg = asString(body.get("message"));
+        if (msg == null || msg.trim().isEmpty()) {
+            msg = (fallbackMessage == null || fallbackMessage.trim().isEmpty()) ? FleetCenterService.ERROR_EPOCH_FENCED : fallbackMessage.trim();
+        }
+        String ownerNode = asString(body.get("currentOwnerNodeId")) != null ? asString(body.get("currentOwnerNodeId")) : asString(body.get("takenOverByNodeId"));
+        String ownerWorker = asString(body.get("currentOwnerWorkerId")) != null ? asString(body.get("currentOwnerWorkerId")) : asString(body.get("takenOverByWorkerId"));
+        Object rawPreserved = body.get("localWorkPreserved");
+        boolean preserved = rawPreserved == null || Boolean.TRUE.equals(rawPreserved) || "true".equalsIgnoreCase(String.valueOf(rawPreserved));
+        FencedWriteRecord record = FencedWriteRecord.builder()
+                .archiveId(asString(body.get("archiveId"))).executionId(asString(body.get("executionId"))).taskId(asString(body.get("taskId")))
+                .nodeId(asString(body.get("nodeId"))).workerId(asString(body.get("workerId"))).kind(asString(body.get("kind")))
+                .staleLeaseEpoch(asLong(body.get("staleLeaseEpoch"))).currentLeaseEpoch(asLong(body.get("currentLeaseEpoch")))
+                .currentOwnerNodeId(ownerNode).currentOwnerWorkerId(ownerWorker).sourceEventId(asString(body.get("sourceEventId")))
+                .summary(asString(body.get("summary"))).archivedAtEpochMs(asLong(body.get("archivedAtEpochMs")))
+                .errorCode(FleetCenterService.ERROR_EPOCH_FENCED).httpStatus(HTTP_STATUS_CONFLICT).localWorkPreserved(preserved).build();
+        return new LeaseEpochFencedException(record, msg);
+    }
+
     /** Computes honest sync projection state given durable event seq and client projected seq. */
     public static String evaluateSyncState(long durableEventSeq, long clientProjectedSeq) {
         return (clientProjectedSeq >= 0L && durableEventSeq > clientProjectedSeq)

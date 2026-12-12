@@ -175,8 +175,7 @@ public class FleetCenterService implements FleetTransport {
         List<HarnessEntityRecord> mergedEntities = new ArrayList<HarnessEntityRecord>();
         HarnessActor syncActor = HarnessActor.worker("fleet-node:" + node.getNodeId());
 
-        String localAuthor = HarnessSupport.trimToNull(request.getLocalAuthor()) != null
-                ? request.getLocalAuthor().trim() : node.getDisplayName();
+        String explicitLocalAuthor = HarnessSupport.trimToNull(request.getLocalAuthor());
         for (String key : allKeys) {
             HarnessEntityRecord base = baseMap.get(key);
             HarnessEntityRecord local = localMap.get(key);
@@ -187,8 +186,9 @@ public class FleetCenterService implements FleetTransport {
                 continue;
             }
 
-            ThreeWayEntityMerger.MergeOutcome outcome = ThreeWayEntityMerger.merge(
-                    base, local, center, request.getConflictPolicy(), localAuthor, "center");
+            String localAuthor = explicitLocalAuthor != null
+                    ? explicitLocalAuthor : ThreeWayEntityMerger.resolveEntityAuthor(local, node.getDisplayName());
+            ThreeWayEntityMerger.MergeOutcome outcome = ThreeWayEntityMerger.merge(base, local, center, request.getConflictPolicy(), localAuthor, null);
 
             if (!outcome.getConflicts().isEmpty()) {
                 conflicts.addAll(outcome.getConflicts());

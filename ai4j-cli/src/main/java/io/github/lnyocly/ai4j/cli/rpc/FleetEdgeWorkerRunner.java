@@ -161,17 +161,9 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
             this.upgradeGuidance = getMessage();
         }
 
-        int getClientProtocolVersion() {
-            return clientProtocolVersion;
-        }
-
-        int getMinSupportedProtocolVersion() {
-            return minSupportedProtocolVersion;
-        }
-
-        String getUpgradeGuidance() {
-            return upgradeGuidance;
-        }
+        int getClientProtocolVersion() { return clientProtocolVersion; }
+        int getMinSupportedProtocolVersion() { return minSupportedProtocolVersion; }
+        String getUpgradeGuidance() { return upgradeGuidance; }
     }
 
     /**
@@ -199,6 +191,12 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                            String idempotencyKey,
                            HarnessExecutionOutcome outcome,
                            int protocolVersion) throws Exception;
+
+        default void reportProgressOrEvidence(String nodeId, String idempotencyKey, String executionId,
+                                              long leaseEpoch, String sourceEventId, String entryKind,
+                                              Map<String, Object> eventPayload, int protocolVersion) throws Exception {
+            throw new UnsupportedOperationException("Offline " + entryKind + " delivery is not implemented");
+        }
 
         @Override
         void close();
@@ -364,6 +362,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     }
 
     EdgeOutcomeOutbox getOutbox() { return outbox; }
+    EdgeFencingConflictSupport.ConflictStore getConflictStore() { return conflictStore; }
     List<EdgeFencingConflictSupport.EdgeSyncConflictRecord> listConflicts() { return conflictStore.listAll(); }
     List<EdgeOutcomeOutbox.OutboxEntry> listAcceptedSyncingEntries() { return outbox.listAcceptedSyncing(); }
     int confirmProjectionSynced(long projectedEventSeq) { return outbox.confirmProjectionSynced(projectedEventSeq); }
@@ -639,11 +638,21 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     }
 
     private DeliveryOutcome deliverOutboxEntry(EdgeOutcomeOutbox.OutboxEntry entry) {
-        if (entry == null || entry.getOutcome() == null) {
+        if (entry == null) { return DeliveryOutcome.FENCED_DROPPED; }
+        boolean isEvent = EdgeOutcomeOutbox.KIND_PROGRESS.equalsIgnoreCase(entry.getEntryKind())
+                || EdgeOutcomeOutbox.KIND_EVIDENCE.equalsIgnoreCase(entry.getEntryKind());
+        if (!isEvent && entry.getOutcome() == null) {
+            outbox.markFencedAndDrop(entry.getIdempotencyKey());
             return DeliveryOutcome.FENCED_DROPPED;
         }
         try {
-            centerClient.reportOutcome(nodeId, entry.getIdempotencyKey(), entry.getOutcome(), protocolVersion);
+            if (isEvent) {
+                long leaseEpoch = entry.getLeaseEpoch() > 0L ? entry.getLeaseEpoch() : entry.getFencingToken();
+                centerClient.reportProgressOrEvidence(nodeId, entry.getIdempotencyKey(), entry.getExecutionId(),
+                        leaseEpoch, entry.getSourceEventId(), entry.getEntryKind(), entry.getEventPayload(), protocolVersion);
+            } else {
+                centerClient.reportOutcome(nodeId, entry.getIdempotencyKey(), entry.getOutcome(), protocolVersion);
+            }
             outbox.markDelivered(entry.getIdempotencyKey());
             deliveredOutboxCount.incrementAndGet();
             lastError = null;
@@ -747,17 +756,9 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         }
     }
 
-    static boolean isFencedException(Throwable ex) {
-        return FleetEdgeCenterClients.isFencedException(ex);
-    }
-
-    static boolean isProtocolUnsupportedException(Throwable ex) {
-        return FleetEdgeCenterClients.isProtocolUnsupportedException(ex);
-    }
-
-    private static ProtocolVersionUnsupportedException toProtocolException(Throwable ex, int clientVersion) {
-        return FleetEdgeCenterClients.toProtocolException(ex, clientVersion);
-    }
+    static boolean isFencedException(Throwable ex) { return FleetEdgeCenterClients.isFencedException(ex); }
+    static boolean isProtocolUnsupportedException(Throwable ex) { return FleetEdgeCenterClients.isProtocolUnsupportedException(ex); }
+    private static ProtocolVersionUnsupportedException toProtocolException(Throwable ex, int clientVersion) { return FleetEdgeCenterClients.toProtocolException(ex, clientVersion); }
 
     private static CancellableExecutionHandler adaptHandler(final ExecutionHandler legacyHandler) {
         if (legacyHandler == null) {

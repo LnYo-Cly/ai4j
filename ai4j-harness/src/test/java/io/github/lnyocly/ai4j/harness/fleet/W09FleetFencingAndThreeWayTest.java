@@ -290,6 +290,145 @@ public class W09FleetFencingAndThreeWayTest {
         Assert.assertFalse(conflict.getDiffLines().isEmpty());
     }
 
+    @Test
+    public void fleetCenterEdgeSyncPreservesRealLocalAndRemoteAuthorsFromPayloads() throws Exception {
+        HarnessCommandGateway gw = newGateway("w09_f3_authors");
+        FleetCenterService center = new FleetCenterService(gw);
+        HarnessActor owner = HarnessActor.owner("human:owner");
+        gw.createTask(HarnessTaskSpec.builder()
+                .taskId("task-author-1").scopeKey("scope-a").title("Original Title").goal("Base goal").build(), owner);
+
+        EdgeJoinResponse joined = center.edgeJoin(EdgeJoinRequest.builder()
+                .nodeId("edge-alice").displayName("Alice Generic Node").build());
+
+        HarnessEntityRecord baseEntity = null;
+        for (HarnessEntityRecord rec : joined.getCenterEntities()) {
+            if ("TASK".equals(rec.getEntityType()) && "task-author-1".equals(rec.getEntityId())) {
+                baseEntity = rec.copy();
+                break;
+            }
+        }
+        Assert.assertNotNull("Task entity must be seeded on edgeJoin", baseEntity);
+
+        // Update center entity with real remote author metadata ("carol-reviewer") persisted on TaskRecord.metadata
+        Map<String, Object> centerPayload = new LinkedHashMap<String, Object>(HarnessJson.parseMap(baseEntity.getPayloadJson()));
+        centerPayload.put("title", "Center Edited Title");
+        Map<String, Object> centerMeta = new LinkedHashMap<String, Object>();
+        centerMeta.put("updatedBy", "carol-reviewer");
+        centerPayload.put("metadata", centerMeta);
+        HarnessEntityRecord centerUpdated = baseEntity.toBuilder()
+                .entityVersion(baseEntity.getEntityVersion() + 1L)
+                .payloadJson(HarnessJson.toJson(centerPayload))
+                .build();
+        gw.applySyncedEntity(centerUpdated, HarnessActor.owner("carol-reviewer"));
+
+        // Local edge modifies the same field with real local author metadata ("alice-laptop") and omits request.localAuthor
+        Map<String, Object> localPayload = new LinkedHashMap<String, Object>(HarnessJson.parseMap(baseEntity.getPayloadJson()));
+        localPayload.put("title", "Local Edited Title");
+        localPayload.put("updatedBy", "alice-laptop");
+        HarnessEntityRecord localUpdated = baseEntity.toBuilder()
+                .entityVersion(baseEntity.getEntityVersion() + 1L)
+                .payloadJson(HarnessJson.toJson(localPayload))
+                .build();
+
+        EdgeSyncResponse syncResp = center.edgeSync(EdgeSyncRequest.builder()
+                .nodeId("edge-alice")
+                .credentialToken(joined.getCredentialToken())
+                .writerEpoch(joined.getWriterEpoch())
+                .baseSyncSeq(joined.getHeadEventSeq())
+                .conflictPolicy(EdgeSyncConflictPolicy.DETECT_AND_REPORT)
+                .baseEntities(Collections.singletonList(baseEntity))
+                .localEntities(Collections.singletonList(localUpdated))
+                .build());
+
+        Assert.assertTrue("Concurrent title edit must report conflict", syncResp.isHasConflicts());
+        EdgeSyncConflict titleConflict = null;
+        for (EdgeSyncConflict c : syncResp.getConflicts()) {
+            if ("title".equals(c.getField())) {
+                titleConflict = c;
+                break;
+            }
+        }
+        Assert.assertNotNull("Expected title conflict", titleConflict);
+        Assert.assertEquals("alice-laptop", titleConflict.getLocalAuthor());
+        Assert.assertEquals("carol-reviewer", titleConflict.getRemoteAuthor());
+        Assert.assertEquals("Local Edited Title", titleConflict.getLocalValue());
+        Assert.assertEquals("Center Edited Title", titleConflict.getRemoteValue());
+    }
+
+    @Test
+    public void httpFleetTransportReconstructsStructuredLeaseEpochFencedExceptionOn409() throws Exception {
+        HarnessCommandGateway gw = newGateway("w09_f4_http_transport");
+        FleetCenterService center = new FleetCenterService(gw);
+        HttpFleetServer httpServer = new HttpFleetServer(center, "127.0.0.1", 0);
+        httpServer.start();
+        HttpFleetTransport transport = new HttpFleetTransport(httpServer.getBaseUrl());
+        try {
+            EdgeJoinResponse oldJoin = transport.edgeJoin(EdgeJoinRequest.builder()
+                    .nodeId("edge-old").displayName("Old Laptop").tags(Collections.singletonList("java")).build());
+            EdgeJoinResponse newJoin = transport.edgeJoin(EdgeJoinRequest.builder()
+                    .nodeId("edge-new").displayName("Takeover Workstation").tags(Collections.singletonList("java")).build());
+
+            HarnessActor owner = HarnessActor.owner("human:owner");
+            TaskRecord task = gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-f4").scopeKey("scope-f4").title("F4 transport test")
+                    .requiredTags(Collections.singletonList("java")).build(), owner);
+            ExecutionRecord exec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exec-f4").taskId(task.getTaskId()).scopeKey("scope-f4")
+                    .requiredTags(Collections.singletonList("java")).build());
+
+            ExecutionRecord oldClaim = transport.claimExecution(ExecutionClaimRequest.builder()
+                    .nodeId("edge-old").credentialToken(oldJoin.getCredentialToken())
+                    .executionId(exec.getExecutionId()).workerId("worker-old").leaseDurationMillis(60_000L).build());
+            long oldEpoch = oldClaim.getFencingToken();
+
+            UnregisterNodeResult unreg = transport.unregisterNode(UnregisterNodeRequest.builder()
+                    .nodeId("edge-old").force(true).reason("partition").actor(owner).build());
+            ExecutionRecord newClaim = transport.takeoverOrphan(TakeoverOrphanRequest.builder()
+                    .exportId(unreg.getOrphanExports().get(0).getExportId())
+                    .targetNodeId("edge-new").credentialToken(newJoin.getCredentialToken())
+                    .workerId("worker-new").leaseDurationMillis(60_000L).actor(owner).build());
+            long newEpoch = newClaim.getFencingToken();
+            Assert.assertTrue(newEpoch > oldEpoch);
+
+            EdgeJoinResponse reJoin = transport.edgeJoin(EdgeJoinRequest.builder()
+                    .nodeId("edge-old").displayName("Old Laptop").tags(Collections.singletonList("java")).build());
+
+            try {
+                transport.persistOutcome(ExecutionOutcomeRequest.builder()
+                        .nodeId("edge-old")
+                        .credentialToken(reJoin.getCredentialToken())
+                        .leaseEpoch(oldEpoch)
+                        .sourceEventId("evt-f4-stale")
+                        .outcome(HarnessExecutionOutcome.builder()
+                                .executionId(exec.getExecutionId())
+                                .leaseId(oldClaim.getLeaseId())
+                                .fencingToken(oldEpoch)
+                                .status(ExecutionStatus.SUCCEEDED)
+                                .outputText("STALE_TRANSPORT_OUTCOME")
+                                .build())
+                        .build());
+                Assert.fail("Expected LeaseEpochFencedException from HttpFleetTransport.persistOutcome");
+            } catch (LeaseEpochFencingSupport.LeaseEpochFencedException ex) {
+                Assert.assertEquals(409, ex.getHttpStatus());
+                Assert.assertEquals(FleetCenterService.ERROR_EPOCH_FENCED, ex.getErrorCode());
+                LeaseEpochFencingSupport.FencedWriteRecord rec = ex.getArchivedRecord();
+                Assert.assertNotNull("Archived FencedWriteRecord must be reconstructed from 409 JSON", rec);
+                Assert.assertNotNull(rec.getArchiveId());
+                Assert.assertEquals(exec.getExecutionId(), rec.getExecutionId());
+                Assert.assertEquals(task.getTaskId(), rec.getTaskId());
+                Assert.assertEquals("edge-new", rec.getCurrentOwnerNodeId());
+                Assert.assertEquals("worker-new", rec.getCurrentOwnerWorkerId());
+                Assert.assertEquals(oldEpoch, rec.getStaleLeaseEpoch());
+                Assert.assertEquals(newEpoch, rec.getCurrentLeaseEpoch());
+                Assert.assertTrue(rec.isLocalWorkPreserved());
+            }
+        } finally {
+            transport.close();
+            httpServer.close();
+        }
+    }
+
     private static String readStream(InputStream in) throws Exception {
         if (in == null) return "";
         StringBuilder sb = new StringBuilder();
