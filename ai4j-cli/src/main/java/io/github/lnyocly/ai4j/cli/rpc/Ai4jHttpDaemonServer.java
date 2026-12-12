@@ -102,6 +102,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private volatile GitHubPreviewService gitHubPreviewService;
     private volatile HarnessMeshRoutes meshRoutes;
     private volatile HarnessHubRoutes hubRoutes;
+    private volatile HarnessCenterBindingRoutes centerBindingRoutes;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final PromptIdempotencyTracker promptIdempotency = new PromptIdempotencyTracker();
@@ -217,6 +218,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.meshRoutes = new HarnessMeshRoutes(this.env);
+        this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome);
         this.hubRoutes = new HarnessHubRoutes(this.env, this.defaultWorkspace, new HarnessHubProcessManager.LocalEdgeRegistrar() {
             @Override
             public boolean registerLocalEdge(String hubUrl, String nodeId, List<String> tags) {
@@ -230,6 +232,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
     void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
     void setHubRoutes(HarnessHubRoutes routes) { if (routes != null) { this.hubRoutes = routes; } }
+    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
     public ChannelLongConnectionManager getChannelLongConnectionManager() { return channelLongConnectionManager; }
@@ -453,6 +456,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 writeJsonResponse(rawOut, hubResp.status, hubResp.statusText, hubResp.payload, requestOrigin);
                 return;
             }
+            if (req.path.startsWith("/harness/center/")) { HarnessCenterBindingRoutes.Response cbr = centerBindingRoutes.handleHttp(req.method, req.path, req.query, parseJsonBody(req.body), Paths.get(req.headers.getOrDefault("x-ai4j-workspace", defaultWorkspace.toString()))); writeJsonResponse(rawOut, cbr.status, cbr.statusText, cbr.payload, requestOrigin); return; }
             if ("GET".equalsIgnoreCase(req.method) && "/remote/status".equals(req.path)) {
                 writeJsonResponse(rawOut, 200, "OK",
                         mobileRemoteAccessService.getStatus(host, boundPort), requestOrigin);
@@ -1182,9 +1186,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if ("GET".equals(method) && "/harness/overview".equals(path)) {
             ObjectNode params = CliJson.newObject();
             String actorId = req.query.get("actorId");
-            if (actorId != null) {
-                params.put("actorId", actorId);
-            }
+            if (actorId != null) { params.put("actorId", actorId); }
             writeJsonResponse(out, 200, "OK", service.handleRequest("harness.overview", params), origin);
             return;
         }

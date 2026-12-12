@@ -1,4 +1,4 @@
-import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronRight, GitBranch, Layers, Loader2, Send, ShieldAlert, X, XCircle } from "lucide-react"
+import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronRight, GitBranch, Layers, Loader2, RefreshCw, Send, ShieldAlert, WifiOff, X, XCircle } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { CenterAgendaItem, CenterConflictAlert, CenterExecutionRecord, CenterSupervisoryAgenda, CenterTaskRecord, WorkBlockerTreeNode } from "@/api/centerTypes"
@@ -10,6 +10,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
+import {
+  filterRecordsByProjectScope,
+  isPrivateWorkRecord,
+  type CenterConnectivityStatus,
+  type ProjectScopeTuple,
+} from "@/lib/centerIsolation"
 
 const KNOWN_CODES = new Set([
   "STALE_READ_SET", "EPOCH_FENCED", "ZERO_CREDENTIAL_VIOLATION", "PROTOCOL_VERSION_UNSUPPORTED",
@@ -55,6 +61,10 @@ export function CenterConflictBanners({ conflicts, onRefresh, onDismiss }: { con
 export interface CenterLedgerPaneProps {
   blockerTree: WorkBlockerTreeNode[], loadedTaskCount: number, loadedPages: number, hasMoreTasks: boolean, loadingPage: boolean
   projectKey?: string | null, scopeFilter: string, statusFilter: string
+  activeScopeTuple?: ProjectScopeTuple | null
+  centerConnectivity?: CenterConnectivityStatus
+  accessRevoked?: { code: string; message?: string; purgedCount?: number } | null
+  onRetryConnect?: () => void
   selectedTask: CenterTaskRecord | null, selectedTaskExecs: CenterExecutionRecord[], agenda: CenterSupervisoryAgenda | null, busyAction: string | null
   onScopeChange: (scope: string) => void, onStatusChange: (status: string) => void, onApplyFilters: () => void
   onSelectTask: (taskId: string) => void, onLoadMoreTasks: () => void, onSendSteer: (instructions: string) => Promise<void>
@@ -65,7 +75,8 @@ export interface CenterLedgerPaneProps {
 
 export function CenterLedgerPane({
   blockerTree, loadedTaskCount, loadedPages, hasMoreTasks, loadingPage, projectKey = null,
-  scopeFilter, statusFilter, selectedTask, selectedTaskExecs, agenda, busyAction,
+  scopeFilter, statusFilter, activeScopeTuple = null, centerConnectivity, accessRevoked = null, onRetryConnect,
+  selectedTask, selectedTaskExecs, agenda, busyAction,
   onScopeChange, onStatusChange, onApplyFilters, onSelectTask, onLoadMoreTasks,
   onSendSteer, onApproveSubmission, onRequestChanges, onAnswerEscalation, onAddDependsOn,
 }: CenterLedgerPaneProps) {
@@ -86,13 +97,35 @@ export function CenterLedgerPane({
 
   const effectiveScope = (scopeFilter || boundScope).trim()
   const visibleTree = useMemo(
-    () => (!effectiveScope ? blockerTree : blockerTree.map((n) => {
-      const tasks = n.tasks.filter((tn) => scopeMatches(effectiveScope, tn.task.scopeKey))
-      return { ...n, tasks, totalTasks: tasks.length, blockedCount: tasks.filter((tn) => tn.isBlocked).length }
-    }).filter((n) => n.tasks.length > 0)),
-    [blockerTree, effectiveScope],
+    () =>
+      blockerTree
+        .filter((n) => !isPrivateWorkRecord(n.work))
+        .map((n) => {
+          const teamOnly = n.tasks.filter((tn) => !isPrivateWorkRecord(tn.task))
+          const scopedTasks = activeScopeTuple
+            ? teamOnly.filter((tn) => filterRecordsByProjectScope([tn.task], activeScopeTuple, { excludePrivate: true }).length > 0)
+            : !effectiveScope
+              ? teamOnly
+              : teamOnly.filter((tn) => scopeMatches(effectiveScope, tn.task.scopeKey))
+          return {
+            ...n,
+            tasks: scopedTasks,
+            totalTasks: scopedTasks.length,
+            blockedCount: scopedTasks.filter((tn) => tn.isBlocked).length,
+          }
+        })
+        .filter((n) => n.tasks.length > 0),
+    [blockerTree, effectiveScope, activeScopeTuple],
   )
-  const visibleAgenda = useMemo(() => filterAgendaByScope(agenda, effectiveScope), [agenda, effectiveScope])
+  const visibleAgenda = useMemo(() => {
+    const scoped = filterAgendaByScope(agenda, effectiveScope)
+    if (!scoped) return null
+    return {
+      ...scoped,
+      awaitingRuling: (scoped.awaitingRuling ?? []).filter((item) => !isPrivateWorkRecord(item)),
+      answeredPendingFollowUp: (scoped.answeredPendingFollowUp ?? []).filter((item) => !isPrivateWorkRecord(item)),
+    }
+  }, [agenda, effectiveScope])
 
   const submitSteer = async () => {
     if (!steerInput.trim()) return
@@ -106,7 +139,44 @@ export function CenterLedgerPane({
     await onAnswerEscalation(item, answer, opt)
     setEscAnswers((prev) => ({ ...prev, [escId]: "" }))
   }
-  const displayedCount = effectiveScope ? visibleTree.reduce((sum, n) => sum + n.totalTasks, 0) : loadedTaskCount
+  const displayedCount = effectiveScope || activeScopeTuple ? visibleTree.reduce((sum, n) => sum + n.totalTasks, 0) : loadedTaskCount
+
+  if (accessRevoked) {
+    return (
+      <div data-testid="center-ledger-revoked" className="flex min-h-0 flex-1 items-center justify-center p-6">
+        <div className="max-w-md rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] p-5 text-[12px] text-[var(--ai4j-danger)]">
+          <div className="flex items-center gap-2 text-[14px] font-semibold">
+            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t("centerW08.ledger.revokedTitle")}</span>
+            <Badge variant="rose" className="font-mono">{accessRevoked.code}</Badge>
+          </div>
+          <p className="mt-2 leading-relaxed">{t("centerW08.ledger.revokedBody")}</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (centerConnectivity === "disconnected") {
+    return (
+      <div data-testid="center-ledger-disconnected" className="flex min-h-0 flex-1 items-center justify-center p-6">
+        <div className="max-w-md rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] p-5 text-[12px] text-[var(--ai4j-danger)]">
+          <div className="flex items-center gap-2 text-[14px] font-semibold">
+            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t("centerW08.ledger.disconnectedTitle")}</span>
+          </div>
+          <p className="mt-2 leading-relaxed">{t("centerW08.ledger.disconnectedBody")}</p>
+          {onRetryConnect && (
+            <div className="mt-3">
+              <Button size="sm" variant="outline" data-testid="center-ledger-retry-connect" onClick={onRetryConnect}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t("centerW08.ledger.retryBtn")}</span>
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">

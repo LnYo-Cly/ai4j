@@ -17,6 +17,10 @@ import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { formatSearchShortcut } from "@/lib/commandPaletteSearch"
+import {
+  buildProjectScopeKey, isRemoteBoundWorkspace, resolveWorkspaceBinding, workspaceBasename,
+  type CenterConnectivityStatus, type ProjectBindingEntry,
+} from "@/lib/centerIsolation"
 import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import { matchesWorkspacePath } from "@/lib/workbenchOverview"
@@ -34,6 +38,7 @@ export interface LeftSidebarProps {
   activeSessionId: string | null; activeSessionBusy: boolean; activePendingApprovalCount: number; activePendingQuestionCount: number
   harnessOverview?: HarnessOverview | null; agentsSnapshot?: AgentsSnapshot | null
   pendingDecisions?: IcebergInboxItem[]; workspaceInboxSummaries?: IcebergWorkspaceInboxSummary[]
+  projectBindings?: ProjectBindingEntry[]; centerConnectivity?: Record<string, CenterConnectivityStatus>
   connected: boolean; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
   onNewSession: () => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void; onOpenCreateWorkspace: () => void
   onEditWorkspace?: (workspace: SessionSnapshot) => void; onRemoveWorkspace: (path: string) => Promise<void>
@@ -86,7 +91,8 @@ export function LeftSidebar({
   pluginMainPanels, enabledPluginCount = 0, knowledgeDirtyCount = 0, workspaceName, workspacePath,
   switchingWorkspacePath = null, workspaces, sessions, sessionsLoading = false, activeSessionId,
   activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
-  harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [], connected,
+  harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [],
+  projectBindings = [], centerConnectivity = {}, connected,
   onOpenCommandPalette, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
   onRemoveWorkspace, onResumeSession, onRenameSession, onPinSession, onArchiveSession,
   onAutoTitleSession, onDeleteSession, onCopySessionId,
@@ -127,6 +133,15 @@ export function LeftSidebar({
     const base: SessionSnapshot[] = workspaces.length > 0 ? [...workspaces] : [{ workspace: workspacePath || "", workspaceName, mode: "standard", busy: false, configured: true, provider: "", protocol: "", model: "", contextTokens: 0, contextLimit: 128000, modifiedFiles: [], mcpServers: [], pendingApprovals: [] }]
     return base.sort((a, b) => (a.sourceType === "ssh" ? 1 : 0) - (b.sourceType === "ssh" ? 1 : 0) || (a.workspaceName || a.workspace || "").localeCompare(b.workspaceName || b.workspace || "", "zh-Hans-CN", { sensitivity: "base" }))
   }, [workspaces, workspacePath, workspaceName])
+
+  const basenameCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const w of orderedWorkspaces) {
+      const base = (w.workspaceName || workspaceBasename(w.workspace) || "").trim().toLowerCase()
+      if (base) counts.set(base, (counts.get(base) ?? 0) + 1)
+    }
+    return counts
+  }, [orderedWorkspaces])
 
   const openSearch = () => {
     pendingFocusRef.current = true
@@ -294,12 +309,19 @@ export function LeftSidebar({
               const switching = Boolean(switchingWorkspacePath && w.workspace && switchingWorkspacePath.toLowerCase() === w.workspace.toLowerCase())
               const wsSummary = workspaceInboxSummaries.find((sm) => sm.workspacePath && w.workspace && matchesWorkspacePath(sm.workspacePath, w.workspace))
               const wsRunning = Boolean(w.busy) || Boolean(wsSummary?.runningTaskCount) || (active && (activeSessionBusy || sessions.some((s) => Boolean(s.running) || s.status === "running")))
-              const meta = w.sourceType ? SOURCE_META[w.sourceType] : undefined
-              const WsIcon = meta?.Icon ?? (expanded ? FolderOpen : Folder)
+              const binding = resolveWorkspaceBinding(w.workspace, projectBindings)
+              const remoteBound = isRemoteBoundWorkspace(w, projectBindings)
+              const centerDisconnected = Boolean(remoteBound && binding?.centerId && centerConnectivity[binding.centerId] === "disconnected")
+              const scopeKey = buildProjectScopeKey({ centerId: binding?.centerId, tenantId: binding?.tenantId, projectId: binding?.projectId, workspacePath: w.workspace || displayName })
+              const hasDuplicateName = (basenameCounts.get((w.workspaceName || workspaceBasename(w.workspace) || "").trim().toLowerCase()) ?? 0) > 1
+              const qualifier = hasDuplicateName ? (remoteBound ? (binding?.centerName || binding?.centerId || "") : t("centerW08.sidebar.localQualifier")) : ""
+              const meta = !remoteBound && w.sourceType ? SOURCE_META[w.sourceType] : undefined
+              const WsIcon = remoteBound ? Cloud : (meta?.Icon ?? (expanded ? FolderOpen : Folder))
+              const rowTitle = [binding?.centerName || binding?.centerId, w.sourceUrl || w.workspace || displayName].filter(Boolean).join(" · ")
               return (
-                <div key={w.workspace || displayName}>
+                <div key={scopeKey} data-project-scope-key={scopeKey} data-workspace-remote={remoteBound ? "true" : "false"}>
                   <div className={cn("group flex min-h-8 items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] transition-colors", active ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
-                    <button type="button" disabled={Boolean(switchingWorkspacePath)} title={w.sourceUrl || w.workspace || displayName} onClick={() => {
+                    <button type="button" disabled={Boolean(switchingWorkspacePath)} title={rowTitle} onClick={() => {
                       if (active) setUi((p) => ({ ...p, wsExpanded: !p.wsExpanded }))
                       else if (w.workspace) {
                         patchUi({ wsExpanded: true })
@@ -307,9 +329,12 @@ export function LeftSidebar({
                       }
                     }} className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:opacity-65 cursor-pointer">
                       {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
-                      <WsIcon className={cn("h-3.5 w-3.5 shrink-0", meta ? meta.iconCls : expanded ? "text-[var(--ai4j-text-secondary)]" : "text-[var(--ai4j-text-dim)]")} />
+                      <WsIcon className={cn("h-3.5 w-3.5 shrink-0", remoteBound || meta ? "text-[var(--ai4j-text-muted)]" : expanded ? "text-[var(--ai4j-text-secondary)]" : "text-[var(--ai4j-text-dim)]")} />
                       <span className="truncate">{displayName}</span>
+                      {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-[12px] text-[var(--ai4j-text-dim)]">{qualifier}</span>}
                       <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
+                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent-text)]">{t("centerW08.sidebar.remoteBadge")}</span>}
+                      {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>
                     <WorkspaceRowActions workspace={w} displayName={displayName} active={active} onNewSession={onNewSession} onEditWorkspace={onEditWorkspace} onRequestRemove={(target) => patchUi({ confirm: { kind: "removeWorkspace", ...target } })} />

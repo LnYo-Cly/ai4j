@@ -5,14 +5,18 @@ import { DEFAULT_CENTER_BASE_PATH } from "@/api/centerClient"
 import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterAuthPrincipal, CenterDepartmentInfo, CenterLoginPayload, CenterProfile } from "@/api/centerTypes"
 import { AlertBanner, SelectBox } from "@/components/control-plane/centerPrimitives"
 import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
+import { MultiCenterProfileBar } from "@/components/control-plane/members/MultiCenterProfileBar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import type { CenterConnectivityStatus } from "@/lib/centerIsolation"
 import { selectDefaultAuthMethod } from "@/lib/centerStore"
 
 export interface CenterAuthShellProps {
   profiles: CenterProfile[]; activeProfile: CenterProfile; discovery: AuthMethodsDiscoveryResponse | null
   discovering?: boolean; signingIn?: boolean; principal: CenterAuthPrincipal | null; departments?: CenterDepartmentInfo[]
+  connectivityByCenter?: Record<string, CenterConnectivityStatus>
+  onOpenBindDialog?: () => void
   onSelectProfile: (profileId: string) => void; onSaveProfile: (profile: CenterProfile) => void; onRemoveProfile?: (profileId: string) => void
   onDiscover: () => Promise<void> | void; onLogin: (payload: CenterLoginPayload) => Promise<void> | void; onLogout?: () => Promise<void> | void
 }
@@ -38,7 +42,8 @@ export function inferCredentialsType(
 
 export function CenterAuthShell({
   profiles, activeProfile, discovery, discovering = false, signingIn = false, principal,
-  departments = [], onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
+  departments = [], connectivityByCenter = {}, onOpenBindDialog,
+  onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
 }: CenterAuthShellProps) {
   const { t } = useTranslation()
   const methods = discovery?.methods ?? []
@@ -89,8 +94,19 @@ export function CenterAuthShell({
     ["basePath", DEFAULT_CENTER_BASE_PATH, true],
   ] as const
 
+  const showMultiBar = profiles.length > 1 || Boolean(onOpenBindDialog) || Object.keys(connectivityByCenter).length > 0
+
   return (
-    <div data-testid="center-auth-shell" className={principal ? "rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2" : `${CP_CARD_CLASS} p-4`}>
+    <div data-testid="center-auth-shell" className={principal ? "space-y-2 rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2" : `${CP_CARD_CLASS} space-y-2.5 p-4`}>
+      {showMultiBar && (
+        <MultiCenterProfileBar
+          profiles={profiles}
+          activeProfileId={activeProfile.id}
+          connectivityByCenter={connectivityByCenter}
+          onSelectProfile={onSelectProfile}
+          onOpenBindDialog={onOpenBindDialog}
+        />
+      )}
       {principal ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
