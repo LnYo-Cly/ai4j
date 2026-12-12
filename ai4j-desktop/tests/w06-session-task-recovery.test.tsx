@@ -559,29 +559,52 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
       expect(prompt).toContain("Keep Java 8 compatibility")
       expect(prompt).toContain("Staging 503 soak test still pending")
 
-      // 3. Brand-new session EmptyLandingHero surfaces 1-click resume pill
-      const landingHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <EmptyLandingHero
-            harnessOverview={T09_OVERVIEW}
-            workspaceName="ai4j-sdk"
-            activeWorkspacePath="/ws/ai4j-sdk"
-            activeWorkspaceBranch="main"
-            gitChangedFilesCount={0}
-            canRedo={false}
-            redoing={false}
-            busy={false}
-            isMac={false}
-            composerCard={<div />}
-            onOpenHarnessBrief={() => {}}
-            onOpenRightWorkspaceFiles={() => {}}
-            onRedo={() => {}}
-            onSelectStarterPrompt={() => {}}
-          />
-        </I18nextProvider>,
-      )
-      expect(landingHtml).toContain('data-testid="landing-resume-task-pill"')
-      expect(landingHtml).toContain("Stabilize checkout retry storm")
+      // 3. Brand-new session EmptyLandingHero surfaces 1-click resume pill and passes exact taskId on click
+      const openedTaskIds: Array<string | undefined> = []
+      const multiTaskOverview: HarnessOverview = {
+        ...T09_OVERVIEW,
+        tasks: [
+          {
+            taskId: "task_other_old",
+            title: "Older unrelated task",
+            status: "OPEN",
+            priority: "P2",
+            updatedAt: "2026-06-09T09:00:00Z",
+          },
+          T09_TASK,
+        ],
+      }
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <EmptyLandingHero
+              harnessOverview={multiTaskOverview}
+              workspaceName="ai4j-sdk"
+              activeWorkspacePath="/ws/ai4j-sdk"
+              activeWorkspaceBranch="main"
+              gitChangedFilesCount={0}
+              canRedo={false}
+              redoing={false}
+              busy={false}
+              isMac={false}
+              composerCard={<div />}
+              onOpenHarnessBrief={(tid) => { openedTaskIds.push(tid) }}
+              onOpenRightWorkspaceFiles={() => {}}
+              onRedo={() => {}}
+              onSelectStarterPrompt={() => {}}
+            />
+          </I18nextProvider>,
+        )
+        const pill = container.querySelector('[data-testid="landing-resume-task-pill"]')
+        expect(pill).not.toBeNull()
+        expect(pill?.textContent).toContain("Stabilize checkout retry storm")
+        await clickNode(pill)
+      })
+      expect(openedTaskIds).toEqual(["task_t09_1"])
+      const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+      expect(appSrc).toContain("iceberg.setSelectedDrawerTaskId(tid)")
+      expect(i18n.t("iceberg.recoveryCrossSessionBanner")).toContain("项目任务")
+      expect(i18n.t("iceberg.recoveryCrossSessionBanner")).not.toContain("受治理任务")
 
       // 4. TaskInspectDrawerPane shows all preserved recovery sections and fires onResumeTaskInSession on click
       const resumedPayloads: Array<{ taskId: string; prompt: string }> = []
@@ -652,5 +675,13 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
       expect(/\b(bg|text|border)-zinc-\d{2,3}\b/.test(src), `${rel} must use Graphite --ai4j-* tokens`).toBe(false)
       expect(/#[0-9a-fA-F]{6}\b/.test(src), `${rel} must not contain raw #hex`).toBe(false)
     }
+
+    const deliverableCardSrc = readFileSync(resolve(SRC_ROOT, "components/ai/DeliverableCard.tsx"), "utf8")
+    expect(deliverableCardSrc).toContain('data-testid="deliverable-local-only-hint"')
+    expect(deliverableCardSrc).toMatch(/data-testid="deliverable-local-only-hint"\s+className="flex flex-col gap-2/)
+
+    const tokensCss = readFileSync(resolve(SRC_ROOT, "styles/tokens.css"), "utf8")
+    expect(tokensCss).toContain("--radix-green-11: #1c744d;")
+    expect(tokensCss).toContain("--radix-amber-11: #985700;")
   })
 })

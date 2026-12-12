@@ -49,7 +49,7 @@ export const { zh: icebergZh, en: icebergEn } = expandLocalePairs({
     openSecretVault: ["本地安全凭证录入 (/secret)", "Local Secret Vault (/secret)"],
     slashSecretDesc: ["打开本地加密密钥录入微卡（绝不落对话历史）", "Open local encrypted secret vault card (excluded from chat)"],
     recoveryArchivedBanner: ["原会话已归档，任务状态、证据与交付物已完整保留", "Origin session archived — task state, evidence, and deliverables preserved"],
-    recoveryCrossSessionBanner: ["来自其他会话的受治理任务，可直接在此续接", "Governed task from another session — ready to continue here"],
+    recoveryCrossSessionBanner: ["来自其他会话的项目任务，可直接在此续接", "Governed task from another session — ready to continue here"],
     resumeInSession: ["在当前会话续接", "Resume in session"],
     resumeInSessionToast: ["已载入任务上下文至当前会话输入框", "Loaded task recovery context into composer"],
     recoveryResultsLabel: ["已沉淀结论", "Results"],

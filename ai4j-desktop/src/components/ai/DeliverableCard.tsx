@@ -135,10 +135,10 @@ export function DeliverableHonestMetadata({
       {view.isLocalOnly && (
         <div
           data-testid="deliverable-local-only-hint"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/55 px-2.5 py-1.5 text-[12px] text-[var(--ai4j-warning)]"
+          className="flex flex-col gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/55 px-2.5 py-2 text-[12px] text-[var(--ai4j-warning)]"
         >
-          <span className="min-w-0 flex-1 leading-snug">{t("rightDock.deliverables.localOnlyHint")}</span>
-          <div className="flex shrink-0 items-center gap-1">
+          <span className="leading-relaxed">{t("rightDock.deliverables.localOnlyHint")}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
             {view.accessibleLocation && (
               <button
                 type="button"

@@ -486,7 +486,7 @@ export default function App() {
                       harnessOverview={session.harnessOverview} workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} activeWorkspaceBranch={activeWsObj?.branch || null}
                       workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath} gitChangedFilesCount={gitChangedFilesCount}
                       canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} hasComposerDraft={composer.hasComposerPayload} composerCard={composerCardElement}
-                      branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={() => openDock("task", () => void daemon.refreshHarnessOverview())}
+                      branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={(tid) => openDock("task", () => { if (tid) iceberg.setSelectedDrawerTaskId(tid); void daemon.refreshHarnessOverview() })}
                       onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
                       onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)} onOpenCreateWorkspace={() => setModal("createWs", true)}
                       onOpenRightWorkspaceFiles={() => openDock("files")} onRedo={() => void actions.handleRedo()} onSelectStarterPrompt={composer.handleFillSuggestion}

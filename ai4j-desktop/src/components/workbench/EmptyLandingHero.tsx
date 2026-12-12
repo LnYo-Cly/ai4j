@@ -21,7 +21,7 @@ interface EmptyLandingHeroProps extends Partial<Pick<WorkspacePickerPopoverProps
   hasComposerDraft?: boolean
   composerCard: React.ReactNode
   branchSlot?: React.ReactNode
-  onOpenHarnessBrief: () => void
+  onOpenHarnessBrief: (taskId?: string) => void
   onOpenRightWorkspaceFiles: () => void
   onRedo: () => void
   onSelectStarterPrompt: (prompt: string) => void
@@ -47,7 +47,7 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
           <h2 className="text-[20px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("chat.heroTitle")}</h2>
         </div>
         {brief && !isNoProject && (
-          <button type="button" onClick={p.onOpenHarnessBrief} className="mb-4 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3 py-1.5 text-[12px] text-[var(--ai4j-accent)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer">
+          <button type="button" onClick={() => p.onOpenHarnessBrief()} className="mb-4 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3 py-1.5 text-[12px] text-[var(--ai4j-accent)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer">
             <FileText className="h-3.5 w-3.5 shrink-0" /><span className="font-medium">{t("chat.morningBriefPill", { date: brief.date })}</span>
             <span className="truncate font-mono text-[12px] tabular-nums opacity-85">{t("chat.morningBriefStats", { facts: brief.activeFactsCount ?? 0, review: brief.inReviewTasks ?? 0 })}</span>
             <ArrowRight className="h-3 w-3 shrink-0 opacity-75" />
@@ -57,7 +57,7 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
           <button
             type="button"
             data-testid="landing-resume-task-pill"
-            onClick={p.onOpenHarnessBrief}
+            onClick={() => p.onOpenHarnessBrief(topArchivedResumable.taskId)}
             className="mb-4 inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]"
           >
             <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
