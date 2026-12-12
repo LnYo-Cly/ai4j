@@ -265,7 +265,271 @@ public class W07ProjectMemberAndDeviceAuthTest {
 
         ProjectMemberRecord promotedAdmin = service.changeRole(admin, PROJECT, "user-charlie", ProjectMemberRole.ADMIN);
         Assert.assertEquals(ProjectMemberRole.ADMIN, promotedAdmin.getRole());
-        Assert.assertTrue(rbac.listRoles(TENANT, "user-charlie").contains(TenantRole.TENANT_ADMIN));
+        Set<TenantRole> adminRoles = rbac.listRoles(TENANT, "user-charlie");
+        Assert.assertTrue("Project ADMIN maps to WORK_OWNER in project-scoped RBAC",
+                adminRoles.contains(TenantRole.WORK_OWNER));
+        Assert.assertFalse("Project ADMIN must NEVER write tenant-wide TENANT_ADMIN into ai4j_harness_tenant_roles",
+                adminRoles.contains(TenantRole.TENANT_ADMIN));
+    }
+
+    @Test
+    public void f1RoleHierarchyBlocksProjectLeadEscalationAndPreservesTenantAdminGrants() {
+        // Persist a genuine tenant-level TENANT_ADMIN grant for user-admin and a second tenant admin user-root.
+        rbac.grantRole(TENANT, "user-admin", TenantRole.TENANT_ADMIN, "tenant-ops", "bootstrap");
+        rbac.grantRole(TENANT, "user-root", TenantRole.TENANT_ADMIN, "tenant-ops", "bootstrap");
+        AuthPrincipal rootAdmin = AuthPrincipal.builder()
+                .principalId("user-root").tenantId(TENANT).role(TenantRole.TENANT_ADMIN).build();
+
+        // Seed a project-level ADMIN (non-TENANT_ADMIN) user-proj-admin.
+        service.seedActiveMember(TENANT, PROJECT, "user-proj-admin", "Proj Admin", "pa@example.com",
+                ProjectMemberRole.ADMIN, "user-admin");
+        Assert.assertFalse("Seeding project ADMIN must not grant TENANT_ADMIN",
+                rbac.listRoles(TENANT, "user-proj-admin").contains(TenantRole.TENANT_ADMIN));
+
+        // 1. PROJECT_LEAD cannot invite an ADMIN
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.createInvite(lead, PROJECT, ProjectInviteCreateRequest.builder()
+                                .role(ProjectMemberRole.ADMIN)
+                                .targetPrincipalId("user-bob")
+                                .ttlSeconds(300L)
+                                .build());
+                    }
+                });
+
+        // 2. PROJECT_LEAD cannot self-promote to ADMIN
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.changeRole(lead, PROJECT, "user-lead", ProjectMemberRole.ADMIN);
+                    }
+                });
+
+        // 3. PROJECT_LEAD cannot demote or revoke project ADMIN or TENANT_ADMIN
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.changeRole(lead, PROJECT, "user-proj-admin", ProjectMemberRole.MEMBER);
+                    }
+                });
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.revokeMember(lead, PROJECT, "user-proj-admin", "unauthorized");
+                    }
+                });
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.changeRole(lead, PROJECT, "user-admin", ProjectMemberRole.MEMBER);
+                    }
+                });
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.revokeMember(lead, PROJECT, "user-admin", "unauthorized");
+                    }
+                });
+
+        // 4. Even a project-only ADMIN cannot revoke a genuine TENANT_ADMIN
+        final AuthPrincipal projAdminPrincipal = AuthPrincipal.builder()
+                .principalId("user-proj-admin").tenantId(TENANT).build();
+        assertThrowsCode(HarnessAuthorizationException.class, HarnessAuthorizationException.ERROR_FORBIDDEN,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        service.revokeMember(projAdminPrincipal, PROJECT, "user-admin", "unauthorized");
+                    }
+                });
+
+        // 5. Genuine TENANT_ADMIN revoking user-admin from one project MUST NEVER wipe pre-existing TENANT_ADMIN grant!
+        service.revokeMember(rootAdmin, PROJECT, "user-admin", "rotated-off-project");
+        Assert.assertTrue("Pre-existing TENANT_ADMIN role must survive single-project revocation",
+                rbac.listRoles(TENANT, "user-admin").contains(TenantRole.TENANT_ADMIN));
+    }
+
+    @Test
+    public void f2CrossProjectRbacIsolationPreventsNonMemberBypassAndRoleBleed() {
+        final String projectBeta = "proj-beta";
+        rbac.grantRole(TENANT, "user-admin", TenantRole.TENANT_ADMIN, "tenant-ops", "bootstrap");
+
+        // Bob is ACTIVE MEMBER in proj-alpha, NOT a member of proj-beta.
+        service.seedActiveMember(TENANT, PROJECT, "user-bob", "Bob", "bob@example.com",
+                ProjectMemberRole.MEMBER, "user-admin");
+        // Liam (user-lead) is ACTIVE PROJECT_LEAD (WORK_OWNER) in proj-alpha, and ONLY MEMBER in proj-beta.
+        service.seedActiveMember(TENANT, projectBeta, "user-lead", "Liam", "liam@example.com",
+                ProjectMemberRole.MEMBER, "user-admin");
+
+        // (a) Bob has MEMBER in ai4j_harness_tenant_roles from proj-alpha, yet MUST be denied on proj-beta!
+        Assert.assertTrue(rbac.listRoles(TENANT, "user-bob").contains(TenantRole.MEMBER));
+        AuthorizationDecision bobAlphaRead = rbac.evaluate(AuthorizationRequest.builder()
+                .principal(bob)
+                .targetTenantId(TENANT)
+                .action(AuthAction.READ_LEDGER)
+                .resourceType("project")
+                .resourceId(PROJECT)
+                .attribute("projectId", PROJECT)
+                .build());
+        Assert.assertTrue(bobAlphaRead.isAllowed());
+
+        AuthorizationDecision bobBetaRead = rbac.evaluate(AuthorizationRequest.builder()
+                .principal(bob)
+                .targetTenantId(TENANT)
+                .action(AuthAction.READ_LEDGER)
+                .resourceType("project")
+                .resourceId(projectBeta)
+                .attribute("projectId", projectBeta)
+                .build());
+        Assert.assertFalse("Non-member of proj-beta must be denied even if active in proj-alpha",
+                bobBetaRead.isAllowed());
+        Assert.assertEquals(ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE, bobBetaRead.getErrorCode());
+
+        // (b) Liam has WORK_OWNER in ai4j_harness_tenant_roles from proj-alpha, yet MUST NOT get WORK_OWNER actions on proj-beta!
+        Assert.assertTrue(rbac.listRoles(TENANT, "user-lead").contains(TenantRole.WORK_OWNER));
+        AuthorizationDecision leadAlphaResolve = rbac.evaluate(AuthorizationRequest.builder()
+                .principal(lead)
+                .targetTenantId(TENANT)
+                .action(AuthAction.RESOLVE_DECISION)
+                .resourceType("project")
+                .resourceId(PROJECT)
+                .attribute("projectId", PROJECT)
+                .build());
+        Assert.assertTrue("PROJECT_LEAD in proj-alpha should be allowed WORK_OWNER action in proj-alpha",
+                leadAlphaResolve.isAllowed());
+
+        AuthorizationDecision leadBetaRead = rbac.evaluate(AuthorizationRequest.builder()
+                .principal(lead)
+                .targetTenantId(TENANT)
+                .action(AuthAction.READ_LEDGER)
+                .resourceType("project")
+                .resourceId(projectBeta)
+                .attribute("projectId", projectBeta)
+                .build());
+        Assert.assertTrue("MEMBER in proj-beta should be allowed READ_LEDGER in proj-beta", leadBetaRead.isAllowed());
+
+        AuthorizationDecision leadBetaResolve = rbac.evaluate(AuthorizationRequest.builder()
+                .principal(lead)
+                .targetTenantId(TENANT)
+                .action(AuthAction.RESOLVE_DECISION)
+                .resourceType("project")
+                .resourceId(projectBeta)
+                .attribute("projectId", projectBeta)
+                .build());
+        Assert.assertFalse("PROJECT_LEAD from proj-alpha must NOT bleed WORK_OWNER privileges into proj-beta",
+                leadBetaResolve.isAllowed());
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_FORBIDDEN, leadBetaResolve.getErrorCode());
+
+        // (c) Genuine TENANT_ADMIN is still permitted on proj-beta.
+        AuthorizationDecision adminBeta = rbac.evaluate(AuthorizationRequest.builder()
+                .principal(admin)
+                .targetTenantId(TENANT)
+                .action(AuthAction.RESOLVE_DECISION)
+                .resourceType("project")
+                .resourceId(projectBeta)
+                .attribute("projectId", projectBeta)
+                .build());
+        Assert.assertTrue("Genuine TENANT_ADMIN must remain permitted on proj-beta", adminBeta.isAllowed());
+    }
+
+    @Test
+    public void f3PrivateTaskWithProjectScopeAndClaimedExecutionNeverLeaksIntoHandoffExport() {
+        service.seedActiveMember(TENANT, PROJECT, "user-bob", "Bob", "bob@example.com",
+                ProjectMemberRole.MEMBER, "user-admin");
+        service.bindDeviceToMember(bob, PROJECT, "dev-bob-priv", "user-bob");
+
+        final String privateTaskId;
+        final String privateExecId;
+        try (TenantContext.Scope ignored = TenantContext.open(TENANT)) {
+            Map<String, Object> privMeta = new LinkedHashMap<String, Object>();
+            privMeta.put("visibility", "PRIVATE");
+            privMeta.put("privateSession", Boolean.TRUE);
+            TaskRecord privateTask = gateway.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(PROJECT)
+                    .title("Private draft inside project scope")
+                    .targetNodeId("dev-bob-priv")
+                    .metadata(privMeta)
+                    .build(), HarnessActor.human("user-bob"));
+            privateTaskId = privateTask.getTaskId();
+            gateway.transitionTask(privateTaskId, TaskStatus.ACTIVE, null, HarnessActor.human("user-bob"));
+
+            ExecutionRecord privExec = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .taskId(privateTaskId)
+                    .scopeKey(PROJECT)
+                    .targetNodeId("dev-bob-priv")
+                    .build(), HarnessActor.human("user-bob"));
+            ExecutionRecord claimedPriv = gateway.claimExecution(
+                    privExec.getExecutionId(), "edge-worker:dev-bob-priv", 60_000L);
+            privateExecId = claimedPriv.getExecutionId();
+        }
+        Assert.assertNotNull(privateTaskId);
+        Assert.assertNotNull(privateExecId);
+
+        ProjectMemberRevokeResult revokeResult = service.revokeMember(admin, PROJECT, "user-bob", "offboarded");
+        Assert.assertEquals("Private task execution with scopeKey=PROJECT must produce ZERO handoff exports",
+                0, revokeResult.getHandoffExports().size());
+        Assert.assertEquals(0, revokeResult.getActiveTaskCount());
+    }
+
+    @Test
+    public void f4AcceptingInviteAsAlreadyActiveMemberRejectedWithoutConsumingInviteOrDriftingRbac() {
+        verifyAlreadyActiveInviteRejection(service, jdbcMemberStore, rbac, admin, lead, bob, PROJECT);
+
+        InMemoryProjectMemberStore memStore = new InMemoryProjectMemberStore();
+        ProjectMemberService memService = new ProjectMemberService(
+                memStore, null, null, null, "center-mem", fakeClock::get);
+        memService.seedActiveMember(TENANT, "proj-f4-mem", "user-admin", "Alice", "alice@example.com",
+                ProjectMemberRole.ADMIN, "bootstrap");
+        memService.seedActiveMember(TENANT, "proj-f4-mem", "user-lead", "Liam", "liam@example.com",
+                ProjectMemberRole.PROJECT_LEAD, "user-admin");
+        verifyAlreadyActiveInviteRejection(memService, memStore, null, admin, lead, bob, "proj-f4-mem");
+    }
+
+    private void verifyAlreadyActiveInviteRejection(final ProjectMemberService targetService,
+                                                    ProjectMemberStore targetStore,
+                                                    JdbcRbacAuthorizer targetRbac,
+                                                    AuthPrincipal issuer,
+                                                    final AuthPrincipal alreadyActiveLead,
+                                                    AuthPrincipal newcomer,
+                                                    String projectId) {
+        final ProjectInviteIssueResult openDowngradeInvite = targetService.createInvite(issuer, projectId,
+                ProjectInviteCreateRequest.builder()
+                        .role(ProjectMemberRole.MEMBER)
+                        .requiresApproval(true)
+                        .ttlSeconds(300L)
+                        .build());
+
+        assertThrowsCode(HarnessConflictException.class, ProjectMemberService.ERROR_MEMBER_ALREADY_ACTIVE,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        targetService.acceptInvite(alreadyActiveLead, openDowngradeInvite.getToken());
+                    }
+                });
+
+        // Membership and RBAC grant for already-active PROJECT_LEAD MUST remain completely unchanged.
+        ProjectMemberRecord intact = targetStore.findMember(TENANT, projectId, alreadyActiveLead.getPrincipalId());
+        Assert.assertNotNull(intact);
+        Assert.assertEquals(ProjectMemberStatus.ACTIVE, intact.getStatus());
+        Assert.assertEquals(ProjectMemberRole.PROJECT_LEAD, intact.getRole());
+        if (targetRbac != null) {
+            Assert.assertTrue(targetRbac.listRoles(TENANT, alreadyActiveLead.getPrincipalId())
+                    .contains(TenantRole.WORK_OWNER));
+        }
+
+        // The invite MUST remain unconsumed (PENDING) so a genuine newcomer can still accept it.
+        ProjectInviteRecord unconsumed = targetStore.findInviteById(TENANT, openDowngradeInvite.getInvite().getInviteId());
+        Assert.assertNotNull(unconsumed);
+        Assert.assertEquals(ProjectInviteStatus.PENDING, unconsumed.getStatus());
+
+        ProjectMemberRecord newcomerJoined = targetService.acceptInvite(newcomer, openDowngradeInvite.getToken());
+        Assert.assertEquals(ProjectMemberStatus.PENDING_APPROVAL, newcomerJoined.getStatus());
     }
 
     @Test

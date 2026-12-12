@@ -395,6 +395,81 @@ public class HarnessProjectMemberControllerMockMvcTest {
     }
 
     @Test
+    public void projectLeadPrivilegeEscalationAndAlreadyActiveInviteHttpGuards() throws Exception {
+        // Seed Charlie as active PROJECT_LEAD and persist genuine TENANT_ADMIN for Alice.
+        rbac.grantRole(TENANT, "user-alice", TenantRole.TENANT_ADMIN, "ops", "bootstrap");
+        memberService.seedActiveMember(TENANT, PROJECT, "user-charlie", "Charlie", "charlie@example.com",
+                ProjectMemberRole.PROJECT_LEAD, "user-alice");
+
+        // F1 over HTTP: PROJECT_LEAD cannot invite ADMIN (403 AUTH_FORBIDDEN)
+        MvcResult leadInviteAdmin = mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/" + PROJECT + "/invites")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"ADMIN\",\"targetPrincipalId\":\"user-bob\"}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                readJsonMap(leadInviteAdmin).get("errorCode"));
+
+        // F1 over HTTP: PROJECT_LEAD cannot self-promote to ADMIN (403 AUTH_FORBIDDEN)
+        MvcResult leadSelfPromote = mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/" + PROJECT + "/members/user-charlie/role")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"ADMIN\"}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                readJsonMap(leadSelfPromote).get("errorCode"));
+
+        // F1 over HTTP: PROJECT_LEAD cannot demote or revoke ADMIN/TENANT_ADMIN Alice (403 AUTH_FORBIDDEN)
+        MvcResult leadDemoteAdmin = mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/" + PROJECT + "/members/user-alice/role")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"MEMBER\"}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                readJsonMap(leadDemoteAdmin).get("errorCode"));
+
+        MvcResult leadRevokeAdmin = mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/" + PROJECT + "/members/user-alice/revoke")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"takeover\"}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                readJsonMap(leadRevokeAdmin).get("errorCode"));
+
+        // F4 over HTTP: Already-ACTIVE Charlie accepting an open MEMBER invite -> 409 MEMBER_ALREADY_ACTIVE, invite stays usable!
+        MvcResult openInvRes = mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/" + PROJECT + "/invites")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"MEMBER\",\"requiresApproval\":true,\"ttlSeconds\":300}"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        String openToken = String.valueOf(readJsonMap(openInvRes).get("token"));
+
+        MvcResult activeAcceptRes = mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/invites/" + openToken + "/accept")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken))
+                .andExpect(MockMvcResultMatchers.status().isConflict())
+                .andReturn();
+        Assert.assertEquals(ProjectMemberService.ERROR_MEMBER_ALREADY_ACTIVE,
+                readJsonMap(activeAcceptRes).get("errorCode"));
+
+        // Unconsumed open invite can still be accepted by newcomer Bob!
+        mockMvc.perform(MockMvcRequestBuilders.post(
+                        "/api/harness/projects/invites/" + openToken + "/accept")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+    }
+
+    @Test
     public void autoConfigurationWiresJdbcProjectMemberStoreServiceAndController() {
         final JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:w07_autoconf_" + UUID.randomUUID().toString().replace("-", "")

@@ -106,14 +106,20 @@ public final class InMemoryProjectMemberStore implements ProjectMemberStore {
                             + ProjectMemberService.REINVITE_HINT_MISMATCH);
         }
 
+        String mKey = key(normTenant, invite.getProjectId(), normPrincipal);
+        ProjectMemberRecord existing = membersByKey.get(mKey);
+        if (existing != null && existing.getStatus() == ProjectMemberStatus.ACTIVE) {
+            throw new HarnessConflictException(ProjectMemberService.ERROR_MEMBER_ALREADY_ACTIVE,
+                    "Principal '" + normPrincipal + "' is already an ACTIVE member of project '"
+                            + invite.getProjectId() + "'");
+        }
+
         invite.setStatus(ProjectInviteStatus.ACCEPTED);
         invite.setAcceptedBy(normPrincipal);
         invite.setAcceptedAtEpochMs(nowEpochMs);
         invite.setUpdatedAtEpochMs(nowEpochMs);
         invite.setVersion(Math.max(1L, invite.getVersion()) + 1L);
 
-        String mKey = key(normTenant, invite.getProjectId(), normPrincipal);
-        ProjectMemberRecord existing = membersByKey.get(mKey);
         long nextGen = existing == null ? 1L : Math.max(1L, existing.getGrantGeneration()) + 1L;
         long nextVer = existing == null ? 1L : Math.max(1L, existing.getVersion()) + 1L;
         ProjectMemberStatus nextStatus = invite.isRequiresApproval()

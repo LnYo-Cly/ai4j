@@ -33,6 +33,7 @@ public final class ProjectMemberService {
     public static final String ERROR_INVITE_PRINCIPAL_MISMATCH = "INVITE_PRINCIPAL_MISMATCH";
     public static final String ERROR_MEMBER_NOT_FOUND = "MEMBER_NOT_FOUND";
     public static final String ERROR_MEMBER_NOT_ACTIVE = "MEMBER_NOT_ACTIVE";
+    public static final String ERROR_MEMBER_ALREADY_ACTIVE = "MEMBER_ALREADY_ACTIVE";
     public static final String ERROR_MEMBER_STATE_INVALID = "MEMBER_STATE_INVALID";
     public static final String ERROR_MEMBER_REVOKED_REINVITE_REQUIRED = "MEMBER_REVOKED_REINVITE_REQUIRED";
 
@@ -129,6 +130,10 @@ public final class ProjectMemberService {
         String tenantId = requireProjectManager(caller, null, normProject);
         ProjectInviteCreateRequest req = request == null ? new ProjectInviteCreateRequest() : request;
         ProjectMemberRole role = req.getRole() == null ? ProjectMemberRole.MEMBER : req.getRole();
+        if (role.isProjectAdmin() && !isProjectAdminOrTenantAdmin(tenantId, normProject, caller)) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                    "PROJECT_LEAD cannot invite or grant ADMIN role on project '" + normProject + "'");
+        }
 
         long now = clock.getAsLong();
         long expiresAt;
@@ -215,6 +220,11 @@ public final class ProjectMemberService {
             throw new HarnessConflictException(ERROR_MEMBER_STATE_INVALID,
                     "Member must be PENDING_APPROVAL to approve, current status: " + existing.getStatus());
         }
+        if (existing.getRole() != null && existing.getRole().isProjectAdmin()
+                && !isProjectAdminOrTenantAdmin(tenantId, normProject, caller)) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                    "PROJECT_LEAD cannot approve an ADMIN member on project '" + normProject + "'");
+        }
         long now = clock.getAsLong();
         ProjectMemberRecord updated = existing.toBuilder()
                 .status(ProjectMemberStatus.ACTIVE)
@@ -249,6 +259,7 @@ public final class ProjectMemberService {
             throw new HarnessConflictException(ERROR_MEMBER_REVOKED_REINVITE_REQUIRED,
                     "Cannot change role of revoked member '" + normTarget + "'. " + REINVITE_HINT_REVOKED);
         }
+        enforceRoleHierarchyForMutation(tenantId, normProject, caller, normTarget, existing.getRole(), newRole, "change role of");
         ProjectMemberRole previousRole = existing.getRole();
         long now = clock.getAsLong();
         ProjectMemberRecord updated = existing.toBuilder()
@@ -281,6 +292,7 @@ public final class ProjectMemberService {
             throw new HarnessValidationException(ERROR_MEMBER_NOT_FOUND,
                     "Project member not found: " + normTarget);
         }
+        enforceRoleHierarchyForMutation(tenantId, normProject, caller, normTarget, existing.getRole(), null, "revoke");
 
         long now = clock.getAsLong();
         String effectiveReason = HarnessSupport.trimToNull(reason) == null ? "revoked" : reason.trim();
@@ -558,15 +570,67 @@ public final class ProjectMemberService {
         return false;
     }
 
+    private boolean isPrincipalTenantAdmin(String tenantId, String principalId) {
+        if (rbacAuthorizer == null || principalId == null) {
+            return false;
+        }
+        return rbacAuthorizer.listRoles(tenantId, principalId).contains(TenantRole.TENANT_ADMIN);
+    }
+
+    private boolean isProjectAdminOrTenantAdmin(String tenantId, String projectId, AuthPrincipal caller) {
+        if (isTenantAdmin(tenantId, caller)) {
+            return true;
+        }
+        ProjectMemberRecord callerMember = store.findMember(tenantId, projectId, caller.getPrincipalId());
+        return callerMember != null
+                && callerMember.getStatus() == ProjectMemberStatus.ACTIVE
+                && callerMember.getRole() != null
+                && callerMember.getRole().isProjectAdmin();
+    }
+
+    private void enforceRoleHierarchyForMutation(String tenantId,
+                                                 String projectId,
+                                                 AuthPrincipal caller,
+                                                 String targetPrincipalId,
+                                                 ProjectMemberRole existingTargetRole,
+                                                 ProjectMemberRole requestedNewRole,
+                                                 String operationLabel) {
+        boolean callerIsTenantAdmin = isTenantAdmin(tenantId, caller);
+        boolean callerIsAdmin = isProjectAdminOrTenantAdmin(tenantId, projectId, caller);
+        if (requestedNewRole != null && requestedNewRole.isProjectAdmin() && !callerIsAdmin) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                    "PROJECT_LEAD cannot promote '" + targetPrincipalId + "' to ADMIN on project '" + projectId + "'");
+        }
+        if (existingTargetRole != null && existingTargetRole.isProjectAdmin() && !callerIsAdmin) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                    "PROJECT_LEAD cannot " + operationLabel + " ADMIN member '" + targetPrincipalId
+                            + "' on project '" + projectId + "'");
+        }
+        if (isPrincipalTenantAdmin(tenantId, targetPrincipalId) && !callerIsTenantAdmin) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                    "Caller '" + caller.getPrincipalId() + "' cannot " + operationLabel
+                            + " TENANT_ADMIN principal '" + targetPrincipalId + "'");
+        }
+    }
+
+    private static TenantRole safeProjectMappedRole(ProjectMemberRole role) {
+        if (role == null) {
+            return null;
+        }
+        TenantRole mapped = role.toTenantRole();
+        return mapped == TenantRole.TENANT_ADMIN ? TenantRole.WORK_OWNER : mapped;
+    }
+
     private void syncRbacGrant(String tenantId,
                                String projectId,
                                String principalId,
                                ProjectMemberRole role,
                                String grantedBy) {
-        if (rbacAuthorizer == null || role == null) {
+        TenantRole mapped = safeProjectMappedRole(role);
+        if (rbacAuthorizer == null || mapped == null) {
             return;
         }
-        rbacAuthorizer.grantRole(tenantId, principalId, role.toTenantRole(), "project:" + projectId, grantedBy);
+        rbacAuthorizer.grantRole(tenantId, principalId, mapped, "project:" + projectId, grantedBy);
     }
 
     private void reconcileRbacRoles(String tenantId,
@@ -578,13 +642,15 @@ public final class ProjectMemberService {
         if (rbacAuthorizer == null) {
             return;
         }
-        if (newRole != null) {
-            rbacAuthorizer.grantRole(tenantId, principalId, newRole.toTenantRole(), "project:" + projectId, actorId);
+        TenantRole newMapped = safeProjectMappedRole(newRole);
+        TenantRole prevMapped = safeProjectMappedRole(previousRole);
+        if (newMapped != null) {
+            rbacAuthorizer.grantRole(tenantId, principalId, newMapped, "project:" + projectId, actorId);
         }
-        if (previousRole != null && (newRole == null || previousRole.toTenantRole() != newRole.toTenantRole())) {
+        if (prevMapped != null && prevMapped != newMapped) {
             Set<TenantRole> stillNeeded = remainingActiveTenantRoles(tenantId, principalId);
-            if (!stillNeeded.contains(previousRole.toTenantRole())) {
-                rbacAuthorizer.revokeRole(tenantId, principalId, previousRole.toTenantRole());
+            if (!stillNeeded.contains(prevMapped)) {
+                rbacAuthorizer.revokeRole(tenantId, principalId, prevMapped);
             }
         }
     }
@@ -598,13 +664,16 @@ public final class ProjectMemberService {
         }
         Set<TenantRole> stillNeeded = remainingActiveTenantRoles(tenantId, principalId);
         boolean anyRevoked = false;
-        if (previousRole != null && !stillNeeded.contains(previousRole.toTenantRole())) {
-            anyRevoked |= rbacAuthorizer.revokeRole(tenantId, principalId, previousRole.toTenantRole());
+        TenantRole prevMapped = safeProjectMappedRole(previousRole);
+        if (prevMapped != null && !stillNeeded.contains(prevMapped)) {
+            anyRevoked |= rbacAuthorizer.revokeRole(tenantId, principalId, prevMapped);
         }
         if (stillNeeded.isEmpty()) {
             Set<TenantRole> currentRoles = rbacAuthorizer.listRoles(tenantId, principalId);
             for (TenantRole role : currentRoles) {
-                anyRevoked |= rbacAuthorizer.revokeRole(tenantId, principalId, role);
+                if (role != TenantRole.TENANT_ADMIN) {
+                    anyRevoked |= rbacAuthorizer.revokeRole(tenantId, principalId, role);
+                }
             }
         }
         return anyRevoked;
@@ -614,7 +683,10 @@ public final class ProjectMemberService {
         EnumSet<TenantRole> roles = EnumSet.noneOf(TenantRole.class);
         for (ProjectMemberRecord rec : store.listMembershipsForPrincipal(tenantId, principalId)) {
             if (rec != null && rec.getStatus() == ProjectMemberStatus.ACTIVE && rec.getRole() != null) {
-                roles.add(rec.getRole().toTenantRole());
+                TenantRole mapped = safeProjectMappedRole(rec.getRole());
+                if (mapped != null) {
+                    roles.add(mapped);
+                }
             }
         }
         return roles;

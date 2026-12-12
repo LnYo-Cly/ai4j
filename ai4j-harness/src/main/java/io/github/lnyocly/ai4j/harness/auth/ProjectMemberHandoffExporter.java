@@ -54,8 +54,15 @@ final class ProjectMemberHandoffExporter {
         try (TenantContext.Scope ignored = TenantContext.open(tenantId)) {
             List<TaskRecord> allTasks = gateway.listTasks();
             Map<String, TaskRecord> projectTasks = new LinkedHashMap<String, TaskRecord>();
+            Set<String> privateTaskIds = new LinkedHashSet<String>();
             for (TaskRecord task : allTasks) {
-                if (task == null || isPrivateScopeOrMetadata(task.getScopeKey(), task.getMetadata())) {
+                if (task == null) {
+                    continue;
+                }
+                if (isPrivateScopeOrMetadata(task.getScopeKey(), task.getMetadata())) {
+                    if (task.getTaskId() != null) {
+                        privateTaskIds.add(task.getTaskId());
+                    }
                     continue;
                 }
                 if (belongsToProject(task, projectId)) {
@@ -67,6 +74,9 @@ final class ProjectMemberHandoffExporter {
             List<ExecutionRecord> allExecutions = gateway.listExecutions();
             for (ExecutionRecord exec : allExecutions) {
                 if (exec == null || !isActiveExecution(exec.getStatus())) {
+                    continue;
+                }
+                if (exec.getTaskId() != null && privateTaskIds.contains(exec.getTaskId())) {
                     continue;
                 }
                 TaskRecord task = exec.getTaskId() == null ? null : projectTasks.get(exec.getTaskId());

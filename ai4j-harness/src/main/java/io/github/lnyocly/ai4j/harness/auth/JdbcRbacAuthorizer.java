@@ -399,47 +399,63 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
 
         EnumSet<TenantRole> effectiveRoles = EnumSet.noneOf(TenantRole.class);
         Set<TenantRole> persistedRoles = listRoles(targetTenant, principal.getPrincipalId());
-        effectiveRoles.addAll(persistedRoles);
 
+        if (memberStore != null && projectId != null) {
+            ProjectMemberRecord member = memberStore.findMember(
+                    targetTenant, projectId, principal.getPrincipalId());
+            if (member != null && member.getStatus() == ProjectMemberStatus.REVOKED) {
+                return AuthorizationDecision.deny(
+                        ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                        "principal '" + principal.getPrincipalId()
+                                + "' is not ACTIVE in project '" + projectId
+                                + "' (status=" + member.getStatus() + ")");
+            }
+            boolean isGenuineTenantAdmin = persistedRoles.contains(TenantRole.TENANT_ADMIN)
+                    || (mergePrincipalRoles && principal.hasRole(TenantRole.TENANT_ADMIN));
+            if (isGenuineTenantAdmin) {
+                if (isRoleAllowed(TenantRole.TENANT_ADMIN, action)) {
+                    return AuthorizationDecision.allow("granted by role TENANT_ADMIN");
+                }
+            }
+            if (member == null || member.getStatus() != ProjectMemberStatus.ACTIVE) {
+                return AuthorizationDecision.deny(
+                        ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                        "principal '" + principal.getPrincipalId()
+                                + "' is not an ACTIVE member of project '" + projectId + "'");
+            }
+            TenantRole projectRole = member.getRole() == null ? null : member.getRole().toTenantRole();
+            if (projectRole != null && isRoleAllowed(projectRole, action)) {
+                return AuthorizationDecision.allow("granted by project role " + member.getRole().name());
+            }
+            return AuthorizationDecision.deny(
+                    HarnessAuthorizationException.ERROR_FORBIDDEN,
+                    "project role " + member.getRole() + " in project '" + projectId
+                            + "' do not permit action " + action.name());
+        }
+
+        effectiveRoles.addAll(persistedRoles);
         boolean allowMergedPrincipalRoles = mergePrincipalRoles;
-        if (memberStore != null) {
-            if (projectId != null) {
-                ProjectMemberRecord member = memberStore.findMember(
-                        targetTenant, projectId, principal.getPrincipalId());
-                if (member != null) {
-                    if (member.getStatus() != ProjectMemberStatus.ACTIVE) {
-                        return AuthorizationDecision.deny(
-                                ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
-                                "principal '" + principal.getPrincipalId()
-                                        + "' is not ACTIVE in project '" + projectId
-                                        + "' (status=" + member.getStatus() + ")");
+        if (memberStore != null && persistedRoles.isEmpty()) {
+            List<ProjectMemberRecord> memberships = memberStore.listMembershipsForPrincipal(
+                    targetTenant, principal.getPrincipalId());
+            boolean hasActive = false;
+            boolean hasRevoked = false;
+            for (ProjectMemberRecord rec : memberships) {
+                if (rec.getStatus() == ProjectMemberStatus.ACTIVE) {
+                    hasActive = true;
+                    if (rec.getRole() != null) {
+                        effectiveRoles.add(rec.getRole().toTenantRole());
                     }
-                    if (member.getRole() != null) {
-                        effectiveRoles.add(member.getRole().toTenantRole());
-                    }
+                } else if (rec.getStatus() == ProjectMemberStatus.REVOKED) {
+                    hasRevoked = true;
                 }
-            } else if (persistedRoles.isEmpty()) {
-                List<ProjectMemberRecord> memberships = memberStore.listMembershipsForPrincipal(
-                        targetTenant, principal.getPrincipalId());
-                boolean hasActive = false;
-                boolean hasRevoked = false;
-                for (ProjectMemberRecord rec : memberships) {
-                    if (rec.getStatus() == ProjectMemberStatus.ACTIVE) {
-                        hasActive = true;
-                        if (rec.getRole() != null) {
-                            effectiveRoles.add(rec.getRole().toTenantRole());
-                        }
-                    } else if (rec.getStatus() == ProjectMemberStatus.REVOKED) {
-                        hasRevoked = true;
-                    }
-                }
-                if (hasRevoked && !hasActive) {
-                    allowMergedPrincipalRoles = false;
-                    return AuthorizationDecision.deny(
-                            ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
-                            "principal '" + principal.getPrincipalId()
-                                    + "' membership has been revoked in tenant '" + targetTenant + "'");
-                }
+            }
+            if (hasRevoked && !hasActive) {
+                allowMergedPrincipalRoles = false;
+                return AuthorizationDecision.deny(
+                        ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                        "principal '" + principal.getPrincipalId()
+                                + "' membership has been revoked in tenant '" + targetTenant + "'");
             }
         }
 

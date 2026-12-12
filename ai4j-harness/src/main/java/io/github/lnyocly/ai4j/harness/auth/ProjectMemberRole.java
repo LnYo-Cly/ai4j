@@ -10,7 +10,7 @@ public enum ProjectMemberRole {
     MEMBER(false, TenantRole.MEMBER),
     PROJECT_LEAD(true, TenantRole.WORK_OWNER),
     REVIEWER(false, TenantRole.MEMBER),
-    ADMIN(true, TenantRole.TENANT_ADMIN);
+    ADMIN(true, TenantRole.WORK_OWNER);
 
     private final boolean projectManager;
     private final TenantRole mappedTenantRole;
@@ -25,7 +25,16 @@ public enum ProjectMemberRole {
         return projectManager;
     }
 
-    /** Maps this project-level role to the corresponding tenant RBAC {@link TenantRole}. */
+    /** True for project-level administrators (distinct from tenant-wide {@link TenantRole#TENANT_ADMIN}). */
+    public boolean isProjectAdmin() {
+        return this == ADMIN;
+    }
+
+    /**
+     * Maps this project-level role to the corresponding project-scoped RBAC {@link TenantRole}.
+     * Project {@link #ADMIN} intentionally maps to {@link TenantRole#WORK_OWNER} so project-scoped
+     * grants never escalate to tenant-wide {@link TenantRole#TENANT_ADMIN}.
+     */
     public TenantRole toTenantRole() {
         return mappedTenantRole;
     }

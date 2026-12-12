@@ -251,6 +251,15 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                                             + ProjectMemberService.REINVITE_HINT_MISMATCH);
                         }
 
+                        ProjectMemberRecord existing = selectMember(
+                                connection, ProjectMemberSql.SQL_SELECT_MEMBER_FOR_UPDATE,
+                                activeTenant, invite.getProjectId(), normPrincipal);
+                        if (existing != null && existing.getStatus() == ProjectMemberStatus.ACTIVE) {
+                            throw new HarnessConflictException(ProjectMemberService.ERROR_MEMBER_ALREADY_ACTIVE,
+                                    "Principal '" + normPrincipal + "' is already an ACTIVE member of project '"
+                                            + invite.getProjectId() + "'");
+                        }
+
                         int consumed;
                         try (PreparedStatement st = connection.prepareStatement(ProjectMemberSql.SQL_CONSUME_INVITE_CAS)) {
                             st.setString(1, normPrincipal);
@@ -265,9 +274,6 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                                     "Project invite was concurrently consumed");
                         }
 
-                        ProjectMemberRecord existing = selectMember(
-                                connection, ProjectMemberSql.SQL_SELECT_MEMBER_FOR_UPDATE,
-                                activeTenant, invite.getProjectId(), normPrincipal);
                         long nextGen = existing == null ? 1L : Math.max(1L, existing.getGrantGeneration()) + 1L;
                         long nextVer = existing == null ? 1L : Math.max(1L, existing.getVersion()) + 1L;
                         ProjectMemberStatus nextStatus = invite.isRequiresApproval()
