@@ -391,6 +391,7 @@ export class DesktopDaemonClient {
   getDeliveryCertificate(taskId: string, submissionId?: string): Promise<T.DeliveryCertificate> { return this.post("/harness/delivery/certificate", { taskId, submissionId }) }
   answerEscalation(input: { escalationId: string; answer?: string; selectedOption?: string; rationale?: string }): Promise<{ escalation: unknown }> { return this.post("/harness/escalation/answer", input) }
   steerExecution(executionId: string, instructions: string, expectedVersion?: number): Promise<{ steer: unknown }> { return this.post("/harness/steer", { executionId, instructions, expectedVersion }) }
+  resolveSyncConflict(conflictId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> { return this.post("/harness/conflict/resolve", { conflictId, ...payload }) }
   explainEntity(entityRef: string): Promise<{ explanation: T.HarnessBlockerExplanation | null }> { return this.post("/harness/explain", { entityRef }) }
   createHarnessWork(title: string, goal?: string, verticalKind?: string): Promise<{ work: unknown }> { return this.post("/harness/work/create", { title, goal, verticalKind }) }
   createHarnessTodo(title: string, notes?: string, verticalKind?: string): Promise<{ todo: unknown }> { return this.post("/harness/todo/create", { title, notes, verticalKind }) }

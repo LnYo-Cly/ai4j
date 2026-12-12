@@ -1,3 +1,4 @@
+import type { AsyncSyncConflictItem, SyncConflictState, SyncFieldConflict } from "../lib/workbenchOverview"
 import type { HarnessTask } from "../types"
 
 export type IcebergInboxCategory = "escalation" | "decision" | "approval" | "exception"
@@ -18,6 +19,10 @@ export interface IcebergInboxItem {
   question?: string | null; options?: string[]; recommendedOption?: string | null
   chosenOption?: string | null; rationale?: string | null; alternatives?: string[]
   blockedReason?: string | null; error?: string | null
+  code?: string | null; localBranch?: string | null; remoteBranch?: string | null
+  takenOverBy?: string | null; staleLeaseEpoch?: number | null; currentLeaseEpoch?: number | null
+  localWorkPreserved?: boolean; hasLocalChanges?: boolean; fieldConflicts?: SyncFieldConflict[]
+  syncState?: SyncConflictState
 }
 
 export interface IcebergInboxCounts {
@@ -32,7 +37,7 @@ export interface IcebergWorkspaceInboxSummary {
 
 export interface IcebergGlobalInboxResponse {
   workspacesScanned: number; totalCount: number; counts: IcebergInboxCounts
-  items: IcebergInboxItem[]; workspaceSummaries?: IcebergWorkspaceInboxSummary[]
+  items: IcebergInboxItem[]; syncConflicts?: AsyncSyncConflictItem[]; workspaceSummaries?: IcebergWorkspaceInboxSummary[]
 }
 
 export interface IcebergEnrichedTask extends HarnessTask {

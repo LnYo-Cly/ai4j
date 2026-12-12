@@ -236,6 +236,8 @@ public class HttpFleetServer implements AutoCloseable {
             }
             Object result = work.execute();
             writeJson(exchange, 200, result);
+        } catch (LeaseEpochFencingSupport.LeaseEpochFencedException ex) {
+            writeJson(exchange, 409, ex.toErrorPayload());
         } catch (HarnessConflictException ex) {
             writeJson(exchange, 409, errorPayload(ex.getErrorCode(), "conflict", ex.getMessage()));
         } catch (HarnessValidationException ex) {

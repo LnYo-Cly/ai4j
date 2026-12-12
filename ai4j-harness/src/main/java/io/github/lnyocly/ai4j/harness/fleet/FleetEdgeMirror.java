@@ -68,6 +68,36 @@ public class FleetEdgeMirror {
         }
     }
 
+    /** Buffers an offline progress or evidence event keyed by {@code (executionId, leaseEpoch, sourceEventId)}. */
+    public void recordOfflineProgressEvent(String executionId,
+                                           long leaseEpoch,
+                                           String sourceEventId,
+                                           String kind,
+                                           String summary,
+                                           Map<String, Object> payload) {
+        String key = LeaseEpochFencingSupport.compositeEventKey(executionId, leaseEpoch, sourceEventId);
+        Map<String, Object> body = payload == null
+                ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(payload);
+        body.put("executionId", executionId);
+        body.put("leaseEpoch", Long.valueOf(leaseEpoch));
+        body.put("sourceEventId", sourceEventId);
+        body.put("kind", kind == null ? LeaseEpochFencingSupport.KIND_PROGRESS : kind);
+        if (summary != null) {
+            body.put("summary", summary);
+        }
+        localEvents.add(HarnessEventRecord.builder()
+                .eventId(sourceEventId)
+                .entityType("EXECUTION")
+                .entityId(executionId)
+                .eventType(LeaseEpochFencingSupport.KIND_EVIDENCE.equalsIgnoreCase(kind)
+                        ? "execution.evidence" : "execution.progress")
+                .writerEpoch(leaseEpoch)
+                .idempotencyKey(key)
+                .timestampEpochMs(HarnessSupport.now())
+                .payload(body)
+                .build());
+    }
+
     public EdgeSyncResponse sync(EdgeSyncConflictPolicy policy) {
         EdgeSyncRequest request = EdgeSyncRequest.builder()
                 .nodeId(nodeId)
@@ -82,11 +112,12 @@ public class FleetEdgeMirror {
         EdgeSyncResponse response = transport.edgeSync(request);
         this.writerEpoch = response.getWriterEpoch();
         this.baseSyncSeq = response.getNewBaseSeq();
-        if (response.isSynced()) {
+        boolean hasFenced = response.getFencedWrites() != null && !response.getFencedWrites().isEmpty();
+        if (response.isSynced() && !hasFenced) {
             seedEntities(response.getMergedEntities());
             localEvents.clear();
         } else if (response.getResolutions() != null) {
-            // Advance non-conflicting entries while leaving conflicted local entities inspectable
+            // Advance non-conflicting entries while leaving conflicted/fenced local entities intact
             for (EdgeSyncResolution res : response.getResolutions()) {
                 if (res != null && res.getAction() != EdgeSyncResolution.Action.CONFLICT
                         && res.getResultingEntity() != null) {
@@ -94,6 +125,9 @@ public class FleetEdgeMirror {
                     baseEntities.put(key, res.getResultingEntity().copy());
                     localEntities.put(key, res.getResultingEntity().copy());
                 }
+            }
+            if (!hasFenced) {
+                localEvents.clear();
             }
         }
         return response;

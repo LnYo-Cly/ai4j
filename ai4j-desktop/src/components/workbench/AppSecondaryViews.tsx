@@ -15,7 +15,7 @@ import type { useShellChrome } from "@/hooks/useShellChrome"
 import type { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { extractRagModelsSettings } from "@/lib/knowledgeUtils"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
-import { mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
+import { mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution, type SyncConflictResolutionResult } from "@/lib/workbenchOverview"
 import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { NavPage, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
@@ -41,7 +41,7 @@ export interface AppSecondaryViewsProps {
   setNavPage: Dispatch<SetStateAction<NavPage>>; setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   onConsumeUpdateCheckToken: () => void; onClearKnowledgeFocus: () => void; onRefreshSettings: () => Promise<void>
   onOpenCommandPalette: () => void; onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string } | null) => void
-  onResolveConflict?: (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => Promise<void>
+  onResolveConflict?: (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution, options?: ConflictResolutionOptions) => Promise<SyncConflictResolutionResult | void>
   showToast: (msg: string) => void; children: React.ReactNode
 }
 
@@ -185,7 +185,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     if (navPage === "inbox") {
       return (
         <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
-          <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
+          <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
         </div>
       )
     }

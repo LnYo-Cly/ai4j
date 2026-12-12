@@ -18,6 +18,7 @@ import java.util.Set;
 public final class ThreeWayEntityMerger {
 
     private static final Set<String> IGNORED_SYNC_FIELDS = createIgnoredFields();
+    private static final Set<String> EDITABLE_TEXT_FIELDS = createEditableTextFields();
 
     private ThreeWayEntityMerger() {
     }
@@ -26,6 +27,23 @@ public final class ThreeWayEntityMerger {
         Set<String> set = new LinkedHashSet<String>();
         set.add("version");
         set.add("updatedAtEpochMs");
+        set.add("updatedBy");
+        set.add("lastUpdatedBy");
+        return set;
+    }
+
+    private static Set<String> createEditableTextFields() {
+        Set<String> set = new LinkedHashSet<String>();
+        set.add("title");
+        set.add("description");
+        set.add("spec");
+        set.add("goal");
+        set.add("plan");
+        set.add("summary");
+        set.add("body");
+        set.add("instructions");
+        set.add("acceptanceCriteria");
+        set.add("notes");
         return set;
     }
 
@@ -33,6 +51,15 @@ public final class ThreeWayEntityMerger {
                                      HarnessEntityRecord local,
                                      HarnessEntityRecord center,
                                      EdgeSyncConflictPolicy policy) {
+        return merge(base, local, center, policy, null, null);
+    }
+
+    public static MergeOutcome merge(HarnessEntityRecord base,
+                                     HarnessEntityRecord local,
+                                     HarnessEntityRecord center,
+                                     EdgeSyncConflictPolicy policy,
+                                     String localAuthorHint,
+                                     String remoteAuthorHint) {
         EdgeSyncConflictPolicy effectivePolicy = policy == null
                 ? EdgeSyncConflictPolicy.DETECT_AND_REPORT : policy;
         String entityType = pickNonNull(center == null ? null : center.getEntityType(),
@@ -92,6 +119,12 @@ public final class ThreeWayEntityMerger {
         long localVer = local == null ? 0L : local.getEntityVersion();
         long centerVer = center == null ? 0L : center.getEntityVersion();
 
+        Map<String, Object> baseMap = parsePayload(base);
+        Map<String, Object> localMap = parsePayload(local);
+        Map<String, Object> centerMap = parsePayload(center);
+        String resolvedLocalAuthor = resolveAuthor(localAuthorHint, localMap, "local");
+        String resolvedRemoteAuthor = resolveAuthor(remoteAuthorHint, centerMap, "center");
+
         String baseStatus = base == null ? null : base.getStatus();
         String localStatus = local == null ? null : local.getStatus();
         String centerStatus = center == null ? null : center.getStatus();
@@ -109,25 +142,29 @@ public final class ThreeWayEntityMerger {
                 mergedStatus = localStatus;
             } else {
                 mergedStatus = centerStatus;
+                List<String> statusDiff = buildDiffLines(baseStatus, localStatus, centerStatus);
                 conflicts.add(EdgeSyncConflict.builder()
                         .entityType(entityType)
                         .entityId(entityId)
                         .fieldPath("status")
+                        .field("status")
                         .baseValue(baseStatus)
                         .localValue(localStatus)
                         .centerValue(centerStatus)
+                        .remoteValue(centerStatus)
                         .baseVersion(baseVer)
                         .localVersion(localVer)
                         .centerVersion(centerVer)
+                        .localAuthor(resolvedLocalAuthor)
+                        .remoteAuthor(resolvedRemoteAuthor)
+                        .diffSummary(buildDiffSummary("status", baseStatus, localStatus, centerStatus))
+                        .diffLines(statusDiff)
+                        .editableField(false)
                         .reason("status diverged between local and center")
                         .resolution("UNRESOLVED")
                         .build());
             }
         }
-
-        Map<String, Object> baseMap = parsePayload(base);
-        Map<String, Object> localMap = parsePayload(local);
-        Map<String, Object> centerMap = parsePayload(center);
 
         Set<String> allFields = new LinkedHashSet<String>();
         allFields.addAll(baseMap.keySet());
@@ -177,12 +214,19 @@ public final class ThreeWayEntityMerger {
                             .entityType(entityType)
                             .entityId(entityId)
                             .fieldPath(field)
+                            .field(field)
                             .baseValue(bVal)
                             .localValue(lVal)
                             .centerValue(cVal)
+                            .remoteValue(cVal)
                             .baseVersion(baseVer)
                             .localVersion(localVer)
                             .centerVersion(centerVer)
+                            .localAuthor(resolvedLocalAuthor)
+                            .remoteAuthor(resolvedRemoteAuthor)
+                            .diffSummary(buildDiffSummary(field, bVal, lVal, cVal))
+                            .diffLines(buildDiffLines(bVal, lVal, cVal))
+                            .editableField(EDITABLE_TEXT_FIELDS.contains(field))
                             .reason("concurrent modification on field '" + field + "'")
                             .resolution("UNRESOLVED")
                             .build());
@@ -245,6 +289,94 @@ public final class ThreeWayEntityMerger {
         if (a != null) return a;
         if (b != null) return b;
         return c;
+    }
+
+    public static String resolveEntityAuthor(HarnessEntityRecord entity, String fallback) {
+        return resolveAuthor(null, parsePayload(entity), fallback);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String resolveAuthor(String explicitAuthor, Map<String, Object> payload, String fallback) {
+        if (explicitAuthor != null && !explicitAuthor.trim().isEmpty()) {
+            return explicitAuthor.trim();
+        }
+        String[] keys = new String[]{"updatedBy", "lastUpdatedBy", "author", "actor", "ownerId", "assignedAgentId"};
+        String found = firstAuthorKey(payload, keys);
+        if (found != null) {
+            return found;
+        }
+        Object metaObj = payload == null ? null : payload.get("metadata");
+        if (metaObj instanceof Map) {
+            found = firstAuthorKey((Map<String, Object>) metaObj, keys);
+            if (found != null) {
+                return found;
+            }
+        }
+        found = firstAuthorKey(payload, new String[]{"createdBy"});
+        if (found != null) {
+            return found;
+        }
+        return fallback;
+    }
+
+    private static String firstAuthorKey(Map<String, Object> map, String[] keys) {
+        if (map == null || map.isEmpty()) {
+            return null;
+        }
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val != null) {
+                String text = String.valueOf(val).trim();
+                if (!text.isEmpty()) {
+                    return text;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String buildDiffSummary(String field, Object baseVal, Object localVal, Object remoteVal) {
+        String b = stringify(baseVal);
+        String l = stringify(localVal);
+        String r = stringify(remoteVal);
+        int localLines = countLines(l);
+        int remoteLines = countLines(r);
+        if (localLines > 1 || remoteLines > 1 || countLines(b) > 1) {
+            return field + ": local (" + localLines + "L) vs remote (" + remoteLines + "L) diverged from base";
+        }
+        return field + ": base=\"" + truncate(b, 48) + "\" | local=\"" + truncate(l, 48)
+                + "\" | remote=\"" + truncate(r, 48) + "\"";
+    }
+
+    private static List<String> buildDiffLines(Object baseVal, Object localVal, Object remoteVal) {
+        List<String> lines = new ArrayList<String>();
+        String b = stringify(baseVal);
+        String l = stringify(localVal);
+        String r = stringify(remoteVal);
+        if (!b.isEmpty()) {
+            lines.add("base: " + b);
+        }
+        lines.add("local: " + l);
+        lines.add("remote: " + r);
+        return lines;
+    }
+
+    private static String stringify(Object val) {
+        return val == null ? "" : String.valueOf(val);
+    }
+
+    private static int countLines(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        return text.split("\\r?\\n", -1).length;
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null || s.length() <= max) {
+            return s == null ? "" : s;
+        }
+        return s.substring(0, Math.max(0, max - 3)) + "...";
     }
 
     public static final class MergeOutcome {

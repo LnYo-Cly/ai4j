@@ -16,7 +16,7 @@ export interface UseIcebergWorkbenchOptions {
   onOpenHarnessDrawer?: (taskId?: string | null) => void, onOpenControlPlane?: () => void
 }
 
-const EMPTY_INBOX: IcebergGlobalInboxResponse = { workspacesScanned: 0, totalCount: 0, counts: emptyInboxCounts(), items: [] }
+const EMPTY_INBOX: IcebergGlobalInboxResponse = { workspacesScanned: 0, totalCount: 0, counts: emptyInboxCounts(), items: [], syncConflicts: [] }
 const getAuthCenterProfiles = () => { try { return loadCenterProfiles().profiles.filter((p) => Boolean(p.accessToken?.trim())) } catch { return [] } }
 const makeCenterClient = (p: ReturnType<typeof getAuthCenterProfiles>[number]) =>
   new HarnessCenterClient({ baseUrl: p.baseUrl, basePath: p.basePath, accessToken: p.accessToken, tenantId: p.tenantId })
@@ -163,7 +163,7 @@ export function useIcebergWorkbench({
   }, [activeWorkspacePath, onSelectWorkspace, onOpenHarnessDrawer, onOpenControlPlane])
 
   return {
-    globalInbox, globalInboxLoading, refreshGlobalInbox, selectedDrawerTaskId, setSelectedDrawerTaskId,
+    globalInbox, syncConflicts: globalInbox.syncConflicts ?? [], globalInboxLoading, refreshGlobalInbox, selectedDrawerTaskId, setSelectedDrawerTaskId,
     showSecretEntryCard, setShowSecretEntryCard, localMicroCards, resumableTasks, archivedOriginTaskCount,
     getTaskRecoveryContext, formatTaskResumePrompt, ambientRunningCount, ambientPendingCount: localMicroCards.length,
     ...inboxHandlers, handleApproveTask, handleSaveSecretLocally, handleInspectTask,

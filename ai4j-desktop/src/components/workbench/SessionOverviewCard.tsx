@@ -66,7 +66,11 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
   const evidenceCount = p.harnessOverview?.evidence?.length ?? 0
   const usedSkills = useMemo(() => p.usedSkills ?? deriveSessionSkillsUsed(turns, availableSkills), [p.usedSkills, turns, availableSkills])
   const citations = useMemo(() => p.knowledgeCitations ?? deriveSessionKnowledgeCitations(citationsByTurn, datasets), [p.knowledgeCitations, citationsByTurn, datasets])
-  const pendingCount = pendingItems.length + syncConflicts.length
+  const dedupPendingItems = useMemo(() => {
+    const conflictIds = new Set(syncConflicts.map((c) => c.id))
+    return pendingItems.filter((it) => !conflictIds.has(it.id))
+  }, [pendingItems, syncConflicts])
+  const pendingCount = dedupPendingItems.length + syncConflicts.length
   const skillsTotal = usedSkills.length + citations.length
   const hasAnySection = Boolean(activities.length || jobList.length || p.deliverables.length || p.modifiedFiles.length || tasks.length || evidenceCount || skillsTotal)
 
@@ -107,7 +111,7 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
             </div>
             <div className="mt-1.5 flex flex-col gap-1">
               {syncConflicts.slice(0, 2).map((c) => <button key={c.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><GitBranch className="h-3 w-3 shrink-0 text-[var(--ai4j-danger)]" /><span className="min-w-0 flex-1 truncate font-medium">{c.title}</span><Badge variant="rose" className="text-[12px]">{c.code || "EPOCH_FENCED"}</Badge></button>)}
-              {pendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => <button key={item.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><ShieldCheck className="h-3 w-3 shrink-0 text-[var(--ai4j-warning)]" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span></button>)}
+              {dedupPendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => <button key={item.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><ShieldCheck className="h-3 w-3 shrink-0 text-[var(--ai4j-warning)]" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span></button>)}
             </div>
           </section>
         )}

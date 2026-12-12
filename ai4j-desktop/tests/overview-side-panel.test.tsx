@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, mock, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import React, { act } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
+
+mock.module("@radix-ui/react-use-layout-effect", () => ({
+  useLayoutEffect: React.useEffect,
+}))
+
 import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { AsyncDecisionList, type AsyncDecisionListProps } from "../src/components/workbench/AsyncDecisionList"
@@ -80,7 +85,11 @@ interface FakeNode {
   textContent: string
   appendChild: (child: FakeNode) => FakeNode
   insertBefore: (child: FakeNode, ref: FakeNode | null) => FakeNode
+  insertAdjacentElement?: (pos: string, child: FakeNode) => FakeNode
   removeChild: (child: FakeNode) => FakeNode
+  firstElementChild?: FakeNode | null
+  lastElementChild?: FakeNode | null
+  focus?: () => void
   remove: () => void
   contains: (other: FakeNode | null) => boolean
   setAttribute: (name: string, val: string) => void
@@ -107,8 +116,10 @@ interface FakeDocument {
   createElementNS: (ns: string, tag: string) => FakeNode
   createTextNode: (text: string) => FakeNode
   createComment: (text: string) => FakeNode
+  createTreeWalker?: () => { nextNode: () => FakeNode | null; currentNode: FakeNode | null }
   addEventListener: (type: string, fn: (ev: unknown) => void) => void
   removeEventListener: (type: string, fn: (ev: unknown) => void) => void
+  dispatchEvent?: (ev: Record<string, unknown>) => boolean
   querySelectorAll: (selector: string) => FakeNode[]
   querySelector: (selector: string) => FakeNode | null
 }
@@ -142,6 +153,8 @@ function createMinimalDom(innerWidth = 1440) {
       listeners,
       get firstChild() { return this.childNodes[0] ?? null },
       get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null },
+      get firstElementChild() { return this.children[0] ?? null },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null },
       get nextSibling() {
         if (!this.parentNode) return null
         const idx = this.parentNode.childNodes.indexOf(this)
@@ -179,6 +192,14 @@ function createMinimalDom(innerWidth = 1440) {
         this.childNodes.splice(idx, 0, child)
         return child
       },
+      insertAdjacentElement(pos: string, child: FakeNode) {
+        if (pos === "afterbegin") return this.insertBefore(child, this.firstChild)
+        if (pos === "beforeend") return this.appendChild(child)
+        if (pos === "beforebegin" && this.parentNode) return this.parentNode.insertBefore(child, this)
+        if (pos === "afterend" && this.parentNode) return this.parentNode.insertBefore(child, this.nextSibling)
+        return child
+      },
+      focus() { ownerDocument.activeElement = this },
       removeChild(child: FakeNode) {
         const idx = this.childNodes.indexOf(child)
         if (idx >= 0) {
@@ -261,12 +282,17 @@ function createMinimalDom(innerWidth = 1440) {
     createElementNS(ns: string, tag: string) { return makeNode(1, tag.toUpperCase(), doc, ns) },
     createTextNode(text: string) { const n = makeNode(3, "#text", doc); n.nodeValue = String(text ?? ""); return n },
     createComment(text: string) { const n = makeNode(8, "#comment", doc); n.nodeValue = String(text ?? ""); return n },
+    createTreeWalker() { return { nextNode: () => null, currentNode: null } },
     addEventListener(type: string, fn: (ev: unknown) => void) {
       let set = docListeners.get(type)
       if (!set) { set = new Set(); docListeners.set(type, set) }
       set.add(fn)
     },
     removeEventListener(type: string, fn: (ev: unknown) => void) { docListeners.get(type)?.delete(fn) },
+    dispatchEvent(ev: Record<string, unknown>) {
+      for (const fn of Array.from(docListeners.get(String(ev.type)) ?? [])) fn(ev)
+      return !ev.defaultPrevented
+    },
     querySelectorAll(selector: string) { return doc.documentElement.querySelectorAll(selector) },
     querySelector(selector: string) { return doc.documentElement.querySelector(selector) },
   }
@@ -278,7 +304,10 @@ function createMinimalDom(innerWidth = 1440) {
 
   class FakeEvent {
     type: string
+    defaultPrevented = false
     constructor(type: string) { this.type = type }
+    preventDefault() { this.defaultPrevented = true }
+    stopPropagation() {}
   }
   class FakeObserver { observe() {} unobserve() {} disconnect() {} }
   const win = {
@@ -287,6 +316,7 @@ function createMinimalDom(innerWidth = 1440) {
     innerWidth,
     navigator: { userAgent: "bun-test", platform: "Win32" },
     Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
     HTMLElement: function HTMLElement() {},
     HTMLIFrameElement: function HTMLIFrameElement() {},
     HTMLInputElement: function HTMLInputElement() {},
@@ -346,7 +376,7 @@ async function withMinimalDom<T>(
 ): Promise<T> {
   const g = globalThis as Record<string, unknown>
   const keys = [
-    "window", "document", "Node", "HTMLElement", "HTMLIFrameElement", "HTMLInputElement",
+    "window", "document", "Node", "NodeFilter", "HTMLElement", "HTMLIFrameElement", "HTMLInputElement",
     "Element", "SVGElement", "Event", "CustomEvent", "MouseEvent", "KeyboardEvent",
     "MutationObserver", "ResizeObserver", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT",
   ]
@@ -359,6 +389,7 @@ async function withMinimalDom<T>(
   g.window = win
   g.document = doc
   g.Node = win.Node
+  g.NodeFilter = win.NodeFilter
   g.HTMLElement = win.HTMLElement
   g.HTMLIFrameElement = win.HTMLIFrameElement
   g.HTMLInputElement = win.HTMLInputElement
@@ -823,7 +854,7 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         onResolveConflict: (conflict, resolution) => { resolvedConflicts.push({ id: conflict.id, resolution }) },
       }
 
-      await withMinimalDom(async ({ container, mount }) => {
+      await withMinimalDom(async ({ doc, container, mount }) => {
         await mount(
           <I18nextProvider i18n={i18n}>
             <AsyncDecisionList {...baseDecisionProps} />
@@ -836,8 +867,11 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         expect(container.querySelector(`[data-testid="decision-item-${SAMPLE_APPROVAL_LOCAL.id}"]`)).not.toBeNull()
         expect(container.querySelector(`[data-testid="decision-item-${SAMPLE_DECISION_OTHER_WS.id}"]`)).toBeNull()
 
-        // One-click conflict resolution buttons (adopt-remote, keep-local, branch-resolve)
+        // Destructive adopt-remote opens controlled Radix Dialog before mutating; keep-local & branch-resolve trigger directly
         await clickNode(container.querySelector(`[data-testid="conflict-adopt-remote-${SAMPLE_SYNC_CONFLICT.id}"]`))
+        const confirmAdopt = doc.querySelector('[data-testid="conflict-adopt-confirm"]')
+        expect(confirmAdopt).not.toBeNull()
+        await clickNode(confirmAdopt)
         await clickNode(container.querySelector(`[data-testid="conflict-keep-local-${SAMPLE_SYNC_CONFLICT.id}"]`))
         await clickNode(container.querySelector(`[data-testid="conflict-branch-resolve-${SAMPLE_SYNC_CONFLICT.id}"]`))
 
@@ -1319,8 +1353,8 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         showToast: (m) => { events.push(m) },
         messages: msgs,
       })
-      expect(resBranch).toEqual({ handled: true, branch: "resolve/task_1" })
-      expect(events).toEqual(["worktree:resolve/task_1:feature/side-panel", "branch:resolve/task_1", "refresh"])
+      expect(resBranch).toEqual({ handled: true, status: "resolved", branch: "resolve/task_1" })
+      expect(events).toEqual(["worktree:resolve/task_1:feature/side-panel", "refresh", "branch:resolve/task_1"])
 
       const nonGitEvents: string[] = []
       await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "branch-resolve", {
@@ -1334,7 +1368,7 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         showToast: (m) => { nonGitEvents.push(m) },
         messages: msgs,
       })
-      expect(nonGitEvents).toEqual(["fallback:non-git", "control-plane", "refresh"])
+      expect(nonGitEvents).toEqual(["refresh", "fallback:non-git", "control-plane"])
 
       const adoptEvents: string[] = []
       await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "adopt-remote", {
@@ -1346,7 +1380,7 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         showToast: (m) => { adoptEvents.push(m) },
         messages: msgs,
       })
-      expect(adoptEvents).toEqual(["transition:task_1:ACTIVE", "toast:adopted-remote", "control-plane", "refresh"])
+      expect(adoptEvents).toEqual(["transition:task_1:ACTIVE", "refresh", "toast:adopted-remote", "control-plane"])
 
       const keepEvents: string[] = []
       await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "keep-local", {
@@ -1360,7 +1394,7 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         showToast: (m) => { keepEvents.push(m) },
         messages: msgs,
       })
-      expect(keepEvents).toEqual(["steer:exec_7", "inspect:task_1", "toast:kept-local", "refresh"])
+      expect(keepEvents).toEqual(["steer:exec_7", "refresh", "inspect:task_1", "toast:kept-local"])
 
       // 3) Verify BOTH App.tsx (SidePanelHost.decisionsProps) & AppSecondaryViews wire onResolveConflict
       const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
