@@ -1,4 +1,4 @@
-import { ArrowRight, GitBranch, Loader2, PanelRight, Redo2, Sparkles } from "lucide-react"
+import { ArrowRight, FileText, GitBranch, Loader2, PanelRight, Redo2 } from "lucide-react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { Kbd } from "@/components/ui/kbd"
@@ -17,6 +17,7 @@ interface EmptyLandingHeroProps extends Partial<Pick<WorkspacePickerPopoverProps
   redoing: boolean
   busy: boolean
   isMac: boolean
+  hasComposerDraft?: boolean
   composerCard: React.ReactNode
   branchSlot?: React.ReactNode
   onOpenHarnessBrief: () => void
@@ -42,10 +43,10 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
           <h2 className="text-[20px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("chat.heroTitle")}</h2>
         </div>
         {brief && !isNoProject && (
-          <button type="button" onClick={p.onOpenHarnessBrief} className="mb-5 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3.5 py-1.5 text-[12px] text-[var(--ai4j-accent)] shadow-2xs transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer">
-            <Sparkles className="h-3.5 w-3.5 shrink-0" /><span className="font-medium">{t("chat.morningBriefPill", { date: brief.date })}</span>
-            <span className="truncate font-mono text-[12px] tabular-nums opacity-80">{t("chat.morningBriefStats", { facts: brief.activeFactsCount ?? 0, review: brief.inReviewTasks ?? 0 })}</span>
-            <ArrowRight className="h-3 w-3 shrink-0 opacity-70" />
+          <button type="button" onClick={p.onOpenHarnessBrief} className="mb-4 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3 py-1.5 text-[12px] text-[var(--ai4j-accent)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer">
+            <FileText className="h-3.5 w-3.5 shrink-0" /><span className="font-medium">{t("chat.morningBriefPill", { date: brief.date })}</span>
+            <span className="truncate font-mono text-[12px] tabular-nums opacity-85">{t("chat.morningBriefStats", { facts: brief.activeFactsCount ?? 0, review: brief.inReviewTasks ?? 0 })}</span>
+            <ArrowRight className="h-3 w-3 shrink-0 opacity-75" />
           </button>
         )}
         <div className="mb-2 flex w-full flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-[var(--ai4j-text-muted)]">
@@ -66,10 +67,22 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
           </div>
         )}
         {p.composerCard}
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {starterPrompts.map((prompt) => <button key={prompt} type="button" onClick={() => p.onSelectStarterPrompt(prompt)} className="ai4j-interactive rounded-xl border border-[var(--ai4j-border-subtle)] bg-transparent px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)] hover:-translate-y-[1px] hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] hover:shadow-[var(--ai4j-shadow-sm)] active:translate-y-0 cursor-pointer">{prompt}</button>)}
-        </div>
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[12px] text-[var(--ai4j-text-dim)]">
+        {!p.hasComposerDraft && (
+          <div data-testid="starter-prompts-list" className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {starterPrompts.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                data-testid="starter-prompt-chip"
+                onClick={() => p.onSelectStarterPrompt(prompt)}
+                className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-transparent px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-default)] hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[12px] text-[var(--ai4j-text-muted)]">
           {hints.map(([kbd, key]) => <span key={key} className="inline-flex items-center gap-1.5"><Kbd size="xs">{kbd}</Kbd><span>{t(key)}</span></span>)}
         </div>
       </div>

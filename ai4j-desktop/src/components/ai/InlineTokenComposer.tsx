@@ -155,7 +155,9 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (disabled) return
-      if (imeGuard.isComposing && e.nativeEvent?.isComposing === false && e.keyCode !== 229 && e.nativeEvent?.keyCode !== 229 && e.key !== "Process") resetIme()
+      if (imeGuard.isComposing && !isEnterKeyboardEvent(e) && e.nativeEvent?.isComposing === false && e.keyCode !== 229 && e.nativeEvent?.keyCode !== 229 && e.key !== "Process") {
+        resetIme()
+      }
       if (imeGuard.shouldIgnoreKeyDown(e)) {
         if (!imeGuard.isComposing && isEnterKeyboardEvent(e)) e.preventDefault()
         return
@@ -244,14 +246,21 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           contentEditable={!disabled} suppressContentEditableWarning spellCheck={false} data-focus-ring="none"
           onInput={(e) => {
             if (disabled) return
-            const nativeComposing = Boolean((e.nativeEvent as InputEvent | undefined)?.isComposing)
-            if (!nativeComposing && imeGuard.isComposing) resetIme()
+            const ne = e.nativeEvent as InputEvent | undefined
+            const hasNativeComposing = Boolean(ne && "isComposing" in ne)
+            const nativeComposing = Boolean(ne?.isComposing)
+            if (hasNativeComposing && !nativeComposing && imeGuard.isComposing && !imeGuard.isWithinPostCompositionGuard()) resetIme()
             saveSelection()
             if (!nativeComposing && !imeGuard.isComposing) emitSnapshot()
           }}
           onCompositionStart={() => {
             if (disabled) return
             imeGuard.onCompositionStart()
+            setIsComposing(true)
+          }}
+          onCompositionUpdate={() => {
+            if (disabled) return
+            imeGuard.onCompositionUpdate()
             setIsComposing(true)
           }}
           onCompositionEnd={() => {

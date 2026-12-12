@@ -98,7 +98,8 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
   permissions: {
     tooltip: ["切换当前会话工具执行权限（即时生效）", "Switch tool execution permissions (takes effect immediately)"],
     ariaLabel: ["执行权限级别", "Execution permission level"],
-    "manual.label": ["仅可查看", "Read-only Ask"],
+    switching: ["切换中", "Switching"],
+    "manual.label": ["逐次询问", "Ask each time"],
     "manual.desc": ["写入文件与运行命令前逐项询问", "Ask before editing files or running shell commands"],
     "safe.label": ["工作区内修改", "Workspace Edits"],
     "safe.desc": ["当前工作区内读写自动放行，敏感命令需确认", "Auto-allow edits inside workspace; ask on risky commands"],

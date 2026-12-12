@@ -44,6 +44,17 @@ export function readDefaultDaemonConfig(): { baseUrl: string; token: string } {
   return { baseUrl: normalizeBaseUrl(boot.baseUrl, "/api"), token: (readStoredDeviceToken() || boot.token || "").trim() }
 }
 
+export class HttpStatusError extends Error {
+  status: number
+  rawBody: string
+  constructor(status: number, message: string, rawBody = "") {
+    super(message)
+    this.name = "HttpStatusError"
+    this.status = status
+    this.rawBody = rawBody
+  }
+}
+
 export function extractErrorMessage(raw: string, status: number, prefix = ""): string {
   const trimmed = raw.trim()
   if (!trimmed) return `${prefix}HTTP ${status}`
@@ -79,7 +90,7 @@ export async function requestJson<T>(url: string, opts: RequestJsonOptions = {})
       }
       if (!res.ok) {
         if (opts.onHttpError) throw opts.onHttpError(res.status, invalidJson ? raw : parsed, raw, res.statusText || `HTTP ${res.status}`)
-        throw new Error(extractErrorMessage(raw, res.status, opts.errorPrefix))
+        throw new HttpStatusError(res.status, extractErrorMessage(raw, res.status, opts.errorPrefix), raw)
       }
       const ct = res.headers?.get?.("content-type") ?? ""
       if (opts.requireJsonContentType && ct && !ct.toLowerCase().includes("json")) throw new Error(`Unexpected non-JSON response (${ct})`)

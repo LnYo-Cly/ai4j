@@ -84,6 +84,12 @@ export const { zh: m105Zh, en: m105En } = expandLocalePairs({
     credFromProfile: ["复用渠道 Key", "Shared Provider Key"],
     policySavedToast: ["调度与隔离策略已保存", "Runtime policy saved"],
     whitelistUpdatedToast: ["已更新 Worker 白名单：{{profile}} / {{model}}", "Updated Worker whitelist: {{profile}} / {{model}}"],
+    advancedSectionTitle: ["高级调度与隔离", "Advanced Scheduling & Isolation"],
+    advancedSectionSummary: ["并发 {{active}}/{{max}} · 白名单 {{wl}}", "Active {{active}}/{{max}} · Whitelist {{wl}}"],
+    expandAdvanced: ["展开高级设置", "Expand advanced settings"],
+    collapseAdvanced: ["收起高级设置", "Collapse advanced settings"],
+    usageStatusLabel: ["当前运行状态", "Runtime Load"],
+    usageStatusValue: ["并发 {{active}}/{{max}} · 排队 {{queued}}", "Active {{active}}/{{max}} · Queued {{queued}}"],
   },
   memoryPolicy: {
     forbidGlobalTitle: ["禁止当前项目写入个人全局 (GLOBAL) 记忆", "Forbid writing to personal GLOBAL memory"],

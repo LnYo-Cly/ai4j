@@ -12,7 +12,7 @@ import { ChatTurnItem, type ChatTurnSharedProps } from "@/components/workbench/C
 import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
 import { filterDeliverablesForSession, selectUnattachedDeliverables } from "@/lib/deliverableScope"
 import { cn } from "@/lib/utils"
-import type { ChatTurn, ContextInjectionItem, DeliverableItem } from "@/types"
+import type { ChatTurn, ContextInjectionItem, DeliverableItem, SentMessageSnapshot } from "@/types"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
 
 export interface TurnRetryBannerState { turnId: string; attempt: number; maxRetries: number; delayMs: number; reason: string; resetPartial: boolean }
@@ -109,15 +109,18 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
   const visibleTurns = offset > 0 ? turns.slice(offset) : turns
 
   const assistantMeta = useMemo(() => {
-    const map = new Map<string, { prompt: string; ctx: ContextInjectionItem[] }>()
+    const map = new Map<string, { prompt: string; snapshot: SentMessageSnapshot | null; ctx: ContextInjectionItem[] }>()
     let lastPrompt = ""
+    let lastSnapshot: SentMessageSnapshot | null = null
     turns.forEach((item, i) => {
-      if (item.role === "user") lastPrompt = splitContextInjections(item.text).cleanText.trim()
-      else if (item.role === "assistant") {
+      if (item.role === "user") {
+        lastPrompt = splitContextInjections(item.text).cleanText.trim()
+        lastSnapshot = item.sentSnapshot ?? null
+      } else if (item.role === "assistant") {
         const prev = i > 0 ? turns[i - 1] : null
         const list: ContextInjectionItem[] = prev?.role === "user" ? (prev.contexts || []).map((c) => ({ source: c.source, body: c.body, supersedes: Boolean(c.supersedes) })) : []
         if (prev?.role === "user") for (const ic of splitContextInjections(prev.text).contexts) if (!list.some((c) => c.source.toLowerCase() === ic.source.toLowerCase())) list.push(ic)
-        map.set(item.id, { prompt: lastPrompt, ctx: list.length ? list : EMPTY_CTX })
+        map.set(item.id, { prompt: lastPrompt, snapshot: item.sentSnapshot ?? (prev?.role === "user" ? prev.sentSnapshot ?? lastSnapshot : lastSnapshot), ctx: list.length ? list : EMPTY_CTX })
       }
     })
     return map
@@ -162,6 +165,9 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
                 onEditResend={p.onEditResend}
                 onRegenerate={p.onRegenerate}
                 onContinueErrorTurn={p.onContinueErrorTurn}
+                onRetrySnapshot={p.onRetrySnapshot}
+                onEditSnapshot={p.onEditSnapshot}
+                onReconcileTurn={p.onReconcileTurn}
                 onToggleFeedback={p.onToggleFeedback}
                 onToggleUsage={p.onToggleUsage}
                 onDisablePlugin={p.onDisablePlugin}
@@ -178,6 +184,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
                 turnSpacingClass={spacing}
                 hasFollowingAssistant={turns[offset + vIdx + 1]?.role === "assistant"}
                 precedingUserPrompt={meta?.prompt ?? ""}
+                precedingSentSnapshot={meta?.snapshot ?? null}
                 inheritedContexts={meta?.ctx ?? EMPTY_CTX}
                 isLatestAssistant={turn.id === latestCompletedId}
                 turnDeliverables={turn.role === "assistant" ? (delivsByTurn.get(rawId) ?? EMPTY_DELIV) : EMPTY_DELIV}

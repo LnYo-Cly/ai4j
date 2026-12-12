@@ -104,6 +104,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private volatile HarnessHubRoutes hubRoutes;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
+    private final PromptIdempotencyTracker promptIdempotency = new PromptIdempotencyTracker();
     private final Set<SseClient> sseClients = Collections.newSetFromMap(new ConcurrentHashMap<SseClient, Boolean>());
     private final DaemonRuntimeExecutors.WorkerPoolHandle workerPoolHandle = DaemonRuntimeExecutors.createHttpWorkerPool("ai4j-serve-http");
     private final ExecutorService workerPool = workerPoolHandle.executor;
@@ -977,14 +978,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("session.compact", body), origin);
             return;
         }
-        if ("POST".equals(method) && "/session/prompt".equals(path)) {
-            writeJsonResponse(out, 202, "Accepted", service.handleRequest("session.prompt", body), origin);
-            return;
-        }
-        if ("POST".equals(method) && "/session/abort".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("session.abort", body), origin);
-            return;
-        }
+        if ("POST".equals(method) && "/session/prompt".equals(path)) { writeJsonResponse(out, 202, "Accepted", promptIdempotency.submitPrompt(service, body, req.headers), origin); return; }
+        if ("GET".equals(method) && path.startsWith("/session/prompt/")) { writeJsonResponse(out, 200, "OK", promptIdempotency.getPromptStatus(service, URLDecoder.decode(path.substring("/session/prompt/".length()), "UTF-8")), origin); return; }
+        if ("POST".equals(method) && "/session/abort".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("session.abort", body), origin); return; }
         if ("POST".equals(method) && "/session/mode".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("session.setMode", body), origin);
             return;

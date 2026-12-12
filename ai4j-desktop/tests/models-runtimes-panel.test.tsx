@@ -1148,7 +1148,15 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
           </I18nextProvider>,
         )
 
-        // Initial zero-config fallback mode
+        // Advanced section starts collapsed when no pool alerts are active, then expands on toggle
+        expect(container.querySelector('[data-testid="worker-whitelist-status"]')).toBeNull()
+        const advToggle = container.querySelector('[data-testid="models-advanced-toggle"]')
+        expect(advToggle).not.toBeNull()
+        expect(advToggle?.getAttribute("aria-expanded")).toBe("false")
+        await clickNode(advToggle)
+        expect(advToggle?.getAttribute("aria-expanded")).toBe("true")
+
+        // Initial zero-config fallback mode inside expanded Advanced section
         expect(container.querySelector('[data-testid="worker-whitelist-status"]')?.textContent).toContain("sdk-default")
         expect(container.querySelector('[data-testid="add-provider-btn"]')).not.toBeNull()
         expect(container.querySelector('[data-testid="failover-pools-summary"]')).toBeNull()

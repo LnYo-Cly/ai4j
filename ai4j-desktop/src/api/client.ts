@@ -196,8 +196,18 @@ export class DesktopDaemonClient {
 
   searchFiles(query: string, limit = 12): Promise<T.FileSearchItem[]> { return this.pickArray("GET", `/files/search${buildQuery({ q: query || undefined, limit })}`, "files") }
   getTrajectory(): Promise<T.TrajectoryPayload> { return this.get("/session/trajectory") }
-  sendPrompt(input: string, attachments?: T.TypedBlock[], behavior: "queue" | "steer" = "queue"): Promise<{ accepted: boolean; queued?: boolean; steered?: boolean; commandHandled?: boolean; planMode?: boolean }> {
-    return this.post("/session/prompt", { input, behavior, ...(attachments?.length ? { attachments } : {}) })
+  sendPrompt(input: string, attachments?: T.TypedBlock[], behavior: "queue" | "steer" = "queue", clientRequestId?: string): Promise<{ accepted: boolean; queued?: boolean; steered?: boolean; commandHandled?: boolean; planMode?: boolean; clientRequestId?: string; duplicate?: boolean; status?: string; turnId?: string; sessionId?: string }> {
+    return this.post("/session/prompt", { input, behavior, ...(clientRequestId ? { clientRequestId } : {}), ...(attachments?.length ? { attachments } : {}) })
+  }
+  async getPromptStatus(clientRequestId: string): Promise<T.PromptRequestStatusResponse> {
+    try {
+      return await this.get<T.PromptRequestStatusResponse>(`/session/prompt/${enc(clientRequestId)}`)
+    } catch (err) {
+      if (err && typeof err === "object" && "status" in err && (err as { status?: number }).status === 404) {
+        return { found: false, accepted: false, clientRequestId, status: "not_found" }
+      }
+      throw err
+    }
   }
   abort(): Promise<{ aborted: boolean }> { return this.post("/session/abort") }
   setMode(mode: T.AgentMode): Promise<T.SessionSnapshot> { return this.post("/session/mode", { mode }) }

@@ -9,10 +9,18 @@ import { makeId, runWithToast, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
 import { recordPromptHistory } from "@/lib/promptHistory"
+import { classifyPromptSendError, cloneSentSnapshot, mergeSuggestionIntoDraft } from "@/lib/promptRecovery"
 import { appendSteerToLatestAssistantTurn } from "@/lib/sseTurnReducers"
 import { hhmm } from "@/lib/trajectoryHydrator"
-import type { AgentMode, FileSearchItem, McpGatewaySnapshot, NavPage, PastedTextChip, QueuedPromptItem, QuotedSnippet, RightDockTab, TypedBlock, WorkbenchTab } from "@/types"
+import type { AgentMode, FileSearchItem, McpGatewaySnapshot, NavPage, PastedTextChip, QueuedPromptItem, QuotedSnippet, RightDockTab, SentMessageSnapshot, TypedBlock, WorkbenchTab } from "@/types"
 import type { DatasetView } from "@/types/knowledge"
+
+export interface SendPromptOptions {
+  overrideText?: string
+  snapshot?: SentMessageSnapshot
+  reuseClientRequestId?: string
+  replaceAssistantTurnId?: string
+}
 
 export interface ComposerSlashActions {
   onNewSession: () => Promise<void>, onUndo: () => Promise<void>, onExportMarkdown: () => Promise<void>
@@ -173,54 +181,188 @@ export function useComposerController(p: UseComposerControllerParams) {
     p.setNavPage(NAV_SLASH_MAP[lower])
     return true
   }
-  const handleSend = async (overrideText?: string) => {
-    const snap = !overrideText ? composerRef.current?.getSnapshot() : null
-    const rawUserText = (overrideText ?? snap?.inlineText ?? input).trim()
-    const quotes = overrideText ? [] : [...(snap ? snap.tokens.filter((tok) => tok.kind === "quote").map((tok) => ({ id: tok.id, text: tok.value })) : []), ...quotedSnippets]
-    const [skills, files, pasted] = overrideText ? [[], [], []] : [selectedSkills, mentionedFiles, pastedTexts]
-    const body = [
-      [skills.map((s) => s.cmd).join(" "), files.map((fp) => `@${fp}`).join(" ")].filter(Boolean).join(" "),
-      [rawUserText, pasted.map((item) => item.text).join("\n\n")].filter(Boolean).join("\n\n"),
-    ].filter(Boolean).join(" ")
-    const text = [quotes.map((q) => q.text.split(/\r?\n/).map((l) => `> ${l}`).join("\n")).join("\n\n"), body].filter(Boolean).join("\n\n")
-    if (!text && !attachments.length) return
+  const reconcilePromptRequest = useCallback(async (
+    assistantId: string,
+    snapshot: SentMessageSnapshot,
+    fallbackErrorMsg: string,
+    userId?: string,
+  ) => {
+    const cur = latest.current
+    cur.session.set.setTurns((prev) => prev.map((item) =>
+      item.id === assistantId ? { ...item, streaming: false, reconciling: true, failureKind: "unknown_acceptance", error: item.error || fallbackErrorMsg } : item,
+    ))
+    try {
+      const status = await cur.client.getPromptStatus(snapshot.clientRequestId)
+      if (status.found && status.accepted) {
+        const resolvedTurnId = status.turnId ? String(status.turnId) : ""
+        if (status.status === "completed") {
+          cur.session.refs.pendingOptRef.current = null
+          cur.session.set.setBusy(false)
+          cur.session.set.setTurns((prev) => prev.map((item) => {
+            if (resolvedTurnId && userId && item.id === userId) return { ...item, id: `${resolvedTurnId}-u` }
+            if (item.id === assistantId) {
+              return {
+                ...item,
+                ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}),
+                streaming: false, reconciling: false, error: undefined, failureKind: undefined,
+                text: typeof status.output === "string" && status.output ? status.output : item.text,
+              }
+            }
+            return item
+          }))
+          cur.showToast(cur.t("appWave3.promptReconciledCompleted"))
+          return
+        }
+        if (status.status === "failed" || status.status === "aborted") {
+          cur.session.refs.pendingOptRef.current = null
+          cur.session.set.setBusy(false)
+          const errText = status.error || fallbackErrorMsg
+          cur.session.set.setTurns((prev) => prev.map((item) =>
+            item.id === assistantId ? { ...item, streaming: false, reconciling: false, error: errText, failureKind: status.partialOutput ? "partial_interrupted" : "not_accepted" } : item,
+          ))
+          cur.showToast(errText)
+          return
+        }
+        // accepted | queued | steered | running -> reattach without re-sending!
+        cur.session.refs.liveStatusSeqRef.current += 1
+        cur.session.set.setBusy(true)
+        if (!resolvedTurnId && userId) {
+          cur.session.refs.pendingOptRef.current = { userId, assistantId, clientRequestId: snapshot.clientRequestId }
+        } else {
+          cur.session.refs.pendingOptRef.current = null
+        }
+        cur.session.set.setTurns((prev) => prev.map((item) => {
+          if (resolvedTurnId && userId && item.id === userId) return { ...item, id: `${resolvedTurnId}-u` }
+          if (item.id === assistantId) {
+            return { ...item, ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}), streaming: true, reconciling: false, error: undefined, failureKind: undefined }
+          }
+          return item
+        }))
+        cur.showToast(cur.t("appWave3.promptReconciledRunning"))
+        return
+      }
+      cur.session.refs.pendingOptRef.current = null
+      cur.session.set.setBusy(false)
+      cur.session.set.setTurns((prev) => prev.map((item) =>
+        item.id === assistantId ? { ...item, streaming: false, reconciling: false, failureKind: "not_accepted", error: fallbackErrorMsg } : item,
+      ))
+      cur.showToast(cur.t("appWave3.promptReconcileNotFound"))
+    } catch (reconcileErr) {
+      cur.session.refs.pendingOptRef.current = null
+      cur.session.set.setBusy(false)
+      const rMsg = toErrMsg(reconcileErr)
+      cur.session.set.setTurns((prev) => prev.map((item) =>
+        item.id === assistantId ? { ...item, streaming: false, reconciling: false, failureKind: "unknown_acceptance", error: fallbackErrorMsg } : item,
+      ))
+      cur.showToast(cur.t("appWave3.promptReconcileFailed", { msg: rMsg }))
+    }
+  }, [latest])
+
+  const handleSend = async (overrideOrOpts?: string | SendPromptOptions) => {
+    const opts: SendPromptOptions = typeof overrideOrOpts === "string" ? { overrideText: overrideOrOpts } : (overrideOrOpts ?? {})
+    const fromSnapshot = opts.snapshot ?? null
+    const isProgrammaticOverride = Boolean(opts.overrideText && !fromSnapshot)
+    const isFromComposer = !fromSnapshot && !isProgrammaticOverride
+
+    const snap = isFromComposer ? composerRef.current?.getSnapshot() : null
+    const rawUserText = fromSnapshot ? fromSnapshot.rawText : (opts.overrideText ?? snap?.inlineText ?? input).trim()
+    const quotes = fromSnapshot
+      ? fromSnapshot.quotedSnippets.map((q) => ({ ...q }))
+      : isProgrammaticOverride ? [] : [...(snap ? snap.tokens.filter((tok) => tok.kind === "quote").map((tok) => ({ id: tok.id, text: tok.value })) : []), ...quotedSnippets]
+    const skills = fromSnapshot ? fromSnapshot.selectedSkills.map((s) => ({ ...s })) : isProgrammaticOverride ? [] : selectedSkills.map((s) => ({ ...s }))
+    const files = fromSnapshot ? [...fromSnapshot.mentionedFiles] : isProgrammaticOverride ? [] : [...mentionedFiles]
+    const pasted = fromSnapshot ? (fromSnapshot.pastedTexts ?? []).map((pt) => ({ ...pt })) : isProgrammaticOverride ? [] : pastedTexts.map((pt) => ({ ...pt }))
+    const attList = fromSnapshot ? fromSnapshot.attachments.map((a) => ({ ...a })) : isProgrammaticOverride ? [] : attachments.map((a) => ({ ...a }))
+
+    const text = fromSnapshot ? fromSnapshot.text : [
+      quotes.map((q) => q.text.split(/\r?\n/).map((l) => `> ${l}`).join("\n")).join("\n\n"),
+      [
+        [skills.map((s) => s.cmd).join(" "), files.map((fp) => `@${fp}`).join(" ")].filter(Boolean).join(" "),
+        [rawUserText, pasted.map((item) => item.text).join("\n\n")].filter(Boolean).join("\n\n"),
+      ].filter(Boolean).join(" "),
+    ].filter(Boolean).join("\n\n")
+
+    if (!text && !attList.length) return
     p.maybeRequestNotificationPermission()
     if (rawUserText) recordPromptHistory(refs.promptHistoryStateRef.current, rawUserText)
-    if (!skills.length && !quotes.length && !files.length && !pasted.length && text.startsWith("/") && (await executeSlashCommand(text))) {
-      return void (!overrideText && clearComposer())
+    if (isFromComposer && !skills.length && !quotes.length && !files.length && !pasted.length && !attList.length && text.startsWith("/") && (await executeSlashCommand(text))) {
+      return void clearComposer()
     }
+
+    const clientRequestId = opts.reuseClientRequestId || (fromSnapshot ? fromSnapshot.clientRequestId : makeId("req"))
+    const sentSnapshot: SentMessageSnapshot = fromSnapshot
+      ? cloneSentSnapshot(fromSnapshot, clientRequestId)
+      : {
+          clientRequestId, rawText: rawUserText, text, attachments: attList,
+          mentionedFiles: files, quotedSnippets: quotes, selectedSkills: skills, pastedTexts: pasted,
+          approvalMode: session.approvalMode, workspacePath: session.activeWorkspacePath, createdAtMs: Date.now(),
+        }
+
     refs.explicitNewSessionRef.current = false
     p.isNearBottomRef.current = true
     p.setShowScrollDown(false)
     if (session.busy && !connected) return
-    const attList = [...attachments]
-    if (!overrideText) clearComposer()
-    setAttachments([])
+    if (isFromComposer) {
+      clearComposer()
+      setAttachments([])
+    }
     if (session.busy) {
-      return void (await runWithToast(async () => {
-        await client.sendPrompt(text, attList, "queue")
+      try {
+        await client.sendPrompt(text, attList, "queue", clientRequestId)
         setQueuedTrayExpanded(true)
         showToast(t("appWave3.queuedMessage"))
-      }, showToast))
+      } catch (err) {
+        if (isFromComposer) {
+          setComposerText(sentSnapshot.rawText || sentSnapshot.text, "end")
+          setAttachments(sentSnapshot.attachments.map((a) => ({ ...a })))
+          setMentionedFiles([...sentSnapshot.mentionedFiles])
+          setQuotedSnippets(sentSnapshot.quotedSnippets.map((q) => ({ ...q })))
+          setSelectedSkills(sentSnapshot.selectedSkills.map((s) => ({ ...s })))
+          setPastedTexts((sentSnapshot.pastedTexts ?? []).map((pt) => ({ ...pt })))
+        }
+        showToast(toErrMsg(err))
+      }
+      return
     }
     p.setNavPage("workbench")
     const seq = ++optSeqRef.current
-    const [userId, assistantId, stamp] = [`opt-${seq}-u`, `opt-${seq}-a`, hhmm()]
-    set.setTurns((prev) => [
-      ...prev,
-      { id: userId, role: "user", text, attachments: attList, timestamp: stamp },
-      { id: assistantId, role: "assistant", text: "", thinking: "", tools: [], timeline: [], streaming: true, timestamp: stamp },
-    ])
+    const stamp = hhmm()
+    let userId = `opt-${seq}-u`
+    let assistantId = `opt-${seq}-a`
+    if (opts.replaceAssistantTurnId) {
+      assistantId = opts.replaceAssistantTurnId
+      const curTurns = session.turns
+      const idx = curTurns.findIndex((it) => it.id === opts.replaceAssistantTurnId)
+      if (idx > 0 && curTurns[idx - 1]?.role === "user") userId = curTurns[idx - 1].id
+      set.setTurns((prev) => prev.map((it) =>
+        it.id === assistantId
+          ? { ...it, text: "", thinking: "", tools: [], timeline: [], streaming: true, reconciling: false, error: undefined, failureKind: undefined, sentSnapshot, clientRequestId, timestamp: stamp }
+          : it,
+      ))
+    } else {
+      set.setTurns((prev) => [
+        ...prev,
+        { id: userId, role: "user", text, attachments: attList, timestamp: stamp, sentSnapshot, clientRequestId },
+        { id: assistantId, role: "assistant", text: "", thinking: "", tools: [], timeline: [], streaming: true, timestamp: stamp, sentSnapshot, clientRequestId },
+      ])
+    }
     if (!connected) return void setTimeout(() => set.setTurns((prev) => prev.map((item) => (item.id === assistantId ? { ...item, streaming: false, text: OFFLINE_PREVIEW_REPLY } : item))), 260)
-    refs.pendingOptRef.current = { userId, assistantId }
+    refs.pendingOptRef.current = { userId, assistantId, clientRequestId }
     refs.liveStatusSeqRef.current += 1
     set.setBusy(true)
-    try { await client.sendPrompt(text, attList) } catch (err) {
+    try {
+      await client.sendPrompt(text, attList, "queue", clientRequestId)
+    } catch (err) {
       refs.pendingOptRef.current = null
       refs.liveStatusSeqRef.current += 1
       set.setBusy(false)
       const msg = toErrMsg(err)
-      set.setTurns((prev) => prev.map((item) => (item.id === assistantId ? { ...item, streaming: false, error: msg, text: `发送失败：${msg}` } : item)))
+      const kind = classifyPromptSendError(err)
+      if (kind === "unknown_acceptance") {
+        void reconcilePromptRequest(assistantId, sentSnapshot, msg, userId)
+        return
+      }
+      set.setTurns((prev) => prev.map((item) => (item.id === assistantId ? { ...item, streaming: false, error: msg, failureKind: "not_accepted", text: "" } : item)))
       showToast(msg)
     }
   }
@@ -261,14 +403,45 @@ export function useComposerController(p: UseComposerControllerParams) {
     }
   }, [latest])
 
+  const handleFillSuggestion = useCallback((prompt: string) => {
+    const curText = composerRef.current?.getSnapshot().inlineText ?? input
+    const nextText = mergeSuggestionIntoDraft(curText, prompt)
+    setComposerText(nextText, "end")
+    window.requestAnimationFrame(() => composerRef.current?.focus(true))
+  }, [composerRef, input, setComposerText])
+
+  const restoreSnapshotToComposer = useCallback((snapshot: SentMessageSnapshot) => {
+    setComposerText(snapshot.rawText || snapshot.text, "end")
+    setAttachments(snapshot.attachments.map((a) => ({ ...a })))
+    setMentionedFiles([...snapshot.mentionedFiles])
+    setQuotedSnippets(snapshot.quotedSnippets.map((q) => ({ ...q })))
+    setSelectedSkills(snapshot.selectedSkills.map((s) => ({ ...s })))
+    setPastedTexts((snapshot.pastedTexts ?? []).map((pt) => ({ ...pt })))
+    latest.current.session.refs.promptHistoryStateRef.current.index = -1
+    window.requestAnimationFrame(() => composerRef.current?.focus(true))
+  }, [composerRef, latest, setComposerText])
+
+  const handleRetrySnapshot = useCallback((snapshot: SentMessageSnapshot, opts?: { replaceAssistantTurnId?: string; freshRequestId?: boolean }) => {
+    void handleSend({
+      snapshot,
+      reuseClientRequestId: opts?.freshRequestId ? makeId("req") : snapshot.clientRequestId,
+      replaceAssistantTurnId: opts?.replaceAssistantTurnId,
+    })
+  }, [handleSend])
+
+  const handleReconcileTurn = useCallback((assistantTurnId: string, snapshot: SentMessageSnapshot) => {
+    void reconcilePromptRequest(assistantTurnId, snapshot, t("turnActions.unknownAcceptance"))
+  }, [reconcilePromptRequest, t])
+
   const queueAndEditActions = useMemo(() => {
     const handleRemoveQueuedPrompt = (item: QueuedPromptItem) => runQueuedMutation(item, (c) => c.removeQueuedPrompt(item.id))
-    const handleEditResend = (text: string) => {
+    const handleEditResend = (text: string, snapshot?: SentMessageSnapshot) => {
+      if (snapshot) return restoreSnapshotToComposer(snapshot)
       setComposerText(text, "end")
       latest.current.session.refs.promptHistoryStateRef.current.index = -1
     }
     return {
-      handleRemoveQueuedPrompt, handleEditResend,
+      handleRemoveQueuedPrompt, handleEditResend, handleEditSnapshot: restoreSnapshotToComposer,
       handleSteerQueuedPrompt: (item: QueuedPromptItem) => runQueuedMutation(item, (c) => c.steerQueuedPrompt(item.id), true),
       handleEditQueuedPrompt: async (item: QueuedPromptItem) => {
         await handleRemoveQueuedPrompt(item)
@@ -282,7 +455,7 @@ export function useComposerController(p: UseComposerControllerParams) {
         else window.requestAnimationFrame(() => composerRef.current?.insertQuoteToken(quoteObj))
       },
     }
-  }, [composerRef, latest, runQueuedMutation, setComposerText])
+  }, [composerRef, latest, restoreSnapshotToComposer, runQueuedMutation, setComposerText])
 
   const pickKnowledgeDataset = (ds: DatasetView) => {
     composerRef.current?.insertTokenAtCaret({ id: `kb-${ds.id}-${Date.now()}`, kind: "knowledge", label: ds.name, value: `#${ds.name}`, desc: ds.description || ds.id }, "#")
@@ -326,7 +499,7 @@ export function useComposerController(p: UseComposerControllerParams) {
     selectedSkills, setSelectedSkills, quotedSnippets, setQuotedSnippets, setTextBeforeCaret, inlineTokens, setInlineTokens,
     atFiles, setAtFiles, atLoading, popupIndex, setPopupIndex, queuedTrayExpanded, setQueuedTrayExpanded,
     slashQuery, filteredSlashCmds, atToken, hashMatch, hashDatasets, atMcpResources, hasComposerPayload,
-    setComposerText, clearComposer, handleSend, handleFilePick, ...queueAndEditActions,
+    setComposerText, clearComposer, handleSend, handleFillSuggestion, handleRetrySnapshot, handleReconcileTurn, handleFilePick, ...queueAndEditActions,
     pickKnowledgeDataset, pickMentionedFile, pickSlashCommand, handleComposerPaste,
   }
 }

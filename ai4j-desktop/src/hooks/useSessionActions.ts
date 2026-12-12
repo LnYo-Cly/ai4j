@@ -40,6 +40,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
   const { client, t, connected, session, showToast } = p
   const { streamingStore, refs, set, patchState, applySnapshot } = session
   const [switchingWorkspacePath, setSwitchingWorkspacePath] = useState<string | null>(null)
+  const [approvalSwitching, setApprovalSwitching] = useState(false)
   const [modeSwitching, setModeSwitching] = useState(false)
   const [refreshingModelMeta, setRefreshingModelMeta] = useState(false)
   const [redoing, setRedoing] = useState(false)
@@ -50,6 +51,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
   const [forkTitle, setForkTitle] = useState("")
   const [forkCreateWorktree, setForkCreateWorktree] = useState(false)
   const [forking, setForking] = useState(false)
+  const approvalSwitchSeqRef = useRef(0)
   const modeSwitchSeqRef = useRef(0)
 
   const openChat = () => {
@@ -154,9 +156,27 @@ export function useSessionActions(p: UseSessionActionsParams) {
     await syncRemoteSnap(() => client.setPlanMode(target), t(target ? "appWave3.planModeOnCached" : "appWave3.planModeOff"), t(target ? "appWave3.planModeOn" : "appWave3.planModeOff"))
   }
   const handleApprovalModeChange = async (next: ApprovalMode) => {
-    set.setApprovalMode(next)
-    const msg = t("appWave3.permissionSwitched", { label: t(`permissions.${next}.label`) })
-    await syncRemoteSnap(() => client.setApprovalMode(next), msg, msg)
+    if (approvalSwitching || next === session.approvalMode) return
+    if (!connected) return void showToast(t("appWave3.permissionSwitchDisconnected"))
+    const reqSeq = ++approvalSwitchSeqRef.current
+    setApprovalSwitching(true)
+    try {
+      const snap = await client.setApprovalMode(next)
+      if (approvalSwitchSeqRef.current !== reqSeq) return
+      if (!snap || typeof snap !== "object") throw new Error("Invalid session snapshot")
+      applySnapshot(snap, { syncBusy: false })
+      const rawConfirmed = String(snap.approvalMode || next).toLowerCase()
+      const confirmed: ApprovalMode =
+        rawConfirmed === "manual" || rawConfirmed === "read_only" || rawConfirmed === "readonly" ? "manual"
+          : rawConfirmed === "auto" || rawConfirmed === "full" || rawConfirmed === "full_access" ? "auto" : "safe"
+      showToast(t("appWave3.permissionSwitched", { label: t(`permissions.${confirmed}.label`) }))
+    } catch (err) {
+      if (approvalSwitchSeqRef.current === reqSeq) {
+        showToast(t("appWave3.permissionSwitchFailed", { msg: toErrMsg(err) }))
+      }
+    } finally {
+      if (approvalSwitchSeqRef.current === reqSeq) setApprovalSwitching(false)
+    }
   }
   const handleSetReasoning = async (effort: string) => {
     const clean = effort.trim().toLowerCase()
@@ -260,18 +280,24 @@ export function useSessionActions(p: UseSessionActionsParams) {
   }
   const handleModeChange = async (nextMode: AgentMode) => {
     const targetKey = normalizeModeKey(nextMode)
-    if (normalizeModeKey(session.mode) === targetKey) return
+    if (modeSwitching || normalizeModeKey(session.mode) === targetKey) return
+    if (!connected) return void showToast(t("appWave3.modeSwitchDisconnected"))
     const reqSeq = ++modeSwitchSeqRef.current
-    set.setMode(targetKey)
-    if (!connected) return
     setModeSwitching(true)
     try {
       const snap = await client.setMode(targetKey)
       if (modeSwitchSeqRef.current !== reqSeq) return
+      if (!snap || typeof snap !== "object") throw new Error("Invalid session snapshot")
       applySnapshot(snap, { syncBusy: false })
-      showToast(t("modes.switchedTo", { label: t(`modes.${targetKey}.label`) }))
-    } catch (err) { if (modeSwitchSeqRef.current === reqSeq) showToast(toErrMsg(err)) }
-    finally { if (modeSwitchSeqRef.current === reqSeq) setModeSwitching(false) }
+      const confirmedKey = normalizeModeKey((snap.mode || targetKey) as AgentMode)
+      showToast(t("modes.switchedTo", { label: t(`modes.${confirmedKey}.label`) }))
+    } catch (err) {
+      if (modeSwitchSeqRef.current === reqSeq) {
+        showToast(t("appWave3.modeSwitchFailed", { msg: toErrMsg(err) }))
+      }
+    } finally {
+      if (modeSwitchSeqRef.current === reqSeq) setModeSwitching(false)
+    }
   }
   const handleUndo = async () => {
     if (connected) await runWithToast(async () => {
@@ -339,7 +365,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
   }, [])
 
   return {
-    switchingWorkspacePath, modeSwitching, refreshingModelMeta, redoing, rewindDialogTarget, setRewindDialogTarget,
+    switchingWorkspacePath, approvalSwitching, modeSwitching, refreshingModelMeta, redoing, rewindDialogTarget, setRewindDialogTarget,
     rewindMode, setRewindMode, rewinding, forkDialogTarget, setForkDialogTarget, forkTitle, setForkTitle,
     forkCreateWorktree, setForkCreateWorktree, forking, handleSaveGoal, handleToggleGoalPause, handleDeleteGoal,
     handleCompact, handleRefreshModelMeta, handleUpdateAutoCompact, handleTogglePlanMode, handleApprovalModeChange,

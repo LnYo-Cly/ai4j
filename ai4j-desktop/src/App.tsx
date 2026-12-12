@@ -483,11 +483,11 @@ export default function App() {
                     <EmptyLandingHero
                       harnessOverview={session.harnessOverview} workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} activeWorkspaceBranch={activeWsObj?.branch || null}
                       workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath} gitChangedFilesCount={gitChangedFilesCount}
-                      canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} composerCard={composerCardElement}
+                      canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} hasComposerDraft={composer.hasComposerPayload} composerCard={composerCardElement}
                       branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={() => openDock("task", () => void daemon.refreshHarnessOverview())}
                       onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
                       onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)} onOpenCreateWorkspace={() => setModal("createWs", true)}
-                      onOpenRightWorkspaceFiles={() => openDock("files")} onRedo={() => void actions.handleRedo()} onSelectStarterPrompt={(prompt) => void composer.handleSend(prompt)}
+                      onOpenRightWorkspaceFiles={() => openDock("files")} onRedo={() => void actions.handleRedo()} onSelectStarterPrompt={composer.handleFillSuggestion}
                     />
                   ) : (
                     <>
@@ -504,6 +504,7 @@ export default function App() {
                           onQuoteSelection={composer.handleQuoteSelection} onOpenSideQuestion={conv.handleOpenSideQuestion} onToggleCompact={conv.handleToggleCompactTurn}
                           onCopyTurnText={conv.handleCopyTurnText} onRequestRewind={actions.handleRequestRewind} onRequestFork={actions.handleRequestFork}
                           onEditResend={composer.handleEditResend} onRegenerate={handleRegenerateTurn} onContinueErrorTurn={handleContinueErrorTurn}
+                          onRetrySnapshot={composer.handleRetrySnapshot} onEditSnapshot={composer.handleEditSnapshot} onReconcileTurn={composer.handleReconcileTurn}
                           onToggleFeedback={conv.handleToggleTurnFeedback} onToggleUsage={conv.handleToggleTurnUsage} onDisablePlugin={daemon.handleDisablePlugin}
                           onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb} onReviewChanges={handleReviewChanges} onOpenInApp={fileTabs.handleOpenInAppCb}
                           resolveRawFileUrl={fileTabs.resolveRawFileUrl} onZoomImage={setLightboxImage} onPreviewDeliverable={handlePreviewDeliverable}

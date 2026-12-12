@@ -97,7 +97,7 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
   const turnRetryRef = useLatestRef(state.turnRetry)
   const refs = useMemo(() => ({
     activeSessionIdRef, connectEpochRef: { current: 0 }, sessionDataEpochRef: { current: 0 }, liveStatusSeqRef: { current: 0 },
-    pendingOptRef: { current: null as { userId: string, assistantId: string } | null }, explicitNewSessionRef: { current: false },
+    pendingOptRef: { current: null as { userId: string, assistantId: string, clientRequestId?: string } | null }, explicitNewSessionRef: { current: false },
     todoTrayUserToggledRef: { current: false }, promptHistoryStateRef: { current: createPromptHistoryState() },
     turnStartStatsRef: { current: null as TurnStartStats | null },
   }), [activeSessionIdRef])

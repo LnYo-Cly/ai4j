@@ -4,6 +4,7 @@ import type { DesktopDaemonClient } from "@/api/client"
 import { applyHarnessOverview, useLatestRef } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { applyInlineA2uiToTurns, extractInlineA2uiSurfaceMeta, extractStreamingA2uiMeta, removeInlineA2uiFromTurns } from "@/lib/a2uiTimeline"
+import { hasPartialAssistantOutput } from "@/lib/promptRecovery"
 import { shouldIgnoreSessionScopedSseEvent } from "@/lib/sessionEventGuard"
 import { refreshPostCompactTelemetry, refreshPostTurnTelemetry } from "@/lib/sessionSync"
 import {
@@ -81,8 +82,18 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       refs.liveStatusSeqRef.current += 1
       set.setBusy(false)
       clearTurnRetryIfActive()
-      set.setTurns((prev) => applyDrainedOverlaysToTurns(prev, drainMap(id)).map((item) =>
-        (id && item.id === id) || (!id && item.streaming) ? { ...item, streaming: false, error: msg, text: item.text || `错误：${msg}` } : item))
+      set.setTurns((prev) => applyDrainedOverlaysToTurns(prev, drainMap(id)).map((item) => {
+        if (!((id && item.id === id) || (!id && item.streaming))) return item
+        const partial = hasPartialAssistantOutput(item)
+        return {
+          ...item,
+          streaming: false,
+          reconciling: false,
+          error: msg,
+          failureKind: partial ? "partial_interrupted" : "not_accepted",
+          text: item.text || "",
+        }
+      }))
       showToast(t("appWave3.execFailed", { msg }))
       sendDesktopNotification(t("appWave3.notifErrorTitle"), msg)
     }

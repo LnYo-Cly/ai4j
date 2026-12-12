@@ -299,11 +299,26 @@ export interface CompactCheckpointInfo {
   fallbackSummary?: boolean; automatic?: boolean; forkedPrefix?: boolean; summary?: string
 }
 
+export interface SentMessageSnapshot {
+  clientRequestId: string; rawText: string; text: string
+  attachments: TypedBlock[]; mentionedFiles: string[]; quotedSnippets: QuotedSnippet[]
+  selectedSkills: Array<{ cmd: string; name: string; source: "skill" | "mcp"; desc?: string; path?: string }>
+  pastedTexts?: PastedTextChip[]; approvalMode: ApprovalMode; workspacePath: string | null; createdAtMs: number
+}
+export type TurnFailureKind = "not_accepted" | "unknown_acceptance" | "partial_interrupted"
+export interface PromptRequestStatusResponse {
+  found: boolean; accepted: boolean; clientRequestId: string
+  status: "accepted" | "queued" | "steered" | "running" | "completed" | "failed" | "aborted" | "not_found" | string
+  turnId?: string | null; sessionId?: string | null; partialOutput?: boolean
+  output?: string | null; error?: string | null; acceptedAtMs?: number; updatedAtMs?: number
+}
+
 export interface ChatTurn {
   id: string; role: "user" | "assistant" | "compact"; timestamp: string; text: string
   thinking?: string; compact?: CompactCheckpointInfo; contexts?: ContextInjectionItem[]
   tools?: ChatToolCall[]; media?: TurnMediaItem[]; timeline?: ChatTimelineItem[]
   attachments?: TypedBlock[]; streaming?: boolean; meta?: string; error?: string
+  sentSnapshot?: SentMessageSnapshot; failureKind?: TurnFailureKind; reconciling?: boolean; clientRequestId?: string
   turnUsage?: {
     totalTokens?: number; inputTokens?: number; uncachedInputTokens?: number
     cacheReadTokens?: number; outputTokens?: number; model?: string; provider?: string; durationMs?: number

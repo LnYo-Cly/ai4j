@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronUp, Copy, Database, Edit3, FileAudio, FileText, FileVideo, GitBranch, MessagesSquare, RotateCcw, Scissors, ThumbsDown, ThumbsUp, Undo2 } from "lucide-react"
+import { AlertCircle, Check, ChevronDown, ChevronUp, Copy, Database, Edit3, FileAudio, FileText, FileVideo, GitBranch, Loader2, MessagesSquare, RefreshCw, RotateCcw, Scissors, ThumbsDown, ThumbsUp, Undo2 } from "lucide-react"
 import React, { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
@@ -17,12 +17,13 @@ import { AgentLoopFoldBlock, partitionAssistantTimeline } from "@/components/wor
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
 import { partitionTurnA2uiSurfaces } from "@/lib/a2uiTimeline"
 import { mergeTurnAttachments, parseAttachmentMarkup, resolveAttachmentPreviewUrl } from "@/lib/attachmentBlocks"
+import { hasPartialAssistantOutput } from "@/lib/promptRecovery"
 import { mergeTurnWithStreamingOverlay, type StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { isInternalHiddenContextSource } from "@/lib/studioGuards"
 import { cn, formatDuration, formatTokens } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
 import { SlotKeyedView, SlotListView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
-import type { ChatTimelineItem, ChatToolCall, ChatTurn, ContextInjectionItem, DeliverableItem, ExternalAppTarget, SkillItem } from "@/types"
+import type { ChatTimelineItem, ChatToolCall, ChatTurn, ContextInjectionItem, DeliverableItem, ExternalAppTarget, SentMessageSnapshot, SkillItem } from "@/types"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
 
 export interface LightboxImageInfo { src: string; name: string; path?: string; downloadUrl?: string }
@@ -32,7 +33,10 @@ export interface ChatTurnSharedProps {
   onToggleCompact: (turnId: string) => void; onCopyTurnText: (turnId: string, text: string, toastMsg: string) => void
   onRequestRewind: (target: { turnId: string; rawTurnId: string; userText: string }) => void
   onRequestFork: (target: { turnId: string; rawTurnId: string; userText: string }) => void
-  onEditResend: (text: string) => void; onRegenerate: (prompt: string) => void; onContinueErrorTurn: () => void
+  onEditResend: (text: string, snapshot?: SentMessageSnapshot) => void; onRegenerate: (prompt: string) => void; onContinueErrorTurn: () => void
+  onRetrySnapshot?: (snapshot: SentMessageSnapshot, opts?: { replaceAssistantTurnId?: string; freshRequestId?: boolean }) => void
+  onEditSnapshot?: (snapshot: SentMessageSnapshot) => void
+  onReconcileTurn?: (assistantTurnId: string, snapshot: SentMessageSnapshot) => void
   onToggleFeedback: (turnId: string, value: "up" | "down") => void; onToggleUsage: (turnId: string) => void; onDisablePlugin: (pluginId: string) => void
   onOpenWorkspaceFile: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean; preferDownload?: boolean }) => void
   onReviewChanges?: () => void; onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
@@ -42,12 +46,13 @@ export interface ChatTurnSharedProps {
 }
 export interface ChatTurnItemProps extends ChatTurnSharedProps {
   turn: ChatTurn; turnSpacingClass: string; hasFollowingAssistant: boolean; precedingUserPrompt: string
+  precedingSentSnapshot?: SentMessageSnapshot | null
   inheritedContexts: ContextInjectionItem[]; isLatestAssistant: boolean; turnDeliverables: DeliverableItem[]
   expandedCompact: boolean; copied: boolean; usageOpen: boolean; feedback?: "up" | "down"
   a2uiSurfaces?: A2uiSurfaceState[]; knowledgeCitations?: KnowledgeCitationItem[]
 }
 
-const ACTION_BTN = "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-45"
+const ACTION_BTN = "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-45"
 
 function renderSkills(text: string, skills: Map<string, SkillItem>, onOpen: (p: string) => void): React.ReactNode {
   if (!skills.size || !text.includes("/")) return text
@@ -134,7 +139,7 @@ export const UserTurnRow = React.memo(function UserTurnRow(p: UserTurnRowProps) 
             {mergedAtts.map((att, idx) => {
               const url = resolveAttachmentPreviewUrl(att, p.resolveRawFileUrl)
               return att.type === "IMAGE" && url ? (
-                <button key={idx} type="button" onClick={() => p.onZoomImage({ src: url, name: att.name || "image", path: att.path, downloadUrl: att.path && p.resolveRawFileUrl ? p.resolveRawFileUrl(att.path, true) : undefined })} className="cursor-pointer overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-2xs transition-transform hover:scale-[1.02]"><img src={url} alt={att.name || "image"} className="max-h-36 max-w-[200px] object-cover" /></button>
+                <button key={idx} type="button" onClick={() => p.onZoomImage({ src: url, name: att.name || "image", path: att.path, downloadUrl: att.path && p.resolveRawFileUrl ? p.resolveRawFileUrl(att.path, true) : undefined })} className="cursor-pointer overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-[var(--ai4j-shadow-sm)] transition-opacity hover:border-[var(--ai4j-border-strong)] hover:opacity-90"><img src={url} alt={att.name || "image"} className="max-h-36 max-w-[200px] object-cover" /></button>
               ) : (
                 <Badge key={idx} variant="outline" className="py-1 text-[12px]">{att.type === "AUDIO" ? <FileAudio className="h-3 w-3 text-amber-500" /> : att.type === "VIDEO" ? <FileVideo className="h-3 w-3 text-violet-500" /> : <FileText className="h-3 w-3 text-[var(--ai4j-text-muted)]" />}<span>{att.name || att.type}</span></Badge>
               )
@@ -153,7 +158,7 @@ export const UserTurnRow = React.memo(function UserTurnRow(p: UserTurnRowProps) 
             <button type="button" onClick={() => p.onCopyTurnText(p.turn.id, cleanText, t("turnActions.copiedMessage"))} className={ACTION_BTN}>{p.copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}<span>{t(p.copied ? "turnActions.copied" : "turnActions.copy")}</span></button>
             <button type="button" disabled={p.busy} onClick={() => p.onRequestRewind({ turnId: p.turn.id, rawTurnId, userText: cleanText })} className={ACTION_BTN}><Undo2 className="h-3.5 w-3.5" /><span>{t("chat.rewindAction")}</span></button>
             <button type="button" disabled={p.busy} onClick={() => p.onRequestFork({ turnId: p.turn.id, rawTurnId, userText: cleanText })} className={ACTION_BTN}><GitBranch className="h-3.5 w-3.5" /><span>{t("chat.forkAction")}</span></button>
-            <button type="button" onClick={() => p.onEditResend(cleanText)} className={ACTION_BTN}><Edit3 className="h-3.5 w-3.5" /><span>{t("turnActions.editResend")}</span></button>
+            <button type="button" onClick={() => p.onEditResend(cleanText, p.turn.sentSnapshot)} className={ACTION_BTN}><Edit3 className="h-3.5 w-3.5" /><span>{t("turnActions.editResend")}</span></button>
             <SlotListView registry={p.slotRegistry} slotId="message.user.actions" props={{ ...p.sharedSlotProps, turn: p.turn, text: cleanText }} compact onDisablePlugin={p.onDisablePlugin} />
           </div>
         )}
@@ -219,11 +224,107 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
       {!turn.streaming && sources.length > 0 && <div className="mt-3.5"><SourcesBlock sources={sources} onOpenFile={(fp) => p.onOpenWorkspaceFile(fp)} /></div>}
       {!turn.streaming && changedFiles.length > 0 && <div className="mt-3.5"><TurnChangedFilesCard files={changedFiles} onOpenInApp={p.onOpenInApp} onOpenFileDiff={(it) => p.onOpenWorkspaceFile(it.path, { diffPatch: it.patch, preferDiff: true })} onReviewAll={(all) => (p.onReviewChanges ? p.onReviewChanges() : all[0] && p.onOpenWorkspaceFile(all[0].path, { diffPatch: all[0].patch, preferDiff: true }))} /></div>}
       {!turn.streaming && p.turnDeliverables.length > 0 && <div className="mt-3.5 flex flex-wrap gap-2.5">{p.turnDeliverables.map((d) => <ArtifactDeliverableCard key={d.id} deliverable={d} resolveRawFileUrl={p.resolveRawFileUrl} onPreview={p.onPreviewDeliverable} />)}</div>}
-      {turn.error && !turn.streaming && <div className="mt-1.5 flex items-center gap-2 text-xs text-[var(--ai4j-danger)]"><span className="truncate">{turn.error}</span><button type="button" onClick={p.onContinueErrorTurn} className="shrink-0 cursor-pointer rounded-md border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-danger)] hover:opacity-85">{t("turnActions.continueGenerating")}</button></div>}
+      {turn.error && !turn.streaming && (() => {
+        const snapshot = turn.sentSnapshot ?? p.precedingSentSnapshot ?? null
+        const resolvedKind = turn.failureKind ?? (hasPartialAssistantOutput(turn) ? "partial_interrupted" : snapshot ? "not_accepted" : "partial_interrupted")
+        const attCount = snapshot?.attachments.length ?? 0
+        const statusTitle = resolvedKind === "unknown_acceptance"
+          ? t("turnActions.unknownAcceptance")
+          : resolvedKind === "not_accepted"
+            ? t("turnActions.sendNotAccepted")
+            : t("turnActions.partialInterrupted")
+        const handleEdit = () => {
+          if (snapshot && p.onEditSnapshot) p.onEditSnapshot(snapshot)
+          else if (snapshot) p.onEditResend(snapshot.rawText || snapshot.text, snapshot)
+          else if (p.precedingUserPrompt) p.onEditResend(p.precedingUserPrompt)
+        }
+        return (
+          <div
+            role="alert"
+            data-testid="turn-failure-banner"
+            data-failure-kind={resolvedKind}
+            className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  <span>{statusTitle}</span>
+                  {attCount > 0 && resolvedKind !== "partial_interrupted" && (
+                    <span className="rounded-md bg-[var(--ai4j-surface-elevated)] px-1.5 py-0.5 font-mono text-[12px] font-normal tabular-nums text-[var(--ai4j-text-secondary)]">
+                      {t("turnActions.attachmentsPreserved", { count: attCount })}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate text-[12px] opacity-90">{turn.error}</div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {resolvedKind === "unknown_acceptance" && snapshot && p.onReconcileTurn && (
+                <button
+                  type="button"
+                  data-testid="turn-reconcile-status-btn"
+                  disabled={Boolean(turn.reconciling) || p.busy}
+                  onClick={() => p.onReconcileTurn!(turn.id, snapshot)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-surface-1)] disabled:opacity-50"
+                >
+                  {turn.reconciling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  <span>{t(turn.reconciling ? "turnActions.checkingStatus" : "turnActions.checkStatus")}</span>
+                </button>
+              )}
+              {resolvedKind === "not_accepted" && snapshot && p.onRetrySnapshot && (
+                <button
+                  type="button"
+                  data-testid="turn-retry-original-btn"
+                  disabled={p.busy}
+                  onClick={() => p.onRetrySnapshot!(snapshot, { replaceAssistantTurnId: turn.id })}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-surface-1)] disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{t("turnActions.retryOriginal")}</span>
+                </button>
+              )}
+              {resolvedKind !== "partial_interrupted" && (snapshot || p.precedingUserPrompt) && (
+                <button
+                  type="button"
+                  data-testid="turn-edit-original-btn"
+                  disabled={Boolean(turn.reconciling)}
+                  onClick={handleEdit}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-50"
+                >
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>{t("turnActions.editOriginal")}</span>
+                </button>
+              )}
+              {resolvedKind === "partial_interrupted" && (
+                <button
+                  type="button"
+                  data-testid="turn-continue-generating-btn"
+                  disabled={p.busy}
+                  onClick={p.onContinueErrorTurn}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-danger)] transition-colors hover:bg-[var(--ai4j-surface-1)] disabled:opacity-50"
+                >
+                  <span>{t("turnActions.continueGenerating")}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )
+      })()}
       {!turn.streaming && (turn.text || p.precedingUserPrompt || tuTotal > 0) && (
         <div className={cn("mt-1.5 -ml-2 flex flex-wrap items-center gap-0.5 transition-opacity", p.usageOpen ? "opacity-100" : p.isLatestAssistant ? "opacity-75 group-hover:opacity-100 focus-within:opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
-          {turn.text && <button type="button" onClick={() => p.onCopyTurnText(turn.id, turn.text, t("turnActions.copiedAnswer"))} className={ACTION_BTN}>{p.copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}<span>{t(p.copied ? "turnActions.copied" : "turnActions.copyFull")}</span></button>}
-          {p.precedingUserPrompt && <button type="button" disabled={p.busy} onClick={() => p.onRegenerate(p.precedingUserPrompt)} className={ACTION_BTN}><RotateCcw className="h-3.5 w-3.5" /><span>{t("turnActions.regenerate")}</span></button>}
+          {turn.text && <button type="button" onClick={() => p.onCopyTurnText(turn.id, turn.text, t("turnActions.copiedAnswer"))} className={ACTION_BTN}>{p.copied ? <Check className="h-3.5 w-3.5 text-[var(--ai4j-success)]" /> : <Copy className="h-3.5 w-3.5" />}<span>{t(p.copied ? "turnActions.copied" : "turnActions.copyFull")}</span></button>}
+          {(p.precedingSentSnapshot || p.precedingUserPrompt) && (
+            <button
+              type="button"
+              disabled={p.busy}
+              onClick={() => (p.precedingSentSnapshot && p.onRetrySnapshot ? p.onRetrySnapshot(p.precedingSentSnapshot, { freshRequestId: true }) : p.onRegenerate(p.precedingUserPrompt))}
+              className={ACTION_BTN}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{t("turnActions.regenerate")}</span>
+            </button>
+          )}
           {([["up", ThumbsUp, "turnActions.helpful", "turnActions.thumbsUp", "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"], ["down", ThumbsDown, "turnActions.needsWork", "turnActions.thumbsDown", "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]"]] as const).map(([val, Icon, titleKey, ariaKey, activeCls]) => (
             <button key={val} type="button" title={t(titleKey)} aria-label={t(ariaKey)} aria-pressed={p.feedback === val} onClick={() => p.onToggleFeedback(turn.id, val)} className={cn("inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors", p.feedback === val ? activeCls : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><Icon className="h-3.5 w-3.5" /></button>
           ))}

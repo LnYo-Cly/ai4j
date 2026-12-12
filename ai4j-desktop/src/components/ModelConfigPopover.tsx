@@ -124,15 +124,18 @@ export function ModelConfigPopover({
     onOpenModelsPage()
   }
 
+  const isUnconfigured = Boolean(config && config.configured !== true)
+  const triggerLabel = isUnconfigured ? t("modelsView.unconfiguredModel") : model
+
   return (
     <div className="relative flex min-w-0 items-center">
       <Popover open={open} onOpenChange={(next) => (next && !open ? onToggle() : !next && open ? onClose() : undefined)}>
         <Tip content={t("modelConfig.triggerTooltip")}>
           <PopoverTrigger asChild>
-            <button type="button" data-testid="model-config-trigger" className={cn("inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
-              <span className="max-w-[160px] truncate font-medium text-[var(--ai4j-text-primary)] sm:max-w-[210px]">{model}</span>
-              {!reasoningUnsupported && effectiveEffort !== "off" && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
-              <ChevronUp className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform", !open && "rotate-180")} />
+            <button type="button" data-testid="model-config-trigger" data-configured={isUnconfigured ? "false" : "true"} className={cn("inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+              <span className={cn("max-w-[160px] truncate font-medium sm:max-w-[210px]", isUnconfigured ? "text-[var(--ai4j-text-muted)]" : "text-[var(--ai4j-text-primary)]")}>{triggerLabel}</span>
+              {!isUnconfigured && !reasoningUnsupported && effectiveEffort !== "off" && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
+              <ChevronUp className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)] transition-transform", !open && "rotate-180")} />
             </button>
           </PopoverTrigger>
         </Tip>

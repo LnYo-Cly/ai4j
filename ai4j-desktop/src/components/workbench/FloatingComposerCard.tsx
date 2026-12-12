@@ -16,6 +16,7 @@ import type { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
 import type { useConversationUtils } from "@/hooks/useConversationUtils"
 import type { useDaemonConnection } from "@/hooks/useDaemonConnection"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { isImeComposingEvent } from "@/lib/imeGuard"
 import type { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import type { useSessionActions } from "@/hooks/useSessionActions"
 import type { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
@@ -41,7 +42,7 @@ export interface FloatingComposerCardProps {
 }
 
 const GOAL_STATUS: Record<string, string> = { paused: "taskGoalTray.goalPaused", completed: "taskGoalTray.goalCompleted", blocked: "taskGoalTray.goalBlocked" }
-const GOAL_BTN = "cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+const GOAL_BTN = "cursor-pointer rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 export function FloatingComposerCard(p: FloatingComposerCardProps) {
   const { t } = useTranslation()
@@ -82,6 +83,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (isImeComposingEvent(e)) return
     const activeLen = composer.slashQuery !== null ? composer.filteredSlashCmds.length : composer.atToken !== null ? atPopupLen : composer.hashMatch !== null ? composer.hashDatasets.length : 0
     if (activeLen > 0) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -123,7 +125,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
 
   const fusedControls = (
     <>
-      <PermissionDropdownButton approvalMode={session.approvalMode} compact onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)} />
+      <PermissionDropdownButton approvalMode={session.approvalMode} switching={actions.approvalSwitching} compact onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)} />
       <SlotListView registry={p.slotRegistry} slotId="composer.dock" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
     </>
   )
@@ -218,9 +220,9 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0"><div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t(GOAL_STATUS[goal.active.status] ?? "taskGoalTray.goalActive")}</div><div className="mt-0.5 break-words text-[12px] font-medium text-[var(--ai4j-text-primary)]">{goal.active.title}</div></div>
                       <div className="flex shrink-0 items-center gap-0.5">
-                        <button type="button" onClick={() => goal.onStartEdit(goal.active!.title)} title={t("taskGoalTray.editGoalTip")} className={GOAL_BTN}><Edit3 className="h-3.5 w-3.5" /></button>
-                        <button type="button" onClick={() => void actions.handleToggleGoalPause()} title={t(goal.active.status === "paused" ? "taskGoalTray.resumeGoalTip" : "taskGoalTray.pauseGoalTip")} className={GOAL_BTN}>{goal.active.status === "paused" ? <PlayCircle className="h-3.5 w-3.5" /> : <PauseCircle className="h-3.5 w-3.5" />}</button>
-                        <button type="button" onClick={() => void actions.handleDeleteGoal()} title={t("taskGoalTray.deleteGoalTip")} className="cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] hover:bg-rose-500/15 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => goal.onStartEdit(goal.active!.title)} title={t("taskGoalTray.editGoalTip")} aria-label={t("taskGoalTray.editGoalTip")} className={GOAL_BTN}><Edit3 className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => void actions.handleToggleGoalPause()} title={t(goal.active.status === "paused" ? "taskGoalTray.resumeGoalTip" : "taskGoalTray.pauseGoalTip")} aria-label={t(goal.active.status === "paused" ? "taskGoalTray.resumeGoalTip" : "taskGoalTray.pauseGoalTip")} className={GOAL_BTN}>{goal.active.status === "paused" ? <PlayCircle className="h-3.5 w-3.5" /> : <PauseCircle className="h-3.5 w-3.5" />}</button>
+                        <button type="button" onClick={() => void actions.handleDeleteGoal()} title={t("taskGoalTray.deleteGoalTip")} aria-label={t("taskGoalTray.deleteGoalTip")} className="cursor-pointer rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)]"><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                     </div>
                     <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] pt-2">
@@ -254,12 +256,31 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
             }}
           />
           {session.busy && !composer.hasComposerPayload ? (
-            <button type="button" onClick={() => {
-              session.flushAllStreamingToTurns()
-              void client.abort()
-            }} className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-rose-500/30 bg-rose-500/12 text-rose-600 shadow-2xs transition-all hover:bg-rose-500/20 dark:text-rose-400" title={`${t("composer.stop")} (Esc Esc)`}><Square className="h-3.5 w-3.5 fill-current" /></button>
+            <button
+              type="button"
+              data-testid="composer-stop-btn"
+              aria-label={t("composer.stop")}
+              onClick={() => {
+                session.flushAllStreamingToTurns()
+                void client.abort()
+              }}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:opacity-90"
+              title={`${t("composer.stop")} (Esc Esc)`}
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </button>
           ) : (
-            <button type="button" disabled={!composer.hasComposerPayload} onClick={() => void composer.handleSend()} className="ai4j-interactive flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] shadow-[var(--ai4j-shadow-sm)] hover:bg-[var(--ai4j-accent-hover)] active:scale-92 disabled:scale-100 disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-dim)] disabled:shadow-none" title={session.busy ? `${t("composer.enqueue")} (Enter)` : `${t("composer.send")} (Enter)`}><ArrowUp className="h-4 w-4" /></button>
+            <button
+              type="button"
+              data-testid="composer-send-btn"
+              aria-label={session.busy ? t("composer.enqueue") : t("composer.send")}
+              disabled={!composer.hasComposerPayload}
+              onClick={() => void composer.handleSend()}
+              className="ai4j-interactive flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:bg-[var(--ai4j-accent-hover)] disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-muted)] disabled:shadow-none"
+              title={session.busy ? `${t("composer.enqueue")} (Enter)` : `${t("composer.send")} (Enter)`}
+            >
+              <ArrowUp className="h-4 w-4" />
+            </button>
           )}
         </div>
       </div>

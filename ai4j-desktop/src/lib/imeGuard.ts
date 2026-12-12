@@ -14,6 +14,7 @@ export interface ImeCompositionGuard {
   readonly isComposing: boolean
   readonly lastCompositionEndAt: number
   onCompositionStart: () => void
+  onCompositionUpdate: () => void
   onCompositionEnd: (nowMs?: number) => void
   reset: () => void
   isWithinPostCompositionGuard: (nowMs?: number) => boolean
@@ -31,7 +32,14 @@ export function isImeComposingEvent(
   state?: Partial<ImeCompositionState>,
   options?: { postCompositionMs?: number; nowMs?: number },
 ): boolean {
-  if (state?.isComposing || event.isComposing || event.nativeEvent?.isComposing || hasKeyCode(event, 229) || event.key === "Process") {
+  if (
+    state?.isComposing ||
+    event.isComposing ||
+    event.nativeEvent?.isComposing ||
+    hasKeyCode(event, 229) ||
+    event.key === "Process" ||
+    (state?.isComposing && event.key === "Unidentified")
+  ) {
     return true
   }
   const lastEndAt = state?.lastCompositionEndAt ?? 0
@@ -52,6 +60,7 @@ export function createImeCompositionGuard(options?: ImeGuardOptions): ImeComposi
     get isComposing() { return composing },
     get lastCompositionEndAt() { return lastEndAt },
     onCompositionStart() { composing = true },
+    onCompositionUpdate() { composing = true },
     onCompositionEnd(nowMs?: number) {
       composing = false
       lastEndAt = nowMs ?? getNow()
