@@ -10,16 +10,21 @@ mock.module("@radix-ui/react-use-layout-effect", () => ({
   useLayoutEffect: React.useEffect,
 }))
 
+import { DesktopDaemonClient } from "../src/api/client"
 import { AsyncDecisionList } from "../src/components/workbench/AsyncDecisionList"
 import i18n from "../src/i18n"
 import { overviewPanelEn, overviewPanelZh } from "../src/i18n/locales/viewsOverviewPanel"
+import { mergeGlobalInboxSources } from "../src/lib/icebergInbox"
 import {
   executeSyncConflictResolution,
+  inboxItemToSyncConflict,
+  isSyncConflictInboxItem,
   requiresLocalDiscardConfirmation,
   type AsyncSyncConflictItem,
   type ConflictResolutionDeps,
   type SyncConflictResolutionResult,
 } from "../src/lib/workbenchOverview"
+import type { IcebergInboxItem } from "../src/types/iceberg"
 
 const SRC_ROOT = resolve(import.meta.dir, "../src")
 
@@ -662,5 +667,155 @@ describe("W09: Conflict resolution honesty, accepted_syncing, three-way diff & R
     const zhKeys = Object.keys(overviewPanelZh.overviewPanel).sort()
     const enKeys = Object.keys(overviewPanelEn.overviewPanel).sort()
     expect(zhKeys).toEqual(enKeys)
+
+    // B3 & polish guardrails: never style adopt-remote as primary, no opacity-75 on scope counts, full-width CJK colons
+    expect(cardSrc).not.toContain('["adopt-remote", "primary"')
+    expect(listSrc).not.toContain("opacity-75")
+    expect(overviewPanelZh.overviewPanel.localBranchTag).toContain("本地：")
+    expect(overviewPanelZh.overviewPanel.remoteBranchTag).toContain("远端：")
+    expect(overviewPanelZh.overviewPanel.conflictFieldBaseTag).toContain("基线：")
+  })
+
+  test("B1/B2/B3 regression: mergeGlobalInboxSources + AsyncDecisionList preserve takeover/3-way/diffLines/centerValue metadata, resolveSyncConflict transmits fieldDecisions, and max 1 primary button per card", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("zh-CN")
+    try {
+      // B1: mergeGlobalInboxSources preserves syncConflicts[] from /api/harness/inbox
+      const t15Conflict: AsyncSyncConflictItem = {
+        id: "conflict-t15-1",
+        code: "FIELD_CONFLICT",
+        title: "Concurrent description edit (DETECT_AND_REPORT)",
+        summary: "Both local laptop and remote workstation edited description",
+        workspacePath: "/ws/ai4j-sdk",
+        workspaceName: "ai4j-sdk",
+        taskId: "task_t15",
+        localBranch: "feature/t15-local",
+        remoteBranch: "origin/main",
+        takenOverBy: "edge-workstation",
+        staleLeaseEpoch: 3,
+        currentLeaseEpoch: 4,
+        localWorkPreserved: true,
+        fieldConflicts: [
+          {
+            field: "description",
+            baseValue: "Base spec line",
+            localValue: "Local spec addition",
+            centerValue: "Center spec addition",
+            localAuthor: "alice-laptop",
+            remoteAuthor: "carol-center",
+            diffSummary: "description: local (2L) vs remote (2L) diverged from base",
+            diffLines: ["base: Base spec line", "local: Local spec addition", "remote: Center spec addition"],
+          },
+        ],
+      }
+
+      const inboxItemConflict: IcebergInboxItem = {
+        id: "conflict-t14-inbox",
+        category: "exception",
+        source: "center",
+        workspacePath: "/ws/ai4j-sdk",
+        workspaceName: "ai4j-sdk",
+        title: "Takeover via inbox item",
+        status: "FIELD_CONFLICT",
+        code: "EPOCH_FENCED",
+        taskId: "task_t14",
+        takenOverBy: "edge-workstation",
+        staleLeaseEpoch: 3,
+        currentLeaseEpoch: 4,
+        localBranch: "feature/t14-local",
+        remoteBranch: "origin/main",
+        localWorkPreserved: true,
+        fieldConflicts: t15Conflict.fieldConflicts,
+      }
+
+      expect(isSyncConflictInboxItem({ ...inboxItemConflict, code: "FIELD_CONFLICT", status: "DETECT_AND_REPORT", fieldConflicts: undefined })).toBe(true)
+      const converted = inboxItemToSyncConflict(inboxItemConflict)
+      expect(converted.takenOverBy).toBe("edge-workstation")
+      expect(converted.staleLeaseEpoch).toBe(3)
+      expect(converted.currentLeaseEpoch).toBe(4)
+      expect(converted.localBranch).toBe("feature/t14-local")
+      expect(converted.fieldConflicts?.[0]?.diffLines?.length).toBe(3)
+
+      const mergedInbox = mergeGlobalInboxSources({
+        workspacesScanned: 1,
+        totalCount: 1,
+        counts: { escalation: 0, decision: 0, approval: 0, exception: 1 },
+        items: [inboxItemConflict, { ...inboxItemConflict, id: t15Conflict.id }],
+        syncConflicts: [t15Conflict],
+      })
+      expect(mergedInbox.syncConflicts?.length).toBe(1)
+      expect(mergedInbox.syncConflicts?.[0]?.id).toBe("conflict-t15-1")
+
+      // B1 + B2 + B3 live render: preserves takeover + epoch + full-width CJK colons + centerValue fallback + diffLines, deduplicates id, max 1 primary CTA
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <AsyncDecisionList
+            items={mergedInbox.items}
+            syncConflicts={mergedInbox.syncConflicts}
+            activeWorkspacePath="/ws/ai4j-sdk"
+            hasRemoteCenter={true}
+            onApproveItem={() => {}}
+            onRejectItem={() => {}}
+            onAnswerEscalation={() => {}}
+            onResolveDecision={() => {}}
+            onResolveConflict={async () => ({ handled: true, status: "resolved" })}
+          />
+        </I18nextProvider>,
+      )
+      expect(html).toContain('data-testid="conflict-field-diff-conflict-t15-1"')
+      expect(html).toContain('data-testid="conflict-field-difflines-conflict-t15-1-description"')
+      expect(html).toContain("Center spec addition")
+      expect(html).toContain("edge-workstation 已接手，你的本地修改已保留")
+      expect(html).toContain("代际 3 → 4")
+      expect(html).toContain("本地：feature/t15-local")
+      expect(html).toContain("基线：Base spec line")
+      // Same id in both items[] and syncConflicts[] renders strictly once
+      expect(html.match(/data-testid="sync-conflict-conflict-t15-1"/g)?.length).toBe(1)
+
+      // B2: DesktopDaemonClient exposes resolveSyncConflict and executeSyncConflictResolution sends fieldDecisions!
+      expect(typeof DesktopDaemonClient.prototype.resolveSyncConflict).toBe("function")
+      const posted: Array<{ id: string; payload: Record<string, unknown> }> = []
+      const mergeRes = await executeSyncConflictResolution(
+        t15Conflict,
+        "merge-fields",
+        {
+          daemonClient: {
+            resolveSyncConflict: async (id, payload) => {
+              posted.push({ id, payload })
+              return { status: "resolved" }
+            },
+            transitionHarnessTask: async () => {
+              throw new Error("merge-fields must prefer resolveSyncConflict over transitionHarnessTask")
+            },
+          },
+          refreshAll: async () => {},
+          openControlPlane: () => {},
+          showToast: () => {},
+          messages: MESSAGES,
+        },
+        {
+          fieldDecisions: {
+            description: { choice: "custom", value: "Merged local + center spec" },
+          },
+        },
+      )
+      expect(mergeRes).toEqual({ handled: true, status: "resolved" })
+      expect(posted).toEqual([
+        {
+          id: "conflict-t15-1",
+          payload: {
+            conflictId: "conflict-t15-1",
+            resolution: "merge-fields",
+            taskId: "task_t15",
+            fieldDecisions: {
+              description: { choice: "custom", value: "Merged local + center spec" },
+            },
+            branch: "feature/t15-local",
+          },
+        },
+      ])
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
   })
 })

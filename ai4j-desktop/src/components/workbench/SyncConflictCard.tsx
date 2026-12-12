@@ -28,10 +28,10 @@ export interface SyncConflictCardProps {
   ) => Promise<void> | void
 }
 
-const PRIMARY_ACTIONS: ReadonlyArray<readonly [SyncConflictResolution, "primary" | "outline", string]> = [
-  ["adopt-remote", "primary", "overviewPanel.conflictAdoptRemote"],
-  ["keep-local", "outline", "overviewPanel.conflictKeepLocal"],
-  ["branch-resolve", "outline", "overviewPanel.conflictBranchResolve"],
+const FOOTER_ACTIONS: ReadonlyArray<readonly [SyncConflictResolution, string]> = [
+  ["keep-local", "overviewPanel.conflictKeepLocal"],
+  ["branch-resolve", "overviewPanel.conflictBranchResolve"],
+  ["adopt-remote", "overviewPanel.conflictAdoptRemote"],
 ]
 
 export function SyncConflictCard({
@@ -50,6 +50,7 @@ export function SyncConflictCard({
   const [confirmAdoptOpen, setConfirmAdoptOpen] = useState(false)
 
   const fieldConflicts = conflict.fieldConflicts ?? []
+  const hasFieldConflicts = fieldConflicts.length > 0
   const initialDecisions = useMemo(() => {
     const map: Record<string, SyncFieldDecision> = {}
     for (const fc of fieldConflicts) {
@@ -81,7 +82,7 @@ export function SyncConflictCard({
   }
 
   const handleApplyFieldMerge = () => {
-    if (isLocked || fieldConflicts.length === 0) return
+    if (isLocked || !hasFieldConflicts) return
     const merged: Record<string, SyncFieldDecision> = {}
     for (const fc of fieldConflicts) {
       merged[fc.field] = getDecision(fc.field, fc.localValue ?? "")
@@ -167,37 +168,36 @@ export function SyncConflictCard({
       {(conflict.localBranch || conflict.remoteBranch) && (
         <div className="flex flex-wrap items-center gap-3 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
           {conflict.localBranch && (
-            <span>
-              {t("overviewPanel.localBranchLabel")}: {conflict.localBranch}
-            </span>
+            <span>{t("overviewPanel.localBranchTag", { branch: conflict.localBranch })}</span>
           )}
           {conflict.remoteBranch && (
-            <span>
-              {t("overviewPanel.remoteBranchLabel")}: {conflict.remoteBranch}
-            </span>
+            <span>{t("overviewPanel.remoteBranchTag", { branch: conflict.remoteBranch })}</span>
           )}
         </div>
       )}
 
-      {fieldConflicts.length > 0 && (
+      {hasFieldConflicts && (
         <div
           data-testid={`conflict-field-diff-${conflict.id}`}
           className="flex flex-col gap-2.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5"
         >
           {fieldConflicts.map((fc) => {
-            const dec = getDecision(fc.field, fc.localValue ?? "")
+            const remoteText = fc.remoteValue ?? fc.centerValue ?? ""
+            const localText = fc.localValue ?? ""
+            const dec = getDecision(fc.field, localText)
+            const diffLines = Array.isArray(fc.diffLines) ? fc.diffLines.filter(Boolean) : []
             return (
               <div
                 key={fc.field}
                 data-testid={`conflict-field-${conflict.id}-${fc.field}`}
-                className="flex flex-col gap-2"
+                className="flex min-w-0 flex-col gap-2"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">
                     {fc.fieldLabel || fc.field}
                   </span>
                   {fc.diffSummary && (
-                    <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
+                    <span className="min-w-0 max-w-full truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">
                       {fc.diffSummary}
                     </span>
                   )}
@@ -205,17 +205,16 @@ export function SyncConflictCard({
 
                 {fc.baseValue != null && fc.baseValue !== "" && (
                   <div className="rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2.5 py-1.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
-                    <span className="font-medium text-[var(--ai4j-text-dim)]">
-                      {t("overviewPanel.conflictFieldBase")}:
-                    </span>{" "}
-                    <span className="whitespace-pre-wrap break-words">{fc.baseValue}</span>
+                    <span className="whitespace-pre-wrap break-words">
+                      {t("overviewPanel.conflictFieldBaseTag", { value: fc.baseValue })}
+                    </span>
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div
                     className={cn(
-                      "flex flex-col gap-1.5 rounded-md border p-2 text-[12px] leading-relaxed transition-colors",
+                      "flex min-w-0 flex-col gap-1.5 rounded-md border p-2 text-[12px] leading-relaxed transition-colors",
                       dec.choice === "local"
                         ? "border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)]"
                         : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]",
@@ -235,13 +234,13 @@ export function SyncConflictCard({
                       data-testid={`conflict-field-local-${conflict.id}-${fc.field}`}
                       className="whitespace-pre-wrap break-words rounded bg-[var(--ai4j-diff-added-bg)] px-2 py-1.5 text-[12px] text-[var(--ai4j-diff-added)]"
                     >
-                      {fc.localValue ?? ""}
+                      {localText}
                     </div>
                   </div>
 
                   <div
                     className={cn(
-                      "flex flex-col gap-1.5 rounded-md border p-2 text-[12px] leading-relaxed transition-colors",
+                      "flex min-w-0 flex-col gap-1.5 rounded-md border p-2 text-[12px] leading-relaxed transition-colors",
                       dec.choice === "remote"
                         ? "border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)]"
                         : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]",
@@ -261,35 +260,71 @@ export function SyncConflictCard({
                       data-testid={`conflict-field-remote-${conflict.id}-${fc.field}`}
                       className="whitespace-pre-wrap break-words rounded bg-[var(--ai4j-diff-removed-bg)] px-2 py-1.5 text-[12px] text-[var(--ai4j-diff-removed)]"
                     >
-                      {fc.remoteValue ?? ""}
+                      {remoteText}
                     </div>
                   </div>
                 </div>
 
+                {diffLines.length > 0 && (
+                  <div
+                    data-testid={`conflict-field-difflines-${conflict.id}-${fc.field}`}
+                    className="flex min-w-0 flex-col gap-0.5 rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-1.5 font-mono text-[12px] leading-relaxed"
+                  >
+                    {diffLines.map((line, idx) => {
+                      const isLocal = line.startsWith("local:") || line.startsWith("+")
+                      const isRemote = line.startsWith("remote:") || line.startsWith("-")
+                      return (
+                        <div
+                          key={`${fc.field}-diff-${idx}`}
+                          className={cn(
+                            "whitespace-pre-wrap break-words rounded px-1.5 py-0.5",
+                            isLocal
+                              ? "bg-[var(--ai4j-diff-added-bg)] text-[var(--ai4j-diff-added)]"
+                              : isRemote
+                                ? "bg-[var(--ai4j-diff-removed-bg)] text-[var(--ai4j-diff-removed)]"
+                                : "text-[var(--ai4j-text-muted)]",
+                          )}
+                        >
+                          {line}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
-                      ["local", t("overviewPanel.conflictPickLocal"), fc.localValue ?? ""],
-                      ["remote", t("overviewPanel.conflictPickRemote"), fc.remoteValue ?? ""],
+                      ["local", t("overviewPanel.conflictPickLocal"), localText],
+                      ["remote", t("overviewPanel.conflictPickRemote"), remoteText],
                       [
                         "custom",
                         t("overviewPanel.conflictPickCustom"),
-                        dec.choice === "custom" ? dec.value : `${fc.localValue ?? ""}\n${fc.remoteValue ?? ""}`.trim(),
+                        dec.choice === "custom" ? dec.value : `${localText}\n${remoteText}`.trim(),
                       ],
                     ] as const
-                  ).map(([mode, label, nextVal]) => (
-                    <Button
-                      key={mode}
-                      size="sm"
-                      variant={dec.choice === mode ? "primary" : "outline"}
-                      disabled={isLocked}
-                      data-testid={`conflict-pick-${mode}-${conflict.id}-${fc.field}`}
-                      onClick={() => setFieldChoice(fc.field, mode, nextVal)}
-                    >
-                      {dec.choice === mode && <Check className="size-3" />}
-                      {label}
-                    </Button>
-                  ))}
+                  ).map(([mode, label, nextVal]) => {
+                    const active = dec.choice === mode
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={isLocked}
+                        data-testid={`conflict-pick-${mode}-${conflict.id}-${fc.field}`}
+                        onClick={() => setFieldChoice(fc.field, mode, nextVal)}
+                        className={cn(
+                          "inline-flex h-[var(--ai4j-control-h-sm)] cursor-pointer items-center gap-1 rounded-[var(--ai4j-radius-md)] border px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--radix-blue-7)] disabled:pointer-events-none disabled:opacity-45",
+                          active
+                            ? "border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent-text)]"
+                            : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]",
+                        )}
+                      >
+                        {active && <Check className="size-3" />}
+                        <span>{label}</span>
+                      </button>
+                    )
+                  })}
                 </div>
 
                 {dec.choice === "custom" && (
@@ -334,20 +369,27 @@ export function SyncConflictCard({
       )}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5">
-        {PRIMARY_ACTIONS.map(([res, variant, labelKey]) => (
-          <Button
-            key={res}
-            size="sm"
-            variant={variant}
-            data-testid={`conflict-${res}-${conflict.id}`}
-            disabled={isLocked}
-            onClick={() => triggerAction(res)}
-          >
-            {res === "adopt-remote" && busy && <Loader2 className="size-3 animate-spin" />}
-            {res === "branch-resolve" && <GitBranch className="size-3" />}
-            {t(labelKey)}
-          </Button>
-        ))}
+        {FOOTER_ACTIONS.map(([res, labelKey]) => {
+          const isPrimarySafe = res === "keep-local" && !hasFieldConflicts
+          const isDestructiveAdopt = res === "adopt-remote"
+          return (
+            <Button
+              key={res}
+              size="sm"
+              variant={isPrimarySafe ? "primary" : "outline"}
+              className={cn(
+                isDestructiveAdopt && "border-[var(--ai4j-danger-border)] text-[var(--ai4j-danger)] hover:border-[var(--ai4j-danger)] hover:bg-[var(--ai4j-danger-soft)]",
+              )}
+              data-testid={`conflict-${res}-${conflict.id}`}
+              disabled={isLocked}
+              onClick={() => triggerAction(res)}
+            >
+              {isPrimarySafe && busy && <Loader2 className="size-3 animate-spin" />}
+              {res === "branch-resolve" && <GitBranch className="size-3" />}
+              {t(labelKey)}
+            </Button>
+          )
+        })}
       </div>
 
       {effectiveError && (
@@ -386,9 +428,10 @@ export function SyncConflictCard({
             </Button>
             <Button
               size="sm"
-              variant="destructive"
+              variant="outline"
               disabled={busy}
               data-testid="conflict-adopt-confirm"
+              className="border-[var(--radix-red-solid)] bg-[var(--radix-red-solid)] text-white hover:border-[var(--radix-red-solid-hover)] hover:bg-[var(--radix-red-solid-hover)]"
               onClick={handleConfirmAdoptRemote}
             >
               {t("overviewPanel.conflictAdoptConfirmAction")}

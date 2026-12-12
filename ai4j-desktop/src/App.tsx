@@ -436,7 +436,7 @@ export default function App() {
                   {modals.overview && (
                     <SessionOverviewCard
                       mobileSheet={isMobile} modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
-                      harnessOverview={session.harnessOverview} sessions={session.sessions} pendingItems={overviewPendingItems} turns={session.turns} availableSkills={session.skills}
+                      harnessOverview={session.harnessOverview} sessions={session.sessions} pendingItems={overviewPendingItems} syncConflicts={iceberg.syncConflicts} turns={session.turns} availableSkills={session.skills}
                       citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openDock} onOpenCapabilities={() => setNavPage("plugins")}
                       onOpenDecisions={(sc) => openDock("decisions", () => setDockFocus((f) => ({ ...f, decisionsScope: sc ?? "workspace" })))}
                       onInspectJob={(j) => openDock("jobs", () => setDockFocus((f) => ({ ...f, inspectJob: j })))} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
@@ -449,7 +449,7 @@ export default function App() {
                 </Suspense>
               )}
               daemonReconnect={daemon.daemonReconnect} connectError={daemon.connectError} ambientRunningCount={iceberg.ambientRunningCount}
-              ambientPendingCount={overviewPendingItems.length} poolAlertCount={poolAlerts.length}
+              ambientPendingCount={overviewPendingItems.length + iceberg.syncConflicts.filter((c) => !overviewPendingItems.some((i) => i.id === c.id)).length} poolAlertCount={poolAlerts.length}
               poolAlertLabel={poolAlerts.length === 1 && poolAlerts[0]?.poolGroup ? t("computePool.headerPoolExhaustedSingle", { pool: poolAlerts[0].poolGroup }) : undefined}
               onOpenComputePool={() => navigateTo("settings", () => setSettingsInitialSection(SETTINGS_MODELS_ID))} onOpenControlPlane={openControlPlane}
               onOpenMobileDrawer={() => chrome.setMobileDrawerOpen(true)} onSelectNavPage={setNavPage} onSelectWorkbenchTab={setWorkbenchTab} onOpenRightDockTab={openDock}
@@ -566,7 +566,7 @@ export default function App() {
                 onSelectHarnessTaskId={iceberg.setSelectedDrawerTaskId} onRefreshHarnessOverview={daemon.refreshHarnessOverview} selectedWorkerId={dockFocus.workerId}
                 onSelectWorkerId={(wid) => setDockFocus((f) => ({ ...f, workerId: wid }))} onToast={showToast} initialInspectJob={dockFocus.inspectJob}
                 decisionsProps={{
-                  items: overviewPendingItems, defaultScope: dockFocus.decisionsScope, loading: iceberg.globalInboxLoading, activeWorkspacePath: session.activeWorkspacePath,
+                  items: overviewPendingItems, syncConflicts: iceberg.syncConflicts, defaultScope: dockFocus.decisionsScope, loading: iceberg.globalInboxLoading, activeWorkspacePath: session.activeWorkspacePath,
                   onRefresh: iceberg.refreshGlobalInbox, onSelectWorkspace: actions.handleSwitchWorkspace, onJumpToSession: actions.handleJumpToSession, onInspectTask: iceberg.handleInspectTask,
                   onApproveItem: iceberg.handleApproveItem, onRejectItem: iceberg.handleRejectItem, onAnswerEscalation: iceberg.handleAnswerEscalation,
                   onResolveDecision: iceberg.handleResolveDecision, onSteerItem: iceberg.handleSteerItem, onCancelItem: iceberg.handleCancelItem,

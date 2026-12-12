@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { SyncConflictCard } from "@/components/workbench/SyncConflictCard"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import {
+  inboxItemToSyncConflict,
   isSyncConflictInboxItem,
   matchesWorkspacePath,
   type AsyncSyncConflictItem,
@@ -56,10 +57,12 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
   const { items, syncConflicts = [], activeWorkspacePath, hasRemoteCenter = false, defaultScope = "workspace", loading = false, onRefresh, onSelectWorkspace, onJumpToSession, onInspectTask, onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onResolveConflict, onSteerItem, onCancelItem, onOpenControlPlane } = p
   const { t } = useTranslation()
   const inWs = (wsPath?: string | null) => !wsPath || matchesWorkspacePath(wsPath, activeWorkspacePath)
-  const workspaceItems = useMemo(() => items.filter((it) => inWs(it.workspacePath)), [items, activeWorkspacePath])
+  const conflictIds = useMemo(() => new Set(syncConflicts.map((c) => c.id)), [syncConflicts])
+  const dedupedItems = useMemo(() => items.filter((it) => !conflictIds.has(it.id)), [items, conflictIds])
+  const workspaceItems = useMemo(() => dedupedItems.filter((it) => inWs(it.workspacePath)), [dedupedItems, activeWorkspacePath])
   const workspaceConflicts = useMemo(() => syncConflicts.filter((c) => inWs(c.workspacePath)), [syncConflicts, activeWorkspacePath])
   const wsTotal = workspaceItems.length + workspaceConflicts.length
-  const allTotal = items.length + syncConflicts.length
+  const allTotal = dedupedItems.length + syncConflicts.length
   const userPickedScopeRef = useRef(false)
   const [scope, setScope] = useState<AsyncDecisionScope>(() => (defaultScope === "all" || (wsTotal === 0 && allTotal > 0) ? "all" : defaultScope))
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -72,7 +75,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
     if (defaultScope === "all" || (!userPickedScopeRef.current && wsTotal === 0 && allTotal > 0)) setScope("all")
   }, [defaultScope, wsTotal, allTotal])
 
-  const visibleItems = scope === "workspace" ? workspaceItems : items
+  const visibleItems = scope === "workspace" ? workspaceItems : dedupedItems
   const visibleConflicts = scope === "workspace" ? workspaceConflicts : syncConflicts
   const showSyncSurface = Boolean(hasRemoteCenter || visibleConflicts.length > 0 || visibleItems.some((it) => it.source === "center" || isSyncConflictInboxItem(it)))
   const patchDraft = (id: string, patch: { text?: string; option?: string }) => setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
@@ -162,7 +165,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
           {([["workspace", t("overviewPanel.scopeWorkspace"), wsTotal, "decisions-scope-workspace"], ["all", t("overviewPanel.scopeAll"), allTotal, "decisions-scope-all"]] as const).map(([key, label, count, testId]) => (
             <button key={key} type="button" data-testid={testId} onClick={() => pickScope(key)} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] transition-colors", scope === key ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
               <span>{label}</span>
-              <span className="font-mono text-[12px] tabular-nums opacity-75">{count}</span>
+              <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">{count}</span>
             </button>
           ))}
         </div>
@@ -182,19 +185,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
           </div>
         ) : visibleItems.map((item) => {
           if (showSyncSurface && isSyncConflictInboxItem(item)) {
-            return renderConflictCard({
-              id: item.id,
-              code: "EPOCH_FENCED",
-              title: item.title,
-              summary: item.blockedReason || item.error || item.summary,
-              workspacePath: item.workspacePath,
-              workspaceName: item.workspaceName,
-              taskId: item.taskId,
-              primarySessionId: item.primarySessionId,
-              centerName: item.centerName,
-              occurredAtEpochMs: item.updatedAtEpochMs,
-              localWorkPreserved: true,
-            }, item.source)
+            return renderConflictCard(inboxItemToSyncConflict(item), item.source)
           }
           const [variant, Icon, catKey] = CAT_META[item.category]
           const isBusy = busyId === item.id

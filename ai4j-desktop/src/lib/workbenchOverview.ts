@@ -16,9 +16,11 @@ export interface SyncFieldConflict {
   baseValue?: string | null
   localValue?: string | null
   remoteValue?: string | null
+  centerValue?: string | null
   localAuthor?: string | null
   remoteAuthor?: string | null
   diffSummary?: string | null
+  diffLines?: string[]
   baseVersion?: number
   localVersion?: number
   remoteVersion?: number
@@ -189,7 +191,42 @@ export function deriveSessionKnowledgeCitations(
 }
 
 export const isSyncConflictInboxItem = (item: IcebergInboxItem): boolean =>
-  /EPOCH_FENCED|STALE_READ_SET|SYNC_CONFLICT/i.test(`${item.status || ""} ${item.blockedReason || ""} ${item.error || ""} ${item.title || ""}`)
+  Boolean(
+    (Array.isArray(item.fieldConflicts) && item.fieldConflicts.length > 0)
+    || /EPOCH_FENCED|STALE_READ_SET|SYNC_CONFLICT|FIELD_CONFLICT|DETECT_AND_REPORT/i.test(
+      `${item.code || ""} ${item.status || ""} ${item.blockedReason || ""} ${item.error || ""} ${item.title || ""}`,
+    ),
+  )
+
+export function inboxItemToSyncConflict(item: IcebergInboxItem): AsyncSyncConflictItem {
+  const probe = `${item.code || ""} ${item.status || ""} ${item.blockedReason || ""} ${item.error || ""} ${item.title || ""}`
+  const inferredCode = (item.code || "").trim()
+    || ((Array.isArray(item.fieldConflicts) && item.fieldConflicts.length > 0) || /FIELD_CONFLICT|DETECT_AND_REPORT/i.test(probe)
+      ? "FIELD_CONFLICT"
+      : /STALE_READ_SET/i.test(probe) ? "STALE_READ_SET" : "EPOCH_FENCED")
+  return {
+    id: item.id,
+    code: inferredCode,
+    title: item.title,
+    summary: item.summary || item.blockedReason || item.error || null,
+    workspacePath: item.workspacePath,
+    workspaceName: item.workspaceName,
+    taskId: item.taskId,
+    primarySessionId: item.primarySessionId,
+    localBranch: item.localBranch ?? null,
+    remoteBranch: item.remoteBranch ?? null,
+    centerName: item.centerName ?? null,
+    occurredAtEpochMs: item.updatedAtEpochMs ?? item.createdAtEpochMs,
+    takenOverBy: item.takenOverBy ?? null,
+    staleLeaseEpoch: item.staleLeaseEpoch ?? null,
+    currentLeaseEpoch: item.currentLeaseEpoch ?? null,
+    localWorkPreserved: item.localWorkPreserved ?? (inferredCode === "EPOCH_FENCED"),
+    hasLocalChanges: item.hasLocalChanges,
+    fieldConflicts: Array.isArray(item.fieldConflicts) ? item.fieldConflicts : undefined,
+    syncState: item.syncState,
+    error: item.error ?? null,
+  }
+}
 
 export function matchesWorkspacePath(candidatePath?: string | null, activeWorkspacePath?: string | null): boolean {
   const a = (candidatePath || "").replace(/\\/g, "/").trim().toLowerCase()
@@ -302,9 +339,11 @@ export async function executeSyncConflictResolution(
       const mergedKeys = Object.keys(fieldDecisions)
       if (deps.daemonClient?.resolveSyncConflict) {
         serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
+          conflictId: conflict.id,
           resolution: "merge-fields",
           taskId: conflict.taskId ?? undefined,
           fieldDecisions,
+          branch: conflict.localBranch ?? undefined,
         })
       } else if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
         const summary = mergedKeys.length > 0
@@ -325,17 +364,19 @@ export async function executeSyncConflictResolution(
     }
 
     if (resolution === "adopt-remote") {
-      if (deps.daemonClient?.resolveSyncConflict) {
-        serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
-          resolution: "adopt-remote",
-          taskId: conflict.taskId ?? undefined,
-        })
-      } else if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
+      if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
         serverResponse = await deps.daemonClient.transitionHarnessTask(
           conflict.taskId,
           "ACTIVE",
           "Adopted remote state after EPOCH_FENCED conflict",
         )
+      } else if (deps.daemonClient?.resolveSyncConflict) {
+        serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
+          conflictId: conflict.id,
+          resolution: "adopt-remote",
+          taskId: conflict.taskId ?? undefined,
+          branch: conflict.remoteBranch ?? undefined,
+        })
       } else {
         throw new Error("No server handler available to adopt remote state")
       }
@@ -351,13 +392,7 @@ export async function executeSyncConflictResolution(
     }
 
     // resolution === "keep-local"
-    if (deps.daemonClient?.resolveSyncConflict) {
-      serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
-        resolution: "keep-local",
-        taskId: conflict.taskId ?? undefined,
-        localBranch: conflict.localBranch ?? undefined,
-      })
-    } else if (deps.activeExecutionId && deps.daemonClient?.steerExecution) {
+    if (deps.activeExecutionId && deps.daemonClient?.steerExecution) {
       serverResponse = await deps.daemonClient.steerExecution(
         deps.activeExecutionId,
         `Preserve local branch for ${conflict.taskId || conflict.id} after EPOCH_FENCED conflict`,
@@ -368,6 +403,13 @@ export async function executeSyncConflictResolution(
         "ACTIVE",
         "Preserved local branch after EPOCH_FENCED conflict",
       )
+    } else if (deps.daemonClient?.resolveSyncConflict) {
+      serverResponse = await deps.daemonClient.resolveSyncConflict(conflict.id, {
+        conflictId: conflict.id,
+        resolution: "keep-local",
+        taskId: conflict.taskId ?? undefined,
+        branch: conflict.localBranch ?? undefined,
+      })
     } else {
       throw new Error("No server handler available to preserve local branch")
     }

@@ -25,9 +25,12 @@ export function mergeGlobalInboxSources(
   const merged = Array.from(byId.values()).sort(
     (a, b) => (b.updatedAtEpochMs || b.createdAtEpochMs || 0) - (a.updatedAtEpochMs || a.createdAtEpochMs || 0),
   )
+  const syncConflicts = Array.isArray(localInbox?.syncConflicts)
+    ? localInbox.syncConflicts.filter((c) => Boolean(c?.id))
+    : []
   return {
     workspacesScanned: localInbox?.workspacesScanned || 0, totalCount: merged.length,
-    counts: computeInboxCounts(merged), items: merged, workspaceSummaries: localInbox?.workspaceSummaries,
+    counts: computeInboxCounts(merged), items: merged, syncConflicts, workspaceSummaries: localInbox?.workspaceSummaries,
   }
 }
 
