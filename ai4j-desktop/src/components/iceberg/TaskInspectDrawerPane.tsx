@@ -1,20 +1,22 @@
 import {
-  AlertTriangle, CheckCircle2, FileCode2, FileText, Fingerprint, GitBranch, GitCommit,
-  Loader2, RefreshCw, Send, ShieldCheck, Square, XCircle,
+  AlertTriangle, Archive, CheckCircle2, FileCode2, FileText, Fingerprint, GitBranch, GitCommit,
+  Loader2, Play, RefreshCw, Send, ShieldCheck, Square, XCircle,
 } from "lucide-react"
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { approveAndCompleteTaskAsOwner, cancelHarnessWorker, rejectTaskForRework } from "@/api/icebergClient"
+import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { SurfaceOverlapAdvisoryStrip } from "@/components/control-plane/SurfaceOverlapAdvisoryStrip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+import { buildTaskResumePrompt, deriveTaskRecoveryContext } from "@/lib/sessionTaskRecovery"
 import { executeOverlapDependsOn, executeOverlapSteer, OverlapNoActiveExecutionError } from "@/lib/surfaceOverlapActions"
 import { cn, formatRelativeTime } from "@/lib/utils"
-import type { HarnessActorInfo, HarnessBlockerExplanation, HarnessBlockerNode, HarnessOverview, HarnessTaskDocsResponse } from "@/types"
+import type { DeliverableItem, HarnessActorInfo, HarnessBlockerExplanation, HarnessBlockerNode, HarnessOverview, HarnessTask, HarnessTaskDocsResponse, SessionListItem } from "@/types"
 import type { IcebergEnrichedTask } from "@/types/iceberg"
 import type { SurfaceOverlapAdvisory } from "@/types/surfaceOverlap"
 
@@ -25,9 +27,14 @@ export interface TaskInspectDrawerPaneProps {
   overview: HarnessOverview | null
   selectedTaskId: string | null
   activeWorkspacePath: string | null
+  activeSessionId?: string | null
+  sessions?: SessionListItem[]
   initialTab?: DrawerTab
   onSelectTaskId: (taskId: string | null) => void
   onRefresh: () => void | Promise<void>
+  onResumeTaskInSession?: (task: HarnessTask, recoveryPrompt: string) => void | Promise<void>
+  onSelectDeliverable?: (item: DeliverableItem) => void
+  onToast?: (msg: string) => void
 }
 const ACTIVE_EXEC = new Set(["RUNNING", "LEASED", "CLAIMED", "ACTIVE", "READY"])
 const CARD = "rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3"
@@ -68,7 +75,10 @@ const ActionDialog = ({ open, onClose, title, desc, cancelLabel, confirmLabel, v
   </Dialog>
 )
 
-export function TaskInspectDrawerPane({ client, overview, selectedTaskId, activeWorkspacePath, initialTab = "summary", onSelectTaskId, onRefresh }: TaskInspectDrawerPaneProps) {
+export function TaskInspectDrawerPane({
+  client, overview, selectedTaskId, activeWorkspacePath, activeSessionId = null, sessions = [],
+  initialTab = "summary", onSelectTaskId, onRefresh, onResumeTaskInSession, onSelectDeliverable, onToast,
+}: TaskInspectDrawerPaneProps) {
   const { t } = useTranslation()
   const [innerTab, setInnerTab] = useState<DrawerTab>(initialTab)
   const [busy, setBusy] = useState<string | null>(null)
@@ -122,18 +132,20 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
     const reviews = (overview.executionReviews || []).filter((r) => r.taskId === tid || (sid && r.submissionId === sid))
     const consents = (overview.consents || []).filter((c) => c.taskId === tid || (sid && c.submissionId === sid))
     const subEvIds = new Set(latestSubmission?.evidenceIds || [])
-    const evidence = (overview.evidence || []).filter((ev) => ev.taskId === tid || subEvIds.has(ev.evidenceId))
+    const rawEvidence = (overview.evidence || []).filter((ev) => ev.taskId === tid || subEvIds.has(ev.evidenceId))
+    const recovery = deriveTaskRecoveryContext(activeTask, overview, sessions)
+    const evidence = rawEvidence.length > 0 ? rawEvidence : recovery.evidence
     return {
-      latestSubmission, reviews, consents, evidence,
+      latestSubmission, reviews, consents, evidence, recovery,
       runningExec: (overview.executions || []).find((ex) => ex.taskId === tid && ACTIVE_EXEC.has((ex.status || "").toUpperCase())) || null,
       runningActivity: (overview.agents?.activities || []).find((act) => act.taskId === tid && (act.status || "").toLowerCase() === "running") || null,
       hasApprovedConsent: Boolean(sid && consents.some((c) => c.approved && c.submissionId === sid)),
       blockingFindingsCount: typeof activeTask.blockingFindingsCount === "number" ? activeTask.blockingFindingsCount : reviews.reduce((sum, r) => sum + (r.findings?.filter((f) => f?.blocking).length || 0), 0),
       submissionDigest: activeTask.submissionDigest || latestSubmission?.submissionDigest || null,
       reviewVerdict: activeTask.reviewVerdict || reviews[reviews.length - 1]?.verdict || null,
-      evidenceCount: typeof activeTask.evidenceCount === "number" ? activeTask.evidenceCount : evidence.length,
+      evidenceCount: typeof activeTask.evidenceCount === "number" ? activeTask.evidenceCount : Math.max(evidence.length, recovery.evidence.length),
     }
-  }, [activeTask, overview])
+  }, [activeTask, overview, sessions])
 
   const runControl = async (key: string, fn: () => Promise<string | void>, reset?: Partial<typeof EMPTY_DRAFT>) => {
     setBusy(key)
@@ -161,6 +173,15 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
 
   const canSignOff = (activeTask.status || "").toUpperCase() === "IN_REVIEW" && !ctx.hasApprovedConsent && Boolean(ctx.latestSubmission?.submissionId)
   const hasRunningWorker = Boolean(ctx.runningExec || ctx.runningActivity)
+  const isCrossSessionOrigin = Boolean(
+    ctx.recovery.originSessionArchived
+    || (activeSessionId && ctx.recovery.originSessionId && ctx.recovery.originSessionId !== activeSessionId),
+  )
+  const handleResumeTask = () => {
+    const prompt = buildTaskResumePrompt(ctx.recovery)
+    void Promise.resolve(onResumeTaskInSession?.(activeTask, prompt))
+    onToast?.(t("iceberg.resumeInSessionToast"))
+  }
   const activeDoc = tabData.docs.data?.docs?.find((d) => d.name === tabData.docs.docName) || tabData.docs.data?.docs?.[0] || null
   const activeTabState = innerTab === "docs" ? tabData.docs : innerTab === "explain" ? tabData.explain : null
   const submitSteer = () => ctx.runningExec && draft.steer.trim() && !busy && void runControl("steer", () => client.steerExecution(ctx.runningExec!.executionId, draft.steer.trim(), ctx.runningExec!.version).then(() => undefined), { steer: "" })
@@ -217,17 +238,93 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
         {activeTabState?.loading && <div className="mb-2 flex items-center gap-1.5 text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading…</div>}
         {activeTabState?.error && <div className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{activeTabState.error}</div>}
         {innerTab === "summary" && (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
+            {isCrossSessionOrigin && (
+              <div
+                data-testid="task-cross-session-recovery"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-3 py-2"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-[12px] text-[var(--ai4j-text-secondary)]">
+                  <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
+                  <span className="leading-snug">
+                    {t(ctx.recovery.originSessionArchived ? "iceberg.recoveryArchivedBanner" : "iceberg.recoveryCrossSessionBanner")}
+                  </span>
+                </div>
+                {ctx.recovery.resumableAcrossSessions && onResumeTaskInSession && (
+                  <Button size="sm" variant="outline" data-testid="task-resume-in-session-btn" onClick={handleResumeTask}>
+                    <Play className="h-3 w-3" />
+                    <span>{t("iceberg.resumeInSession")}</span>
+                  </Button>
+                )}
+              </div>
+            )}
             <SurfaceOverlapAdvisoryStrip
               compact focusTaskId={activeTask.taskId} overlaps={overview?.surfaceOverlaps ?? []} busyKey={busy} testId="drawer-surface-overlap-strip"
               onAddDependsOn={(from, to) => runControl(`dep:${from}:${to}`, () => executeOverlapDependsOn(client, from, to).then(() => t("overlap.dependsOnAddedToast", { from, to })))}
               onSteerOverlap={(ov: SurfaceOverlapAdvisory) => runControl(`steer:${ov.taskId}:${ov.targetTaskId}`, () => executeOverlapSteer(client, overview, ov, t("overlap.steerInstruction", { peerId: ov.taskId, paths: (ov.paths ?? []).slice(0, 3).join(", ") || ov.title || ov.taskId })).then((exec) => t("overlap.steerSentToast", { targetTaskId: ov.targetTaskId, executionId: exec.executionId })))}
             />
-            {activeTask.blockedReason && <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.06] p-3 text-rose-700 dark:text-rose-300"><div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" />Blocked</div><p className="mt-1 leading-relaxed">{activeTask.blockedReason}</p></div>}
-            {([["Goal", activeTask.goal], ["Plan", activeTask.plan]] as const).map(([label, text]) => text && <div key={label} className={CARD}><div className={LABEL}>{label}</div><p className="mt-1 whitespace-pre-wrap text-[var(--ai4j-text-secondary)]">{text}</p></div>)}
-            {ctx.latestSubmission && <div className="space-y-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3"><div className="flex items-center justify-between"><span className={LABEL}>Submission</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{ctx.latestSubmission.submissionId}</span></div>{ctx.latestSubmission.completionClaim && <p className="font-medium">{ctx.latestSubmission.completionClaim}</p>}{ctx.latestSubmission.verificationNotes && <p className="text-[var(--ai4j-text-muted)]">{ctx.latestSubmission.verificationNotes}</p>}{ctx.latestSubmission.deliverables?.length ? <ul className="list-disc space-y-0.5 pl-4 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{ctx.latestSubmission.deliverables.map((d) => <li key={d}>{d}</li>)}</ul> : null}</div>}
-            {ctx.reviews.length > 0 && <div className="space-y-1.5"><div className={LABEL}>{t("iceberg.reviewVerdictLabel")}</div>{ctx.reviews.map((rev) => <div key={rev.reviewId} className={cn("space-y-1.5", CARD)}><div className="flex flex-wrap items-center gap-1.5"><Badge variant={VERDICT_TONE[rev.verdict] ?? "amber"}>{rev.verdict}</Badge><span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{formatActor(rev.reviewer)}</span></div>{(rev.findingsSummary || rev.rationale) && <p className="text-[var(--ai4j-text-secondary)]">{rev.findingsSummary || rev.rationale}</p>}{rev.findings?.map((f, idx) => <div key={f.findingId || idx} className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2 text-[12px]"><div className="flex items-center gap-1.5">{f.blocking && <Badge variant="rose">blocking</Badge>}{f.severity && <Badge variant="outline">{f.severity}</Badge>}{f.location && <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{f.location}</span>}</div>{f.summary && <div className="mt-1">{f.summary}</div>}</div>)}</div>)}</div>}
-            {ctx.consents.length > 0 && <div className="space-y-1.5"><div className={LABEL}>Consents</div>{ctx.consents.map((c) => <div key={c.consentId} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><Badge variant={c.approved ? "emerald" : "rose"}>{c.approved ? "APPROVED" : "REJECTED"}</Badge><span className="font-mono text-[12px]">{formatActor(c.consenter)}</span>{c.submissionDigest && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{c.submissionDigest.slice(0, 12)}</span>}</div>{c.rationale && <div className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{c.rationale}</div>}</div>)}</div>}
+            {activeTask.blockedReason && <div className="rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)]/55 p-3 text-[var(--ai4j-danger)]"><div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" />{t("iceberg.taskBlockedLabel")}</div><p className="mt-1 leading-relaxed">{activeTask.blockedReason}</p></div>}
+            {([[t("iceberg.taskGoalLabel"), activeTask.goal], [t("iceberg.taskPlanLabel"), activeTask.plan]] as const).map(([label, text]) => text && <div key={label} className={CARD}><div className={LABEL}>{label}</div><p className="mt-1 whitespace-pre-wrap text-[var(--ai4j-text-secondary)]">{text}</p></div>)}
+            {ctx.recovery.results.length > 0 && (
+              <div data-testid="task-recovery-results" className={CARD}>
+                <div className={LABEL}>{t("iceberg.recoveryResultsLabel")}</div>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[var(--ai4j-text-secondary)]">
+                  {ctx.recovery.results.map((item) => <li key={item} className="leading-snug">{item}</li>)}
+                </ul>
+              </div>
+            )}
+            {ctx.recovery.constraints.length > 0 && (
+              <div data-testid="task-recovery-constraints" className={CARD}>
+                <div className={LABEL}>{t("iceberg.recoveryConstraintsLabel")}</div>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[var(--ai4j-text-secondary)]">
+                  {ctx.recovery.constraints.map((item) => <li key={item} className="leading-snug">{item}</li>)}
+                </ul>
+              </div>
+            )}
+            {ctx.recovery.deliverables.length > 0 && (
+              <div data-testid="task-recovery-deliverables" className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className={LABEL}>{t("iceberg.recoveryDeliverablesLabel")}</span>
+                  <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{ctx.recovery.deliverables.length}</span>
+                </div>
+                {ctx.recovery.deliverables.map((deliv) => (
+                  <ArtifactDeliverableCard
+                    key={deliv.id}
+                    deliverable={deliv}
+                    resolveRawFileUrl={(fp, dl) => client.resolveRawFileUrl(fp, dl)}
+                    onPreview={onSelectDeliverable}
+                    onToast={onToast}
+                  />
+                ))}
+              </div>
+            )}
+            {ctx.recovery.unfinishedItems.length > 0 && (
+              <div data-testid="task-recovery-unfinished" className="rounded-xl border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/50 p-3">
+                <div className="flex items-center gap-1.5 font-medium text-[var(--ai4j-warning)]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("iceberg.recoveryUnfinishedLabel")}</span>
+                  <span className="font-mono text-[12px] tabular-nums">{ctx.recovery.unfinishedItems.length}</span>
+                </div>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[var(--ai4j-text-secondary)]">
+                  {ctx.recovery.unfinishedItems.map((item) => <li key={item} className="leading-snug">{item}</li>)}
+                </ul>
+              </div>
+            )}
+            {ctx.latestSubmission && (
+              <div className="flex flex-col gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className={LABEL}>{t("iceberg.taskSubmissionLabel")}</span>
+                    {ctx.recovery.latestSubmissionVersion && <Badge variant="outline" className="font-mono text-[12px]">{ctx.recovery.latestSubmissionVersion}</Badge>}
+                  </div>
+                  <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{ctx.latestSubmission.submissionId}</span>
+                </div>
+                {ctx.latestSubmission.completionClaim && <p className="font-medium">{ctx.latestSubmission.completionClaim}</p>}
+                {ctx.latestSubmission.verificationNotes && <p className="text-[var(--ai4j-text-muted)]">{ctx.latestSubmission.verificationNotes}</p>}
+              </div>
+            )}
+            {ctx.reviews.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.reviewVerdictLabel")}</div>{ctx.reviews.map((rev) => <div key={rev.reviewId} className={cn("flex flex-col gap-1.5", CARD)}><div className="flex flex-wrap items-center gap-1.5"><Badge variant={VERDICT_TONE[rev.verdict] ?? "amber"}>{rev.verdict}</Badge><span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{formatActor(rev.reviewer)}</span></div>{(rev.findingsSummary || rev.rationale) && <p className="text-[var(--ai4j-text-secondary)]">{rev.findingsSummary || rev.rationale}</p>}{rev.findings?.map((f, idx) => <div key={f.findingId || idx} className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2 text-[12px]"><div className="flex items-center gap-1.5">{f.blocking && <Badge variant="rose">blocking</Badge>}{f.severity && <Badge variant="outline">{f.severity}</Badge>}{f.location && <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{f.location}</span>}</div>{f.summary && <div className="mt-1">{f.summary}</div>}</div>)}</div>)}</div>}
+            {ctx.consents.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.taskConsentsLabel")}</div>{ctx.consents.map((c) => <div key={c.consentId} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><Badge variant={c.approved ? "emerald" : "rose"}>{c.approved ? "APPROVED" : "REJECTED"}</Badge><span className="font-mono text-[12px]">{formatActor(c.consenter)}</span>{c.submissionDigest && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{c.submissionDigest.slice(0, 12)}</span>}</div>{c.rationale && <div className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{c.rationale}</div>}</div>)}</div>}
           </div>
         )}
         {innerTab === "evidence" && <div className="space-y-2">{ctx.evidence.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>0 {t("iceberg.drawerEvidence")}</div> : ctx.evidence.map((ev) => <div key={ev.evidenceId} className={CARD}><div className="flex flex-wrap items-center justify-between gap-1.5"><Badge variant="outline">{ev.kind || "EVIDENCE"}</Badge>{ev.createdAtEpochMs && <span className="text-[12px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.createdAtEpochMs)}</span>}</div>{ev.summary && <div className="mt-1.5">{ev.summary}</div>}{ev.location && <div className="mt-1 break-all font-mono text-[12px] text-[var(--ai4j-text-muted)]">{ev.location}</div>}</div>)}</div>}

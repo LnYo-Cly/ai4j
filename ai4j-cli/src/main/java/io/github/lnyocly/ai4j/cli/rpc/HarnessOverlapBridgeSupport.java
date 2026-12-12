@@ -42,6 +42,7 @@ final class HarnessOverlapBridgeSupport {
         out.put("surfaceOverlaps", toPlainOverlapList(raw));
         out.put("surfaceOverlapsTruncated",
                 Boolean.valueOf(agenda != null && agenda.isSurfaceOverlapsTruncated()));
+        SessionTaskRecoverySupport.enrichOverviewMaps(out);
     }
 
     static Map<String, Object> previewCreateOverlaps(HarnessCommandGateway gateway,
@@ -166,17 +167,63 @@ final class HarnessOverlapBridgeSupport {
             return;
         }
         ArrayNode arr = CliJson.newArray();
+        List<String> normalizedRefs = new ArrayList<String>(files.size());
         for (Object item : files) {
             if (item != null) {
                 String path = String.valueOf(item).trim();
                 if (!path.isEmpty()) {
                     arr.add(path);
+                    normalizedRefs.add(path);
                 }
             }
         }
         if (arr.size() > 0) {
             subP.set("deliverables", arr);
+            Map<String, Object> syntheticSub = new LinkedHashMap<String, Object>();
+            String subId = firstNonNull(optStr(subP, "submissionId"), "sub-draft");
+            syntheticSub.put("submissionId", subId);
+            String taskId = optStr(subP, "taskId");
+            if (taskId != null) syntheticSub.put("taskId", taskId);
+            String version = SessionDeliverableSupport.normalizeSubmissionVersion(optStr(subP, "submissionVersion"));
+            if (version == null) version = "v1";
+            syntheticSub.put("submissionVersion", version);
+            String producer = firstNonNull(optStr(subP, "producer"), optStr(subP, "actor"));
+            if (producer != null) syntheticSub.put("producer", producer);
+            String verify = firstNonNull(optStr(subP, "verificationSummary"), optStr(subP, "verificationNotes"));
+            if (verify != null) syntheticSub.put("verificationSummary", verify);
+            String commitSha = optStr(subP, "commitSha");
+            if (commitSha != null) syntheticSub.put("commitSha", commitSha);
+            syntheticSub.put("deliverables", normalizedRefs);
+            List<String> uncovered = extractArrayStrings(subP, "uncoveredItems");
+            uncovered.addAll(extractArrayStrings(subP, "knownGaps"));
+            uncovered.addAll(extractArrayStrings(subP, "residualRisks"));
+            if (!uncovered.isEmpty()) {
+                syntheticSub.put("uncoveredItems", uncovered);
+            }
+            List<Map<String, Object>> dtos = SessionDeliverableSupport.buildSubmissionDeliverables(syntheticSub, version);
+            if (!dtos.isEmpty()) {
+                subP.set("deliverableDtos", CliJson.valueToTree(dtos));
+                if (!subP.has("submissionVersion")) {
+                    subP.put("submissionVersion", version);
+                }
+            }
         }
+    }
+
+    private static List<String> extractArrayStrings(ObjectNode node, String key) {
+        List<String> out = new ArrayList<String>();
+        if (node == null || !node.has(key) || !node.get(key).isArray()) {
+            return out;
+        }
+        for (com.fasterxml.jackson.databind.JsonNode child : node.get(key)) {
+            if (child != null && !child.isNull()) {
+                String v = child.asText();
+                if (v != null && !v.trim().isEmpty()) {
+                    out.add(v.trim());
+                }
+            }
+        }
+        return out;
     }
 
     static String appendAmbientWakeDigest(HarnessCommandGateway gateway, String scopeKey, String prompt) {

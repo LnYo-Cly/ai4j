@@ -50,12 +50,18 @@ export interface BackgroundJobItem {
 
 export interface JobsSnapshot { jobs: BackgroundJobItem[]; runningCount: number; totalCount: number }
 
+export type DeliverableAvailabilityScope = "LOCAL_ONLY" | "CENTER_PUBLISHED" | "REPO_REF"
+
 export interface DeliverableItem {
-  id: string; sessionId?: string; turnId?: string; title: string; path?: string
+  id: string; sessionId?: string; turnId?: string; taskId?: string; submissionId?: string
+  title: string; path?: string
   kind:
     | "document" | "plan" | "report" | "code" | "diff" | "diagram" | "data"
     | "pdf" | "ppt" | "doc" | "sheet" | "html" | "image" | "markdown" | string
   extension?: string; sizeBytes?: number; summary?: string; content?: string; createdAtMs: number
+  submissionVersion?: string; availabilityScope?: DeliverableAvailabilityScope | string
+  producer?: string; accessibleLocation?: string; commitSha?: string
+  verificationSummary?: string; uncoveredItems?: string[]
 }
 
 export interface TurnMediaItem {
@@ -218,11 +224,12 @@ export interface PluginsPayload {
 
 export interface SessionListItem {
   sessionId: string; summary: string; titleSource?: "user" | "llm" | "fallback" | string
-  pinned?: boolean; archived?: boolean
+  pinned?: boolean; archived?: boolean; archivedAt?: number
   status?: "running" | "awaiting_approval" | "awaiting_question" | "idle" | string
   provider?: string | null; model?: string | null; contextTokens?: number; contextLimit?: number
   workspaceName?: string; createdAt?: number; updatedAt?: number; isCurrent?: boolean
   parentSessionId?: string; forkedFromTurnId?: string; running?: boolean
+  lastTaskId?: string; linkedTaskIds?: string[]
 }
 
 export type WorkspaceKind = "project" | "ssh" | string

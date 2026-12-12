@@ -4,11 +4,13 @@ import { DesktopDaemonClient } from "@/api/client"
 import { approveAndCompleteTaskAsOwner, cancelHarnessWorker, getGlobalHarnessInbox, rejectTaskForRework, saveRuntimeSecretLocally } from "@/api/icebergClient"
 import { loadCenterProfiles } from "@/lib/centerStore"
 import { deriveLocalWorkspaceMicroCards, emptyInboxCounts, extractCenterInboxItems, mergeGlobalInboxSources } from "@/lib/icebergInbox"
-import type { HarnessOverview } from "@/types"
+import { buildTaskResumePrompt, deriveResumableTasks, deriveTaskRecoveryContext, type TaskRecoveryContextView } from "@/lib/sessionTaskRecovery"
+import type { HarnessOverview, HarnessTask, SessionListItem } from "@/types"
 import type { IcebergEnrichedTask, IcebergGlobalInboxResponse, IcebergInboxItem, IcebergSecretDraft, IcebergTaskInspectTarget } from "@/types/iceberg"
 
 export interface UseIcebergWorkbenchOptions {
   client: DesktopDaemonClient, activeWorkspacePath: string | null, activeWorkspaceName?: string | null
+  activeSessionId?: string | null, sessions?: SessionListItem[]
   harnessOverview: HarnessOverview | null, onRefreshHarnessOverview: () => void | Promise<void>
   onSelectWorkspace: (workspacePath: string) => void | Promise<void>
   onOpenHarnessDrawer?: (taskId?: string | null) => void, onOpenControlPlane?: () => void
@@ -30,7 +32,7 @@ async function withScopedLocalClient<T>(baseClient: DesktopDaemonClient, targetW
 }
 
 export function useIcebergWorkbench({
-  client, activeWorkspacePath, activeWorkspaceName, harnessOverview,
+  client, activeWorkspacePath, activeWorkspaceName, activeSessionId = null, sessions = [], harnessOverview,
   onRefreshHarnessOverview, onSelectWorkspace, onOpenHarnessDrawer, onOpenControlPlane,
 }: UseIcebergWorkbenchOptions) {
   const [globalInbox, setGlobalInbox] = useState<IcebergGlobalInboxResponse>(EMPTY_INBOX)
@@ -78,6 +80,10 @@ export function useIcebergWorkbench({
   }, [activeWorkspacePath, syncKey, refreshGlobalInbox])
 
   const localMicroCards = useMemo(() => deriveLocalWorkspaceMicroCards(harnessOverview, activeWorkspacePath, activeWorkspaceName || "Current Workspace"), [harnessOverview, activeWorkspacePath, activeWorkspaceName])
+  const resumableTasks = useMemo<TaskRecoveryContextView[]>(() => deriveResumableTasks(harnessOverview, sessions, activeSessionId), [harnessOverview, sessions, activeSessionId])
+  const archivedOriginTaskCount = useMemo(() => resumableTasks.filter((tk) => tk.originSessionArchived).length, [resumableTasks])
+  const getTaskRecoveryContext = useCallback((task: HarnessTask) => deriveTaskRecoveryContext(task, harnessOverview, sessions), [harnessOverview, sessions])
+  const formatTaskResumePrompt = useCallback((task: HarnessTask) => buildTaskResumePrompt(deriveTaskRecoveryContext(task, harnessOverview, sessions)), [harnessOverview, sessions])
   const ambientRunningCount = useMemo(() => {
     const a = harnessOverview?.agents
     return !a ? 0 : ((a.workerRunning || 0) + (a.subagentRunning || 0) + (a.teamRunning || 0)) || (a.activities || []).filter((x) => (x.status || "").toLowerCase() === "running").length
@@ -158,7 +164,8 @@ export function useIcebergWorkbench({
 
   return {
     globalInbox, globalInboxLoading, refreshGlobalInbox, selectedDrawerTaskId, setSelectedDrawerTaskId,
-    showSecretEntryCard, setShowSecretEntryCard, localMicroCards, ambientRunningCount, ambientPendingCount: localMicroCards.length,
+    showSecretEntryCard, setShowSecretEntryCard, localMicroCards, resumableTasks, archivedOriginTaskCount,
+    getTaskRecoveryContext, formatTaskResumePrompt, ambientRunningCount, ambientPendingCount: localMicroCards.length,
     ...inboxHandlers, handleApproveTask, handleSaveSecretLocally, handleInspectTask,
   }
 }

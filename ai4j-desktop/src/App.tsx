@@ -170,7 +170,7 @@ export default function App() {
   }, [])
 
   const iceberg = useIcebergWorkbench({
-    client, activeWorkspacePath: session.activeWorkspacePath, activeWorkspaceName: workspaceName, harnessOverview: session.harnessOverview,
+    client, activeWorkspacePath: session.activeWorkspacePath, activeWorkspaceName: workspaceName, activeSessionId: session.activeSessionId, sessions: session.sessions, harnessOverview: session.harnessOverview,
     onRefreshHarnessOverview: daemon.refreshHarnessOverview, onSelectWorkspace: useCallback((wsPath: string) => handleSwitchWorkspaceRef.current(wsPath), []),
     onOpenHarnessDrawer: useCallback(() => openDock("task", () => setNavPage("workbench")), [openDock]), onOpenControlPlane: openControlPlane,
   })
@@ -437,7 +437,7 @@ export default function App() {
                   {modals.overview && (
                     <SessionOverviewCard
                       mobileSheet={isMobile} modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
-                      harnessOverview={session.harnessOverview} pendingItems={overviewPendingItems} turns={session.turns} availableSkills={session.skills}
+                      harnessOverview={session.harnessOverview} sessions={session.sessions} pendingItems={overviewPendingItems} turns={session.turns} availableSkills={session.skills}
                       citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openDock} onOpenCapabilities={() => setNavPage("plugins")}
                       onOpenDecisions={(sc) => openDock("decisions", () => setDockFocus((f) => ({ ...f, decisionsScope: sc ?? "workspace" })))}
                       onInspectJob={(j) => openDock("jobs", () => setDockFocus((f) => ({ ...f, inspectJob: j })))} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
@@ -486,7 +486,7 @@ export default function App() {
                       harnessOverview={session.harnessOverview} workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} activeWorkspaceBranch={activeWsObj?.branch || null}
                       workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath} gitChangedFilesCount={gitChangedFilesCount}
                       canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} hasComposerDraft={composer.hasComposerPayload} composerCard={composerCardElement}
-                      branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={() => openDock("task", () => void daemon.refreshHarnessOverview())}
+                      branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={(tid) => openDock("task", () => { if (tid) iceberg.setSelectedDrawerTaskId(tid); void daemon.refreshHarnessOverview() })}
                       onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
                       onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)} onOpenCreateWorkspace={() => setModal("createWs", true)}
                       onOpenRightWorkspaceFiles={() => openDock("files")} onRedo={() => void actions.handleRedo()} onSelectStarterPrompt={composer.handleFillSuggestion}
@@ -549,7 +549,7 @@ export default function App() {
                 onAutoReveal={(tgt, deliv) => openDock(tgt, deliv ? () => session.set.setSelectedDeliverable(deliv) : undefined)} onClose={() => setRightDockOpen(false)} onRestoreTriggerFocus={restoreTriggerFocus}
                 wide={chrome.sidePanelWide} onWideChange={chrome.setSidePanelWide} canExpandWide={chrome.canExpandSidePanelWide} wideWidth={chrome.widePanelWidth} width={chrome.effectiveRightDockWidth} maxWidth={chrome.maxRightDockWidth}
                 onResizeWidth={(w) => chrome.rightDockPane.setSize(Math.min(w, chrome.maxRightDockWidth))} onResetWidth={chrome.rightDockPane.resetSize}
-                client={client} sessionId={session.activeSessionId} connected={daemon.connected} kbClient={knowledge.kbClient}
+                client={client} sessionId={session.activeSessionId} sessions={session.sessions} connected={daemon.connected} kbClient={knowledge.kbClient}
                 knowledgeCitationTarget={knowledge.activeCitationTarget} onSelectKnowledgeCitation={knowledge.setActiveCitationTarget} onOpenInKnowledge={openKnowledgeDoc}
                 jobs={session.jobs} agents={session.agentsSnapshot} deliverables={session.deliverables} selectedDeliverable={session.selectedDeliverable}
                 onSelectDeliverable={session.set.setSelectedDeliverable} previewFile={fileTabs.previewFile} modifiedFiles={session.files} workspaceName={workspaceName}

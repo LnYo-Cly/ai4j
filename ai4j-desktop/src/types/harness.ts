@@ -1,3 +1,4 @@
+import type { DeliverableItem } from "../types"
 import type {
   AcpPresetItem, DetectedCliInstallation, InboundA2aServerStatus,
   RuntimeInstanceItem, RuntimePoolSummary,
@@ -20,6 +21,18 @@ export interface HarnessBlockerExplanation {
   root?: HarnessBlockerNode | null; blockers?: HarnessBlockerNode[]
 }
 
+export interface SessionTaskLinkInfo {
+  sessionId: string; title?: string; archived?: boolean; archivedAt?: number; updatedAt?: number; lastTaskId?: string
+}
+
+export interface HarnessTaskResumableContext {
+  originSessionId?: string | null; originSessionTitle?: string | null
+  originSessionArchived?: boolean; originSessionArchivedAt?: number
+  latestSubmissionVersion?: string | null
+  results?: string[]; constraints?: string[]
+  evidence?: HarnessEvidence[]; deliverables?: DeliverableItem[]; unfinishedItems?: string[]
+}
+
 export interface HarnessTask {
   taskId: string; scopeKey?: string; title: string; goal?: string; plan?: string
   status: "PLANNED" | "ACTIVE" | "WAITING" | "BLOCKED" | "IN_REVIEW" | "DONE" | "CANCELLED" | string
@@ -28,7 +41,12 @@ export interface HarnessTask {
   requiredTags?: string[]; assignedAgentId?: string | null; createdBy?: string | null
   createdAtEpochMs?: number; updatedAtEpochMs?: number; version?: number
   tags?: string[]; pinned?: boolean; packagePath?: string | null; artifactNames?: string[]
-  primarySessionId?: string | null; metadata?: Record<string, unknown>
+  primarySessionId?: string | null; primarySessionTitle?: string | null
+  primarySessionArchived?: boolean; primarySessionArchivedAt?: number
+  linkedSessionIds?: string[]; linkedSessions?: SessionTaskLinkInfo[]
+  resumableAcrossSessions?: boolean; latestSubmissionVersion?: string | null
+  deliverableItems?: DeliverableItem[]; resumableContext?: HarnessTaskResumableContext | null
+  metadata?: Record<string, unknown>
 }
 export interface HarnessExecution {
   executionId: string; taskId?: string | null; sessionId?: string | null; status: string; attempt?: number
@@ -37,9 +55,11 @@ export interface HarnessExecution {
 }
 export interface HarnessSubmission {
   submissionId: string; taskId: string; executionId?: string | null
-  submitter?: HarnessActorInfo; completionClaim?: string; verificationNotes?: string
-  submissionDigest?: string; deliverables?: string[]; evidenceIds?: string[]
-  knownGaps?: string[]; residualRisks?: string[]; createdAtEpochMs?: number
+  submitter?: HarnessActorInfo; producer?: string; submissionVersion?: string
+  completionClaim?: string; verificationNotes?: string; verificationSummary?: string
+  submissionDigest?: string; deliverables?: string[]; deliverableItems?: DeliverableItem[]
+  evidenceIds?: string[]; knownGaps?: string[]; residualRisks?: string[]; uncoveredItems?: string[]
+  createdAtEpochMs?: number
 }
 export interface HarnessExecutionReview {
   reviewId: string; submissionId: string; taskId: string; submissionDigest?: string

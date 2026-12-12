@@ -1,11 +1,18 @@
-import { ChevronLeft, ChevronRight, Download, FileText, Globe, Loader2 } from "lucide-react"
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Globe, Loader2 } from "lucide-react"
 import { type MouseEvent, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { formatFileSize, resolveArtifactMeta } from "@/components/ai/DeliverableCard"
+import {
+  DeliverableHonestMetadata,
+  DeliverableScopeBadge,
+  formatFileSize,
+  resolveArtifactMeta,
+} from "@/components/ai/DeliverableCard"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
 import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
+import { Badge } from "@/components/ui/badge"
+import { normalizeDeliverableItem } from "@/lib/deliverableHonesty"
 import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 import type { DeliverableItem, DocumentPreviewPayload, FileReadResult } from "@/types"
@@ -19,6 +26,7 @@ export interface RightDockDeliverablesTabProps {
   onOpenFile: (path: string) => void
   onOpenInLivePreview: (target: string) => void
   onZoomImage?: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void
+  onToast?: (msg: string) => void
 }
 
 const onDownload = (url: string, name: string) => (e: MouseEvent) => {
@@ -56,7 +64,7 @@ const DeliverableMd = ({ content, client, onZoomImage }: { content: string; clie
 
 export function RightDockDeliverablesTab({
   client, deliverables, selectedDeliverable, previewFile,
-  onSelectDeliverable, onOpenFile, onOpenInLivePreview, onZoomImage,
+  onSelectDeliverable, onOpenFile, onOpenInLivePreview, onZoomImage, onToast,
 }: RightDockDeliverablesTabProps) {
   const { t } = useTranslation()
   const [docPreview, setDocPreview] = useState<DocumentPreviewPayload | null>(null)
@@ -172,9 +180,9 @@ export function RightDockDeliverablesTab({
             <div className="text-xs font-semibold text-[var(--ai4j-text-primary)]">{d.title}</div>
             <div className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{d.summary || t("rightDock.deliverables.generatedArtifact", { badge: meta.badge })}</div>
             {downloadUrl && (
-              <a href={downloadUrl} download={d.title} onClick={onDownload(downloadUrl, d.path || d.title)} className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 text-xs font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90">
+              <button type="button" onClick={onDownload(downloadUrl, d.path || d.title)} className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 text-xs font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90">
                 <Download className="h-3.5 w-3.5" /><span>{t("rightDock.deliverables.downloadBadgeFile", { badge: meta.badge })}</span>
-              </a>
+              </button>
             )}
           </div>
           {d.content && <DeliverableMd content={d.content} client={client} />}
@@ -185,48 +193,60 @@ export function RightDockDeliverablesTab({
   }
 
   const sel = selectedDeliverable
+  const selView = sel ? normalizeDeliverableItem(sel) : null
   const selMeta = sel ? resolveArtifactMeta(sel) : null
-  const selRaw = sel?.path ? client.resolveRawFileUrl(sel.path, false) : null
-  const selDl = sel?.path ? client.resolveRawFileUrl(sel.path, true) : null
+  const selRaw = selView?.path ? client.resolveRawFileUrl(selView.path, false) : null
+  const selDl = selView?.isLocalOnly && selView?.path ? client.resolveRawFileUrl(selView.path, true) : null
   const selSize = sel ? formatFileSize(sel.sizeBytes) : ""
-  const selIsHtml = Boolean(sel?.path && (/\.(html?|xhtml)$/i.test(sel.path) || docPreview?.kind === "html" || selMeta?.kind === "html"))
+  const selIsHtml = Boolean(selView?.path && (/\.(html?|xhtml)$/i.test(selView.path) || docPreview?.kind === "html" || selMeta?.kind === "html"))
 
   return (
     <div className="flex h-full flex-col">
       {deliverables.length > 0 && (
         <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-2.5 py-1.5">
-          {deliverables.map((d) => (
-            <button key={d.id} type="button" onClick={() => onSelectDeliverable(d)} className={cn("cursor-pointer whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] transition-colors", sel?.id === d.id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
-              {d.kind === "plan" ? t("rightDock.deliverables.planPrefix") : ""}{d.title}
-            </button>
-          ))}
+          {deliverables.map((d) => {
+            const dv = normalizeDeliverableItem(d)
+            return (
+              <button key={d.id} type="button" onClick={() => onSelectDeliverable(d)} className={cn("inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] transition-colors", sel?.id === d.id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+                <span>{d.kind === "plan" ? t("rightDock.deliverables.planPrefix") : ""}{d.title}</span>
+                {dv.submissionVersion && <span className="font-mono text-[12px] opacity-80">{dv.submissionVersion}</span>}
+              </button>
+            )
+          })}
         </div>
       )}
       <div className="flex-1 overflow-y-auto p-3">
-        {sel && selMeta ? (
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[12px] font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
-                  <span className="truncate text-xs font-semibold text-[var(--ai4j-text-primary)]">{sel.title}</span>
+        {sel && selMeta && selView ? (
+          <div className="flex flex-col gap-3" data-testid="deliverables-detail-pane" data-availability-scope={selView.availabilityScope}>
+            <div className="flex flex-col gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[12px] font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
+                    <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{selView.title}</span>
+                    {selView.submissionVersion && <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono text-[12px]">{selView.submissionVersion}</Badge>}
+                    <DeliverableScopeBadge scope={selView.availabilityScope} />
+                  </div>
+                  {selSize && <div className="mt-1 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</div>}
                 </div>
-                <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
-                  {selSize && <span className="font-mono">{selSize}</span>}
-                  {sel.path && <span className="truncate font-mono">{sel.path}</span>}
+                <div className="flex shrink-0 items-center gap-1">
+                  {selView.isShareableUrl && selView.accessibleLocation && (
+                    <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
+                      <ExternalLink className="h-3 w-3" /><span>{t("rightDock.deliverables.openPublishedLink")}</span>
+                    </a>
+                  )}
+                  {selIsHtml && selView.path && <LivePreviewBtn label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(selView.path!)} />}
+                  {selDl && (
+                    <button type="button" onClick={onDownload(selDl, selView.path || selView.title)} className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+                      <Download className="h-3 w-3" /><span>{t("rightDock.deliverables.download")}</span>
+                    </button>
+                  )}
+                  {selView.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
+                    <button type="button" onClick={() => onOpenFile(selView.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
+                  )}
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {selIsHtml && sel.path && <LivePreviewBtn label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(sel.path!)} />}
-                {selDl && (
-                  <a href={selDl} download={sel.title} onClick={onDownload(selDl, sel.path || sel.title)} className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
-                    <Download className="h-3 w-3" /><span>{t("rightDock.deliverables.download")}</span>
-                  </a>
-                )}
-                {sel.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
-                  <button type="button" onClick={() => onOpenFile(sel.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
-                )}
-              </div>
+              <DeliverableHonestMetadata view={selView} onToast={onToast} />
             </div>
             {renderPreview(sel, selMeta, selRaw, selDl)}
           </div>

@@ -102,5 +102,10 @@ export const { zh: overviewPanelZh, en: overviewPanelEn } = expandLocalePairs({
     jumpToSession: ["跳回原会话", "Jump to session"],
     sessionNeedsYou: ["{{count}} 项待决等你处理", "{{count}} pending decision(s) need you"],
     sessionWorkerRunning: ["{{count}} 个后台 Worker 运行中", "{{count}} background worker(s) running"],
+    archivedOriginBadge: ["原会话已归档", "Origin archived"],
+    resumeTaskAction: ["续接", "Resume"],
+    scopeLocalOnly: ["仅在本机", "Local only"],
+    scopeCenterPublished: ["已发布", "Published"],
+    scopeRepoRef: ["仓库引用", "Repo ref"],
   },
 })

@@ -1,20 +1,23 @@
-import { AlertTriangle, BookOpen, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Sparkles, Terminal, X } from "lucide-react"
+import { AlertTriangle, Archive, BookOpen, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Terminal, Wrench, X } from "lucide-react"
 import type React from "react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { DeliverableScopeBadge } from "@/components/ai/DeliverableCard"
 import { Badge } from "@/components/ui/badge"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
+import { normalizeDeliverableItem } from "@/lib/deliverableHonesty"
 import { normalizeReviewPath } from "@/lib/sessionTitle"
+import { deriveTaskRecoveryContext } from "@/lib/sessionTaskRecovery"
 import { cn, formatDuration } from "@/lib/utils"
 import { computeDiffTotals, deriveSessionKnowledgeCitations, deriveSessionSkillsUsed, isHtmlDeliverable, type AsyncSyncConflictItem, type SessionSkillUsage, type SidePanelTarget } from "@/lib/workbenchOverview"
 import { normalizeActivityQuadState, resolveAgentEntityKind } from "@/lib/workerRouting"
-import type { AgentsSnapshot, BackgroundJobItem, ChatTurn, DeliverableItem, HarnessOverview, JobsSnapshot, SkillItem } from "@/types"
+import type { AgentsSnapshot, BackgroundJobItem, ChatTurn, DeliverableItem, HarnessOverview, JobsSnapshot, SessionListItem, SkillItem } from "@/types"
 import type { IcebergInboxItem } from "@/types/iceberg"
 import type { DatasetView, KnowledgeCitationItem } from "@/types/knowledge"
 
 export interface SessionOverviewCardProps {
   modifiedFiles: Array<{ path: string; added: number; removed: number }>; deliverables: DeliverableItem[]; agents: AgentsSnapshot | null
-  jobs: JobsSnapshot; harnessOverview?: HarnessOverview | null; pendingItems?: IcebergInboxItem[]; syncConflicts?: AsyncSyncConflictItem[]
+  jobs: JobsSnapshot; harnessOverview?: HarnessOverview | null; sessions?: SessionListItem[]; pendingItems?: IcebergInboxItem[]; syncConflicts?: AsyncSyncConflictItem[]
   turns?: ChatTurn[]; availableSkills?: SkillItem[]; usedSkills?: SessionSkillUsage[]; citationsByTurn?: Record<string, KnowledgeCitationItem[]>
   knowledgeCitations?: KnowledgeCitationItem[]; datasets?: DatasetView[]; mobileSheet?: boolean
   onOpenTarget: (target: SidePanelTarget) => void; onOpenDecisions?: (scope?: "workspace" | "all") => void; onOpenCapabilities?: () => void
@@ -40,18 +43,18 @@ function SectionBlock({ testId, title, count, extra, open, onToggle, children }:
         </button>
         {extra}
       </div>
-      {open && <div className="ai4j-collapse-in mt-1 space-y-0.5">{children}</div>}
+      {open && <div className="ai4j-collapse-in mt-1 flex flex-col gap-0.5">{children}</div>}
     </section>
   )
 }
 
-function OverviewRow({ icon, label, labelCls, right, onClick, title }: { icon?: React.ReactNode; label: string; labelCls?: string; right?: React.ReactNode; onClick: () => void; title?: string }) {
-  return <button type="button" onClick={onClick} title={title} className={ROW_CLS}><span className="flex min-w-0 items-center gap-1.5">{icon}<span className={cn("truncate", labelCls)}>{label}</span></span>{right}</button>
+function OverviewRow({ icon, label, labelCls, right, onClick, title, testId }: { icon?: React.ReactNode; label: string; labelCls?: string; right?: React.ReactNode; onClick: () => void; title?: string; testId?: string }) {
+  return <button type="button" data-testid={testId} onClick={onClick} title={title} className={ROW_CLS}><span className="flex min-w-0 items-center gap-1.5">{icon}<span className={cn("truncate", labelCls)}>{label}</span></span>{right}</button>
 }
 
 export function SessionOverviewCard(p: SessionOverviewCardProps) {
   const { t } = useTranslation()
-  const { pendingItems = [], syncConflicts = [], turns = [], availableSkills = [], citationsByTurn = {}, datasets = [] } = p
+  const { pendingItems = [], syncConflicts = [], turns = [], availableSkills = [], citationsByTurn = {}, datasets = [], sessions = [] } = p
   const [collapsed, setCollapsed] = useState<Partial<Record<SectionKey, boolean>>>({})
   const toggle = (key: SectionKey) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))
 
@@ -95,22 +98,22 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
           {p.mobileSheet && p.onClose && <button type="button" data-testid="mobile-overview-close" onClick={p.onClose} aria-label={t("common.close")} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><X className="h-4 w-4" /></button>}
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
         {pendingCount > 0 && (
-          <section data-testid="overview-pending-section" className="rounded-xl border border-[var(--radix-amber-6)]/70 bg-[var(--radix-amber-3)]/70 p-2.5">
+          <section data-testid="overview-pending-section" className="rounded-xl border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/70 p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-800 dark:text-amber-200"><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" /><span>{t("overviewPanel.pendingTitle")}</span><span className="font-mono text-[12px] tabular-nums">{pendingCount}</span></div>
-              <button type="button" data-testid="overview-pending-open-btn" onClick={openDecisionsAll} className="cursor-pointer text-[12px] font-medium text-amber-800 underline-offset-2 hover:underline dark:text-amber-200">{t("overviewPanel.pendingViewAll", { count: pendingCount })}</button>
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-warning)]"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span>{t("overviewPanel.pendingTitle")}</span><span className="font-mono text-[12px] tabular-nums">{pendingCount}</span></div>
+              <button type="button" data-testid="overview-pending-open-btn" onClick={openDecisionsAll} className="cursor-pointer text-[12px] font-medium text-[var(--ai4j-warning)] underline-offset-2 hover:underline">{t("overviewPanel.pendingViewAll", { count: pendingCount })}</button>
             </div>
-            <div className="mt-1.5 space-y-1">
-              {syncConflicts.slice(0, 2).map((c) => <button key={c.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><GitBranch className="h-3 w-3 shrink-0 text-rose-500" /><span className="min-w-0 flex-1 truncate font-medium">{c.title}</span><Badge variant="rose" className="text-[12px]">{c.code || "EPOCH_FENCED"}</Badge></button>)}
-              {pendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => <button key={item.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><ShieldCheck className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span></button>)}
+            <div className="mt-1.5 flex flex-col gap-1">
+              {syncConflicts.slice(0, 2).map((c) => <button key={c.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><GitBranch className="h-3 w-3 shrink-0 text-[var(--ai4j-danger)]" /><span className="min-w-0 flex-1 truncate font-medium">{c.title}</span><Badge variant="rose" className="text-[12px]">{c.code || "EPOCH_FENCED"}</Badge></button>)}
+              {pendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => <button key={item.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><ShieldCheck className="h-3 w-3 shrink-0 text-[var(--ai4j-warning)]" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span></button>)}
             </div>
           </section>
         )}
         <div data-testid="overview-quick-grid" className="grid grid-cols-2 gap-1.5">
           <button type="button" data-testid="overview-quick-review" onClick={() => jump("changes")} className={QUICK_CLS}>
-            <div className="flex items-center justify-between gap-1"><FileDiff className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />{diffTotals.fileCount > 0 && <span data-testid="overview-review-diff-stat" className="font-mono text-[12px] tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">+{diffTotals.added}</span> <span className="text-rose-500">-{diffTotals.removed}</span></span>}</div>
+            <div className="flex items-center justify-between gap-1"><FileDiff className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />{diffTotals.fileCount > 0 && <span data-testid="overview-review-diff-stat" className="font-mono text-[12px] tabular-nums"><span className="text-[var(--ai4j-diff-added)]">+{diffTotals.added}</span> <span className="text-[var(--ai4j-diff-removed)]">-{diffTotals.removed}</span></span>}</div>
             <div className="flex items-center justify-between text-[12px] font-medium"><span>{t("overviewPanel.quickReview")}</span>{diffTotals.fileCount > 0 && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{diffTotals.fileCount}</span>}</div>
           </button>
           {([["overview-quick-files", Folder, "text-[var(--ai4j-text-muted)]", "overviewPanel.quickFiles", () => p.onOpenTarget("files")], ["overview-quick-preview", Globe, "text-[var(--ai4j-accent)]", "overviewPanel.quickPreview", () => p.onOpenTarget("preview")], ["overview-quick-control-plane", ShieldCheck, "text-[var(--ai4j-text-muted)]", "overviewPanel.quickControlPlane", p.onOpenControlPlane]] as const).map(([tid, Icon, cls, key, action]) => (
@@ -132,7 +135,7 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
                   right={(
                     <span className="flex shrink-0 items-center gap-1.5">
                       <span data-testid={`overview-entity-kind-${act.id}`} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{t(entity.labelKey)}</span>
-                      <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
+                      <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
                     </span>
                   )}
                   onClick={() => fire(() => (p.onSelectWorker ? p.onSelectWorker(act.id) : p.onOpenTarget("worker")))}
@@ -143,31 +146,67 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
         )}
         {jobList.length > 0 && (
           <SectionBlock testId="overview-section-jobs" title={t("overviewPanel.sectionJobs")} count={jobList.length} open={!collapsed.jobs} onToggle={() => toggle("jobs")} extra={p.jobs.runningCount > 0 ? <Badge variant="emerald">{t("overviewPanel.runningBadge", { count: p.jobs.runningCount })}</Badge> : undefined}>
-            {jobList.slice(0, 5).map((job) => <OverviewRow key={job.jobId} icon={<Terminal className="h-3.5 w-3.5 shrink-0 text-amber-500" />} label={job.command} labelCls="font-mono text-[12px]" right={<span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{(job.durationMs / 1000).toFixed(1)}s</span>} onClick={() => jump("jobs", () => p.onInspectJob?.(job))} />)}
+            {jobList.slice(0, 5).map((job) => <OverviewRow key={job.jobId} icon={<Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />} label={job.command} labelCls="font-mono text-[12px]" right={<span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{(job.durationMs / 1000).toFixed(1)}s</span>} onClick={() => jump("jobs", () => p.onInspectJob?.(job))} />)}
           </SectionBlock>
         )}
         {p.deliverables.length > 0 && (
           <SectionBlock testId="overview-section-deliverables" title={t("overviewPanel.sectionDeliverables")} count={p.deliverables.length} open={!collapsed.deliverables} onToggle={() => toggle("deliverables")}>
-            {p.deliverables.slice(0, 6).map((d) => <OverviewRow key={d.id} icon={<FileText className="h-3.5 w-3.5 shrink-0 text-emerald-500" />} label={d.title} right={isHtmlDeliverable(d) ? <Badge variant="emerald" className="text-[12px]">{t("overviewPanel.htmlBadge")}</Badge> : undefined} onClick={() => jump("deliverables", () => p.onSelectDeliverable?.(d))} />)}
+            {p.deliverables.slice(0, 6).map((d) => {
+              const dv = normalizeDeliverableItem(d)
+              return (
+                <OverviewRow
+                  key={d.id}
+                  testId={`overview-deliverable-${d.id}`}
+                  icon={<FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
+                  label={d.title}
+                  right={(
+                    <span className="flex shrink-0 items-center gap-1">
+                      {dv.submissionVersion && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{dv.submissionVersion}</span>}
+                      {isHtmlDeliverable(d) && <Badge variant="emerald" className="text-[12px]">{t("overviewPanel.htmlBadge")}</Badge>}
+                      <DeliverableScopeBadge scope={dv.availabilityScope} compact />
+                    </span>
+                  )}
+                  onClick={() => jump("deliverables", () => p.onSelectDeliverable?.(d))}
+                />
+              )
+            })}
           </SectionBlock>
         )}
         {p.modifiedFiles.length > 0 && (
           <SectionBlock testId="overview-section-files" title={t("overviewPanel.sectionFiles")} count={p.modifiedFiles.length} open={!collapsed.files} onToggle={() => toggle("files")}>
             {p.modifiedFiles.slice(0, 8).map((mf) => {
               const base = normalizeReviewPath(mf.path).split("/").pop() || mf.path
-              return <OverviewRow key={mf.path} title={mf.path} icon={<WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />} label={base} labelCls="font-mono text-[12px]" right={<span className="shrink-0 font-mono text-[12px] tabular-nums">{mf.added > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{mf.added}</span>} {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}</span>} onClick={() => fire(() => p.onOpenFile(mf.path, { preferDiff: true }))} />
+              return <OverviewRow key={mf.path} title={mf.path} icon={<WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />} label={base} labelCls="font-mono text-[12px]" right={<span className="shrink-0 font-mono text-[12px] tabular-nums">{mf.added > 0 && <span className="text-[var(--ai4j-diff-added)]">+{mf.added}</span>} {mf.removed > 0 && <span className="text-[var(--ai4j-diff-removed)]">-{mf.removed}</span>}</span>} onClick={() => fire(() => p.onOpenFile(mf.path, { preferDiff: true }))} />
             })}
           </SectionBlock>
         )}
         {(tasks.length > 0 || evidenceCount > 0) && (
           <SectionBlock testId="overview-section-tasks" title={t("overviewPanel.sectionTasks")} count={tasks.length} open={!collapsed.tasks} onToggle={() => toggle("tasks")} extra={evidenceCount > 0 ? <Badge variant="outline">{t("overviewPanel.evidenceBadge", { count: evidenceCount })}</Badge> : undefined}>
-            {tasks.slice(0, 6).map((tk) => <OverviewRow key={tk.taskId} label={tk.title} labelCls="font-medium" right={<Badge variant="outline" className="shrink-0 text-[12px]">{tk.status}</Badge>} onClick={() => jump("task", () => p.onSelectTask?.(tk.taskId))} />)}
+            {tasks.slice(0, 6).map((tk) => {
+              const ctx = deriveTaskRecoveryContext(tk, p.harnessOverview, sessions)
+              return (
+                <OverviewRow
+                  key={tk.taskId}
+                  testId={`overview-task-${tk.taskId}`}
+                  icon={ctx.originSessionArchived ? <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /> : undefined}
+                  label={tk.title}
+                  labelCls="font-medium"
+                  right={(
+                    <span className="flex shrink-0 items-center gap-1">
+                      {ctx.originSessionArchived && <Badge variant="outline" data-testid={`overview-task-archived-${tk.taskId}`} className="text-[12px]">{t("overviewPanel.archivedOriginBadge")}</Badge>}
+                      <Badge variant="outline" className="shrink-0 text-[12px]">{tk.status}</Badge>
+                    </span>
+                  )}
+                  onClick={() => jump("task", () => p.onSelectTask?.(tk.taskId))}
+                />
+              )
+            })}
           </SectionBlock>
         )}
         {skillsTotal > 0 && (
           <SectionBlock testId="overview-section-skills-knowledge" title={t("overviewPanel.sectionSkillsKnowledge")} count={skillsTotal} open={!collapsed.skills} onToggle={() => toggle("skills")}>
-            {usedSkills.map((sk) => <OverviewRow key={`skill:${sk.name}`} icon={<Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />} label={`/${sk.name}`} labelCls="font-mono text-[12px]" right={<Badge variant="outline" className="text-[12px]">{t("overviewPanel.skillBadge")}{sk.count > 1 ? ` ×${sk.count}` : ""}</Badge>} onClick={() => fire(() => (p.onOpenCapabilities ? p.onOpenCapabilities() : p.onOpenTarget("agents")))} />)}
-            {citations.slice(0, 6).map((cit) => <OverviewRow key={`cit:${cit.citationId}:${cit.documentId}:${cit.chunkId || ""}`} icon={<BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />} label={cit.sourceName || cit.sectionTitle || cit.documentId} labelCls="text-[12px]" right={<Badge variant="outline" className="max-w-[96px] truncate text-[12px]">{cit.datasetName || t("overviewPanel.knowledgeBadge")}</Badge>} onClick={() => openCitation(cit)} />)}
+            {usedSkills.map((sk) => <OverviewRow key={`skill:${sk.name}`} icon={<Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />} label={`/${sk.name}`} labelCls="font-mono text-[12px]" right={<Badge variant="outline" className="text-[12px]">{t("overviewPanel.skillBadge")}{sk.count > 1 ? ` ×${sk.count}` : ""}</Badge>} onClick={() => fire(() => (p.onOpenCapabilities ? p.onOpenCapabilities() : p.onOpenTarget("agents")))} />)}
+            {citations.slice(0, 6).map((cit) => <OverviewRow key={`cit:${cit.citationId}:${cit.documentId}:${cit.chunkId || ""}`} icon={<BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />} label={cit.sourceName || cit.sectionTitle || cit.documentId} labelCls="text-[12px]" right={<Badge variant="outline" className="max-w-[96px] truncate text-[12px]">{cit.datasetName || t("overviewPanel.knowledgeBadge")}</Badge>} onClick={() => openCitation(cit)} />)}
           </SectionBlock>
         )}
         {!hasAnySection && pendingCount === 0 && <p className="px-1 py-2 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t("overviewPanel.emptySessionHint")}</p>}

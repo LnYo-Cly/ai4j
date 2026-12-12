@@ -1,12 +1,20 @@
 import {
-  Download, ExternalLink, FileCode2, FileSpreadsheet, FileText, Globe,
-  Image as ImageIcon, Maximize2, Presentation, X,
+  AlertTriangle, CheckCircle2, Cloud, Copy, Download, ExternalLink, FileCode2,
+  FileSpreadsheet, FileText, GitCommit, Globe, HardDrive, Image as ImageIcon,
+  Maximize2, Presentation, Terminal, X,
 } from "lucide-react"
 import { type MouseEvent, type ReactNode, useEffect } from "react"
 import { createPortal } from "react-dom"
+import { useTranslation } from "react-i18next"
+import { Badge } from "@/components/ui/badge"
+import {
+  buildLocalOnlyExportPatchHint,
+  normalizeDeliverableItem,
+  type NormalizedDeliverableView,
+} from "@/lib/deliverableHonesty"
 import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
-import type { DeliverableItem, TurnMediaItem } from "@/types"
+import type { DeliverableAvailabilityScope, DeliverableItem, TurnMediaItem } from "@/types"
 
 export function formatFileSize(bytes?: number): string {
   if (bytes === undefined || bytes === null || bytes < 0) return ""
@@ -16,14 +24,14 @@ export function formatFileSize(bytes?: number): string {
 }
 
 const KIND_SPECS: Record<string, [string, string, ReactNode, string, string]> = {
-  pdf: ["text-rose-700 bg-rose-50 border-rose-200/80 dark:text-rose-300 dark:bg-rose-500/16 dark:border-rose-900/70", "bg-rose-50 text-rose-600 dark:bg-rose-500/16 dark:text-rose-400", <FileText className="h-4 w-4" />, "PDF", "pdf"],
-  ppt: ["text-orange-700 bg-orange-50 border-orange-200/80 dark:text-orange-300 dark:bg-orange-500/16 dark:border-orange-900/70", "bg-orange-50 text-orange-600 dark:bg-orange-500/16 dark:text-orange-400", <Presentation className="h-4 w-4" />, "PPT", "pptx"],
-  sheet: ["text-emerald-700 bg-emerald-50 border-emerald-200/80 dark:text-emerald-300 dark:bg-emerald-500/16 dark:border-emerald-900/70", "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/16 dark:text-emerald-400", <FileSpreadsheet className="h-4 w-4" />, "SHEET", "xlsx"],
-  doc: ["text-blue-700 bg-blue-50 border-blue-200/80 dark:text-blue-300 dark:bg-blue-500/16 dark:border-blue-900/70", "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400", <FileText className="h-4 w-4" />, "DOC", "docx"],
-  html: ["text-violet-700 bg-violet-50 border-violet-200/80 dark:text-violet-300 dark:bg-violet-500/16 dark:border-violet-900/70", "bg-violet-50 text-violet-600 dark:bg-violet-500/16 dark:text-violet-400", <Globe className="h-4 w-4" />, "HTML", "html"],
-  image: ["text-teal-700 bg-teal-50 border-teal-200/80 dark:text-teal-300 dark:bg-teal-500/16 dark:border-teal-900/70", "bg-teal-50 text-teal-600 dark:bg-teal-500/16 dark:text-teal-400", <ImageIcon className="h-4 w-4" />, "IMG", "png"],
-  plan: ["text-indigo-700 bg-indigo-50 border-indigo-200/80 dark:text-indigo-300 dark:bg-indigo-500/16 dark:border-indigo-900/70", "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/16 dark:text-indigo-400", <FileText className="h-4 w-4" />, "计划", "md"],
-  code: ["text-zinc-700 bg-zinc-100 border-zinc-200 dark:text-zinc-300 dark:bg-zinc-800 dark:border-zinc-700", "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300", <FileCode2 className="h-4 w-4" />, "CODE", ""],
+  pdf: ["text-[var(--radix-red-11)] bg-[var(--radix-red-3)] border-[var(--radix-red-6)]", "bg-[var(--radix-red-3)] text-[var(--radix-red-11)]", <FileText className="h-4 w-4" />, "PDF", "pdf"],
+  ppt: ["text-[var(--radix-amber-11)] bg-[var(--radix-amber-3)] border-[var(--radix-amber-6)]", "bg-[var(--radix-amber-3)] text-[var(--radix-amber-11)]", <Presentation className="h-4 w-4" />, "PPT", "pptx"],
+  sheet: ["text-[var(--radix-green-11)] bg-[var(--radix-green-3)] border-[var(--radix-green-6)]", "bg-[var(--radix-green-3)] text-[var(--radix-green-11)]", <FileSpreadsheet className="h-4 w-4" />, "SHEET", "xlsx"],
+  doc: ["text-[var(--radix-blue-11)] bg-[var(--radix-blue-3)] border-[var(--radix-blue-6)]", "bg-[var(--radix-blue-3)] text-[var(--radix-blue-11)]", <FileText className="h-4 w-4" />, "DOC", "docx"],
+  html: ["text-[var(--radix-violet-11)] bg-[var(--radix-violet-3)] border-[var(--radix-violet-6)]", "bg-[var(--radix-violet-3)] text-[var(--radix-violet-11)]", <Globe className="h-4 w-4" />, "HTML", "html"],
+  image: ["text-[var(--radix-teal-11)] bg-[var(--radix-teal-3)] border-[var(--radix-teal-6)]", "bg-[var(--radix-teal-3)] text-[var(--radix-teal-11)]", <ImageIcon className="h-4 w-4" />, "IMG", "png"],
+  plan: ["text-[var(--radix-blue-11)] bg-[var(--radix-blue-3)] border-[var(--radix-blue-6)]", "bg-[var(--radix-blue-3)] text-[var(--radix-blue-11)]", <FileText className="h-4 w-4" />, "PLAN", "md"],
+  code: ["text-[var(--ai4j-text-secondary)] bg-[var(--ai4j-surface-2)] border-[var(--ai4j-border-default)]", "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]", <FileCode2 className="h-4 w-4" />, "CODE", ""],
 }
 const EXT_KIND: Record<string, string> = { pdf: "pdf", pptx: "ppt", ppt: "ppt", key: "ppt", xlsx: "sheet", xls: "sheet", csv: "sheet", docx: "doc", doc: "doc", html: "html", htm: "html", png: "image", jpg: "image", jpeg: "image", webp: "image", gif: "image", svg: "image" }
 const triggerDownload = (url: string, name: string) => (e: MouseEvent) => {
@@ -31,7 +39,7 @@ const triggerDownload = (url: string, name: string) => (e: MouseEvent) => {
   void downloadFileUrl(url, name)
 }
 
-export function resolveArtifactMeta(d: DeliverableItem): { kind: string; badge: string; ext: string; accentClass: string; iconBgClass: string; icon: ReactNode } {
+export function resolveArtifactMeta(d: Pick<DeliverableItem, "path" | "extension" | "kind">): { kind: string; badge: string; ext: string; accentClass: string; iconBgClass: string; icon: ReactNode } {
   const path = d.path || ""
   const ext = (d.extension || (path.includes(".") ? path.split(".").pop()! : "") || "").toLowerCase()
   const raw = (d.kind || "").toLowerCase()
@@ -47,6 +55,154 @@ export function resolveArtifactMeta(d: DeliverableItem): { kind: string; badge: 
   }
 }
 
+export function DeliverableScopeBadge({ scope, compact = false }: { scope: DeliverableAvailabilityScope; compact?: boolean }) {
+  const { t } = useTranslation()
+  if (scope === "CENTER_PUBLISHED") {
+    return (
+      <Badge variant="emerald" data-testid="deliverable-scope-badge" data-availability-scope="CENTER_PUBLISHED" className="text-[12px]">
+        <Cloud className="h-3 w-3 shrink-0" />
+        <span>{t(compact ? "overviewPanel.scopeCenterPublished" : "rightDock.deliverables.scopeCenterPublished")}</span>
+      </Badge>
+    )
+  }
+  if (scope === "REPO_REF") {
+    return (
+      <Badge variant="blue" data-testid="deliverable-scope-badge" data-availability-scope="REPO_REF" className="text-[12px]">
+        <GitCommit className="h-3 w-3 shrink-0" />
+        <span>{t(compact ? "overviewPanel.scopeRepoRef" : "rightDock.deliverables.scopeRepoRef")}</span>
+      </Badge>
+    )
+  }
+  return (
+    <Badge variant="amber" data-testid="deliverable-scope-badge" data-availability-scope="LOCAL_ONLY" className="text-[12px]">
+      <HardDrive className="h-3 w-3 shrink-0" />
+      <span>{t(compact ? "overviewPanel.scopeLocalOnly" : "rightDock.deliverables.scopeLocalOnly")}</span>
+    </Badge>
+  )
+}
+
+function copyTextSafe(text: string, onToast?: (msg: string) => void, toastMsg?: string) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(text)
+  }
+  if (toastMsg) onToast?.(toastMsg)
+}
+
+export function DeliverableHonestMetadata({
+  view,
+  compact = false,
+  onToast,
+}: {
+  view: NormalizedDeliverableView
+  compact?: boolean
+  onToast?: (msg: string) => void
+}) {
+  const { t } = useTranslation()
+  const patchCmd = view.isLocalOnly ? buildLocalOnlyExportPatchHint(view) : ""
+  const actionBtnCls = "inline-flex cursor-pointer items-center gap-1 rounded-[var(--ai4j-radius-xs)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]"
+
+  return (
+    <div className={cn("flex flex-col", compact ? "gap-1.5" : "gap-2")}>
+      {(view.producer || view.accessibleLocation) && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-[var(--ai4j-text-muted)]">
+          {view.producer && (
+            <span data-testid="deliverable-producer" className="inline-flex items-center gap-1 font-mono">
+              <span>{t("rightDock.deliverables.producerLabel")}:</span>
+              <span className="text-[var(--ai4j-text-secondary)]">{view.producer}</span>
+            </span>
+          )}
+          {view.accessibleLocation && (
+            view.isShareableUrl ? (
+              <a
+                href={view.accessibleLocation}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="deliverable-remote-link"
+                className="inline-flex min-w-0 max-w-full items-center gap-1 truncate font-mono text-[var(--ai4j-accent-text)] underline-offset-2 hover:underline"
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" />
+                <span className="truncate">{view.accessibleLocation}</span>
+              </a>
+            ) : (
+              <span data-testid="deliverable-location-text" className="min-w-0 max-w-full truncate font-mono text-[var(--ai4j-text-secondary)]">
+                {view.accessibleLocation}
+              </span>
+            )
+          )}
+        </div>
+      )}
+
+      {view.isLocalOnly && (
+        <div
+          data-testid="deliverable-local-only-hint"
+          className="flex flex-col gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/55 px-2.5 py-2 text-[12px] text-[var(--ai4j-warning)]"
+        >
+          <span className="leading-relaxed">{t("rightDock.deliverables.localOnlyHint")}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {view.accessibleLocation && (
+              <button
+                type="button"
+                data-testid="deliverable-copy-local-path"
+                onClick={() => copyTextSafe(view.accessibleLocation!, onToast, t("rightDock.deliverables.copiedPathToast"))}
+                className={actionBtnCls}
+              >
+                <Copy className="h-3 w-3" />
+                <span>{t("rightDock.deliverables.copyLocalPath")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="deliverable-copy-patch-cmd"
+              onClick={() => copyTextSafe(patchCmd, onToast, t("rightDock.deliverables.copiedPatchToast"))}
+              className={actionBtnCls}
+            >
+              <Terminal className="h-3 w-3" />
+              <span>{t("rightDock.deliverables.copyExportPatch")}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!view.isLocalOnly && view.accessibleLocation && !view.isShareableUrl && (
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="deliverable-copy-ref"
+            onClick={() => copyTextSafe(view.accessibleLocation!, onToast, t("rightDock.deliverables.copiedRefToast"))}
+            className={actionBtnCls}
+          >
+            <Copy className="h-3 w-3" />
+            <span>{t("rightDock.deliverables.copyLocation")}</span>
+          </button>
+        </div>
+      )}
+
+      {view.verificationSummary && (
+        <div data-testid="deliverable-verification-summary" className="flex items-start gap-1.5 text-[12px] text-[var(--ai4j-text-secondary)]">
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-success)]" />
+          <span className="min-w-0 flex-1 leading-snug">{view.verificationSummary}</span>
+        </div>
+      )}
+
+      {view.uncoveredItems.length > 0 && (
+        <div
+          data-testid="deliverable-uncovered-items"
+          className="flex flex-col gap-1 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px]"
+        >
+          <div className="flex items-center gap-1.5 font-medium text-[var(--ai4j-warning)]">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{t("rightDock.deliverables.uncoveredLabel")}</span>
+            <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{view.uncoveredItems.length}</span>
+          </div>
+          <ul className="list-disc pl-4 text-[var(--ai4j-text-secondary)]">
+            {view.uncoveredItems.map((item) => <li key={item} className="leading-snug">{item}</li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function TurnImageGallery({ items, resolveRawFileUrl, onZoomImage }: { items: TurnMediaItem[]; resolveRawFileUrl: (path: string, download?: boolean) => string; onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void }) {
   if (!items?.length) return null
   return (
@@ -57,14 +213,14 @@ export function TurnImageGallery({ items, resolveRawFileUrl, onZoomImage }: { it
         const downloadUrl = item.path ? resolveRawFileUrl(item.path, true) : item.dataUrl
         const sizeLabel = formatFileSize(item.sizeBytes)
         return (
-          <button key={item.id} type="button" onClick={() => onZoomImage({ src, name: item.name, path: item.path, downloadUrl })} className="group relative cursor-pointer overflow-hidden rounded-xl border border-zinc-200/90 bg-zinc-50 text-left shadow-2xs transition-[border-color,box-shadow] duration-150 hover:border-blue-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70 dark:hover:border-blue-800">
-            <div className="relative flex max-h-48 min-h-[96px] max-w-[260px] items-center justify-center overflow-hidden bg-zinc-100/70 dark:bg-zinc-950/60">
-              <img src={src} alt={item.name} loading="lazy" className="max-h-48 w-auto max-w-[260px] object-contain transition-transform duration-200 group-hover:scale-[1.02]" />
-              <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-md bg-black/55 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"><Maximize2 className="h-3 w-3" /></span>
+          <button key={item.id} type="button" onClick={() => onZoomImage({ src, name: item.name, path: item.path, downloadUrl })} className="group relative cursor-pointer overflow-hidden rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-left shadow-[var(--ai4j-shadow-sm)] transition-[border-color,box-shadow] duration-150 hover:border-[var(--ai4j-accent-border)]">
+            <div className="relative flex max-h-48 min-h-[96px] max-w-[260px] items-center justify-center overflow-hidden bg-[var(--ai4j-surface-2)]">
+              <img src={src} alt={item.name} loading="lazy" className="max-h-48 w-auto max-w-[260px] object-contain" />
+              <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-[var(--ai4j-radius-sm)] bg-black/60 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"><Maximize2 className="h-3 w-3" /></span>
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-zinc-200/70 bg-white/95 px-2.5 py-1.5 text-[12px] dark:border-zinc-800 dark:bg-zinc-900/90">
-              <span className="max-w-[180px] truncate font-medium text-zinc-700 dark:text-zinc-200">{item.name}</span>
-              {sizeLabel && <span className="shrink-0 font-mono text-[12px] text-zinc-400">{sizeLabel}</span>}
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1.5 text-[12px]">
+              <span className="max-w-[180px] truncate font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
+              {sizeLabel && <span className="shrink-0 font-mono tabular-nums text-[12px] text-[var(--ai4j-text-dim)]">{sizeLabel}</span>}
             </div>
           </button>
         )
@@ -73,30 +229,104 @@ export function TurnImageGallery({ items, resolveRawFileUrl, onZoomImage }: { it
   )
 }
 
-export function ArtifactDeliverableCard({ deliverable, resolveRawFileUrl, onPreview }: { deliverable: DeliverableItem; resolveRawFileUrl: (path: string, download?: boolean) => string; onPreview: (d: DeliverableItem) => void }) {
+export function ArtifactDeliverableCard({
+  deliverable,
+  resolveRawFileUrl,
+  onPreview,
+  onToast,
+}: {
+  deliverable: DeliverableItem
+  resolveRawFileUrl?: (path: string, download?: boolean) => string
+  onPreview?: (d: DeliverableItem) => void
+  onToast?: (msg: string) => void
+}) {
+  const { t } = useTranslation()
+  const view = normalizeDeliverableItem(deliverable)
   const meta = resolveArtifactMeta(deliverable)
+  const badgeText = meta.kind === "plan" ? t("rightDock.deliverables.kindPlan") : meta.badge
   const sizeLabel = formatFileSize(deliverable.sizeBytes)
-  const path = deliverable.path?.trim() || ""
-  const thumbUrl = meta.kind === "image" && path ? resolveRawFileUrl(path, false) : null
-  const downloadUrl = path ? resolveRawFileUrl(path, true) : null
+  const path = view.path || ""
+  const thumbUrl = meta.kind === "image" && path && resolveRawFileUrl ? resolveRawFileUrl(path, false) : null
+  const downloadUrl = view.isLocalOnly && path && resolveRawFileUrl ? resolveRawFileUrl(path, true) : null
+
   return (
-    <div className="group flex w-full max-w-[420px] items-center gap-3 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-2.5 transition-colors duration-250 ease-out hover:border-[var(--ai4j-border-strong)]">
-      <button type="button" onClick={() => onPreview(deliverable)} className={thumbUrl ? "h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)]" : cn("flex h-11 w-11 shrink-0 cursor-pointer flex-col items-center justify-center rounded-[var(--ai4j-radius-md)]", meta.iconBgClass)}>
-        {thumbUrl ? <img src={thumbUrl} alt={deliverable.title} className="h-full w-full object-cover" /> : <>{meta.icon}<span className="mt-0.5 text-[12px] font-semibold tracking-tight">{meta.badge}</span></>}
-      </button>
-      <button type="button" onClick={() => onPreview(deliverable)} className="min-w-0 flex-1 cursor-pointer text-left">
-        <div className="flex items-center gap-1.5"><span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{deliverable.title}</span><span className={cn("shrink-0 rounded-[var(--ai4j-radius-xs)] border px-1.5 py-0 text-[12px] font-medium leading-4", meta.accentClass)}>{meta.badge}</span></div>
-        <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">{sizeLabel && <span className="shrink-0 font-mono">{sizeLabel}</span>}<span className="truncate">{deliverable.summary || deliverable.path || "点击查看交付物"}</span></div>
-      </button>
-      <div className="flex shrink-0 items-center gap-1">
-        <button type="button" onClick={() => onPreview(deliverable)} title="在右侧预览" className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--ai4j-radius-md)] bg-[var(--radix-gray-3)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors duration-250 ease-out hover:bg-[var(--radix-blue-3)] hover:text-[var(--radix-blue-11)]"><ExternalLink className="h-3.5 w-3.5" /><span>预览</span></button>
-        {downloadUrl && <a href={downloadUrl} download={deliverable.title} title="下载产物文件" onClick={triggerDownload(downloadUrl, deliverable.path || deliverable.title)} className="inline-flex items-center justify-center rounded-[var(--ai4j-radius-md)] p-1.5 text-[var(--ai4j-text-muted)] transition-colors duration-250 ease-out hover:bg-[var(--radix-gray-3)] hover:text-[var(--ai4j-text-primary)]"><Download className="h-3.5 w-3.5" /></a>}
+    <div
+      data-testid={`deliverable-card-${view.id}`}
+      data-availability-scope={view.availabilityScope}
+      className="group flex w-full max-w-[480px] flex-col gap-2 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3 transition-colors duration-150 hover:border-[var(--ai4j-border-strong)]"
+    >
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onPreview?.(deliverable)}
+          className={thumbUrl ? "h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)]" : cn("flex h-11 w-11 shrink-0 cursor-pointer flex-col items-center justify-center rounded-[var(--ai4j-radius-md)]", meta.iconBgClass)}
+        >
+          {thumbUrl ? <img src={thumbUrl} alt={view.title} className="h-full w-full object-cover" /> : <>{meta.icon}<span className="mt-0.5 text-[12px] font-semibold leading-none">{badgeText}</span></>}
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => onPreview?.(deliverable)} className="min-w-0 max-w-full cursor-pointer truncate text-left text-[14px] font-semibold text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent-text)]">
+              {view.title}
+            </button>
+            <span className={cn("shrink-0 rounded-[var(--ai4j-radius-xs)] border px-1.5 py-0 text-[12px] font-medium leading-4", meta.accentClass)}>{badgeText}</span>
+            {view.submissionVersion && (
+              <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono text-[12px]">
+                {view.submissionVersion}
+              </Badge>
+            )}
+            <DeliverableScopeBadge scope={view.availabilityScope} />
+          </div>
+          {(sizeLabel || view.summary) && (
+            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
+              {sizeLabel && <span className="shrink-0 font-mono tabular-nums">{sizeLabel}</span>}
+              {view.summary && <span className="truncate">{view.summary}</span>}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {view.isShareableUrl && view.accessibleLocation ? (
+            <a
+              href={view.accessibleLocation}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={t("rightDock.deliverables.openPublishedLink")}
+              className="inline-flex items-center gap-1 rounded-[var(--ai4j-radius-md)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent-text)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t("rightDock.deliverables.openPublishedLink")}</span>
+            </a>
+          ) : onPreview ? (
+            <button
+              type="button"
+              onClick={() => onPreview(deliverable)}
+              title={t("rightDock.deliverables.previewTip")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--ai4j-radius-md)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent-text)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t("rightDock.deliverables.previewAction")}</span>
+            </button>
+          ) : null}
+          {downloadUrl && (
+            <button
+              type="button"
+              title={t("rightDock.deliverables.downloadTip")}
+              aria-label={t("rightDock.deliverables.downloadTip")}
+              onClick={triggerDownload(downloadUrl, path || view.title)}
+              className="inline-flex cursor-pointer items-center justify-center rounded-[var(--ai4j-radius-md)] p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
+
+      <DeliverableHonestMetadata view={view} compact onToast={onToast} />
     </div>
   )
 }
 
 export function ImageLightboxModal({ image, onClose }: { image: { src: string; name: string; path?: string; downloadUrl?: string } | null; onClose: () => void }) {
+  const { t } = useTranslation()
   useEffect(() => {
     if (!image) return
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
@@ -106,15 +336,27 @@ export function ImageLightboxModal({ image, onClose }: { image: { src: string; n
   if (!image) return null
   const lightbox = (
     <div role="dialog" aria-modal="true" aria-label={image.name} data-lightbox="image" onClick={onClose} className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs">
-      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-950 shadow-2xl">
-        <div className="flex items-center justify-between gap-4 border-b border-zinc-800 px-4 py-2.5 text-xs text-zinc-200">
-          <div className="min-w-0"><div className="truncate font-medium">{image.name}</div>{image.path && <div className="truncate font-mono text-[12px] text-zinc-400">{image.path}</div>}</div>
+      <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-[var(--ai4j-radius-xl)] border border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-lg)]">
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--ai4j-border-default)] px-4 py-2.5 text-[12px] text-[var(--ai4j-text-primary)]">
+          <div className="min-w-0">
+            <div className="truncate font-medium">{image.name}</div>
+            {image.path && <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">{image.path}</div>}
+          </div>
           <div className="flex shrink-0 items-center gap-2">
-            {image.downloadUrl && <a href={image.downloadUrl} download={image.name} onClick={triggerDownload(image.downloadUrl, image.path || image.name)} className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[12px] text-zinc-200 hover:bg-zinc-700"><Download className="h-3.5 w-3.5" /><span>下载</span></a>}
-            <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"><X className="h-4 w-4" /></button>
+            {image.downloadUrl && (
+              <button type="button" onClick={triggerDownload(image.downloadUrl, image.path || image.name)} className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--ai4j-radius-md)] bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-surface-3)]">
+                <Download className="h-3.5 w-3.5" />
+                <span>{t("rightDock.deliverables.download")}</span>
+              </button>
+            )}
+            <button type="button" onClick={onClose} aria-label={t("common.close")} className="cursor-pointer rounded-[var(--ai4j-radius-md)] p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
+              <X className="h-4 w-4" />
+            </button>
           </div>
         </div>
-        <div className="flex flex-1 items-center justify-center overflow-auto bg-zinc-950 p-4"><img src={image.src} alt={image.name} className="max-h-[78vh] max-w-[84vw] rounded-lg object-contain" /></div>
+        <div className="flex flex-1 items-center justify-center overflow-auto bg-[var(--ai4j-surface-1)] p-4">
+          <img src={image.src} alt={image.name} className="max-h-[78vh] max-w-[84vw] rounded-[var(--ai4j-radius-md)] object-contain" />
+        </div>
       </div>
     </div>
   )
