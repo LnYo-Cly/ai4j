@@ -103,6 +103,7 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
     private final DataSource dataSource;
     private final HarnessSqlDialect dialect;
     private final boolean mergePrincipalRoles;
+    private volatile ProjectMemberStore projectMemberStore;
 
     public JdbcRbacAuthorizer(DataSource dataSource) {
         this(dataSource, HarnessSqlDialect.detect(dataSource), true, false);
@@ -126,6 +127,14 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         } else {
             verifySchemaSecurity();
         }
+    }
+
+    public void setProjectMemberStore(ProjectMemberStore projectMemberStore) {
+        this.projectMemberStore = projectMemberStore;
+    }
+
+    public ProjectMemberStore getProjectMemberStore() {
+        return projectMemberStore;
     }
 
     public HarnessSqlDialect getDialect() {
@@ -365,14 +374,76 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         String targetTenant = TenantContext.normalizeTenantId(request.getTargetTenantId());
         AuthAction action = request.getAction();
 
+        String projectId = extractProjectId(request);
+        ProjectMemberStore memberStore = this.projectMemberStore;
+
         // Worker node principals have already passed KernelGovernanceGuard minimal-privilege checks.
+        // When project membership integration is active, also enforce separate human-vs-device checks
+        // and block new claims from devices whose owning human member was revoked.
         if (principal.isWorkerNode()) {
+            if (memberStore != null) {
+                String effectiveNodeId = HarnessSupport.trimToNull(principal.getNodeId());
+                if (effectiveNodeId == null) {
+                    effectiveNodeId = HarnessSupport.trimToNull(request.getTargetNodeId());
+                }
+                if (effectiveNodeId != null
+                        && memberStore.isDeviceBlockedForClaims(targetTenant, effectiveNodeId, projectId)) {
+                    return AuthorizationDecision.deny(
+                            ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                            "device '" + effectiveNodeId + "' lacks active human project membership or was blocked"
+                                    + (projectId == null ? "" : " for project '" + projectId + "'"));
+                }
+            }
             return AuthorizationDecision.allow("WORKER_NODE minimal execution privilege granted");
         }
 
         EnumSet<TenantRole> effectiveRoles = EnumSet.noneOf(TenantRole.class);
-        effectiveRoles.addAll(listRoles(targetTenant, principal.getPrincipalId()));
-        if (mergePrincipalRoles && principal.getRoles() != null) {
+        Set<TenantRole> persistedRoles = listRoles(targetTenant, principal.getPrincipalId());
+        effectiveRoles.addAll(persistedRoles);
+
+        boolean allowMergedPrincipalRoles = mergePrincipalRoles;
+        if (memberStore != null) {
+            if (projectId != null) {
+                ProjectMemberRecord member = memberStore.findMember(
+                        targetTenant, projectId, principal.getPrincipalId());
+                if (member != null) {
+                    if (member.getStatus() != ProjectMemberStatus.ACTIVE) {
+                        return AuthorizationDecision.deny(
+                                ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                                "principal '" + principal.getPrincipalId()
+                                        + "' is not ACTIVE in project '" + projectId
+                                        + "' (status=" + member.getStatus() + ")");
+                    }
+                    if (member.getRole() != null) {
+                        effectiveRoles.add(member.getRole().toTenantRole());
+                    }
+                }
+            } else if (persistedRoles.isEmpty()) {
+                List<ProjectMemberRecord> memberships = memberStore.listMembershipsForPrincipal(
+                        targetTenant, principal.getPrincipalId());
+                boolean hasActive = false;
+                boolean hasRevoked = false;
+                for (ProjectMemberRecord rec : memberships) {
+                    if (rec.getStatus() == ProjectMemberStatus.ACTIVE) {
+                        hasActive = true;
+                        if (rec.getRole() != null) {
+                            effectiveRoles.add(rec.getRole().toTenantRole());
+                        }
+                    } else if (rec.getStatus() == ProjectMemberStatus.REVOKED) {
+                        hasRevoked = true;
+                    }
+                }
+                if (hasRevoked && !hasActive) {
+                    allowMergedPrincipalRoles = false;
+                    return AuthorizationDecision.deny(
+                            ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                            "principal '" + principal.getPrincipalId()
+                                    + "' membership has been revoked in tenant '" + targetTenant + "'");
+                }
+            }
+        }
+
+        if (allowMergedPrincipalRoles && principal.getRoles() != null) {
             effectiveRoles.addAll(principal.getRoles());
         }
         if (effectiveRoles.isEmpty()) {
@@ -437,6 +508,25 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         } else {
             st.setString(index, value);
         }
+    }
+
+    private static String extractProjectId(AuthorizationRequest request) {
+        if (request == null) {
+            return null;
+        }
+        if (request.getAttributes() != null) {
+            Object attr = request.getAttributes().get("projectId");
+            if (attr != null) {
+                String trimmed = HarnessSupport.trimToNull(String.valueOf(attr));
+                if (trimmed != null) {
+                    return trimmed;
+                }
+            }
+        }
+        if ("project".equalsIgnoreCase(request.getResourceType())) {
+            return HarnessSupport.trimToNull(request.getResourceId());
+        }
+        return null;
     }
 
     private static void rollbackQuietly(Connection connection) {

@@ -19,8 +19,13 @@ import io.github.lnyocly.ai4j.harness.S3HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthServiceKeys;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
+import io.github.lnyocly.ai4j.harness.auth.InMemoryProjectMemberStore;
+import io.github.lnyocly.ai4j.harness.auth.JdbcProjectMemberStore;
 import io.github.lnyocly.ai4j.harness.auth.JdbcRbacAuthorizer;
 import io.github.lnyocly.ai4j.harness.auth.KernelGovernanceGuard;
+import io.github.lnyocly.ai4j.harness.auth.ProjectMemberService;
+import io.github.lnyocly.ai4j.harness.auth.ProjectMemberStore;
 import io.github.lnyocly.ai4j.harness.auth.SingleOwnerAuthorizer;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
@@ -47,10 +52,13 @@ import org.springframework.context.annotation.Configuration;
 
 import javax.sql.DataSource;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 /**
  * Boot 2/3/4-compatible auto-configuration for {@code ai4j-harness} supporting both
@@ -180,6 +188,61 @@ public class AiHarnessAutoConfiguration {
         String tenantId = TenantContext.normalizeTenantId(
                 trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
         return KernelGovernanceGuard.wrap(new SingleOwnerAuthorizer(tenantId));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ProjectMemberStore.class)
+    public ProjectMemberStore projectMemberStore(AiHarnessProperties properties,
+                                                 ObjectProvider<DataSource> dataSourceProvider) {
+        AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+        DataSource dataSource = dataSourceProvider == null ? null : dataSourceProvider.getIfAvailable();
+        if (dataSource != null) {
+            return new JdbcProjectMemberStore(
+                    dataSource,
+                    HarnessSqlDialect.detect(dataSource),
+                    effective.isAutoInitializeSchema());
+        }
+        return new InMemoryProjectMemberStore();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ProjectMemberService.class)
+    public ProjectMemberService projectMemberService(ProjectMemberStore projectMemberStore,
+                                                     ObjectProvider<HarnessAuthorizer> authorizerProvider,
+                                                     ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+                                                     ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+                                                     ObjectProvider<HarnessCommandGateway> gatewayProvider,
+                                                     AiHarnessProperties properties) {
+        AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+        HarnessAuthorizer authorizer = authorizerProvider == null ? null : authorizerProvider.getIfAvailable();
+        JdbcRbacAuthorizer rbac = KernelGovernanceGuard.unwrap(authorizer, JdbcRbacAuthorizer.class);
+        final Supplier<List<IdentityProvider>> providersSupplier = new Supplier<List<IdentityProvider>>() {
+            @Override
+            public List<IdentityProvider> get() {
+                List<IdentityProvider> resolved = new ArrayList<IdentityProvider>();
+                List<IdentityProvider> configured = identityProvidersProvider == null
+                        ? null : identityProvidersProvider.getIfAvailable();
+                if (configured != null) {
+                    resolved.addAll(configured);
+                }
+                ExtensionRegistry registry = extensionRegistryProvider == null
+                        ? null : extensionRegistryProvider.getIfAvailable();
+                if (registry != null) {
+                    Optional<IdentityProvider> ext = registry.findService(HarnessAuthServiceKeys.IDENTITY_PROVIDER);
+                    if (ext.isPresent() && !resolved.contains(ext.get())) {
+                        resolved.add(ext.get());
+                    }
+                }
+                return Collections.unmodifiableList(resolved);
+            }
+        };
+        return new ProjectMemberService(
+                projectMemberStore,
+                rbac,
+                providersSupplier,
+                gatewayProvider == null ? null : gatewayProvider.getIfAvailable(),
+                trimOrDefault(effective.getHarnessId(), "default"),
+                System::currentTimeMillis);
     }
 
     @Configuration(proxyBeanMethods = false)

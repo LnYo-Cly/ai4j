@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.harness.JdbcHarnessWatermarkStore;
 import io.github.lnyocly.ai4j.harness.auth.DirectoryResolver;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
 import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
+import io.github.lnyocly.ai4j.harness.auth.ProjectMemberService;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
 import io.github.lnyocly.ai4j.harness.peer.PeerInboxStore;
@@ -82,5 +83,34 @@ public class AiHarnessWebAutoConfiguration {
                 coldArchiveServiceProvider == null ? null : coldArchiveServiceProvider.getIfAvailable(),
                 peerInboxStoreProvider == null ? null : peerInboxStoreProvider.getIfAvailable(),
                 bridgeServiceProvider == null ? null : bridgeServiceProvider.getIfAvailable());
+    }
+
+    @Bean
+    @ConditionalOnBean(ProjectMemberService.class)
+    @ConditionalOnMissingBean(HarnessProjectMemberController.class)
+    public HarnessProjectMemberController harnessProjectMemberController(
+            HarnessCommandGateway gateway,
+            ObjectProvider<FleetCenterService> fleetCenterProvider,
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            HarnessCenterSseHub sseHub,
+            ObjectProvider<JdbcNodeOnboardingStore> nodeOnboardingStoreProvider,
+            ObjectProvider<HarnessAuthorizer> authorizerProvider,
+            ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+            ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
+            ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider,
+            ProjectMemberService projectMemberService) {
+        return new HarnessProjectMemberController(
+                gateway,
+                fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
+                propertiesProvider == null ? null : propertiesProvider.getIfAvailable(),
+                sseHub,
+                nodeOnboardingStoreProvider == null ? null : nodeOnboardingStoreProvider.getIfAvailable(),
+                authorizerProvider == null ? null : authorizerProvider.getIfAvailable(),
+                identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
+                extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
+                projectMemberService);
     }
 }

@@ -134,6 +134,25 @@ public final class KernelGovernanceGuard {
         return new GuardedAuthorizer(delegate);
     }
 
+    /**
+     * Unwraps a guarded {@link HarnessAuthorizer} if its underlying delegate matches {@code targetType}.
+     */
+    public static <T extends HarnessAuthorizer> T unwrap(HarnessAuthorizer authorizer, Class<T> targetType) {
+        if (authorizer == null || targetType == null) {
+            return null;
+        }
+        if (targetType.isInstance(authorizer)) {
+            return targetType.cast(authorizer);
+        }
+        if (authorizer instanceof GuardedAuthorizer) {
+            HarnessAuthorizer inner = ((GuardedAuthorizer) authorizer).delegate;
+            if (targetType.isInstance(inner)) {
+                return targetType.cast(inner);
+            }
+        }
+        return null;
+    }
+
     static boolean isSameActor(String left, String right) {
         if (left == null || right == null) {
             return false;
