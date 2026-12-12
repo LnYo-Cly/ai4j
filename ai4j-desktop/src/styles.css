@@ -309,6 +309,20 @@
   contain-intrinsic-size: auto 160px;
 }
 
+/* Responsive compact center column (< 640px net width): compact model selector & secondary hints while keeping permissions, attachments, and Send clear */
+[data-center-compact="true"] [data-model-selector-label="true"] {
+  max-width: 96px;
+}
+[data-center-compact="true"] [data-model-selector-effort="true"] {
+  display: none;
+}
+[data-center-compact="true"] [data-testid="floating-composer-card"] [data-testid="composer-permission-trigger"] {
+  flex-shrink: 0;
+}
+[data-center-compact="true"] [data-testid="landing-shortcut-hints"] {
+  display: none;
+}
+
 /* Mobile (< 768px) touch & overflow guardrails */
 @media (max-width: 767px) {
   .ai4j-prose pre { max-width: 100%; overflow-x: auto; }

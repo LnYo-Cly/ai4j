@@ -40,7 +40,9 @@ export interface AppModalsHostProps {
   lightboxImage: LightboxImageTarget | null; setLightboxImage: Dispatch<SetStateAction<LightboxImageTarget | null>>
   editingWorkspace: SessionSnapshot | null; setEditingWorkspace: Dispatch<SetStateAction<SessionSnapshot | null>>
   secretVaultOpen?: boolean; onOpenSecretVault: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
-  onOpenPreview: () => void; onNavigate: (page: NavPage, tab?: WorkbenchTab) => void; showToast: (msg: string) => void
+  onOpenPreview: () => void; workspaceName?: string; onOpenFile?: (path: string) => void; onOpenFilesPanel?: () => void
+  onOpenCapabilitiesTab?: (tab: "plugins" | "mcp" | "automation" | "identities") => void
+  onNavigate: (page: NavPage, tab?: WorkbenchTab) => void; showToast: (msg: string) => void
 }
 
 const EMPTY_SECRET = { target: "runtime" as "runtime" | "provider", name: "", baseUrl: "", model: "", value: "" }
@@ -83,6 +85,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
         <Suspense fallback={null}>
           <CommandPaletteModal
             open={modals.palette} onClose={() => setModal("palette", false)} isMac={p.isMac} theme={chrome.theme}
+            client={client} activeWorkspaceName={p.workspaceName} onOpenFile={p.onOpenFile} onOpenFilesPanel={p.onOpenFilesPanel} onOpenCapabilitiesTab={p.onOpenCapabilitiesTab}
             sidebarOpen={p.isMobileViewport ? chrome.mobileDrawerOpen : p.sidebarOpen} rightDockOpen={p.rightDockOpen}
             sessions={session.sessions} activeSessionId={session.activeSessionId} workspaces={session.workspaces} activeWorkspacePath={session.activeWorkspacePath}
             onSelectWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} models={session.modelCatalog.map((m) => m.id)} activeModel={session.model}

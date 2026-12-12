@@ -58,7 +58,12 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
   if (mountedDatasets.length + selectedSkills.length + mentionedFiles.length + quotes.length + pastedTexts.length + attachments.length === 0) return null
 
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] pb-2">
+    <div data-testid="composer-context-tray" className="mb-2 flex flex-wrap items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] pb-2">
+      {attachments.length > 0 && (
+        <span data-testid="composer-attachment-count" className="inline-flex shrink-0 items-center rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-text-secondary)]">
+          {t("composer.attachmentCount", { count: attachments.length })}
+        </span>
+      )}
       {mountedDatasets.map((ds) => (
         <div key={`kb:${ds.id}`} data-testid={`composer-mounted-dataset-${ds.id}`} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)]">
           <button type="button" onClick={() => onOpenKnowledgeMount?.()} title={t("knowledge.chat.mountPopoverTitle")} className="inline-flex min-w-0 items-center gap-1.5 text-left cursor-pointer">
@@ -111,7 +116,7 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
               <span className="shrink-0 font-serif text-[14px] leading-none font-bold">“</span>
               <span className="min-w-0 max-w-[260px] truncate font-medium">{preview}</span>
               {onSendQuoteToSideQuestion && (
-                <button type="button" onClick={() => onSendQuoteToSideQuestion(q)} title={t("composer.quoteSendToSide")} className="shrink-0 rounded p-0.5 opacity-75 transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100 cursor-pointer"><MessageSquareQuote className="h-3 w-3" /></button>
+                <button type="button" onClick={() => onSendQuoteToSideQuestion(q)} title={t("composer.quoteSendToSide")} aria-label={t("composer.quoteSendToSide")} className="shrink-0 rounded p-0.5 opacity-75 transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100 cursor-pointer"><MessageSquareQuote className="h-3 w-3" /></button>
               )}
               <RemoveChipBtn onClick={() => onRemoveQuote(q.id)} label={t("composer.quoteRemove")} className="opacity-75 hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100" />
             </div>
@@ -152,7 +157,7 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
         if (att.type === "IMAGE" && att.url) {
           return (
             <div key={`att-${idx}`} className="group/thumb relative h-12 w-12 shrink-0">
-              <button type="button" onClick={() => onPreviewImage?.({ src: att.url || "", name: att.name || "image", path: att.path })} title={att.name || "image"} className="h-12 w-12 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-2xs transition-transform hover:scale-[1.03] cursor-pointer">
+              <button type="button" onClick={() => onPreviewImage?.({ src: att.url || "", name: att.name || "image", path: att.path })} title={att.name || "image"} aria-label={att.name || "image"} className="h-12 w-12 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-2xs transition-colors hover:border-[var(--ai4j-border-strong)] cursor-pointer">
                 <img src={att.url} alt={att.name || "image"} className="h-full w-full object-cover" />
               </button>
               <button type="button" onClick={() => onRemoveAttachment(idx)} aria-label={t("common.remove")} className="absolute -top-1.5 -right-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-muted)] shadow-xs transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"><X className="h-2.5 w-2.5" /></button>

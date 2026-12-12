@@ -24,6 +24,10 @@ export interface KnowledgeViewProps {
   datasets: DatasetView[]
   mountedDatasetIds: string[]
   isLocalTarget: boolean
+  connected?: boolean
+  accessDenied?: boolean
+  onReconnect?: () => void
+  onRequestAccess?: () => void
   initialDatasetId?: string | null
   initialDocumentId?: string | null
   initialChunkId?: string | null
@@ -43,7 +47,8 @@ export interface KnowledgeViewProps {
 
 export function KnowledgeView({
   kbClient, kbV2Client, kbV3Client, activeSessionId, datasets, mountedDatasetIds,
-  isLocalTarget, initialDatasetId, initialDocumentId, initialChunkId, initialRange, onConsumeInitialFocus,
+  isLocalTarget, connected = true, accessDenied = false, onReconnect, onRequestAccess,
+  initialDatasetId, initialDocumentId, initialChunkId, initialRange, onConsumeInitialFocus,
   onRefreshDatasets, onRefreshSettings, onToggleMountDataset, onOpenRagModelsSettings, onAskInChat,
   isMac = false, onToast, onZoomImage,
 }: KnowledgeViewProps) {
@@ -57,6 +62,7 @@ export function KnowledgeView({
   const [documentsByDataset, setDocumentsByDataset] = useState<Record<string, KnowledgeDocumentSummary[]>>({})
   const [activeDocDetail, setActiveDocDetail] = useState<KnowledgeDocumentDetail | null>(null)
   const [docLoading, setDocLoading] = useState(false)
+  const [loadAccessDenied, setLoadAccessDenied] = useState(false)
   const [canvasTab, setCanvasTab] = useState<DocCanvasTab>(() => (initialChunkId || initialRange ? "slices" : "source"))
   const [rightDrawer, setRightDrawer] = useState<RightDrawerMode>(() => (datasets.length > 0 ? "xray" : "none"))
 
@@ -157,6 +163,7 @@ export function KnowledgeView({
       }
       try {
         const docs = await kbClient.listDocuments(datasetId)
+        setLoadAccessDenied(false)
         setDocumentsByDataset((prev) => ({ ...prev, [datasetId]: docs }))
         if (activeDatasetIdRef.current === datasetId) {
           setActiveDocumentId((prevDoc) => {
@@ -165,7 +172,9 @@ export function KnowledgeView({
           })
         }
       } catch (err) {
-        onToastRef.current(err instanceof Error ? err.message : String(err))
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/403|401|forbidden|permission|unauthorized|denied/i.test(msg)) setLoadAccessDenied(true)
+        onToastRef.current(msg)
       }
     },
     [kbClient],
@@ -491,6 +500,10 @@ export function KnowledgeView({
             dataset={activeDataset} document={activeDocDetail} loading={docLoading} activeTab={canvasTab} onTabChange={setCanvasTab}
             livePreview={livePreview} previewLoading={previewLoading} highlightedChunkId={highlightedChunkId} highlightedRange={highlightedRange}
             kbClient={kbClient} kbV3Client={kbV3Client} wikiCompileManager={wikiCompileManager} isLocalTarget={isLocalTarget}
+            connected={connected} accessDenied={Boolean(accessDenied || loadAccessDenied)}
+            onReconnect={onReconnect ?? (() => void onRefreshDatasets())}
+            onRequestAccess={onRequestAccess ?? (() => onToast(t("knowledge.empty.noPermToast")))}
+            onOpenSearchTest={() => setRightDrawer("xray")}
             resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)} onSaveInlineNote={handleSaveInlineNote}
             onOpenCreateNote={() => activeDatasetId && setNoteDatasetId(activeDatasetId)} onTriggerUpload={() => hiddenUploadRef.current?.click()}
             onOpenCreateDataset={() => setCreateOpen(true)} onOpenLinkFolder={() => setLinkFolderOpen(true)}

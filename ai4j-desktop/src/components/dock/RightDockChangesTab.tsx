@@ -44,8 +44,8 @@ const SearchGroup = ({ title, count, children }: { title: string; count: number;
     </div>
   )
 
-const SearchRow = ({ icon, text, query, mono, badge, onClick }: { icon: ReactNode; text: string; query: string; mono?: boolean; badge?: string; onClick: () => void }) => (
-  <button type="button" onClick={onClick} className={ROW_CLS}>
+const SearchRow = ({ icon, text, query, mono, badge, filePath, onClick }: { icon: ReactNode; text: string; query: string; mono?: boolean; badge?: string; filePath?: string; onClick: () => void }) => (
+  <button type="button" data-side-panel-file-path={filePath} onClick={onClick} className={ROW_CLS}>
     {icon}
     <span className={cn("min-w-0 flex-1 truncate", mono && "font-mono text-[12px]")}><HighlightText text={text} query={query} /></span>
     {badge && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{badge}</span>}
@@ -92,7 +92,7 @@ export function RightDockChangesTab({
 
   return (
     <div className="space-y-4 p-3.5">
-      <div className="flex h-8.5 items-center gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 transition-all focus-within:border-[var(--ai4j-accent)] focus-within:ring-2 focus-within:ring-[var(--ai4j-accent-soft)]">
+      <div className="flex h-9 items-center gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 transition-colors focus-within:border-[var(--ai4j-accent)] focus-within:ring-2 focus-within:ring-[var(--ai4j-accent-soft)]">
         <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <input
           type="text"
@@ -103,6 +103,8 @@ export function RightDockChangesTab({
               e.preventDefault()
               handleOmniboxSubmit()
             } else if (e.key === "Escape" && omniboxQuery) {
+              e.preventDefault()
+              e.stopPropagation()
               onOmniboxQueryChange("")
             }
           }}
@@ -110,7 +112,7 @@ export function RightDockChangesTab({
           className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
         />
         {omniboxSearching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-text-dim)]" /> : omniboxQuery ? (
-          <button type="button" onClick={() => onOmniboxQueryChange("")} title={t("common.clearSearch")} className="cursor-pointer rounded-full p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><X className="h-3 w-3" /></button>
+          <button type="button" onClick={() => onOmniboxQueryChange("")} title={t("common.clearSearch")} aria-label={t("common.clearSearch")} className="cursor-pointer rounded-full p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><X className="h-3 w-3" /></button>
         ) : null}
       </div>
 
@@ -124,7 +126,7 @@ export function RightDockChangesTab({
             </button>
           )}
           <SearchGroup title={t("rightDock.overview.workspaceFilesCount", { count: omniboxFiles.length })} count={omniboxFiles.length}>
-            {omniboxFiles.map((f) => <SearchRow key={f.path} mono badge={f.rootName} text={f.displayPath || f.path} query={q} onClick={() => onOpenFile(f.path)} icon={<WorkspaceFileIcon fileName={f.displayPath || f.path} className="h-3.5 w-3.5 shrink-0" />} />)}
+            {omniboxFiles.map((f) => <SearchRow key={f.path} mono badge={f.rootName} filePath={normalizeReviewPath(f.path)} text={f.displayPath || f.path} query={q} onClick={() => onOpenFile(f.path)} icon={<WorkspaceFileIcon fileName={f.displayPath || f.path} className="h-3.5 w-3.5 shrink-0" />} />)}
           </SearchGroup>
           <SearchGroup title={t("rightDock.overview.deliverablesCount", { count: matchedDeliverables.length })} count={matchedDeliverables.length}>
             {matchedDeliverables.map((d) => <SearchRow key={d.id} text={d.title} query={q} onClick={() => openDeliverable(d)} icon={<FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />} />)}
@@ -179,7 +181,7 @@ export function RightDockChangesTab({
                   const isReviewed = Boolean(reviewedPaths[norm])
                   return (
                     <div key={mf.path} className={cn("group flex items-center justify-between gap-2 px-3 py-2 text-[12px] transition-colors hover:bg-[var(--ai4j-alpha-subtle)]", isReviewed && "opacity-60")}>
-                      <button type="button" onClick={() => onOpenFile(mf.path, { preferDiff: true })} title={mf.path} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left">
+                      <button type="button" data-side-panel-file-path={norm} onClick={() => onOpenFile(mf.path, { preferDiff: true })} title={mf.path} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left">
                         <WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />
                         <div className="min-w-0 flex-1">
                           <div className={cn("truncate font-medium text-[var(--ai4j-text-primary)] group-hover:text-[var(--ai4j-accent)]", isReviewed && "line-through")}>{base}</div>
@@ -193,7 +195,7 @@ export function RightDockChangesTab({
                           {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}
                         </span>
                         <Tip content={t("dock.reviewed")}>
-                          <button type="button" onClick={() => onToggleReviewed(norm)} className={cn("cursor-pointer rounded p-0.5 transition-colors", isReviewed ? "text-emerald-500" : "text-[var(--ai4j-text-dim)] opacity-0 hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100")}>
+                          <button type="button" aria-label={t("dock.reviewed")} aria-pressed={isReviewed} onClick={() => onToggleReviewed(norm)} className={cn("cursor-pointer rounded p-0.5 transition-colors", isReviewed ? "text-emerald-500" : "text-[var(--ai4j-text-muted)] opacity-0 hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 focus-visible:opacity-100")}>
                             <CheckCircle2 className="h-3.5 w-3.5" />
                           </button>
                         </Tip>

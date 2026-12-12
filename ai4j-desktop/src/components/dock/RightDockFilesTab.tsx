@@ -49,10 +49,18 @@ export function RightDockFilesTab({
     (q ? entries.filter((e) => e.name.toLowerCase().includes(q) || e.isDir) : entries).map((entry) => {
       const children = expandedDirs[entry.path]
       const modInfo = !entry.isDir ? modifiedByPath.get(normalizeReviewPath(entry.path)) : undefined
+      const normPath = normalizeReviewPath(entry.path)
       const Chevron = children ? ChevronDown : ChevronRight
       return (
         <div key={entry.path}>
-          <button type="button" onClick={() => (entry.isDir ? onToggleDir(entry.path) : onOpenFile(entry.path))} style={{ paddingLeft: `${8 + depth * 14}px` }} className={ROW_CLS}>
+          <button
+            type="button"
+            aria-expanded={entry.isDir ? Boolean(children) : undefined}
+            data-side-panel-file-path={!entry.isDir ? normPath : undefined}
+            onClick={() => (entry.isDir ? onToggleDir(entry.path) : onOpenFile(entry.path))}
+            style={{ paddingLeft: `${8 + depth * 14}px` }}
+            className={ROW_CLS}
+          >
             {entry.isDir ? (
               <><Chevron className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" /><WorkspaceFolderIcon folderName={entry.name} className="h-3.5 w-3.5 shrink-0" /></>
             ) : (
@@ -79,17 +87,17 @@ export function RightDockFilesTab({
             </button>
           </Tip>
         )}
-        <button type="button" onClick={onRefreshTree} title={t("rightDock.files.refreshTree")} className="cursor-pointer rounded p-1 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+        <button type="button" onClick={onRefreshTree} title={t("rightDock.files.refreshTree")} aria-label={t("rightDock.files.refreshTree")} className="cursor-pointer rounded p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
           <RefreshCw className={cn("h-3 w-3", treeLoading && "animate-spin")} />
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto p-1.5">
+      <div data-side-panel-list-scroll="true" className="flex-1 overflow-y-auto p-1.5">
         {changedOnly && modifiedFiles.length > 0 ? (
           <div className="space-y-0.5">
             {modifiedFiles.filter((mf) => !q || mf.path.toLowerCase().includes(q)).map((mf) => {
               const norm = normalizeReviewPath(mf.path)
               return (
-                <button key={mf.path} type="button" onClick={() => onOpenFile(mf.path)} title={mf.path} className={ROW_CLS}>
+                <button key={mf.path} type="button" data-side-panel-file-path={norm} onClick={() => onOpenFile(mf.path)} title={mf.path} className={ROW_CLS}>
                   <WorkspaceFileIcon fileName={norm.split("/").pop() || norm} className="h-3.5 w-3.5 shrink-0" />
                   <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{norm}</span>
                   <DiffNumbers added={mf.added} removed={mf.removed} />

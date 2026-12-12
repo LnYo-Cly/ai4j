@@ -26,7 +26,7 @@
   --radix-blue-7: #8ec8f6;
   --radix-blue-9: #0090ff;
   --radix-blue-10: #0588f0;
-  --radix-blue-11: #0d74ce;
+  --radix-blue-11: #0b69bd;
   --radix-blue-12: #113264;
 
   /* Radix UI Colors — Semantic Scales (Light) */
@@ -45,8 +45,8 @@
   --radix-red-9: #e5484d;
 
   /* Radix WCAG AA White-Safe Solid Button Fills (>= 4.8:1 with #ffffff in both light & dark) */
-  --radix-blue-solid: #0d74ce;
-  --radix-blue-solid-hover: #0a5ea8;
+  --radix-blue-solid: #0b69bd;
+  --radix-blue-solid-hover: #08559c;
   --radix-green-solid: #218358;
   --radix-green-solid-hover: #196946;
   --radix-amber-solid: #9e5800;
@@ -110,11 +110,11 @@
   --ai4j-shadow-composer: 0 4px 16px -4px rgba(24, 24, 27, 0.07), 0 1px 2px rgba(24, 24, 27, 0.04);
   --ai4j-shadow-composer-focus: 0 6px 22px -4px rgba(13, 116, 206, 0.14), 0 1px 3px rgba(24, 24, 27, 0.05);
 
-  /* Layer 4: Accessible Graphite Text & Purpose Semantics (WCAG AA >= 4.5:1) */
+  /* Layer 4: Accessible Graphite Text & Purpose Semantics (WCAG AA >= 4.5:1 across all surfaces) */
   --ai4j-text-primary: #171717;
-  --ai4j-text-secondary: #404045;
-  --ai4j-text-muted: #646469;
-  --ai4j-text-dim: #7e7e84;
+  --ai4j-text-secondary: #38383d;
+  --ai4j-text-muted: #55555c;
+  --ai4j-text-dim: #66666e;
   --ai4j-accent: var(--radix-blue-11);
   --ai4j-accent-hover: var(--radix-blue-12);
   --ai4j-accent-text: var(--radix-blue-11);
@@ -252,9 +252,9 @@
   --ai4j-shadow-composer: 0 4px 18px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --ai4j-shadow-composer-focus: 0 8px 26px -4px rgba(59, 158, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --ai4j-text-primary: #ededed;
-  --ai4j-text-secondary: #c8c8cd;
-  --ai4j-text-muted: #98989f;
-  --ai4j-text-dim: #7a7a82;
+  --ai4j-text-secondary: #d0d0d6;
+  --ai4j-text-muted: #a4a4ad;
+  --ai4j-text-dim: #8d8d96;
   --ai4j-accent: var(--radix-blue-10);
   --ai4j-accent-hover: var(--radix-blue-11);
   --ai4j-accent-text: var(--radix-blue-11);

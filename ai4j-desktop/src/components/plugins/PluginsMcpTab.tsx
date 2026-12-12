@@ -1,7 +1,8 @@
 import type { TFunction } from "i18next"
-import { ChevronDown, ChevronRight, Edit3, Plug, Trash2 } from "lucide-react"
+import { ChevronDown, ChevronRight, Edit3, Plug, Plus, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { EmptyStateCard, LIST_CARD_CLS, ListRow, ModalCloseButton, ModalFooterButtons, RowActionMenu } from "@/components/modals/modalFormPrimitives"
+import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -47,14 +48,14 @@ export function parseSmartMcpInput(raw: string, t: TFunction): ParsedSmartMcp {
 export interface PluginsMcpTabProps {
   mcpGateway?: McpGatewaySnapshot | null; servers: McpGatewayServerItem[]; filteredServers: McpGatewayServerItem[]
   searchQuery: string; mcpBusy: string | null; snapFetchedAt: number; nowMs: number
-  onClearSearch: () => void; onChangeMcpMode?: (mode: "gateway" | "eager") => Promise<void>
+  onClearSearch: () => void; onOpenAddServer?: () => void; onChangeMcpMode?: (mode: "gateway" | "eager") => Promise<void>
   onToggleMcp?: (server: string, enabled: boolean) => Promise<void>; onDeleteMcpServer?: (server: string) => Promise<void>
   onOpenEditMcp: (srv: McpGatewayServerItem) => void; onMcpAction: (key: string, fn: () => Promise<void>) => Promise<void>
 }
 
 export function PluginsMcpTab({
   mcpGateway, servers, filteredServers, searchQuery, mcpBusy, snapFetchedAt, nowMs,
-  onClearSearch, onChangeMcpMode, onToggleMcp, onDeleteMcpServer, onOpenEditMcp, onMcpAction,
+  onClearSearch, onOpenAddServer, onChangeMcpMode, onToggleMcp, onDeleteMcpServer, onOpenEditMcp, onMcpAction,
 }: PluginsMcpTabProps) {
   const { t } = useTranslation()
   return (
@@ -75,7 +76,15 @@ export function PluginsMcpTab({
       </div>
 
       {servers.length === 0 ? (
-        <EmptyStateCard icon={<Plug className="h-6 w-6 text-[var(--ai4j-text-dim)]" />} title={t("pluginsView.mcp.emptyTitle")} description={t("pluginsView.mcp.emptyDesc")} className="py-14" />
+        <EmptyStateCard
+          testId="capabilities-empty-mcp"
+          stateKind="missing"
+          icon={<Plug className="h-5 w-5" />}
+          title={t("pluginsView.mcp.emptyTitle")}
+          description={t("capabilities.emptyMcpDesc")}
+          action={onOpenAddServer ? <Button variant="primary" size="sm" data-testid="capabilities-empty-mcp-cta" onClick={onOpenAddServer}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.addServer")}</span></Button> : undefined}
+          className="py-12"
+        />
       ) : filteredServers.length === 0 ? (
         <EmptyStateCard title={t("pluginsView.mcp.noMatch", { query: searchQuery })} clearLabel={t("pluginsView.search.clearFilter")} onClear={onClearSearch} />
       ) : (
@@ -129,7 +138,7 @@ export function SmartMcpModal({
         <div className="border-b border-[var(--ai4j-border-subtle)] px-4 py-3.5">
           <div className="flex items-center justify-between gap-2">
             <DialogTitle className="text-[14px]">{editingServerName ? t("pluginsView.mcpModal.editTitle", { name: editingServerName }) : t("pluginsView.mcpModal.addTitle")}</DialogTitle>
-            <ModalCloseButton onClick={() => onOpenChange(false)} />
+            <ModalCloseButton ariaLabel={t("common.close")} onClick={() => onOpenChange(false)} />
           </div>
           <textarea autoFocus rows={parsedSmart.kind === "json" ? 5 : 2} value={smartInput} onChange={(e) => onSmartInputChange(e.target.value)} placeholder={t("pluginsView.mcpModal.inputPlaceholder")}
             onKeyDown={(e) => {

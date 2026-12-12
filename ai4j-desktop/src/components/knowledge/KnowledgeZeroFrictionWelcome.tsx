@@ -1,8 +1,9 @@
-import { FolderPlus, Loader2, Plus, Sparkles, Upload } from "lucide-react"
+import { BookOpen, Loader2, Lock, Upload, WifiOff } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarterChipsBar"
 import { Button } from "@/components/ui/button"
+import { StructuredEmptyState } from "@/components/ui/empty-state"
 import {
   analyzeDroppedKnowledgeFiles,
   type DropAnalysisResult,
@@ -148,6 +149,10 @@ export async function extractDroppedFiles(
 export interface KnowledgeZeroFrictionWelcomeProps {
   starterQuestions?: string[]
   isLocalTarget?: boolean
+  connected?: boolean
+  accessDenied?: boolean
+  onReconnect?: () => void
+  onRequestAccess?: () => void
   onDropAutoCreate: (
     files: DroppedKnowledgeFile[],
     analysis: DropAnalysisResult,
@@ -162,6 +167,10 @@ export interface KnowledgeZeroFrictionWelcomeProps {
 export function KnowledgeZeroFrictionWelcome({
   starterQuestions = [],
   isLocalTarget = true,
+  connected = true,
+  accessDenied = false,
+  onReconnect,
+  onRequestAccess,
   onDropAutoCreate,
   onNativeLocalDrop,
   onOpenLinkFolder,
@@ -277,9 +286,39 @@ export function KnowledgeZeroFrictionWelcome({
       )}
 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
+        {!connected ? (
+          <StructuredEmptyState
+            kind="disconnected"
+            testId="kb-empty-disconnected"
+            className="w-full max-w-md"
+            icon={<WifiOff className="h-5 w-5" />}
+            title={t("knowledge.empty.disconnectedTitle")}
+            description={t("knowledge.empty.disconnectedDesc")}
+            primaryAction={
+              <Button variant="primary" size="sm" data-testid="kb-empty-reconnect-btn" onClick={() => onReconnect?.()}>
+                <span>{t("knowledge.empty.disconnectedCta")}</span>
+              </Button>
+            }
+          />
+        ) : accessDenied ? (
+          <StructuredEmptyState
+            kind="no-permission"
+            testId="kb-empty-no-permission"
+            className="w-full max-w-md"
+            icon={<Lock className="h-5 w-5" />}
+            title={t("knowledge.empty.noPermTitle")}
+            description={t("knowledge.empty.noPermDesc")}
+            primaryAction={
+              <Button variant="primary" size="sm" data-testid="kb-empty-request-access-btn" onClick={() => onRequestAccess?.()}>
+                <span>{t("knowledge.empty.noPermCta")}</span>
+              </Button>
+            }
+          />
+        ) : (
         <div
           ref={dropzoneRef}
           data-testid="kb-welcome-dropzone"
+          data-empty-state-kind="missing"
           onDragEnter={(e) => {
             e.preventDefault()
             dragDepthRef.current += 1
@@ -306,27 +345,23 @@ export function KnowledgeZeroFrictionWelcome({
             void extractDroppedFiles(e.dataTransfer).then(handleIngestDropped)
           }}
           className={cn(
-            "w-full max-w-xl rounded-2xl border-2 border-dashed p-8 transition-all",
+            "w-full max-w-md rounded-2xl border border-dashed p-8 transition-colors",
             dragOver
               ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]"
-              : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
+              : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]",
           )}
         >
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--ai4j-surface-2)] text-[var(--ai4j-accent)]">
-            {busyCount !== null ? (
-              <Loader2 className="h-6 w-6 animate-spin" />
-            ) : (
-              <Sparkles className="h-6 w-6" />
-            )}
+          <div className="mx-auto flex size-10 items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]">
+            {busyCount !== null ? <Loader2 className="h-5 w-5 animate-spin" /> : <BookOpen className="h-5 w-5" />}
           </div>
 
-          <h3 className="mt-4 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
-            {dragOver ? t("knowledgeV3.welcome.dropZoneActive") : t("knowledgeV3.welcome.title")}
+          <h3 className="mt-4 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
+            {dragOver ? t("knowledgeV3.welcome.dropZoneActive") : t("knowledge.empty.missingTitle")}
           </h3>
-          <p className="mx-auto mt-1.5 max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <p className="mx-auto mt-1.5 max-w-sm text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
             {busyCount !== null
               ? t("knowledgeV3.welcome.creatingProgress", { count: busyCount })
-              : t("knowledgeV3.welcome.subtitle")}
+              : t("knowledge.empty.missingDesc")}
           </p>
 
           {detectedObsidian && (
@@ -338,10 +373,6 @@ export function KnowledgeZeroFrictionWelcome({
             </div>
           )}
 
-          <p className="mt-3 text-[12px] text-[var(--ai4j-text-dim)]">
-            {t("knowledgeV3.welcome.dropZoneHint")}
-          </p>
-
           {errorMsg && (
             <div
               role="alert"
@@ -351,36 +382,28 @@ export function KnowledgeZeroFrictionWelcome({
             </div>
           )}
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <div className="mt-4 flex justify-center">
             <Button
               variant="primary"
               size="sm"
+              data-testid="kb-empty-add-materials-btn"
               disabled={busyCount !== null}
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>{t("knowledgeV3.welcome.uploadFilesBtn")}</span>
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={busyCount !== null}
-              onClick={onOpenLinkFolder}
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-              <span>{t("knowledgeV3.welcome.linkFolderBtn")}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busyCount !== null}
-              onClick={onOpenCreateDataset}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("knowledgeV3.welcome.createCustomBtn")}</span>
+              <span>{t("knowledge.empty.missingCta")}</span>
             </Button>
           </div>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-[12px] text-[var(--ai4j-text-muted)]">
+            <button type="button" disabled={busyCount !== null} onClick={onOpenLinkFolder} className="cursor-pointer transition-colors hover:text-[var(--ai4j-text-primary)] disabled:opacity-50">
+              {t("knowledge.actions.linkFolder")}
+            </button>
+            <button type="button" disabled={busyCount !== null} onClick={onOpenCreateDataset} className="cursor-pointer transition-colors hover:text-[var(--ai4j-text-primary)] disabled:opacity-50">
+              {t("knowledge.actions.createDataset")}
+            </button>
+          </div>
         </div>
+        )}
       </div>
     </div>
   )

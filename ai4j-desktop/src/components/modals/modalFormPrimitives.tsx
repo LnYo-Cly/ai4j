@@ -41,8 +41,8 @@ export function ModalSwitchRow({ checked, onCheckedChange, label, className }: {
   return <div className={cn("flex items-center gap-2 text-[12px] text-[var(--ai4j-text-secondary)]", className)}><Switch size="sm" checked={checked} onCheckedChange={onCheckedChange} /><span>{label}</span></div>
 }
 
-export function ModalCloseButton({ onClick, disabled, ariaLabel, className }: { onClick: () => void; disabled?: boolean; ariaLabel?: string; className?: string }) {
-  return <button type="button" disabled={disabled} onClick={onClick} aria-label={ariaLabel} className={cn("rounded-lg p-1 text-[var(--ai4j-text-dim)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer", className)}><X className="h-4 w-4" /></button>
+export function ModalCloseButton({ onClick, disabled, ariaLabel = "Close", className }: { onClick: () => void; disabled?: boolean; ariaLabel?: string; className?: string }) {
+  return <button type="button" disabled={disabled} onClick={onClick} aria-label={ariaLabel} className={cn("rounded-lg p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer", className)}><X className="h-4 w-4" /></button>
 }
 
 export function ModalFooterButtons({ cancelLabel, submitLabel, onCancel, onSubmit, cancelDisabled, submitDisabled, submitting, submitIcon, cancelVariant = "ghost" }: {
@@ -67,13 +67,14 @@ export function SearchBox({ value, onChange, placeholder, clearAriaLabel, classN
   )
 }
 
-export function EmptyStateCard({ icon, title, description, clearLabel, onClear, className }: { icon?: ReactNode; title: ReactNode; description?: ReactNode; clearLabel?: string; onClear?: () => void; className?: string }) {
+export function EmptyStateCard({ icon, title, description, action, clearLabel, onClear, stateKind = "missing", testId, className }: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; clearLabel?: string; onClear?: () => void; stateKind?: "missing" | "no-permission" | "disconnected"; testId?: string; className?: string }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-6 py-12 text-center", className)}>
-      {icon}
-      <p className={cn("text-[14px] text-[var(--ai4j-text-muted)]", icon && "mt-2 text-[14px] font-medium text-[var(--ai4j-text-primary)]")}>{title}</p>
-      {description && <p className="mt-1 max-w-md text-[12px] text-[var(--ai4j-text-muted)]">{description}</p>}
-      {clearLabel && onClear && <button type="button" onClick={onClear} className="mt-2 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">{clearLabel}</button>}
+    <div data-testid={testId} data-empty-state-kind={stateKind} className={cn("flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-6 py-10 text-center", className)}>
+      {icon && <div className="flex size-10 items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]">{icon}</div>}
+      <p className={cn("text-[14px] font-medium text-[var(--ai4j-text-primary)]", icon && "mt-4")}>{title}</p>
+      {description && <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
+      {!action && clearLabel && onClear && <button type="button" onClick={onClear} className="mt-3 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">{clearLabel}</button>}
     </div>
   )
 }
@@ -86,20 +87,20 @@ export function PillTabBar<T extends string>({ items, value, onChange, role, tes
     <div role={role} className={cn("flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[var(--ai4j-surface-2)] p-1", className)}>
       {items.map((item) => (
         <button key={item.id} type="button" role={role ? "tab" : undefined} aria-selected={role ? value === item.id : undefined} data-testid={testIdPrefix ? `${testIdPrefix}${item.id}` : undefined} onClick={() => onChange(item.id)}
-          className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-lg transition-all cursor-pointer", btnCls, value === item.id ? activeCls : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+          className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-lg transition-colors cursor-pointer", btnCls, value === item.id ? activeCls : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
           {item.icon}<span>{item.label}</span>
-          {typeof item.count === "number" && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{item.count}</span>}
+          {typeof item.count === "number" && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">{item.count}</span>}
         </button>
       ))}
     </div>
   )
 }
 
-export function SectionList({ title, count, emptyText, children }: { title?: string; count: number; emptyText: string; children: ReactNode }) {
+export function SectionList({ title, count, emptyText, emptyDescription, emptyIcon, emptyAction, emptyStateKind, emptyTestId, children }: { title?: string; count: number; emptyText: string; emptyDescription?: ReactNode; emptyIcon?: ReactNode; emptyAction?: ReactNode; emptyStateKind?: "missing" | "no-permission" | "disconnected"; emptyTestId?: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
-      {title && <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{title}</span><span className="font-mono text-[12px]">{count}</span></div>}
-      {count === 0 ? <EmptyStateCard title={emptyText} className="py-10" /> : <div className={LIST_CARD_CLS}>{children}</div>}
+      {title && <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{title}</span><span className="font-mono text-[12px] tabular-nums">{count}</span></div>}
+      {count === 0 ? <EmptyStateCard icon={emptyIcon} title={emptyText} description={emptyDescription} action={emptyAction} stateKind={emptyStateKind} testId={emptyTestId} className="py-10" /> : <div className={LIST_CARD_CLS}>{children}</div>}
     </div>
   )
 }
@@ -117,7 +118,7 @@ export function RowActionMenu({ title, children }: { title: string; children: Re
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" title={title} className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] opacity-60 transition-opacity hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 data-[state=open]:opacity-100 cursor-pointer"><MoreHorizontal className="h-4 w-4" /></button>
+        <button type="button" title={title} aria-label={title} className="rounded-lg p-1.5 text-[var(--ai4j-text-muted)] opacity-60 transition-opacity hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 cursor-pointer"><MoreHorizontal className="h-4 w-4" /></button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-36">{children}</DropdownMenuContent>
     </DropdownMenu>

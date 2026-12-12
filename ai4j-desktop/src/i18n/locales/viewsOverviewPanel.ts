@@ -26,6 +26,7 @@ export const { zh: overviewPanelZh, en: overviewPanelEn } = expandLocalePairs({
     wideExpand: ["展开宽屏", "Expand wide"],
     wideRestore: ["恢复默认宽度", "Restore width"],
     closePanel: ["关闭详情面板", "Close side panel"],
+    backToOrigin: ["返回上一级", "Back"],
     targetChanges: ["代码变更 Review", "Review Changes"],
     targetFiles: ["工作区文件", "Workspace Files"],
     targetPreview: ["终端 / 实时预览", "Terminal / Preview"],

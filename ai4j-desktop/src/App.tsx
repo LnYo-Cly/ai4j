@@ -83,6 +83,7 @@ export default function App() {
   const [rightDockTab, setRightDockTab] = useState<RightDockTab>("changes")
   const [dockFocus, setDockFocus] = useState<{ workerId: string | null; inspectJob: BackgroundJobItem | null; decisionsScope: "workspace" | "all" }>({ workerId: null, inspectJob: null, decisionsScope: "workspace" })
   const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
+  const [capabilitiesInitialTab, setCapabilitiesInitialTab] = useState<"plugins" | "mcp" | "automation" | "identities">("plugins")
   const [updateCheckToken, setUpdateCheckToken] = useState(0)
   const [modals, setModals] = useState<AppModalsState>(INIT_MODALS)
   const [editingWorkspace, setEditingWorkspace] = useState<SessionSnapshot | null>(null)
@@ -205,12 +206,13 @@ export default function App() {
   }
 
   const chrome = useShellChrome({
-    client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, settings: session.settings, setSettings: session.set.setSettings,
+    client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, rightDockOpen, settings: session.settings, setSettings: session.set.setSettings,
     commandPaletteOpen: modals.palette, setCommandPaletteOpen, shortcutsModalOpen: modals.shortcuts, setShortcutsModalOpen,
     hasBlockingModalOpen: Boolean(settingsModalOpen || modals.createWs || modals.teamDisable || actions.rewindDialogTarget || actions.forkDialogTarget || lightboxImage),
     setNavPage, setRightDockOpen, setRightDockTab, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionFocusSignal: conv.setSideQuestionFocusSignal,
     chatScrollRef: conv.chatScrollRef, composerRef, handleNewSessionRef, flushAllStreamingToTurns: session.flushAllStreamingToTurns, showToast,
   })
+  const sidePanelModalActive = navPage === "workbench" && rightDockOpen && chrome.isSidePanelModal
   const isMobile = useMobileViewport()
   useEffect(() => {
     if (!isMobile) {
@@ -410,14 +412,14 @@ export default function App() {
           )}
 
           {!isMobile && (
-            <>
+            <div data-shell-sidebar-wrap="true" inert={sidePanelModalActive} aria-hidden={sidePanelModalActive || undefined} className="flex h-full shrink-0">
               {leftSidebarElement}
               {sidebarOpen && <ResizeHandle edge="grow-right" currentSize={chrome.leftSidebarPane.size} minSize={200} maxSize={chrome.maxLeftSidebarWidth} onResize={chrome.leftSidebarPane.setSize} onReset={chrome.leftSidebarPane.resetSize} onDraggingChange={chrome.leftSidebarPane.setDragging} />}
-            </>
+            </div>
           )}
           {isMobile && <MobileSidebarDrawer open={chrome.mobileDrawerOpen} onClose={() => chrome.setMobileDrawerOpen(false)}>{leftSidebarElement}</MobileSidebarDrawer>}
 
-          <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
+          <main inert={sidePanelModalActive} aria-hidden={sidePanelModalActive || undefined} data-center-compact={chrome.isCompactCenter ? "true" : "false"} className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
             {actions.switchingWorkspacePath && <div role="status" aria-label={t("chat.syncingWorkspace")} className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] overflow-hidden bg-[var(--ai4j-accent)]/15"><div className="h-full w-1/2 rounded-full bg-[var(--ai4j-accent)]/70" /></div>}
 
             <WorkbenchHeader
@@ -429,7 +431,7 @@ export default function App() {
               hasPairedDeviceToken={daemon.hasPairedDeviceToken} modeInfo={modeInfo} agentsSnapshot={session.agentsSnapshot} jobs={session.jobs} files={session.files}
               deliverables={session.deliverables} activeGoal={session.activeGoal} enabledPluginCount={enabledPluginCount} turnsCount={session.turns.length}
               trajectoryCount={session.trajectory.length} pluginConversationViews={slotRegistry.getKeyedEntries("conversation.view")} rightDockOpen={rightDockOpen}
-              rightDockOverlay={chrome.viewportWidth < 1080} rightDockTab={rightDockTab} overviewPopoverOpen={modals.overview}
+              rightDockOverlay={chrome.isRightDockOverlay} rightDockTab={rightDockTab} overviewPopoverOpen={modals.overview}
               overviewCardSlot={(
                 <Suspense fallback={null}>
                   {modals.overview && (
@@ -461,7 +463,7 @@ export default function App() {
             <AppSecondaryViews
               client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
               knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}
-              effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection}
+              effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection} capabilitiesInitialTab={capabilitiesInitialTab}
               onCloseSettings={closeSettingsModal} updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
               setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab} onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
               onClearKnowledgeFocus={clearKnowledgeFocus} onRefreshSettings={chrome.handleRefreshSettings} onOpenCommandPalette={() => setModal("palette", true)}
@@ -543,7 +545,7 @@ export default function App() {
           {navPage === "workbench" && rightDockOpen && (
             <Suspense fallback={null}>
               <SidePanelHost
-                key={session.activeWorkspacePath || workspaceName} open={rightDockOpen} isMobileViewport={isMobile} activeTarget={rightDockTab} onSelectTarget={setRightDockTab}
+                key={session.activeWorkspacePath || workspaceName} open={rightDockOpen} isMobileViewport={isMobile} isOverlay={chrome.isRightDockOverlay} activeTarget={rightDockTab} onSelectTarget={setRightDockTab}
                 onAutoReveal={(tgt, deliv) => openDock(tgt, deliv ? () => session.set.setSelectedDeliverable(deliv) : undefined)} onClose={() => setRightDockOpen(false)}
                 wide={chrome.sidePanelWide} onWideChange={chrome.setSidePanelWide} width={chrome.effectiveRightDockWidth} maxWidth={chrome.maxRightDockWidth}
                 onResizeWidth={(w) => chrome.rightDockPane.setSize(Math.min(w, chrome.maxRightDockWidth))} onResetWidth={chrome.rightDockPane.resetSize}
@@ -583,7 +585,8 @@ export default function App() {
             onOpenSecretVault={() => goToChat(() => iceberg.setShowSecretEntryCard(true))}
             onToggleSidebar={() => (isMobile ? chrome.setMobileDrawerOpen((v) => !v) : setSidebarOpen((v) => !v))}
             onToggleRightDock={handleToggleRightDock} onOpenPreview={() => openDock("preview", () => setNavPage("workbench"))}
-            onNavigate={handleNavigate} showToast={showToast}
+            workspaceName={workspaceName} onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onOpenFilesPanel={() => openDock("files", () => setNavPage("workbench"))}
+            onOpenCapabilitiesTab={(tab) => { setCapabilitiesInitialTab(tab); setNavPage("plugins") }} onNavigate={handleNavigate} showToast={showToast}
           />
         </div>
       </SlotHocView>
