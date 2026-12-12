@@ -63,6 +63,16 @@ public final class HarnessDigests {
         if (diffDigest != null) {
             canonical.put("diffDigest", diffDigest);
         }
+        if (submission.getSubmissionVersion() > 1) {
+            canonical.put("submissionVersion", Integer.valueOf(submission.getSubmissionVersion()));
+        }
+        if (submission.getArtifactIds() != null && !submission.getArtifactIds().isEmpty()) {
+            canonical.put("artifactIds", HarnessSupport.copyList(submission.getArtifactIds()));
+        }
+        String diffBlobId = HarnessSupport.trimToNull(submission.getDiffBlobId());
+        if (diffBlobId != null) {
+            canonical.put("diffBlobId", diffBlobId);
+        }
         return sha256Hex(HarnessJson.toJson(canonical));
     }
 

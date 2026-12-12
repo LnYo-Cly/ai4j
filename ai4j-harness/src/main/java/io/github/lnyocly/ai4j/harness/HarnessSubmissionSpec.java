@@ -19,11 +19,16 @@ public class HarnessSubmissionSpec {
     private String commitSha;
     private String treeHash;
     private String diffDigest;
+    private String diffText;
+    private String diffBlobId;
     private String leaseId;
     private long fencingToken;
 
     @Builder.Default
     private List<String> deliverables = new ArrayList<String>();
+
+    @Builder.Default
+    private List<String> artifactIds = new ArrayList<String>();
 
     @Builder.Default
     private List<String> evidenceIds = new ArrayList<String>();

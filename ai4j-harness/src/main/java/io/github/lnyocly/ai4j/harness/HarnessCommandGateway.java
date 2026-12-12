@@ -196,6 +196,86 @@ public final class HarnessCommandGateway implements AutoCloseable {
         return projectionEngine.getSubmission(submissionId);
     }
 
+    public List<SubmissionRecord> listSubmissionsForTask(String taskId) {
+        String id = HarnessSupport.trimToNull(taskId);
+        if (id == null) {
+            return Collections.emptyList();
+        }
+        List<SubmissionRecord> result = new ArrayList<SubmissionRecord>();
+        if (store instanceof HarnessIncrementalStore) {
+            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
+                    .listEntitiesByTask(HarnessEntityIndex.TYPE_SUBMISSION, id);
+            for (HarnessEntityRecord row : rows) {
+                SubmissionRecord sub = row == null ? null : row.decode(SubmissionRecord.class);
+                if (sub != null && id.equals(sub.getTaskId())) {
+                    result.add(sub.copy());
+                }
+            }
+        } else {
+            for (SubmissionRecord sub : getState().getSubmissions().values()) {
+                if (sub != null && id.equals(sub.getTaskId())) {
+                    result.add(sub.copy());
+                }
+            }
+        }
+        Collections.sort(result, new java.util.Comparator<SubmissionRecord>() {
+            @Override
+            public int compare(SubmissionRecord left, SubmissionRecord right) {
+                int vCmp = Integer.compare(left.effectiveSubmissionVersion(), right.effectiveSubmissionVersion());
+                if (vCmp != 0) {
+                    return vCmp;
+                }
+                return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
+            }
+        });
+        return result;
+    }
+
+    public List<ReviewRecord> listReviewsForSubmission(String submissionId) {
+        String subKey = HarnessSupport.trimToNull(submissionId);
+        if (subKey == null) {
+            return Collections.emptyList();
+        }
+        List<ReviewRecord> result = new ArrayList<ReviewRecord>();
+        if (store instanceof HarnessIncrementalStore) {
+            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
+                    .listEntitiesByRef(HarnessEntityIndex.TYPE_REVIEW, subKey);
+            for (HarnessEntityRecord row : rows) {
+                ReviewRecord rev = row == null ? null : row.decode(ReviewRecord.class);
+                if (rev != null && subKey.equals(rev.getSubmissionId())) {
+                    result.add(rev.copy());
+                }
+            }
+        } else {
+            for (ReviewRecord rev : getState().getReviews().values()) {
+                if (rev != null && subKey.equals(rev.getSubmissionId())) {
+                    result.add(rev.copy());
+                }
+            }
+        }
+        Collections.sort(result, new java.util.Comparator<ReviewRecord>() {
+            @Override
+            public int compare(ReviewRecord left, ReviewRecord right) {
+                return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
+            }
+        });
+        return result;
+    }
+
+    public VersionedGovernanceSupport.GateSummary evaluateSubmissionGates(String submissionId) {
+        String subKey = HarnessSupport.requireText(submissionId, "submission id");
+        HarnessState state = getState();
+        SubmissionRecord submission = state.getSubmissions().get(subKey);
+        if (submission == null) {
+            throw new HarnessValidationException(
+                    VersionedGovernanceSupport.ERROR_SUBMISSION_NOT_FOUND,
+                    "submission not found: " + subKey);
+        }
+        TaskRecord task = HarnessSupport.requireTask(state, submission.getTaskId());
+        Set<String> requiredChecks = projectionEngine.effectiveRequiredChecks(state, task, submission);
+        return VersionedGovernanceSupport.evaluateGateReadiness(state, contract, task, submission, requiredChecks);
+    }
+
     public List<TaskRecord> listRunnableTasks() {
         return listRunnableTasks(null);
     }
@@ -1855,17 +1935,50 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     "submission and evidence scopes must match");
                             String submissionId = HarnessSupport.valueOrGenerated(null, "submission_");
                             long now = HarnessSupport.now();
+                            int maxVersion = 0;
+                            String prevSubmissionId = HarnessSupport.trimToNull(task.getSubmissionId());
+                            HarnessEntityRecord prevSubRow = null;
+                            SubmissionRecord prevSubmission = null;
+                            for (HarnessEntityRecord existingSubRow : ctx.listEntitiesByTask(
+                                    HarnessEntityIndex.TYPE_SUBMISSION, id)) {
+                                SubmissionRecord existingSub = existingSubRow == null
+                                        ? null : existingSubRow.decode(SubmissionRecord.class);
+                                if (existingSub == null || !id.equals(existingSub.getTaskId())) {
+                                    continue;
+                                }
+                                int ver = existingSub.effectiveSubmissionVersion();
+                                if (ver >= maxVersion) {
+                                    maxVersion = ver;
+                                    if (prevSubmissionId == null) {
+                                        prevSubmissionId = existingSub.getSubmissionId();
+                                    }
+                                }
+                                if (existingSub.getSubmissionId().equals(prevSubmissionId)) {
+                                    prevSubRow = existingSubRow;
+                                    prevSubmission = existingSub;
+                                }
+                            }
+                            if (prevSubmissionId != null && prevSubmission == null) {
+                                prevSubRow = ctx.getEntity(HarnessEntityIndex.TYPE_SUBMISSION, prevSubmissionId);
+                                prevSubmission = prevSubRow == null ? null : prevSubRow.decode(SubmissionRecord.class);
+                            }
+                            int nextVersion = maxVersion + 1;
                             SubmissionRecord submission = SubmissionRecord.builder()
                                     .submissionId(submissionId)
                                     .taskId(id)
                                     .executionId(executionKey)
+                                    .submissionVersion(nextVersion)
+                                    .previousSubmissionId(prevSubmissionId)
                                     .submitter(HarnessSupport.copyActor(effectiveActor))
                                     .completionClaim(requested.getCompletionClaim())
                                     .verificationNotes(requested.getVerificationNotes())
                                     .commitSha(HarnessSupport.trimToNull(requested.getCommitSha()))
                                     .treeHash(HarnessSupport.trimToNull(requested.getTreeHash()))
                                     .diffDigest(HarnessSupport.trimToNull(requested.getDiffDigest()))
+                                    .diffText(requested.getDiffText())
+                                    .diffBlobId(HarnessSupport.trimToNull(requested.getDiffBlobId()))
                                     .deliverables(HarnessSupport.copyList(requested.getDeliverables()))
+                                    .artifactIds(HarnessSupport.copyList(requested.getArtifactIds()))
                                     .evidenceIds(HarnessSupport.copyList(requested.getEvidenceIds()))
                                     .knownGaps(HarnessSupport.copyList(requested.getKnownGaps()))
                                     .residualRisks(HarnessSupport.copyList(requested.getResidualRisks()))
@@ -1875,6 +1988,18 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             HarnessEntityRecord subEntity = HarnessEntityIndex.fromSubmission(
                                     ctx.getTenantId(), ctx.getHarnessId(), submission);
                             ctx.insertEntity(subEntity);
+                            String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
+                            if (prevSubmission != null && prevSubRow != null) {
+                                prevSubmission.setSupersededBySubmissionId(submissionId);
+                                HarnessEntityRecord updatedPrev = HarnessEntityIndex.fromSubmission(
+                                        ctx.getTenantId(), ctx.getHarnessId(), prevSubmission);
+                                updatedPrev.setEntityVersion(prevSubRow.getEntityVersion() + 1L);
+                                ctx.updateEntityOptimistic(updatedPrev, prevSubRow.getEntityVersion());
+                                ctx.appendEvent("submission.superseded", HarnessEntityIndex.TYPE_SUBMISSION,
+                                        prevSubmission.getSubmissionId(), updatedPrev.getEntityVersion(), actorKey,
+                                        HarnessSupport.mapOf("taskId", id, "supersededBySubmissionId", submissionId),
+                                        updatedPrev.getPayloadJson(), null);
+                            }
                             task.setSubmissionId(submissionId);
                             task.setStatus(TaskStatus.IN_REVIEW);
                             task.setUpdatedAtEpochMs(now);
@@ -1883,14 +2008,15 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     ctx.getTenantId(), ctx.getHarnessId(), task);
                             updatedTask.setEntityVersion(Math.max(task.getVersion(), taskRow.getEntityVersion() + 1L));
                             ctx.updateEntityOptimistic(updatedTask, taskRow.getEntityVersion());
-                            String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
                             ctx.appendEvent("submission.created", HarnessEntityIndex.TYPE_SUBMISSION, submissionId, 1L,
                                     actorKey,
-                                    HarnessSupport.mapOf("taskId", id),
+                                    HarnessSupport.mapOf("taskId", id, "submissionVersion", Integer.valueOf(nextVersion),
+                                            "previousSubmissionId", prevSubmissionId),
                                     subEntity.getPayloadJson(), null);
                             ctx.appendEvent("task.submitted", HarnessEntityIndex.TYPE_TASK, id,
                                     updatedTask.getEntityVersion(), actorKey,
-                                    HarnessSupport.mapOf("submissionId", submissionId, "executionId", executionKey),
+                                    HarnessSupport.mapOf("submissionId", submissionId, "executionId", executionKey,
+                                            "submissionVersion", Integer.valueOf(nextVersion)),
                                     updatedTask.getPayloadJson(), null);
                             return submission.copy();
                         }
@@ -1922,17 +2048,38 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         task.getScopeKey(), true,
                         "submission and evidence scopes must match");
                 String submissionId = HarnessSupport.valueOrGenerated(null, "submission_");
+                int maxVersion = 0;
+                String prevSubmissionId = HarnessSupport.trimToNull(task.getSubmissionId());
+                for (SubmissionRecord existingSub : state.getSubmissions().values()) {
+                    if (existingSub == null || !id.equals(existingSub.getTaskId())) {
+                        continue;
+                    }
+                    int ver = existingSub.effectiveSubmissionVersion();
+                    if (ver >= maxVersion) {
+                        maxVersion = ver;
+                        if (prevSubmissionId == null) {
+                            prevSubmissionId = existingSub.getSubmissionId();
+                        }
+                    }
+                }
+                int nextVersion = maxVersion + 1;
+                SubmissionRecord prevSubmission = prevSubmissionId == null ? null : state.getSubmissions().get(prevSubmissionId);
                 SubmissionRecord submission = SubmissionRecord.builder()
                         .submissionId(submissionId)
                         .taskId(id)
                         .executionId(executionKey)
+                        .submissionVersion(nextVersion)
+                        .previousSubmissionId(prevSubmissionId)
                         .submitter(HarnessSupport.copyActor(effectiveActor))
                         .completionClaim(requested.getCompletionClaim())
                         .verificationNotes(requested.getVerificationNotes())
                         .commitSha(HarnessSupport.trimToNull(requested.getCommitSha()))
                         .treeHash(HarnessSupport.trimToNull(requested.getTreeHash()))
                         .diffDigest(HarnessSupport.trimToNull(requested.getDiffDigest()))
+                        .diffText(requested.getDiffText())
+                        .diffBlobId(HarnessSupport.trimToNull(requested.getDiffBlobId()))
                         .deliverables(HarnessSupport.copyList(requested.getDeliverables()))
+                        .artifactIds(HarnessSupport.copyList(requested.getArtifactIds()))
                         .evidenceIds(HarnessSupport.copyList(requested.getEvidenceIds()))
                         .knownGaps(HarnessSupport.copyList(requested.getKnownGaps()))
                         .residualRisks(HarnessSupport.copyList(requested.getResidualRisks()))
@@ -1940,14 +2087,21 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         .build();
                 submission.setSubmissionDigest(HarnessDigests.computeSubmissionDigest(submission));
                 state.getSubmissions().put(submissionId, submission);
+                if (prevSubmission != null) {
+                    prevSubmission.setSupersededBySubmissionId(submissionId);
+                    eventJournal.addEvent(state, "submission.superseded", prevSubmission.getSubmissionId(), effectiveActor,
+                            HarnessSupport.mapOf("taskId", id, "supersededBySubmissionId", submissionId));
+                }
                 task.setSubmissionId(submissionId);
                 task.setStatus(TaskStatus.IN_REVIEW);
                 task.setUpdatedAtEpochMs(HarnessSupport.now());
                 task.setVersion(task.getVersion() + 1L);
                 eventJournal.addEvent(state, "submission.created", submissionId, effectiveActor,
-                        HarnessSupport.mapOf("taskId", id));
+                        HarnessSupport.mapOf("taskId", id, "submissionVersion", Integer.valueOf(nextVersion),
+                                "previousSubmissionId", prevSubmissionId));
                 eventJournal.addEvent(state, "task.submitted", id, effectiveActor,
-                        HarnessSupport.mapOf("submissionId", submissionId, "executionId", executionKey));
+                        HarnessSupport.mapOf("submissionId", submissionId, "executionId", executionKey,
+                                "submissionVersion", Integer.valueOf(nextVersion)));
                 return submission.copy();
             }
         });
@@ -1980,12 +2134,15 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                 throw new HarnessValidationException("task not found: " + submission.getTaskId());
                             }
                             if (!id.equals(task.getSubmissionId())) {
-                                throw new HarnessConflictException(
-                                        "submission is no longer the current task submission: " + id);
+                                SubmissionRecord currentSub = task.getSubmissionId() == null ? null
+                                        : ctx.getEntityAs(HarnessEntityIndex.TYPE_SUBMISSION, task.getSubmissionId(),
+                                                SubmissionRecord.class);
+                                VersionedGovernanceSupport.assertCurrentSubmission(task, submission, currentSub, null, null);
                             }
                             String executionId = HarnessSupport.trimToNull(submission.getExecutionId());
+                            ExecutionRecord execution = null;
                             if (executionId != null) {
-                                ExecutionRecord execution = requireExecution(ctx, executionId);
+                                execution = requireExecution(ctx, executionId);
                                 if (!submission.getTaskId().equals(execution.getTaskId())) {
                                     throw new HarnessValidationException("submission execution does not belong to task: "
                                             + submission.getTaskId());
@@ -1993,6 +2150,12 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                 assertCurrentTaskExecution(task, executionId);
                                 HarnessSupport.assertSameScope(task.getScopeKey(), execution.getScopeKey(),
                                         "submission and execution scopes must match");
+                            }
+                            if (contract.requiresIndependentReview(task, submission)
+                                    && VersionedGovernanceSupport.isSelfReview(effectiveActor, submission, execution)) {
+                                throw new HarnessValidationException(
+                                        VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN,
+                                        "actor is not allowed to self-review their own submission; an independent reviewer is required");
                             }
                             if (!contract.mayApprove(effectiveActor, submission)) {
                                 throw new HarnessValidationException("actor is not allowed to review this submission");
@@ -2047,11 +2210,14 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 }
                 TaskRecord task = HarnessSupport.requireTask(state, submission.getTaskId());
                 if (!id.equals(task.getSubmissionId())) {
-                    throw new HarnessConflictException("submission is no longer the current task submission: " + id);
+                    SubmissionRecord currentSub = task.getSubmissionId() == null ? null
+                            : state.getSubmissions().get(task.getSubmissionId());
+                    VersionedGovernanceSupport.assertCurrentSubmission(task, submission, currentSub, null, null);
                 }
                 String executionId = HarnessSupport.trimToNull(submission.getExecutionId());
+                ExecutionRecord execution = null;
                 if (executionId != null) {
-                    ExecutionRecord execution = HarnessSupport.requireExecution(state, executionId);
+                    execution = HarnessSupport.requireExecution(state, executionId);
                     if (!submission.getTaskId().equals(execution.getTaskId())) {
                         throw new HarnessValidationException("submission execution does not belong to task: "
                                 + submission.getTaskId());
@@ -2059,6 +2225,12 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     assertCurrentTaskExecution(task, executionId);
                     HarnessSupport.assertSameScope(task.getScopeKey(), execution.getScopeKey(),
                             "submission and execution scopes must match");
+                }
+                if (contract.requiresIndependentReview(task, submission)
+                        && VersionedGovernanceSupport.isSelfReview(effectiveActor, submission, execution)) {
+                    throw new HarnessValidationException(
+                            VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN,
+                            "actor is not allowed to self-review their own submission; an independent reviewer is required");
                 }
                 if (!contract.mayApprove(effectiveActor, submission)) {
                     throw new HarnessValidationException("actor is not allowed to review this submission");
@@ -2154,7 +2326,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
             }
         });
         if (failure.reason != null) {
-            throw new HarnessValidationException(failure.reason);
+            throw new HarnessValidationException(VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED, failure.reason);
         }
         return result;
     }
@@ -4521,8 +4693,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
             throw new HarnessValidationException("submission does not belong to task: " + id);
         }
         if (!submissionKey.equals(task.getSubmissionId())) {
-            throw new HarnessConflictException("submission is no longer the current task submission: "
-                    + submissionKey);
+            SubmissionRecord currentSub = task.getSubmissionId() == null ? null
+                    : state.getSubmissions().get(task.getSubmissionId());
+            VersionedGovernanceSupport.assertCurrentSubmission(task, submission, currentSub, null, null);
         }
         String executionId = HarnessSupport.trimToNull(submission.getExecutionId());
         if (executionId == null) {
@@ -4552,13 +4725,14 @@ public final class HarnessCommandGateway implements AutoCloseable {
         governanceReviewService.validateCompletionGovernance(state, task, submission);
         if (contract.requiresCompletionEvidence(task, submission)) {
             if (submission.getEvidenceIds() == null || submission.getEvidenceIds().isEmpty()) {
-                throw new HarnessValidationException("completion evidence is required for governed task");
+                throw new HarnessValidationException(VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED,
+                        "completion evidence is required for governed task");
             }
             for (String evidenceId : submission.getEvidenceIds()) {
                 EvidenceRecord evidence = state.getEvidence().get(evidenceId);
                 if (evidence == null || !id.equals(evidence.getTaskId())
                         || !executionId.equals(evidence.getExecutionId())) {
-                    throw new HarnessConflictException(
+                    throw new HarnessConflictException(VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED,
                             "completion evidence is missing or not bound to current execution: " + evidenceId);
                 }
             }
@@ -4606,7 +4780,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     return;
                 }
             }
-            throw new HarnessConflictException("a PASS acceptance record for the current submission is required");
+            throw new HarnessConflictException(VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED,
+                    "a PASS acceptance record for the current submission is required");
         }
         for (String checkId : requiredChecks) {
             boolean accepted = false;
@@ -4621,7 +4796,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 }
             }
             if (!accepted) {
-                throw new HarnessConflictException("a PASS acceptance record for required check is missing: " + checkId);
+                throw new HarnessConflictException(VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED,
+                        "a PASS acceptance record for required check is missing: " + checkId);
             }
         }
     }

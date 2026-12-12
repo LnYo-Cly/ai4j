@@ -20,6 +20,9 @@ public final class GovernanceReviewService {
     public static final String ERROR_CONSENT_DIGEST_MISMATCH = "CONSENT_DIGEST_MISMATCH";
     public static final String ERROR_CONSENT_FINDINGS_UNCOVERED = "CONSENT_FINDINGS_UNCOVERED";
     public static final String ERROR_WITNESS_FAILED = "WITNESS_FAILED";
+    public static final String ERROR_SELF_REVIEW_FORBIDDEN = VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN;
+    public static final String ERROR_STALE_SUBMISSION_VERSION = VersionedGovernanceSupport.ERROR_STALE_SUBMISSION_VERSION;
+    public static final String ERROR_GATE_UNSATISFIED = VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED;
 
     private final HarnessStore store;
     private final HarnessContract contract;
@@ -53,27 +56,22 @@ public final class GovernanceReviewService {
             public ExecutionReviewRecord apply(HarnessState state) {
                 SubmissionRecord submission = state.getSubmissions().get(submissionId);
                 if (submission == null) {
-                    throw new HarnessValidationException("submission not found: " + submissionId);
+                    throw new HarnessValidationException(VersionedGovernanceSupport.ERROR_SUBMISSION_NOT_FOUND,
+                            "submission not found: " + submissionId);
                 }
                 TaskRecord task = HarnessSupport.requireTask(state, submission.getTaskId());
-                if (!submissionId.equals(task.getSubmissionId())) {
-                    throw new HarnessConflictException("submission is no longer the current task submission: " + submissionId);
-                }
-                if (effectiveActor.isAgent()
-                        && submission.getSubmitter() != null
-                        && HarnessSupport.safeEquals(
-                                HarnessSupport.actorKey(effectiveActor, defaultActor),
-                                HarnessSupport.actorKey(submission.getSubmitter(), defaultActor))) {
-                    throw new HarnessValidationException(
-                            "an Agent cannot submit an ExecutionReview for its own submission; an independent reviewer is required");
+                SubmissionRecord currentSub = task.getSubmissionId() == null
+                        ? null : state.getSubmissions().get(task.getSubmissionId());
+                VersionedGovernanceSupport.assertCurrentSubmission(
+                        task, submission, currentSub, spec.getExpectedSubmissionVersion(), spec.getSubmissionDigest());
+                ExecutionRecord execution = submission.getExecutionId() == null
+                        ? null : state.getExecutions().get(submission.getExecutionId());
+                if (contract.requiresIndependentReview(task, submission)
+                        && VersionedGovernanceSupport.isSelfReview(effectiveActor, submission, execution)) {
+                    throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                            "actor is not allowed to self-review their own submission; an independent reviewer is required");
                 }
                 String actualDigest = ensureSubmissionDigest(submission);
-                String requestedDigest = HarnessSupport.trimToNull(spec.getSubmissionDigest());
-                if (requestedDigest != null && !requestedDigest.equals(actualDigest)) {
-                    throw new HarnessConflictException(ERROR_CONSENT_DIGEST_MISMATCH,
-                            "execution review submissionDigest mismatch: expected "
-                                    + actualDigest + " but got " + requestedDigest);
-                }
                 List<ReviewFinding> findings = normalizeFindings(spec.getFindings());
                 String reviewId = HarnessSupport.valueOrGenerated(spec.getReviewId(), "exrev_");
                 ExecutionReviewRecord review = ExecutionReviewRecord.builder()
@@ -125,18 +123,15 @@ public final class GovernanceReviewService {
             public ContentPinnedConsentRecord apply(HarnessState state) {
                 SubmissionRecord submission = state.getSubmissions().get(submissionId);
                 if (submission == null) {
-                    throw new HarnessValidationException("submission not found: " + submissionId);
+                    throw new HarnessValidationException(VersionedGovernanceSupport.ERROR_SUBMISSION_NOT_FOUND,
+                            "submission not found: " + submissionId);
                 }
                 TaskRecord task = HarnessSupport.requireTask(state, submission.getTaskId());
-                if (!submissionId.equals(task.getSubmissionId())) {
-                    throw new HarnessConflictException("submission is no longer the current task submission: " + submissionId);
-                }
-                String actualDigest = ensureSubmissionDigest(submission);
-                if (!pinnedDigest.equals(actualDigest)) {
-                    throw new HarnessConflictException(ERROR_CONSENT_DIGEST_MISMATCH,
-                            "ContentPinnedConsent submissionDigest mismatch: expected "
-                                    + actualDigest + " but got " + pinnedDigest);
-                }
+                SubmissionRecord currentSub = task.getSubmissionId() == null
+                        ? null : state.getSubmissions().get(task.getSubmissionId());
+                VersionedGovernanceSupport.assertCurrentSubmission(
+                        task, submission, currentSub, spec.getExpectedSubmissionVersion(), pinnedDigest);
+                ensureSubmissionDigest(submission);
                 List<FindingDisposition> dispositions = normalizeDispositions(spec.getDispositions());
                 if (spec.isApproved()) {
                     List<String> uncovered = findUncoveredFindings(state, submissionId, dispositions);
@@ -423,51 +418,54 @@ public final class GovernanceReviewService {
             if (hasExecReview) {
                 ExecutionReviewRecord latestExecReview = latestExecutionReviewForSubmission(ctx, submissionId);
                 if (latestExecReview == null || !ReviewVerdict.APPROVED.equals(latestExecReview.getVerdict())) {
-                    throw new HarnessConflictException(
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "latest ExecutionReview verdict must be APPROVED before completion (got "
                                     + (latestExecReview == null ? "null" : latestExecReview.getVerdict()) + ")");
                 }
             } else {
                 ReviewRecord latestLegacy = latestLegacyReviewForSubmission(ctx, submissionId);
                 if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
-                    throw new HarnessConflictException(
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "latest review verdict must be APPROVED before completion (got "
                                     + latestLegacy.getVerdict() + ")");
                 }
                 if (contract.requiresApprovedReview(task, submission)
                         && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
-                    throw new HarnessValidationException("an approved review is required before completion");
+                    throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
+                            "an approved review is required before completion");
                 }
             }
             ContentPinnedConsentRecord consent = latestConsentForSubmission(ctx, submissionId);
             if (consent == null) {
-                throw new HarnessValidationException(
+                throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
                         "ContentPinnedConsent signed by a human/owner principal is required before completion");
             }
             if (!consent.isApproved()) {
-                throw new HarnessConflictException("latest ContentPinnedConsent rejected the submission");
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
+                        "latest ContentPinnedConsent rejected the submission");
             }
             String actualDigest = ensureSubmissionDigest(submission);
             if (!HarnessSupport.safeEquals(actualDigest, consent.getSubmissionDigest())) {
-                throw new HarnessConflictException(ERROR_CONSENT_DIGEST_MISMATCH,
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                         "ContentPinnedConsent submissionDigest does not match current submission: expected "
                                 + actualDigest + " but consent pinned " + consent.getSubmissionDigest());
             }
             List<String> uncovered = findUncoveredFindings(ctx, submissionId, consent.getDispositions());
             if (!uncovered.isEmpty()) {
-                throw new HarnessConflictException(ERROR_CONSENT_FINDINGS_UNCOVERED,
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                         "ContentPinnedConsent dispositions do not cover all review findings: " + uncovered);
             }
         } else {
             ReviewRecord latestLegacy = latestLegacyReviewForSubmission(ctx, submissionId);
             if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
-                throw new HarnessConflictException(
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                         "latest review verdict must be APPROVED before completion (got "
                                 + latestLegacy.getVerdict() + ")");
             }
             if (contract.requiresApprovedReview(task, submission)
                     && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
-                throw new HarnessValidationException("an approved review is required before completion");
+                throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
+                        "an approved review is required before completion");
             }
         }
 
@@ -481,16 +479,16 @@ public final class GovernanceReviewService {
                 GateRunRecord latest = latestGateRun(ctx, task.getTaskId(),
                         submission.getExecutionId(), submissionId, normalizedGate);
                 if (latest == null) {
-                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "required Witness gate run is missing: " + normalizedGate);
                 }
                 if (!latest.isPassed()) {
-                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "required Witness gate run failed: " + normalizedGate + " (" + latest.getSummary() + ")");
                 }
                 if (latest.getEvidenceId() == null
                         || !ctx.entityExists(HarnessEntityIndex.TYPE_EVIDENCE, latest.getEvidenceId())) {
-                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "required Witness gate run evidence is missing for: " + normalizedGate);
                 }
             }
@@ -515,51 +513,54 @@ public final class GovernanceReviewService {
             if (hasExecReview) {
                 ExecutionReviewRecord latestExecReview = latestExecutionReviewForSubmission(state, submissionId);
                 if (latestExecReview == null || !ReviewVerdict.APPROVED.equals(latestExecReview.getVerdict())) {
-                    throw new HarnessConflictException(
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "latest ExecutionReview verdict must be APPROVED before completion (got "
                                     + (latestExecReview == null ? "null" : latestExecReview.getVerdict()) + ")");
                 }
             } else {
                 ReviewRecord latestLegacy = latestLegacyReviewForSubmission(state, submissionId);
                 if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
-                    throw new HarnessConflictException(
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "latest review verdict must be APPROVED before completion (got "
                                     + latestLegacy.getVerdict() + ")");
                 }
                 if (contract.requiresApprovedReview(task, submission)
                         && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
-                    throw new HarnessValidationException("an approved review is required before completion");
+                    throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
+                            "an approved review is required before completion");
                 }
             }
             ContentPinnedConsentRecord consent = latestConsentForSubmission(state, submissionId);
             if (consent == null) {
-                throw new HarnessValidationException(
+                throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
                         "ContentPinnedConsent signed by a human/owner principal is required before completion");
             }
             if (!consent.isApproved()) {
-                throw new HarnessConflictException("latest ContentPinnedConsent rejected the submission");
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
+                        "latest ContentPinnedConsent rejected the submission");
             }
             String actualDigest = ensureSubmissionDigest(submission);
             if (!HarnessSupport.safeEquals(actualDigest, consent.getSubmissionDigest())) {
-                throw new HarnessConflictException(ERROR_CONSENT_DIGEST_MISMATCH,
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                         "ContentPinnedConsent submissionDigest does not match current submission: expected "
                                 + actualDigest + " but consent pinned " + consent.getSubmissionDigest());
             }
             List<String> uncovered = findUncoveredFindings(state, submissionId, consent.getDispositions());
             if (!uncovered.isEmpty()) {
-                throw new HarnessConflictException(ERROR_CONSENT_FINDINGS_UNCOVERED,
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                         "ContentPinnedConsent dispositions do not cover all review findings: " + uncovered);
             }
         } else {
             ReviewRecord latestLegacy = latestLegacyReviewForSubmission(state, submissionId);
             if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
-                throw new HarnessConflictException(
+                throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                         "latest review verdict must be APPROVED before completion (got "
                                 + latestLegacy.getVerdict() + ")");
             }
             if (contract.requiresApprovedReview(task, submission)
                     && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
-                throw new HarnessValidationException("an approved review is required before completion");
+                throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
+                        "an approved review is required before completion");
             }
         }
 
@@ -573,15 +574,15 @@ public final class GovernanceReviewService {
                 GateRunRecord latest = latestGateRun(state, task.getTaskId(),
                         submission.getExecutionId(), submissionId, normalizedGate);
                 if (latest == null) {
-                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "required Witness gate run is missing: " + normalizedGate);
                 }
                 if (!latest.isPassed()) {
-                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "required Witness gate run failed: " + normalizedGate + " (" + latest.getSummary() + ")");
                 }
                 if (latest.getEvidenceId() == null || state.getEvidence().get(latest.getEvidenceId()) == null) {
-                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
                             "required Witness gate run evidence is missing for: " + normalizedGate);
                 }
             }

@@ -27,6 +27,9 @@ public class HarnessHubProperties {
     /** Property-driven H2 -> PostgreSQL migration trigger settings. */
     private Migrate migrate = new Migrate();
 
+    /** Hub-level blob store configuration (defaults to {@code <data-dir>/blobs} local store or S3 when configured). */
+    private Blob blob = new Blob();
+
     public String getDataDir() {
         return dataDir;
     }
@@ -73,6 +76,116 @@ public class HarnessHubProperties {
 
     public void setMigrate(Migrate migrate) {
         this.migrate = migrate == null ? new Migrate() : migrate;
+    }
+
+    public Blob getBlob() {
+        return blob;
+    }
+
+    public void setBlob(Blob blob) {
+        this.blob = blob == null ? new Blob() : blob;
+    }
+
+    public static class Blob {
+        private boolean enabled = true;
+        private String type = "";
+        private String localDir = "";
+        private String endpoint = "";
+        private String bucket = "";
+        private String region = "";
+        private String accessKey = "";
+        private String secretKey = "";
+        private String sessionToken = "";
+        private String keyPrefix = "";
+        private Boolean pathStyleAccess;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getType() {
+            return type;
+        }
+
+        public void setType(String type) {
+            this.type = type;
+        }
+
+        public String getLocalDir() {
+            return localDir;
+        }
+
+        public void setLocalDir(String localDir) {
+            this.localDir = localDir;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getBucket() {
+            return bucket;
+        }
+
+        public void setBucket(String bucket) {
+            this.bucket = bucket;
+        }
+
+        public String getRegion() {
+            return region;
+        }
+
+        public void setRegion(String region) {
+            this.region = region;
+        }
+
+        public String getAccessKey() {
+            return accessKey;
+        }
+
+        public void setAccessKey(String accessKey) {
+            this.accessKey = accessKey;
+        }
+
+        public String getSecretKey() {
+            return secretKey;
+        }
+
+        public void setSecretKey(String secretKey) {
+            this.secretKey = secretKey;
+        }
+
+        public String getSessionToken() {
+            return sessionToken;
+        }
+
+        public void setSessionToken(String sessionToken) {
+            this.sessionToken = sessionToken;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+
+        public Boolean getPathStyleAccess() {
+            return pathStyleAccess;
+        }
+
+        public void setPathStyleAccess(Boolean pathStyleAccess) {
+            this.pathStyleAccess = pathStyleAccess;
+        }
     }
 
     public static class Db {

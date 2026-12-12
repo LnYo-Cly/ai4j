@@ -1,5 +1,6 @@
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
+import { artifactReviewEn, artifactReviewZh } from "./artifactReviewLocales"
 import { a2aEn, a2aZh } from "./a2aLocales"
 import { centerM2En, centerM2Zh } from "./centerM2Locales"
 import { localHubEn, localHubZh } from "./localHubLocales"
@@ -33,6 +34,7 @@ function detectInitialLocale(): AppLocale {
 }
 
 const BUNDLES: ReadonlyArray<readonly [Record<string, unknown>, Record<string, unknown>]> = [
+  [artifactReviewZh, artifactReviewEn],
   [zhCN, en],
   [chatAiZh, chatAiEn],
   [appearanceZh, appearanceEn],
