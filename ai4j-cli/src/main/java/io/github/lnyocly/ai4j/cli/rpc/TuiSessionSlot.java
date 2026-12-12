@@ -42,7 +42,7 @@ final class TuiSessionSlot {
     ManagedCodingSession activeSession;
     String pendingWorkspaceResumeSessionId;
     HeadlessCodingSessionRuntime.PromptControl activePromptControl;
-    boolean busy;
+    volatile boolean busy;
     int lastContextTokens;
 
     volatile String activeTurnId;

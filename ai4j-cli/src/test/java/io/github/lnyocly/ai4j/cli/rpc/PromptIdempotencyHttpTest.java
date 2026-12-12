@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -329,13 +330,18 @@ public class PromptIdempotencyHttpTest {
         try {
             daemon.start();
 
+            // Disable automatic mid-turn retry backoff so upstream 401 fails deterministically without 10s+ jitter
+            HttpRes settingsRes = httpRequest("POST", daemon.getUrl() + "/settings", token, ws.toString(),
+                    "{\"namespace\":\"agent\",\"patch\":{\"retryEnabled\":false,\"maxRetries\":0}}");
+            assertEquals(200, settingsRes.status);
+
             // 1. First prompt is accepted (202) but upstream fails with 401 before first token
             HttpRes first = httpRequest("POST", daemon.getUrl() + "/session/prompt", token, ws.toString(),
                     "{\"input\":\"Analyze spec\",\"clientRequestId\":\"req-up-fail-1\"}");
             assertEquals(202, first.status);
 
             ObjectNode failedStatus = null;
-            long deadline = System.currentTimeMillis() + 10000L;
+            long deadline = System.currentTimeMillis() + 15000L;
             while (System.currentTimeMillis() < deadline) {
                 HttpRes poll = httpRequest("GET", daemon.getUrl() + "/session/prompt/req-up-fail-1", token, ws.toString(), null);
                 assertEquals(200, poll.status);
@@ -450,6 +456,62 @@ public class PromptIdempotencyHttpTest {
         assertEquals("queued", queuedPrompt.status);
         assertEquals(1, ledger.awaitingTurnStart.size());
         assertEquals("req-queued-keep", ledger.awaitingTurnStart.peekFirst().clientRequestId);
+    }
+
+    @Test
+    public void testStaleIdleSessionStatusDoesNotAbortAcceptedPromptWhileServiceBusy() throws Exception {
+        assertTrue("TuiSessionSlot.busy must be volatile for lock-free reads",
+                java.lang.reflect.Modifier.isVolatile(TuiSessionSlot.class.getDeclaredField("busy").getModifiers()));
+
+        final AtomicBoolean serviceBusy = new AtomicBoolean(true);
+        PromptIdempotencyTracker.WorkspaceLedger ledger = new PromptIdempotencyTracker.WorkspaceLedger(new Predicate<String>() {
+            @Override
+            public boolean test(String sessionId) {
+                return serviceBusy.get();
+            }
+        });
+        long now = System.currentTimeMillis();
+
+        // F-04(a): Stale session.status(busy=false) arriving while service is actually busy must NOT abort or evict newly accepted prompt
+        PromptIdempotencyTracker.PromptRecord freshAccepted = new PromptIdempotencyTracker.PromptRecord("req-fresh-accepted", "Retry prompt", "queue", now);
+        ledger.byRequestId.put(freshAccepted.clientRequestId, freshAccepted);
+        ledger.awaitingTurnStart.addLast(freshAccepted);
+
+        Map<String, Object> staleIdle = new LinkedHashMap<String, Object>();
+        staleIdle.put("busy", Boolean.FALSE);
+        staleIdle.put("sessionId", "sess-1");
+        ledger.onBridgeEvent(new TuiBridgeService.BridgeEvent("session.status", staleIdle));
+
+        assertEquals("accepted", freshAccepted.status);
+        assertEquals(1, ledger.awaitingTurnStart.size());
+        assertEquals("req-fresh-accepted", ledger.awaitingTurnStart.peekFirst().clientRequestId);
+
+        // Subsequent turn.started and turn.completed correlate and reconcile to completed
+        Map<String, Object> startEv = new LinkedHashMap<String, Object>();
+        startEv.put("turnId", "turn-retry-99");
+        startEv.put("sessionId", "sess-1");
+        startEv.put("input", "Retry prompt");
+        ledger.onBridgeEvent(new TuiBridgeService.BridgeEvent("turn.started", startEv));
+        assertEquals("running", freshAccepted.status);
+        assertEquals("turn-retry-99", freshAccepted.turnId);
+
+        Map<String, Object> doneEv = new LinkedHashMap<String, Object>();
+        doneEv.put("turnId", "turn-retry-99");
+        doneEv.put("output", "Reconciled after stale idle event");
+        ledger.onBridgeEvent(new TuiBridgeService.BridgeEvent("turn.completed", doneEv));
+        assertEquals("completed", freshAccepted.status);
+        assertEquals("Reconciled after stale idle event", freshAccepted.output);
+
+        // F-04(b): Genuine idle session.status(busy=false) when service is NOT busy still aborts & evicts orphaned accepted record
+        serviceBusy.set(false);
+        PromptIdempotencyTracker.PromptRecord orphanedAccepted = new PromptIdempotencyTracker.PromptRecord("req-orphan-idle", "Orphan prompt", "queue", now + 50L);
+        ledger.byRequestId.put(orphanedAccepted.clientRequestId, orphanedAccepted);
+        ledger.awaitingTurnStart.addLast(orphanedAccepted);
+
+        ledger.onBridgeEvent(new TuiBridgeService.BridgeEvent("session.status", staleIdle));
+
+        assertEquals("aborted", orphanedAccepted.status);
+        assertTrue("Orphaned accepted record must be evicted on genuine idle", ledger.awaitingTurnStart.isEmpty());
     }
 
     private static final class HttpRes {

@@ -11,6 +11,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Per-workspace idempotency and status tracker for {@code POST /session/prompt} and
@@ -89,9 +90,31 @@ final class PromptIdempotencyTracker {
         };
         final Map<String, PromptRecord> byTurnId = new LinkedHashMap<String, PromptRecord>();
         final Deque<PromptRecord> awaitingTurnStart = new ArrayDeque<PromptRecord>();
+        volatile TuiBridgeService boundService;
+        private final Predicate<String> busyProbe;
         boolean subscribed;
 
+        WorkspaceLedger() {
+            this(null, null);
+        }
+
+        WorkspaceLedger(TuiBridgeService service) {
+            this(service, null);
+        }
+
+        WorkspaceLedger(Predicate<String> busyProbe) {
+            this(null, busyProbe);
+        }
+
+        private WorkspaceLedger(TuiBridgeService service, Predicate<String> busyProbe) {
+            this.boundService = service;
+            this.busyProbe = busyProbe;
+        }
+
         void ensureSubscribed(TuiBridgeService service) {
+            if (service != null) {
+                this.boundService = service;
+            }
             if (subscribed) {
                 return;
             }
@@ -102,6 +125,14 @@ final class PromptIdempotencyTracker {
                     onBridgeEvent(event);
                 }
             });
+        }
+
+        private boolean isServiceBusy(String sessionId) {
+            if (busyProbe != null) {
+                return busyProbe.test(sessionId);
+            }
+            TuiBridgeService svc = this.boundService;
+            return svc != null && svc.isSlotBusy(sessionId);
         }
 
         void onBridgeEvent(TuiBridgeService.BridgeEvent event) {
@@ -177,6 +208,9 @@ final class PromptIdempotencyTracker {
                 if ("session.status".equals(name)) {
                     Object busyObj = data.get("busy");
                     if (Boolean.FALSE.equals(busyObj)) {
+                        if (isServiceBusy(str(data.get("sessionId")))) {
+                            return;
+                        }
                         for (PromptRecord rec : byRequestId.values()) {
                             if ("running".equals(rec.status) || "accepted".equals(rec.status)) {
                                 rec.status = "aborted";
@@ -271,7 +305,7 @@ final class PromptIdempotencyTracker {
         synchronized (ledgers) {
             WorkspaceLedger ledger = ledgers.get(service);
             if (ledger == null) {
-                ledger = new WorkspaceLedger();
+                ledger = new WorkspaceLedger(service);
                 ledgers.put(service, ledger);
             }
             return ledger;

@@ -930,14 +930,14 @@ public class TuiBridgeService implements Closeable {
         return fileName == null ? workspacePath.toString() : fileName.toString();
     }
 
-    public List<WorkspaceFolder> getAdditionalFolders() {
-        return additionalFolders;
-    }
-
-    boolean isBusy() {
-        synchronized (stateLock) {
-            return anySessionBusyLocked();
-        }
+    public List<WorkspaceFolder> getAdditionalFolders() { return additionalFolders; }
+    boolean isBusy() { synchronized (stateLock) { return anySessionBusyLocked(); } }
+    boolean isActiveSlotBusy() { TuiSessionSlot slot = activeSlot; return slot != null && slot.busy; }
+    boolean isSlotBusy(String sid) {
+        if (isActiveSlotBusy()) return true;
+        for (TuiSessionSlot s : backgroundSlots.values()) { if (s != null && s.busy) return true; }
+        for (TuiSessionSlot s : pendingBackgroundSlots) { if (s != null && s.busy) return true; }
+        return false;
     }
 
     public void updateWorkspaceFolders(String displayName, List<WorkspaceFolder> folders) {
