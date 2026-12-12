@@ -1,5 +1,5 @@
 import { History, RefreshCw } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   type ArtifactReviewClient,
@@ -46,6 +46,10 @@ export function VersionedSubmissionWorkbench({
   const [detail, setDetail] = useState<SubmissionDetailResponse | null>(initialDetail)
   const [diff, setDiff] = useState<SubmissionDiffResponse | null>(initialDiff)
   const [loading, setLoading] = useState(false)
+  const skipInitialTaskFetchRef = useRef<string | null>(initialDetail ? initialDetail.taskId : null)
+  const requestSeqRef = useRef(0)
+  const onErrorRef = useRef(onError)
+  onErrorRef.current = onError
 
   useEffect(() => {
     if (!selectedTaskId && reviewableTasks.length > 0) {
@@ -54,6 +58,7 @@ export function VersionedSubmissionWorkbench({
   }, [reviewableTasks, selectedTaskId])
 
   const loadSubmissionById = useCallback(async (submissionId: string) => {
+    const reqSeq = ++requestSeqRef.current
     if (!submissionId) {
       setDetail(null)
       setDiff(null)
@@ -65,18 +70,20 @@ export function VersionedSubmissionWorkbench({
         client.getSubmission(submissionId),
         client.getSubmissionDiff(submissionId).catch(() => null),
       ])
+      if (requestSeqRef.current !== reqSeq) return
       setDetail(nextDetail)
       setDiff(nextDiff)
       setVersions(nextDetail.versions ?? [])
       setSelectedSubId(nextDetail.submissionId)
     } catch (err) {
-      onError(err, submissionId)
+      if (requestSeqRef.current === reqSeq) onErrorRef.current(err, submissionId)
     } finally {
-      setLoading(false)
+      if (requestSeqRef.current === reqSeq) setLoading(false)
     }
-  }, [client, onError])
+  }, [client])
 
   const loadTaskSubmissions = useCallback(async (taskId: string) => {
+    const reqSeq = ++requestSeqRef.current
     if (!taskId) {
       setVersions([])
       setDetail(null)
@@ -86,6 +93,7 @@ export function VersionedSubmissionWorkbench({
     setLoading(true)
     try {
       const res = await client.listTaskSubmissions(taskId)
+      if (requestSeqRef.current !== reqSeq) return
       const list = res.submissions ?? []
       setVersions(list)
       const target = res.currentSubmissionId || list[list.length - 1]?.submissionId || ""
@@ -95,6 +103,7 @@ export function VersionedSubmissionWorkbench({
           client.getSubmission(target),
           client.getSubmissionDiff(target).catch(() => null),
         ])
+        if (requestSeqRef.current !== reqSeq) return
         setDetail(nextDetail)
         setDiff(nextDiff)
       } else {
@@ -102,20 +111,25 @@ export function VersionedSubmissionWorkbench({
         setDiff(null)
       }
     } catch (err) {
-      onError(err, taskId)
+      if (requestSeqRef.current === reqSeq) onErrorRef.current(err, taskId)
     } finally {
-      setLoading(false)
+      if (requestSeqRef.current === reqSeq) setLoading(false)
     }
-  }, [client, onError])
+  }, [client])
 
   useEffect(() => {
-    if (initialDetail && initialDetail.taskId === selectedTaskId && detail?.submissionId === initialDetail.submissionId) {
+    if (!selectedTaskId) {
+      setVersions([])
+      setDetail(null)
+      setDiff(null)
       return
     }
-    if (selectedTaskId) {
-      void loadTaskSubmissions(selectedTaskId)
+    if (skipInitialTaskFetchRef.current === selectedTaskId) {
+      skipInitialTaskFetchRef.current = null
+      return
     }
-  }, [selectedTaskId, loadTaskSubmissions, initialDetail, detail?.submissionId])
+    void loadTaskSubmissions(selectedTaskId)
+  }, [selectedTaskId, loadTaskSubmissions])
 
   const handleReload = useCallback(async () => {
     if (selectedSubId) {
@@ -223,6 +237,7 @@ export function VersionedSubmissionWorkbench({
 
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <ArtifactAvailabilityList
+              key={`artifacts:${detail.taskId}:${detail.submissionId}`}
               client={client}
               artifacts={detail.artifacts ?? []}
               diff={diff}
@@ -231,6 +246,7 @@ export function VersionedSubmissionWorkbench({
             />
             <div className="flex flex-col gap-3">
               <IndependentReviewCard
+                key={`review:${detail.taskId}:${detail.submissionId}`}
                 client={client}
                 detail={detail}
                 onSelectVersion={(subId) => void loadSubmissionById(subId)}
@@ -239,6 +255,7 @@ export function VersionedSubmissionWorkbench({
                 onError={(err) => onError(err, detail.submissionId)}
               />
               <GateWitnessCompletionPanel
+                key={`completion:${detail.taskId}:${detail.submissionId}`}
                 client={client}
                 detail={detail}
                 onReload={handleReload}

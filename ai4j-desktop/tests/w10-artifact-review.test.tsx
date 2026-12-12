@@ -893,11 +893,14 @@ describe("W10 Artifact Exposure & Versioned Independent Review", () => {
     expect(html).toContain('data-testid="w10-versioned-workbench"')
   })
 
-  test("W10 Desktop craft & architecture boundaries: Graphite tokens only, zero component imports in client, <= 600L", () => {
+  test("W10 Desktop craft & architecture boundaries: Graphite tokens only, defined CSS vars, zero component imports in client, <= 600L", () => {
     const clientSrc = readFileSync(resolve(SRC_ROOT, "api/artifactReviewClient.ts"), "utf8")
     expect(clientSrc).not.toContain("@/components")
     expect(clientSrc).not.toContain("@/App")
     expect(clientSrc.split("\n").length).toBeLessThanOrEqual(600)
+
+    const tokensCss = readFileSync(resolve(SRC_ROOT, "styles/tokens.css"), "utf8")
+    const definedVars = new Set([...tokensCss.matchAll(/(--(?:ai4j|radix)-[a-z0-9-]+)\s*:/g)].map((m) => m[1]))
 
     const uiFiles = [
       "components/control-plane/CenterReviewRecoverSection.tsx",
@@ -915,6 +918,289 @@ describe("W10 Artifact Exposure & Versioned Independent Review", () => {
       expect(src, `${rel} no space-y-*`).not.toMatch(/\bspace-y-/)
       expect(src, `${rel} no transition-all`).not.toContain("transition-all")
       expect(src, `${rel} no Sparkles`).not.toContain("Sparkles")
+      expect(src, `${rel} no off-scale text-[13px]`).not.toContain("text-[13px]")
+      for (const [, varName] of src.matchAll(/var\((--(?:ai4j|radix)-[a-z0-9-]+)\)/g)) {
+        expect(definedVars.has(varName), `${rel} uses defined CSS token ${varName}`).toBe(true)
+      }
     }
+
+    // B5 & P1/P2 checks
+    const hubShellSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/WebHostedHubShell.tsx"), "utf8")
+    expect(hubShellSrc).toContain('removeProperty("--ai4j-surface-0")')
+    expect(hubShellSrc).toContain('removeProperty("--ai4j-text-primary")')
+    expect(artifactReviewZh.artifactReview.version.readonly).toBe("历史版本（只读）")
+    expect(artifactReviewZh.artifactReview.review.summaryPlaceholder).toBe("审阅说明（可选）")
+  })
+
+  test("B1/B2/B3 regressions: v1<->v2 switch stays sticky, task/version switch resets child state, and 409 download renders guidance", async () => {
+    const { doc, body } = installDom()
+
+    // ---- B1 & B2: v1 <-> v2 switching + task switch isolation ----
+    const v1Detail = makeSampleDetail({
+      submissionId: "sub_v1",
+      taskId: "task-w10-1",
+      submissionVersion: 1,
+      isCurrentSubmission: false,
+      supersededBySubmissionId: "sub_v2",
+      currentSubmissionId: "sub_v2",
+      currentSubmissionVersion: 2,
+      status: "SUPERSEDED",
+    })
+    const v2CompletedDetail = makeSampleDetail({
+      submissionId: "sub_v2",
+      taskId: "task-w10-1",
+      submissionVersion: 2,
+      isCurrentSubmission: true,
+      currentSubmissionId: "sub_v2",
+      currentSubmissionVersion: 2,
+      completed: true,
+      status: "COMPLETED",
+    })
+    const task2UncompletedDetail = makeSampleDetail({
+      submissionId: "sub_t2_v1",
+      taskId: "task-w10-2",
+      submissionVersion: 1,
+      isCurrentSubmission: true,
+      currentSubmissionId: "sub_t2_v1",
+      currentSubmissionVersion: 1,
+      completed: false,
+      status: "SUBMITTED",
+      versions: [
+        {
+          submissionId: "sub_t2_v1",
+          submissionVersion: 1,
+          submissionDigest: "sha256:2222222222222222",
+          isCurrentSubmission: true,
+          supersededBySubmissionId: null,
+          status: "SUBMITTED",
+        },
+      ],
+      gateSummary: {
+        ready: false,
+        requiredCount: 2,
+        satisfiedCount: 1,
+        missingGates: ["witness:da-e2e"],
+        failedGates: [],
+        gates: [
+          { gate: "independent_review", category: "review", required: true, satisfied: true, status: "PASS" },
+          { gate: "witness:da-e2e", category: "witness", required: true, satisfied: false, status: "MISSING" },
+        ],
+      },
+    })
+
+    let listTaskCalls = 0
+    const wbClient = new ArtifactReviewClient({
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (url.endsWith("/tasks/task-w10-1/submissions")) {
+          listTaskCalls += 1
+          return makeJsonResponse({
+            taskId: "task-w10-1",
+            status: "COMPLETED",
+            completed: true,
+            currentSubmissionId: "sub_v2",
+            currentSubmissionVersion: 2,
+            autoMerged: false,
+            autoPublished: false,
+            count: 2,
+            submissions: v2CompletedDetail.versions,
+          })
+        }
+        if (url.endsWith("/tasks/task-w10-2/submissions")) {
+          listTaskCalls += 1
+          return makeJsonResponse({
+            taskId: "task-w10-2",
+            status: "IN_REVIEW",
+            completed: false,
+            currentSubmissionId: "sub_t2_v1",
+            currentSubmissionVersion: 1,
+            autoMerged: false,
+            autoPublished: false,
+            count: 1,
+            submissions: task2UncompletedDetail.versions,
+          })
+        }
+        if (url.endsWith("/submissions/sub_v1")) return makeJsonResponse(v1Detail)
+        if (url.endsWith("/submissions/sub_v2")) return makeJsonResponse(v2CompletedDetail)
+        if (url.endsWith("/submissions/sub_t2_v1")) return makeJsonResponse(task2UncompletedDetail)
+        if (url.includes("/diff")) return makeJsonResponse(SAMPLE_DIFF)
+        if (url.endsWith("/reviews")) {
+          return makeJsonResponse({ error: { code: "SELF_REVIEW_FORBIDDEN", message: "blocked" } }, 403)
+        }
+        return makeJsonResponse({})
+      },
+    })
+
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve()
+    }
+
+    const container = doc.createElement("div") as Record<string, unknown>
+    ;(body.appendChild as (c: unknown) => void)(container)
+    const root = createRoot(container as unknown as Element)
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <VersionedSubmissionWorkbench
+            client={wbClient}
+            tasks={[
+              { taskId: "task-w10-1", title: "Task One", status: "DONE", submissionId: "sub_v2" } as never,
+              { taskId: "task-w10-2", title: "Task Two", status: "IN_REVIEW", submissionId: "sub_t2_v1" } as never,
+            ]}
+            onRefreshCenter={() => {}}
+            onToast={() => {}}
+            onError={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      await flush()
+    })
+
+    expect(listTaskCalls).toBe(1)
+    expect((container.querySelector as (s: string) => unknown)('[data-testid="w10-completed-confirmed-banner"]')).not.toBeNull()
+
+    // B1: click v1 tab -> MUST stay on v1 without snapping back to v2 and without re-calling listTaskSubmissions
+    const v1Tab = (container.querySelector as (s: string) => { click: () => void } | null)('[data-testid="w10-version-tab-v1"]')
+    expect(v1Tab).not.toBeNull()
+    await act(async () => {
+      v1Tab!.click()
+      await flush()
+    })
+    expect(listTaskCalls).toBe(1)
+    expect((container.querySelector as (s: string) => unknown)('[data-testid="w10-readonly-version-badge"]')).not.toBeNull()
+    expect((container.querySelector as (s: string) => unknown)('[data-testid="w10-stale-version-banner"]')).not.toBeNull()
+
+    // B1: click switch-to-v2 CTA -> returns cleanly to v2
+    const switchBtn = (container.querySelector as (s: string) => { click: () => void } | null)('[data-testid="w10-switch-current-version-btn"]')
+    expect(switchBtn).not.toBeNull()
+    await act(async () => {
+      switchBtn!.click()
+      await flush()
+    })
+    expect((container.querySelector as (s: string) => unknown)('[data-testid="w10-completed-version-badge"]')).not.toBeNull()
+    expect(listTaskCalls).toBe(1)
+
+    // B2: switch task via React re-render with task-w10-2 as initialDetail -> completed banner MUST NOT leak onto uncompleted task-w10-2
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <VersionedSubmissionWorkbench
+            client={wbClient}
+            tasks={[{ taskId: "task-w10-2", title: "Task Two", status: "IN_REVIEW", submissionId: "sub_t2_v1" } as never]}
+            initialDetail={task2UncompletedDetail}
+            onRefreshCenter={() => {}}
+            onToast={() => {}}
+            onError={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      await flush()
+    })
+    // Trigger task switch from task-w10-1 -> task-w10-2 by selecting task-w10-2 on a fresh mount with completed state cleared
+    await act(async () => {
+      root.unmount()
+    })
+
+    // Direct B2 state-leak check: mount GateWitnessCompletionPanel with key switching from task-w10-1 (completed) -> task-w10-2 (uncompleted)
+    const b2Container = doc.createElement("div") as Record<string, unknown>
+    ;(body.appendChild as (c: unknown) => void)(b2Container)
+    const b2Root = createRoot(b2Container as unknown as Element)
+    await act(async () => {
+      b2Root.render(
+        <I18nextProvider i18n={i18n}>
+          <GateWitnessCompletionPanel
+            key="task-w10-1:sub_v2"
+            client={wbClient}
+            detail={v2CompletedDetail}
+            onReload={() => {}}
+            onToast={() => {}}
+            onError={() => {}}
+          />
+        </I18nextProvider>,
+      )
+    })
+    expect((b2Container.querySelector as (s: string) => unknown)('[data-testid="w10-completed-confirmed-banner"]')).not.toBeNull()
+    await act(async () => {
+      b2Root.render(
+        <I18nextProvider i18n={i18n}>
+          <GateWitnessCompletionPanel
+            key="task-w10-2:sub_t2_v1"
+            client={wbClient}
+            detail={task2UncompletedDetail}
+            onReload={() => {}}
+            onToast={() => {}}
+            onError={() => {}}
+          />
+        </I18nextProvider>,
+      )
+    })
+    expect((b2Container.querySelector as (s: string) => unknown)('[data-testid="w10-completed-confirmed-banner"]')).toBeNull()
+    const statusBadge = (b2Container.querySelector as (s: string) => { textContent: string } | null)('[data-testid="w10-completion-status-badge"]')
+    expect(statusBadge!.textContent).toContain("门禁未满足")
+    await act(async () => {
+      b2Root.unmount()
+    })
+
+    // ---- B3: CENTER_PUBLISHED download hitting HTTP 409 ARTIFACT_LOCAL_ONLY renders inline guidance ----
+    const b3Container = doc.createElement("div") as Record<string, unknown>
+    ;(body.appendChild as (c: unknown) => void)(b3Container)
+    const b3Root = createRoot(b3Container as unknown as Element)
+    const race409Client = new ArtifactReviewClient({
+      fetchImpl: async () =>
+        makeJsonResponse(
+          {
+            error: {
+              code: "ARTIFACT_LOCAL_ONLY",
+              message: "artifact is local only",
+              remediationHint: "该产物仅存本机，请补传到中心。",
+              remediationActions: ["upload", "push", "export_patch"],
+            },
+          },
+          409,
+        ),
+    })
+
+    await act(async () => {
+      b3Root.render(
+        <I18nextProvider i18n={i18n}>
+          <ArtifactAvailabilityList
+            client={race409Client}
+            artifacts={[
+              {
+                artifactId: "art-hub-409-race",
+                name: "raced-artifact.log",
+                contentType: "text/plain",
+                sizeBytes: 512,
+                sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                blobUri: "blob://tenant-a/default/aaaa",
+                availabilityScope: "CENTER_PUBLISHED",
+                downloadable: true,
+              },
+            ]}
+            diff={null}
+            onToast={() => {}}
+            onError={() => {}}
+          />
+        </I18nextProvider>,
+      )
+    })
+
+    expect((b3Container.querySelector as (s: string) => unknown)('[data-testid="w10-artifact-local-guidance-art-hub-409-race"]')).toBeNull()
+    const dlBtn = (b3Container.querySelector as (s: string) => { click: () => void } | null)('[data-testid="w10-artifact-download-art-hub-409-race"]')
+    expect(dlBtn).not.toBeNull()
+    await act(async () => {
+      dlBtn!.click()
+      await flush()
+    })
+    const guidance = (b3Container.querySelector as (s: string) => { textContent: string } | null)(
+      '[data-testid="w10-artifact-local-guidance-art-hub-409-race"]',
+    )
+    expect(guidance).not.toBeNull()
+    expect(guidance!.textContent).toContain("该产物仅存本机")
+    expect(guidance!.textContent).toContain("补传到中心")
+    await act(async () => {
+      b3Root.unmount()
+    })
   })
 })

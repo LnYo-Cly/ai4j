@@ -98,7 +98,7 @@ export function ArtifactAvailabilityList({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-mono text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                      <span className="truncate font-mono text-[14px] font-medium text-[var(--ai4j-text-primary)]">
                         {art.name}
                       </span>
                       <ScopeBadge scope={scope} artifactId={art.artifactId} />
@@ -132,11 +132,11 @@ export function ArtifactAvailabilityList({
                   )}
                 </div>
 
-                {scope === "LOCAL_ONLY" && (
+                {(scope === "LOCAL_ONLY" || Boolean(localErrorById[art.artifactId])) && (
                   <div
                     data-testid={`w10-artifact-local-guidance-${art.artifactId}`}
                     role="status"
-                    className="flex flex-col gap-1.5 rounded-[var(--ai4j-radius-sm)] border border-[var(--radix-amber-6)] bg-[var(--radix-amber-2)] px-2.5 py-2 text-[12px] text-[var(--radix-amber-11)]"
+                    className="flex flex-col gap-1.5 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-2.5 py-2 text-[12px] text-[var(--ai4j-warning)]"
                   >
                     <div className="flex items-center gap-1.5 font-medium">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -161,7 +161,7 @@ export function ArtifactAvailabilityList({
           className="flex flex-col gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+            <div className="flex items-center gap-1.5 text-[14px] font-medium text-[var(--ai4j-text-primary)]">
               <FileCode2 className="h-3.5 w-3.5 text-[var(--ai4j-text-secondary)]" />
               <span>{t("artifactReview.artifacts.diffTitle")}</span>
               {diff.fromVersion > 0 && (
@@ -186,9 +186,9 @@ export function ArtifactAvailabilityList({
             <pre className="max-h-48 overflow-auto rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-2 font-mono text-[12px] leading-relaxed">
               {diff.diffText.split("\n").map((line, idx) => {
                 const lineCls = line.startsWith("+") && !line.startsWith("+++")
-                  ? "bg-[var(--ai4j-diff-add-bg)] text-[var(--ai4j-diff-add-text)]"
+                  ? "bg-[var(--ai4j-diff-added-bg)] text-[var(--ai4j-diff-added)]"
                   : line.startsWith("-") && !line.startsWith("---")
-                    ? "bg-[var(--ai4j-diff-del-bg)] text-[var(--ai4j-diff-del-text)]"
+                    ? "bg-[var(--ai4j-diff-removed-bg)] text-[var(--ai4j-diff-removed)]"
                     : "text-[var(--ai4j-text-secondary)]"
                 return (
                   <div key={idx} className={`px-1 ${lineCls}`}>

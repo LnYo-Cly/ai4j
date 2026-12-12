@@ -130,7 +130,7 @@ export function IndependentReviewCard({
         <div
           data-testid="w10-stale-version-banner"
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--radix-amber-6)] bg-[var(--radix-amber-2)] px-3 py-2 text-[12px] text-[var(--radix-amber-11)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]"
         >
           <span className="flex items-center gap-1.5 font-medium">
             <Lock className="h-3.5 w-3.5 shrink-0" />
@@ -153,7 +153,7 @@ export function IndependentReviewCard({
         <div
           data-testid="w10-self-review-error"
           role="alert"
-          className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--radix-red-6)] bg-[var(--radix-red-2)] px-3 py-2 text-[12px] font-medium text-[var(--radix-red-11)]"
+          className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] font-medium text-[var(--ai4j-danger)]"
         >
           <ShieldAlert className="h-4 w-4 shrink-0" />
           <span>{selfReviewError}</span>
@@ -164,7 +164,7 @@ export function IndependentReviewCard({
         <div
           data-testid="w10-stale-review-error"
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--radix-amber-6)] bg-[var(--radix-amber-2)] px-3 py-2 text-[12px] text-[var(--radix-amber-11)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]"
         >
           <span className="flex items-center gap-1.5 font-medium">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

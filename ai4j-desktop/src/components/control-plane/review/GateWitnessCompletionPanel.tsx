@@ -216,7 +216,7 @@ export function GateWitnessCompletionPanel({
         <div
           data-testid="w10-gate-unsatisfied-error"
           role="alert"
-          className="flex flex-col gap-1.5 rounded-[var(--ai4j-radius-md)] border border-[var(--radix-red-6)] bg-[var(--radix-red-2)] px-3 py-2 text-[12px] text-[var(--radix-red-11)]"
+          className="flex flex-col gap-1.5 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
         >
           <div className="flex items-center gap-1.5 font-medium">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -236,7 +236,7 @@ export function GateWitnessCompletionPanel({
         <div
           data-testid="w10-pending-receipt-banner"
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--radix-amber-6)] bg-[var(--radix-amber-2)] px-3 py-2 text-[12px] text-[var(--radix-amber-11)]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]"
         >
           <div className="flex flex-col gap-0.5">
             <span className="font-medium">{t("artifactReview.completion.pendingReceipt")}</span>
@@ -260,7 +260,7 @@ export function GateWitnessCompletionPanel({
       {isCompleted ? (
         <div
           data-testid="w10-completed-confirmed-banner"
-          className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--radix-green-6)] bg-[var(--radix-green-2)] px-3 py-2 text-[12px] font-medium text-[var(--radix-green-11)]"
+          className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-success-border)] bg-[var(--ai4j-success-soft)] px-3 py-2 text-[12px] font-medium text-[var(--ai4j-success)]"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{t("artifactReview.completion.completedMeta")}</span>
