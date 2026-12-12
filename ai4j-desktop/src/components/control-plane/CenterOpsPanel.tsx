@@ -66,6 +66,8 @@ export function CenterOpsPanel({
   const [selectedTaskByProfile, setSelectedTaskByProfile] = useState<Record<string, string | null>>({})
   const [bindDialogOpen, setBindDialogOpen] = useState(false)
   const bodyCacheRef = useRef(new CenterScopedBodyCache())
+  const connectivityRef = useRef<Record<string, CenterConnectivityStatus>>({ ...(initialConnectivityByCenter ?? {}) })
+  const boundCenterIdByProfileRef = useRef<Record<string, string>>({})
   const probeConsumedRef = useRef(false)
   const prevBoundRef = useRef(boundScope)
   const patchUi = useCallback((patch: Partial<typeof ui>) => setUi((u) => ({ ...u, ...patch })), [])
@@ -95,15 +97,38 @@ export function CenterOpsPanel({
     saveCenterProfiles(profiles, activeProfileId)
   }, [])
   const saveProfile = (profile: CenterProfile) => persistProfiles(upsertCenterProfile(profState.profiles, profile), profile.id)
-  const markConnectivity = useCallback((centerId: string, status: CenterConnectivityStatus) => {
-    setConnectivityByCenter((prev) => {
-      if (prev[centerId] === status) return prev
+  const markConnectivity = useCallback((centerId: string, status: CenterConnectivityStatus, errorMsg?: string) => {
+    if (connectivityRef.current[centerId] === status) return
+    connectivityRef.current = { ...connectivityRef.current, [centerId]: status }
+    setConnectivityByCenter((prev) => (prev[centerId] === status ? prev : { ...prev, [centerId]: status }))
+    if (status !== "connected" && status !== "disconnected") return
+    const idsToSync = Array.from(new Set([centerId, boundCenterIdByProfileRef.current[centerId]].filter((x): x is string => Boolean(x && x.trim()))))
+    if (daemonClient && typeof daemonClient.request === "function") {
+      void Promise.all(
+        idsToSync.map((id) =>
+          daemonClient.request("POST", "/harness/center/connectivity", {
+            centerId: id,
+            reachable: status === "connected",
+            error: status === "disconnected" ? errorMsg : undefined,
+          }).catch(() => undefined),
+        ),
+      ).finally(() => {
+        emitCenterBindingsUpdated()
+      })
+    } else {
       emitCenterBindingsUpdated()
-      return { ...prev, [centerId]: status }
-    })
-  }, [])
-  const clearRevokedScopeState = useCallback((info: { code: string; message: string; purgedCount: number }) => {
-    setAccessRevokedByScope((prev) => ({ ...prev, [activeScopeKey]: info }))
+    }
+  }, [daemonClient])
+  const clearRevokedScopeState = useCallback((info: { code: string; message: string; purgedCount: number; status?: number; projectId?: string }) => {
+    const targetPid = info.projectId?.trim() || activeScopeTuple.projectId
+    const targetScopeKey = info.projectId?.trim()
+      ? buildProjectScopeKey({ ...activeScopeTuple, projectId: targetPid })
+      : activeScopeKey
+    setAccessRevokedByScope((prev) => ({
+      ...prev,
+      [activeScopeKey]: info,
+      ...(targetScopeKey !== activeScopeKey ? { [targetScopeKey]: info } : {}),
+    }))
     setState((prev) => ({
       ...prev,
       works: createEmptyPage(),
@@ -111,7 +136,21 @@ export function CenterOpsPanel({
       executions: createEmptyPage(),
       agenda: null,
     }))
-  }, [activeScopeKey])
+    if (daemonClient && typeof daemonClient.request === "function") {
+      const centerIds = Array.from(new Set([activeProfile.id, boundCenterIdByProfileRef.current[activeProfile.id]].filter((x): x is string => Boolean(x && x.trim()))))
+      for (const cid of centerIds) {
+        void daemonClient.request("POST", "/harness/center/bindings/purge-cache", {
+          scopeKey: cid === activeProfile.id ? targetScopeKey : undefined,
+          centerId: cid,
+          tenantId: activeScopeTuple.tenantId,
+          projectId: targetPid,
+          httpStatus: info.status ?? 403,
+          errorCode: info.code,
+          reason: info.message,
+        }).catch(() => undefined)
+      }
+    }
+  }, [activeProfile.id, activeScopeKey, activeScopeTuple, daemonClient])
   const handleCenterError = useCallback((err: unknown, entityId?: string | null) => {
     const purge = purgeScopeOnAuthFailure(bodyCacheRef.current, activeScopeTuple, err)
     if (purge.purged) {
@@ -119,10 +158,11 @@ export function CenterOpsPanel({
         code: purge.errorCode || "MEMBER_NOT_ACTIVE",
         message: err instanceof Error ? err.message : String(err),
         purgedCount: purge.purgedCount,
+        status: err instanceof CenterApiError ? err.status : 403,
       })
     }
     const isDisconnected = !(err instanceof CenterApiError) || err.status === 503 || err.errorCode === "CENTER_UNREACHABLE"
-    if (isDisconnected) markConnectivity(activeProfile.id, "disconnected")
+    if (isDisconnected) markConnectivity(activeProfile.id, "disconnected", err instanceof Error ? err.message : String(err))
     setState((prev) => {
       const next = recordCenterConflict(prev, err, entityId)
       return isDisconnected ? { ...next, sseStatus: "disconnected" } : next
@@ -360,9 +400,9 @@ export function CenterOpsPanel({
         </div>
       ) : ui.subTab === "members" ? (
         <ProjectMemberPanel
-          key={`${activeProfile.id}:${activeScope || "default"}`}
+          key={activeProfile.id}
           client={client}
-          projectId={activeScope || "default"}
+          projectId={currentScopeFilter}
           activeScope={activeScopeTuple}
           bodyCache={bodyCacheRef.current}
           onProjectIdChange={setCurrentScopeFilter}
@@ -419,6 +459,9 @@ export function CenterOpsPanel({
         onFetchBindingSpec={(pid) => client.getProjectBindingSpec(pid)}
         onBindProject={handleDefaultBindProject}
         onBound={(entry, res) => {
+          if (entry?.centerId) {
+            boundCenterIdByProfileRef.current[activeProfile.id] = entry.centerId
+          }
           emitCenterBindingsUpdated()
           onProjectBound?.(entry, res)
         }}

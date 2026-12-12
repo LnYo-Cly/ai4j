@@ -85,10 +85,8 @@ export const { zh: centerW08Zh, en: centerW08En } = expandDotNamespaces({
 
     "members.roles.ADMIN": ["管理员（ADMIN）", "Admin"],
     "members.roles.PROJECT_LEAD": ["项目负责人（PROJECT_LEAD）", "Project Lead"],
-    "members.roles.CONTRIBUTOR": ["协作者（CONTRIBUTOR）", "Contributor"],
-    "members.roles.MEMBER": ["成员（MEMBER）", "Member"],
     "members.roles.REVIEWER": ["审阅者（REVIEWER）", "Reviewer"],
-    "members.roles.VIEWER": ["只读成员（VIEWER）", "Viewer"],
+    "members.roles.MEMBER": ["成员（MEMBER）", "Member"],
 
     "fleet.separationNotice": ["设备入网与项目成员身份相互独立：设备需单独通过邀请码注册并经审批后方可领单。", "Device onboarding is verified independently from project member roles."],
     "fleet.enrollTitle": ["边缘设备凭邀请码入网", "Enroll Edge Device"],

@@ -30,6 +30,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -346,6 +347,22 @@ public class W08MultiCenterBindingIsolationTest {
             java.util.Map<String, Object> binding = (java.util.Map<String, Object>) resp.payload.get("binding");
             assertEquals("center-live", binding.get("centerId"));
             assertEquals("sha256:abc123", binding.get("repoFingerprint"));
+
+            // N3: Binding persisted remoteCenterBinding in ProjectIsolationPolicyStore; unbinding MUST clear it on disk
+            ProjectIsolationPolicyStore policyAfterBind = new ProjectIsolationPolicyStore(cleanWs);
+            assertTrue(policyAfterBind.isRemoteCenterBound());
+            assertEquals("center-live", policyAfterBind.getRemoteCenterBinding().getCenterId());
+
+            ObjectNode unbindBody = CliJson.newObject();
+            unbindBody.put("scopeKey", String.valueOf(resp.payload.get("scopeKey")));
+            HarnessCenterBindingRoutes.Response unbindResp = routes.handleHttp(
+                    "POST", "/harness/center/bindings/unbind", Collections.<String, String>emptyMap(), unbindBody, cleanWs);
+            assertEquals(200, unbindResp.status);
+            assertEquals(Boolean.TRUE, unbindResp.payload.get("removed"));
+            ProjectIsolationPolicyStore policyAfterUnbind = new ProjectIsolationPolicyStore(cleanWs);
+            assertFalse("Unbinding must clear stale remoteCenterBinding from ProjectIsolationPolicyStore",
+                    policyAfterUnbind.isRemoteCenterBound());
+            assertNull(policyAfterUnbind.getRemoteCenterBinding());
         } finally {
             mockCenter.stop(0);
         }

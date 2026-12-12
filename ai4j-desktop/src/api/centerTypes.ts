@@ -136,7 +136,7 @@ export interface CenterNodeEnrollPayload {
   tags?: string[]; allowedAgents?: string[]; allowedScopeKeys?: string[]
 }
 
-export type ProjectMemberRole = "ADMIN" | "PROJECT_LEAD" | "CONTRIBUTOR" | "MEMBER" | "REVIEWER" | "VIEWER" | string
+export type ProjectMemberRole = "ADMIN" | "PROJECT_LEAD" | "REVIEWER" | "MEMBER"
 export type ProjectMemberStatus = "PENDING_APPROVAL" | "ACTIVE" | "REVOKED" | string
 export type ProjectInviteStatus = "PENDING" | "ACCEPTED" | "EXPIRED" | "REVOKED" | string
 

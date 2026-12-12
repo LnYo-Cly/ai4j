@@ -304,13 +304,17 @@ public final class CenterBindingRegistryStore {
         if (key == null) return false;
         synchronized (lock) {
             reloadIfChangedLocked();
-            if (bindingsByScope.remove(key) != null) {
-                cacheByScope.remove(key);
-                draftsByScope.remove(key);
-                saveLocked();
-                return true;
+            CenterBindingRecord removed = bindingsByScope.remove(key);
+            if (removed == null) return false;
+            cacheByScope.remove(key);
+            draftsByScope.remove(key);
+            saveLocked();
+            Path ws = removed.getWorkspacePath() == null ? null : Paths.get(removed.getWorkspacePath());
+            if (ws != null && Files.isDirectory(ws)) {
+                ProjectIsolationPolicyStore policy = new ProjectIsolationPolicyStore(ws);
+                if (Files.exists(policy.getPolicyFile())) policy.setRemoteCenterBinding(null);
             }
-            return false;
+            return true;
         }
     }
 
@@ -332,17 +336,11 @@ public final class CenterBindingRegistryStore {
     public CenterBindingRecord findByScopeKey(String scopeKey) {
         String key = trimToNull(scopeKey);
         if (key == null) return null;
-        synchronized (lock) {
-            reloadIfChangedLocked();
-            return bindingsByScope.get(key);
-        }
+        synchronized (lock) { reloadIfChangedLocked(); return bindingsByScope.get(key); }
     }
 
     public CenterBindingRecord findByWorkspacePath(String workspacePath) {
-        synchronized (lock) {
-            reloadIfChangedLocked();
-            return findByWorkspacePathLocked(workspacePath);
-        }
+        synchronized (lock) { reloadIfChangedLocked(); return findByWorkspacePathLocked(workspacePath); }
     }
 
     public CenterConnectivityState setCenterReachable(String centerId, boolean reachable, String errorMessage) {

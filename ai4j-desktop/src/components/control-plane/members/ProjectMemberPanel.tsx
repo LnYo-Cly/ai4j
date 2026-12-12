@@ -24,10 +24,8 @@ import {
 const MEMBER_ROLES: readonly ProjectMemberRole[] = [
   "ADMIN",
   "PROJECT_LEAD",
-  "CONTRIBUTOR",
-  "MEMBER",
   "REVIEWER",
-  "VIEWER",
+  "MEMBER",
 ] as const
 
 const STATUS_VARIANT = {
@@ -51,7 +49,7 @@ export interface ProjectMemberPanelProps {
   bodyCache: CenterScopedBodyCache
   initialMembers?: ProjectMemberRecord[]
   onProjectIdChange?: (projectId: string) => void
-  onAccessRevoked?: (info: { code: string; message: string; purgedCount: number }) => void
+  onAccessRevoked?: (info: { code: string; message: string; purgedCount: number; status?: number; projectId?: string }) => void
   onToast: (msg: string) => void
 }
 
@@ -66,7 +64,7 @@ export function ProjectMemberPanel({
   onToast,
 }: ProjectMemberPanelProps) {
   const { t } = useTranslation()
-  const [activeProject, setActiveProject] = useState(projectId)
+  const [activeProject, setActiveProject] = useState(() => (projectId || "").trim() || "default")
   const [members, setMembers] = useState<ProjectMemberRecord[]>(initialMembers ?? [])
   const [privateIsolated, setPrivateIsolated] = useState(true)
   const [loading, setLoading] = useState(false)
@@ -83,20 +81,23 @@ export function ProjectMemberPanel({
   const [latestRevoke, setLatestRevoke] = useState<ProjectMemberRevokeResponse | null>(null)
   const [revokedNotice, setRevokedNotice] = useState<{ code: string; message: string; purgedCount: number } | null>(null)
   const acceptInputRef = useRef<HTMLInputElement | null>(null)
+  const lastNotifiedProjectRef = useRef<string | null>(null)
+  const prevExternalProjectRef = useRef(projectId)
+  const didAutoLoadRef = useRef(false)
   const { copiedKey, copy } = useClipboardCopy(onToast, t("common.copied"))
 
-  useEffect(() => {
-    setActiveProject(projectId)
-  }, [projectId])
-
   const handleFailure = useCallback(
-    (err: unknown) => {
-      const purge = purgeScopeOnAuthFailure(bodyCache, activeScope, err)
+    (err: unknown, pidOverride?: string) => {
+      const pid = (pidOverride ?? activeProject).trim() || activeScope.projectId
+      const effectiveScope: ProjectScopeTuple = { ...activeScope, projectId: pid }
+      const purge = purgeScopeOnAuthFailure(bodyCache, effectiveScope, err)
       if (purge.purged) {
         const info = {
           code: purge.errorCode || "MEMBER_NOT_ACTIVE",
           message: err instanceof Error ? err.message : String(err),
           purgedCount: purge.purgedCount,
+          status: err instanceof CenterApiError ? err.status : 403,
+          projectId: pid ?? undefined,
         }
         setMembers([])
         setIssuedInvite(null)
@@ -106,7 +107,7 @@ export function ProjectMemberPanel({
       }
       return false
     },
-    [activeScope, bodyCache, onAccessRevoked],
+    [activeProject, activeScope, bodyCache, onAccessRevoked],
   )
 
   const refreshMembers = useCallback(
@@ -119,9 +120,9 @@ export function ProjectMemberPanel({
         setMembers(res.members ?? [])
         setPrivateIsolated(res.privateSessionsIsolated !== false)
         setRevokedNotice(null)
-        bodyCache.set(activeScope, "members", res.members ?? [])
+        bodyCache.set({ ...activeScope, projectId: pid }, "members", res.members ?? [])
       } catch (err) {
-        if (!handleFailure(err)) {
+        if (!handleFailure(err, pid)) {
           onToast(err instanceof Error ? err.message : String(err))
         }
       } finally {
@@ -132,10 +133,27 @@ export function ProjectMemberPanel({
   )
 
   useEffect(() => {
-    if (initialMembers || !activeProject.trim()) return
-    void refreshMembers(activeProject)
+    if (lastNotifiedProjectRef.current === projectId) {
+      lastNotifiedProjectRef.current = null
+      prevExternalProjectRef.current = projectId
+      return
+    }
+    if (projectId !== prevExternalProjectRef.current) {
+      prevExternalProjectRef.current = projectId
+      setActiveProject(projectId)
+      if (!initialMembers && projectId.trim()) {
+        void refreshMembers(projectId)
+      }
+    }
+  }, [initialMembers, projectId, refreshMembers])
+
+  useEffect(() => {
+    if (didAutoLoadRef.current || initialMembers) return
+    didAutoLoadRef.current = true
+    const pid = activeProject.trim()
+    if (pid) void refreshMembers(pid)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProject])
+  }, [])
 
   const handleCreateInvite = async () => {
     const pid = activeProject.trim()
@@ -242,12 +260,17 @@ export function ProjectMemberPanel({
             data-testid="project-member-project-input"
             value={activeProject}
             onChange={(e) => {
-              setActiveProject(e.target.value)
-              onProjectIdChange?.(e.target.value)
+              const nextVal = e.target.value
+              lastNotifiedProjectRef.current = nextVal
+              setActiveProject(nextVal)
+              onProjectIdChange?.(nextVal)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && activeProject.trim()) void refreshMembers()
             }}
             className="h-7 w-40 bg-[var(--ai4j-surface-elevated)] font-mono text-[12px]"
           />
-          <Button size="sm" variant="ghost" disabled={loading || !activeProject.trim()} onClick={() => void refreshMembers()}>
+          <Button size="sm" variant="ghost" data-testid="project-member-refresh" disabled={loading || !activeProject.trim()} onClick={() => void refreshMembers()}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
             <span>{t("centerW08.members.loadBtn")}</span>
           </Button>

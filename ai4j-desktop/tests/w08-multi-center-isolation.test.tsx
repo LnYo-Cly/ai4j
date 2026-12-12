@@ -367,19 +367,19 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
 
         if (url.endsWith("/nodes/enroll")) return jsonResp({ nodeId: "edge-mac-1", status: "PENDING_APPROVAL" })
         if (url.endsWith("/projects/proj-app/invites")) {
-          return jsonResp({ invite: { inviteId: "inv-1", projectId: "proj-app", role: "CONTRIBUTOR", status: "PENDING", expiresAtEpochMs: 9999999999999 }, token: "tok-one-time", expiresAtEpochMs: 9999999999999 })
+          return jsonResp({ invite: { inviteId: "inv-1", projectId: "proj-app", role: "MEMBER", status: "PENDING", expiresAtEpochMs: 9999999999999 }, token: "tok-one-time", expiresAtEpochMs: 9999999999999 })
         }
         if (url.endsWith("/projects/invites/tok-expired/accept")) {
           return jsonResp({ errorCode: "INVITE_EXPIRED", message: "Invite expired", reinviteHint: "Ask an ADMIN to issue a fresh invite." }, 410)
         }
         if (url.endsWith("/projects/invites/tok-valid/accept")) {
-          return jsonResp({ member: { tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "CONTRIBUTOR", status: "PENDING_APPROVAL" }, projectId: "proj-app", principalId: "user-bob", role: "CONTRIBUTOR", status: "PENDING_APPROVAL", grantGeneration: 1 })
+          return jsonResp({ member: { tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "MEMBER", status: "PENDING_APPROVAL" }, projectId: "proj-app", principalId: "user-bob", role: "MEMBER", status: "PENDING_APPROVAL", grantGeneration: 1 })
         }
         if (url.includes("/projects/proj-app/members?")) {
-          return jsonResp({ tenantId: "tenant-alpha", projectId: "proj-app", count: 1, members: [{ tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "CONTRIBUTOR", status: "PENDING_APPROVAL" }], privateSessionsIsolated: true })
+          return jsonResp({ tenantId: "tenant-alpha", projectId: "proj-app", count: 1, members: [{ tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "MEMBER", status: "PENDING_APPROVAL" }], privateSessionsIsolated: true })
         }
         if (url.endsWith("/projects/proj-app/members/user-bob/approve")) {
-          return jsonResp({ member: { tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "CONTRIBUTOR", status: "ACTIVE" }, approved: true })
+          return jsonResp({ member: { tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "MEMBER", status: "ACTIVE" }, approved: true })
         }
         if (url.endsWith("/projects/proj-app/members/user-bob/role")) {
           return jsonResp({ member: { tenantId: "tenant-alpha", projectId: "proj-app", principalId: "user-bob", role: "REVIEWER", status: "ACTIVE" } })
@@ -404,7 +404,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
     expect(calls[0].headers.Authorization).toBeUndefined()
     expect(calls[0].headers["X-Ai4j-Protocol-Version"]).toBe("1")
 
-    const issued = await client.createProjectInvite("proj-app", { role: "CONTRIBUTOR", ttlSeconds: 3600, requiresApproval: true })
+    const issued = await client.createProjectInvite("proj-app", { role: "MEMBER", ttlSeconds: 3600, requiresApproval: true })
     expect(issued.token).toBe("tok-one-time")
 
     let expiredErr: unknown = null
@@ -502,20 +502,20 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
     cache.set(scopeA, "tasks", [{ taskId: "t-cached-1", title: "Sensitive cached body" }])
 
     const initialMembers: ProjectMemberRecord[] = [
-      { tenantId: "t1", projectId: "proj-app", principalId: "user-alice", displayName: "Alice", role: "CONTRIBUTOR", status: "PENDING_APPROVAL", boundDeviceIds: ["dev-a1"] },
+      { tenantId: "t1", projectId: "proj-app", principalId: "user-alice", displayName: "Alice", role: "MEMBER", status: "PENDING_APPROVAL", boundDeviceIds: ["dev-a1"] },
     ]
     let revokeCalled = false
     let revokedNotified = false
     const fakeClient = {
       createProjectInvite: async () => ({
-        invite: { inviteId: "inv-new", tenantId: "t1", projectId: "proj-app", role: "CONTRIBUTOR", status: "PENDING", expiresAtEpochMs: Date.now() + 3600_000 },
+        invite: { inviteId: "inv-new", tenantId: "t1", projectId: "proj-app", role: "MEMBER", status: "PENDING", expiresAtEpochMs: Date.now() + 3600_000 },
         token: "tok-fresh-123", expiresAtEpochMs: Date.now() + 3600_000,
       }),
       acceptProjectInvite: async (tok: string) => {
         if (tok === "tok-expired") {
           throw new CenterApiError(410, { errorCode: "INVITE_EXPIRED", message: "Invite expired", reinviteHint: "Ask admin for a fresh invite" })
         }
-        return { member: initialMembers[0], projectId: "proj-app", principalId: "user-alice", role: "CONTRIBUTOR", status: "PENDING_APPROVAL" }
+        return { member: initialMembers[0], projectId: "proj-app", principalId: "user-alice", role: "MEMBER", status: "PENDING_APPROVAL" }
       },
       listProjectMembers: async () => {
         if (revokeCalled) {
@@ -524,7 +524,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
         return { tenantId: "t1", projectId: "proj-app", count: initialMembers.length, members: initialMembers, privateSessionsIsolated: true }
       },
       approveProjectMember: async () => ({ member: { ...initialMembers[0], status: "ACTIVE" }, approved: true }),
-      changeProjectMemberRole: async (_p: string, _u: string, b: { role: string }) => ({ member: { ...initialMembers[0], status: "ACTIVE", role: b.role } }),
+      changeProjectMemberRole: async (_p: string, _u: string, b: { role: ProjectMemberRecord["role"] }) => ({ member: { ...initialMembers[0], status: "ACTIVE", role: b.role } }),
       revokeProjectMember: async (): Promise<ProjectMemberRevokeResponse> => ({
         member: { ...initialMembers[0], status: "REVOKED" },
         sessionsRevoked: true, rbacGrantsRevoked: true, blockedDeviceIds: ["dev-a1"],
@@ -546,6 +546,12 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
         />
       </I18nextProvider>,
       async ({ doc }) => {
+        // F1: Role selectors strictly expose the 4 valid W07 backend roles (no CONTRIBUTOR / VIEWER)
+        const inviteRoles = (doc.querySelector('[data-testid="project-member-invite-role"]')?.querySelectorAll("option") ?? []).map((o) => String(o.value || o.getAttribute("value") || ""))
+        const rowRoles = (doc.querySelector('[data-testid="project-member-role-user-alice"]')?.querySelectorAll("option") ?? []).map((o) => String(o.value || o.getAttribute("value") || ""))
+        expect(inviteRoles).toEqual(["ADMIN", "PROJECT_LEAD", "REVIEWER", "MEMBER"])
+        expect(rowRoles).toEqual(["ADMIN", "PROJECT_LEAD", "REVIEWER", "MEMBER"])
+
         // 1. Expired invite token shows error + retry button -> clears and accepts fresh token
         await changeInput(doc.querySelector('[data-testid="project-member-accept-token"]'), "tok-expired")
         await clickNode(doc.querySelector('[data-testid="project-member-accept-submit"]'))
@@ -949,6 +955,124 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
     expect(CENTER_BINDINGS_UPDATED_EVENT).toBe("ai4j:center-bindings-updated")
     const memberPanelSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/members/ProjectMemberPanel.tsx"), "utf8")
     expect(memberPanelSrc).toContain("bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]")
+  })
+
+  test("F1/F2/F3 closeout-reviewer regressions: ProjectMemberPanel keeps mount/focus/state across typing & clearing, and CenterOpsPanel syncs connectivity & purge-cache to daemon", async () => {
+    const connectivityCalls: Array<Record<string, unknown>> = []
+    const purgeCalls: Array<Record<string, unknown>> = []
+    const memberFetchPaths: string[] = []
+    let mode: "ok" | "offline" | "revoked" = "ok"
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method || "GET"
+      if (mode === "offline" && url.startsWith("https://a.test")) {
+        throw new TypeError("Failed to fetch")
+      }
+      if (url.includes("/auth/methods")) return jsonResp({ methods: [{ providerId: "local", displayName: "Local", authMode: "LOCAL_SINGLE_OWNER", loginSupported: true, logoutSupported: true, tokenRevocationSupported: true, directorySupported: false, multiTenantSupported: true, loginFields: [], metadata: {} }], multiTenant: true, minEdgeProtocolVersion: 1, currentEdgeProtocolVersion: 1 })
+      if (url.includes("/auth/me")) return jsonResp({ principalId: "human:admin", tenantId: "t-a", displayName: "Admin", roles: ["ADMIN"] })
+      if (url.includes("/projects/") && url.includes("/invites") && method === "POST") {
+        return jsonResp({ invite: { inviteId: "inv-keep", tenantId: "t-a", projectId: "default", role: "MEMBER", status: "PENDING", expiresAtEpochMs: Date.now() + 3600_000 }, token: "tok-keep-me", expiresAtEpochMs: Date.now() + 3600_000 })
+      }
+      if (url.includes("/projects/") && url.includes("/members")) {
+        memberFetchPaths.push(url)
+        if (mode === "revoked") return jsonResp({ errorCode: "MEMBER_NOT_ACTIVE", message: "Member revoked" }, 403)
+        return jsonResp({ tenantId: "t-a", projectId: "default", count: 0, members: [], privateSessionsIsolated: true })
+      }
+      if (mode === "revoked" && (url.includes("/works") || url.includes("/tasks") || url.includes("/executions"))) {
+        return jsonResp({ errorCode: "MEMBER_NOT_ACTIVE", message: "Member revoked" }, 403)
+      }
+      if (url.includes("/works") || url.includes("/tasks") || url.includes("/executions")) return jsonResp({ items: [], nextCursor: null, hasMore: false })
+      if (url.includes("/agenda")) return jsonResp({ actorId: "human:admin", awaitingRuling: [], answeredPendingFollowUp: [] })
+      if (url.includes("/nodes")) return jsonResp([])
+      if (url.includes("/events/ticket")) return jsonResp({ ticket: "sse-1" })
+      return jsonResp({})
+    }) as typeof fetch
+    const syncDaemon = {
+      request: async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
+        if (method === "POST" && path === "/harness/center/connectivity") {
+          connectivityCalls.push(body as Record<string, unknown>)
+          return { ok: true } as unknown as T
+        }
+        if (method === "POST" && path === "/harness/center/bindings/purge-cache") {
+          purgeCalls.push(body as Record<string, unknown>)
+          return { ok: true, purged: true } as unknown as T
+        }
+        return {} as T
+      },
+    }
+    let bindingEventsFired = 0
+    const onBindingEvent = () => { bindingEventsFired++ }
+    try {
+      await mountInteractive(
+        <I18nextProvider i18n={i18n}>
+          <CenterOpsPanel
+            daemonClient={syncDaemon}
+            workspacePath="C:/work/center-a/app"
+            initialProfiles={[
+              { id: "center-a", name: "Center A", baseUrl: "https://a.test", basePath: "/api/harness", tenantId: "t-a", accessToken: "tok-a" },
+            ]}
+            onToast={() => {}}
+          />
+        </I18nextProvider>,
+        async ({ doc }) => {
+          window.addEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingEvent)
+          await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+          // Initial connect synced reachable: true to daemon
+          expect(connectivityCalls.some((c) => c.centerId === "center-a" && c.reachable === true)).toBe(true)
+
+          // F2: Switch to Members tab, issue invite, then clear & type multi-char projectId without unmounting or losing state
+          await clickNode(doc.querySelector('[data-testid="center-subtab-members"]'))
+          await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+          expect(memberFetchPaths.length).toBe(1)
+          await clickNode(doc.querySelector('[data-testid="project-member-create-invite"]'))
+          expect(doc.querySelector('[data-testid="project-member-issued-token"]')).not.toBeNull()
+
+          const projectInputBefore = doc.querySelector('[data-testid="project-member-project-input"]') as HTMLInputElement | null
+          expect(projectInputBefore).not.toBeNull()
+          // Clearing input MUST stay "" (no snap back to "default") and keep same mounted DOM node & issuedInvite
+          await changeInput(projectInputBefore, "")
+          const projectInputAfterClear = doc.querySelector('[data-testid="project-member-project-input"]') as HTMLInputElement | null
+          expect(projectInputAfterClear).toBe(projectInputBefore)
+          expect(projectInputAfterClear?.value).toBe("")
+          expect(doc.querySelector('[data-testid="project-member-issued-token"]')).not.toBeNull()
+
+          // Typing multi-character projectId MUST NOT remount or fire per-keystroke GET /members
+          await changeInput(projectInputAfterClear, "p")
+          await changeInput(projectInputAfterClear, "pr")
+          await changeInput(projectInputAfterClear, "proj-beta")
+          const projectInputAfterType = doc.querySelector('[data-testid="project-member-project-input"]') as HTMLInputElement | null
+          expect(projectInputAfterType).toBe(projectInputBefore)
+          expect(projectInputAfterType?.value).toBe("proj-beta")
+          expect(doc.querySelector('[data-testid="project-member-issued-token"]')).not.toBeNull()
+          expect(memberFetchPaths.length).toBe(1) // zero keystroke spam!
+
+          // Explicit Refresh triggers intentional GET /projects/proj-beta/members
+          await clickNode(doc.querySelector('[data-testid="project-member-refresh"]'))
+          expect(memberFetchPaths.length).toBe(2)
+          expect(memberFetchPaths[1]).toContain("/projects/proj-beta/members")
+
+          // F3 (purge-cache): 403 MEMBER_NOT_ACTIVE in ProjectMemberPanel purges daemon cache too
+          mode = "revoked"
+          await clickNode(doc.querySelector('[data-testid="project-member-refresh"]'))
+          await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+          expect(doc.querySelector('[data-testid="project-member-revoked-notice"]')).not.toBeNull()
+          expect(purgeCalls.some((p) => p.centerId === "center-a" && p.projectId === "proj-beta" && p.errorCode === "MEMBER_NOT_ACTIVE" && p.httpStatus === 403)).toBe(true)
+
+          // F3 (connectivity): Center A disconnects on refresh -> syncs POST /harness/center/connectivity { reachable: false } & emits bindings update
+          const eventsBeforeDisconnect = bindingEventsFired
+          mode = "offline"
+          await clickNode(doc.querySelector('[data-testid="center-refresh-btn"]'))
+          await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+          expect(connectivityCalls.some((c) => c.centerId === "center-a" && c.reachable === false)).toBe(true)
+          expect(bindingEventsFired).toBeGreaterThan(eventsBeforeDisconnect)
+
+          window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingEvent)
+        },
+      )
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 
   test("Craft & i18n guardrails: 1:1 zh/en W08 locale parity, Graphite tokens only in new member components, zero Sparkles/transition-all", () => {
