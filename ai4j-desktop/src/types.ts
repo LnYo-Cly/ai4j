@@ -318,7 +318,7 @@ export interface ChatTurn {
   thinking?: string; compact?: CompactCheckpointInfo; contexts?: ContextInjectionItem[]
   tools?: ChatToolCall[]; media?: TurnMediaItem[]; timeline?: ChatTimelineItem[]
   attachments?: TypedBlock[]; streaming?: boolean; meta?: string; error?: string
-  sentSnapshot?: SentMessageSnapshot; failureKind?: TurnFailureKind; reconciling?: boolean; clientRequestId?: string
+  sentSnapshot?: SentMessageSnapshot; failureKind?: TurnFailureKind; serverAccepted?: boolean; reconciling?: boolean; clientRequestId?: string
   turnUsage?: {
     totalTokens?: number; inputTokens?: number; uncachedInputTokens?: number
     cacheReadTokens?: number; outputTokens?: number; model?: string; provider?: string; durationMs?: number

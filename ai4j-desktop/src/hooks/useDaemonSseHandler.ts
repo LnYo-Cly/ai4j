@@ -91,6 +91,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
           reconciling: false,
           error: msg,
           failureKind: partial ? "partial_interrupted" : "not_accepted",
+          serverAccepted: true,
           text: item.text || "",
         }
       }))

@@ -277,7 +277,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
                   type="button"
                   data-testid="turn-retry-original-btn"
                   disabled={p.busy}
-                  onClick={() => p.onRetrySnapshot!(snapshot, { replaceAssistantTurnId: turn.id })}
+                  onClick={() => p.onRetrySnapshot!(snapshot, { replaceAssistantTurnId: turn.id, freshRequestId: Boolean(turn.serverAccepted) })}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-surface-1)] disabled:opacity-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />

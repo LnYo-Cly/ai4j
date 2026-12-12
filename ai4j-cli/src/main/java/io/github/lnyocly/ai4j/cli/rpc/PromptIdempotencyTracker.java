@@ -7,6 +7,7 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -71,7 +72,7 @@ final class PromptIdempotencyTracker {
         }
     }
 
-    private static final class WorkspaceLedger {
+    static final class WorkspaceLedger {
         final Object lock = new Object();
         final LinkedHashMap<String, PromptRecord> byRequestId = new LinkedHashMap<String, PromptRecord>(32, 0.75f, false) {
             @Override
@@ -162,6 +163,9 @@ final class PromptIdempotencyTracker {
                 if ("turn.failed".equals(name) || "error".equals(name)) {
                     String turnId = str(data.get("turnId"));
                     PromptRecord rec = findActiveRecord(turnId);
+                    if (rec == null) {
+                        rec = pollPendingPreStart();
+                    }
                     if (rec != null) {
                         rec.status = "failed";
                         String msg = str(data.get("message"));
@@ -174,9 +178,20 @@ final class PromptIdempotencyTracker {
                     Object busyObj = data.get("busy");
                     if (Boolean.FALSE.equals(busyObj)) {
                         for (PromptRecord rec : byRequestId.values()) {
-                            if ("running".equals(rec.status)) {
+                            if ("running".equals(rec.status) || "accepted".equals(rec.status)) {
                                 rec.status = "aborted";
                                 rec.updatedAtMs = now;
+                            }
+                        }
+                        Iterator<PromptRecord> it = awaitingTurnStart.iterator();
+                        while (it.hasNext()) {
+                            PromptRecord pending = it.next();
+                            if ("accepted".equals(pending.status)) {
+                                pending.status = "aborted";
+                                pending.updatedAtMs = now;
+                                it.remove();
+                            } else if ("aborted".equals(pending.status) || "failed".equals(pending.status) || "completed".equals(pending.status)) {
+                                it.remove();
                             }
                         }
                     }
@@ -184,7 +199,40 @@ final class PromptIdempotencyTracker {
             }
         }
 
+        private PromptRecord pollPendingPreStart() {
+            if (awaitingTurnStart.isEmpty()) {
+                return null;
+            }
+            Iterator<PromptRecord> it = awaitingTurnStart.iterator();
+            while (it.hasNext()) {
+                PromptRecord candidate = it.next();
+                if ("accepted".equals(candidate.status)) {
+                    it.remove();
+                    return candidate;
+                }
+            }
+            Iterator<PromptRecord> qIt = awaitingTurnStart.iterator();
+            while (qIt.hasNext()) {
+                PromptRecord candidate = qIt.next();
+                if ("queued".equals(candidate.status)) {
+                    qIt.remove();
+                    return candidate;
+                }
+            }
+            return null;
+        }
+
         private PromptRecord pollMatchingPending(String input) {
+            if (awaitingTurnStart.isEmpty()) {
+                return null;
+            }
+            Iterator<PromptRecord> prune = awaitingTurnStart.iterator();
+            while (prune.hasNext()) {
+                PromptRecord item = prune.next();
+                if (!"accepted".equals(item.status) && !"queued".equals(item.status)) {
+                    prune.remove();
+                }
+            }
             if (awaitingTurnStart.isEmpty()) {
                 return null;
             }
@@ -219,7 +267,7 @@ final class PromptIdempotencyTracker {
     private final Map<TuiBridgeService, WorkspaceLedger> ledgers = Collections.synchronizedMap(
             new IdentityHashMap<TuiBridgeService, WorkspaceLedger>());
 
-    private WorkspaceLedger ledgerFor(TuiBridgeService service) {
+    WorkspaceLedger ledgerFor(TuiBridgeService service) {
         synchronized (ledgers) {
             WorkspaceLedger ledger = ledgers.get(service);
             if (ledger == null) {
@@ -248,11 +296,18 @@ final class PromptIdempotencyTracker {
                 replay.put("duplicate", Boolean.TRUE);
                 replay.put("clientRequestId", reqId);
                 replay.put("status", existing.status);
+                replay.put("partialOutput", Boolean.valueOf(existing.partialOutput));
                 if (existing.turnId != null) {
                     replay.put("turnId", existing.turnId);
                 }
                 if (existing.sessionId != null) {
                     replay.put("sessionId", existing.sessionId);
+                }
+                if (existing.output != null) {
+                    replay.put("output", existing.output);
+                }
+                if (existing.error != null) {
+                    replay.put("error", existing.error);
                 }
                 return replay;
             }

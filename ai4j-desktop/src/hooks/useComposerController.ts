@@ -45,6 +45,11 @@ const VALID_MODES = new Set<string>(["standard", "build", "minimal", "ptc", "cre
 const OFFLINE_PREVIEW_REPLY =
   "当前处于**离线预览模式**，未检测到本地 `ai4j-cli` Daemon。\n\n请用以下命令一键启动并自动连接：\n```powershell\njava -jar ai4j-cli/target/ai4j-cli-2.8.2-SNAPSHOT-jar-with-dependencies.jar desktop\n```"
 
+const findPrecedingUserTurnId = (turns: ReadonlyArray<{ id: string; role: string }>, assistantId: string): string | undefined => {
+  const idx = turns.findIndex((it) => it.id === assistantId)
+  return idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1].id : undefined
+}
+
 const filterMcpServers = (servers: McpGatewaySnapshot["servers"] | undefined, q: string) =>
   (servers ?? [])
     .filter((s) => (s.connected || s.enabled) && (!q || s.name.toLowerCase().includes(q) || `mcp:${s.name.toLowerCase()}`.includes(q)))
@@ -181,6 +186,75 @@ export function useComposerController(p: UseComposerControllerParams) {
     p.setNavPage(NAV_SLASH_MAP[lower])
     return true
   }
+  const applyAcceptedPromptStatus = useCallback((
+    assistantId: string,
+    snapshot: SentMessageSnapshot,
+    status: { status?: string; turnId?: string | null; partialOutput?: boolean; output?: string | null; error?: string | null },
+    fallbackErrorMsg: string,
+    userId?: string,
+    toastRunning = true,
+  ) => {
+    const cur = latest.current
+    const effectiveUserId = userId || findPrecedingUserTurnId(cur.session.turns, assistantId)
+    const resolvedTurnId = status.turnId ? String(status.turnId) : ""
+    if (status.status === "completed") {
+      cur.session.refs.pendingOptRef.current = null
+      cur.session.refs.liveStatusSeqRef.current += 1
+      cur.session.set.setBusy(false)
+      cur.session.set.setTurns((prev) => prev.map((item) => {
+        if (resolvedTurnId && effectiveUserId && item.id === effectiveUserId) return { ...item, id: `${resolvedTurnId}-u` }
+        if (item.id === assistantId) {
+          return {
+            ...item,
+            ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}),
+            streaming: false, reconciling: false, error: undefined, failureKind: undefined, serverAccepted: true,
+            text: typeof status.output === "string" && status.output ? status.output : item.text,
+          }
+        }
+        return item
+      }))
+      cur.showToast(cur.t("appWave3.promptReconciledCompleted"))
+      return
+    }
+    if (status.status === "failed" || status.status === "aborted") {
+      cur.session.refs.pendingOptRef.current = null
+      cur.session.refs.liveStatusSeqRef.current += 1
+      cur.session.set.setBusy(false)
+      const errText = status.error || fallbackErrorMsg
+      cur.session.set.setTurns((prev) => prev.map((item) => {
+        if (resolvedTurnId && effectiveUserId && item.id === effectiveUserId) return { ...item, id: `${resolvedTurnId}-u` }
+        if (item.id === assistantId) {
+          return {
+            ...item,
+            ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}),
+            streaming: false, reconciling: false, error: errText,
+            failureKind: status.partialOutput ? "partial_interrupted" : "not_accepted",
+            serverAccepted: true,
+          }
+        }
+        return item
+      }))
+      cur.showToast(errText)
+      return
+    }
+    // accepted | queued | steered | running -> reattach without re-sending!
+    cur.session.refs.liveStatusSeqRef.current += 1
+    cur.session.set.setBusy(true)
+    if (!resolvedTurnId && effectiveUserId) {
+      cur.session.refs.pendingOptRef.current = { userId: effectiveUserId, assistantId, clientRequestId: snapshot.clientRequestId }
+    } else {
+      cur.session.refs.pendingOptRef.current = null
+    }
+    cur.session.set.setTurns((prev) => prev.map((item) => {
+      if (resolvedTurnId && effectiveUserId && item.id === effectiveUserId) return { ...item, id: `${resolvedTurnId}-u` }
+      if (item.id === assistantId) {
+        return { ...item, ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}), streaming: true, reconciling: false, error: undefined, failureKind: undefined, serverAccepted: true }
+      }
+      return item
+    }))
+    if (toastRunning) cur.showToast(cur.t("appWave3.promptReconciledRunning"))
+  }, [latest])
+
   const reconcilePromptRequest = useCallback(async (
     assistantId: string,
     snapshot: SentMessageSnapshot,
@@ -188,63 +262,20 @@ export function useComposerController(p: UseComposerControllerParams) {
     userId?: string,
   ) => {
     const cur = latest.current
+    const effectiveUserId = userId || findPrecedingUserTurnId(cur.session.turns, assistantId)
     cur.session.set.setTurns((prev) => prev.map((item) =>
       item.id === assistantId ? { ...item, streaming: false, reconciling: true, failureKind: "unknown_acceptance", error: item.error || fallbackErrorMsg } : item,
     ))
     try {
       const status = await cur.client.getPromptStatus(snapshot.clientRequestId)
       if (status.found && status.accepted) {
-        const resolvedTurnId = status.turnId ? String(status.turnId) : ""
-        if (status.status === "completed") {
-          cur.session.refs.pendingOptRef.current = null
-          cur.session.set.setBusy(false)
-          cur.session.set.setTurns((prev) => prev.map((item) => {
-            if (resolvedTurnId && userId && item.id === userId) return { ...item, id: `${resolvedTurnId}-u` }
-            if (item.id === assistantId) {
-              return {
-                ...item,
-                ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}),
-                streaming: false, reconciling: false, error: undefined, failureKind: undefined,
-                text: typeof status.output === "string" && status.output ? status.output : item.text,
-              }
-            }
-            return item
-          }))
-          cur.showToast(cur.t("appWave3.promptReconciledCompleted"))
-          return
-        }
-        if (status.status === "failed" || status.status === "aborted") {
-          cur.session.refs.pendingOptRef.current = null
-          cur.session.set.setBusy(false)
-          const errText = status.error || fallbackErrorMsg
-          cur.session.set.setTurns((prev) => prev.map((item) =>
-            item.id === assistantId ? { ...item, streaming: false, reconciling: false, error: errText, failureKind: status.partialOutput ? "partial_interrupted" : "not_accepted" } : item,
-          ))
-          cur.showToast(errText)
-          return
-        }
-        // accepted | queued | steered | running -> reattach without re-sending!
-        cur.session.refs.liveStatusSeqRef.current += 1
-        cur.session.set.setBusy(true)
-        if (!resolvedTurnId && userId) {
-          cur.session.refs.pendingOptRef.current = { userId, assistantId, clientRequestId: snapshot.clientRequestId }
-        } else {
-          cur.session.refs.pendingOptRef.current = null
-        }
-        cur.session.set.setTurns((prev) => prev.map((item) => {
-          if (resolvedTurnId && userId && item.id === userId) return { ...item, id: `${resolvedTurnId}-u` }
-          if (item.id === assistantId) {
-            return { ...item, ...(resolvedTurnId ? { id: `${resolvedTurnId}-a` } : {}), streaming: true, reconciling: false, error: undefined, failureKind: undefined }
-          }
-          return item
-        }))
-        cur.showToast(cur.t("appWave3.promptReconciledRunning"))
+        applyAcceptedPromptStatus(assistantId, snapshot, status, fallbackErrorMsg, effectiveUserId, true)
         return
       }
       cur.session.refs.pendingOptRef.current = null
       cur.session.set.setBusy(false)
       cur.session.set.setTurns((prev) => prev.map((item) =>
-        item.id === assistantId ? { ...item, streaming: false, reconciling: false, failureKind: "not_accepted", error: fallbackErrorMsg } : item,
+        item.id === assistantId ? { ...item, streaming: false, reconciling: false, failureKind: "not_accepted", serverAccepted: false, error: fallbackErrorMsg } : item,
       ))
       cur.showToast(cur.t("appWave3.promptReconcileNotFound"))
     } catch (reconcileErr) {
@@ -256,7 +287,7 @@ export function useComposerController(p: UseComposerControllerParams) {
       ))
       cur.showToast(cur.t("appWave3.promptReconcileFailed", { msg: rMsg }))
     }
-  }, [latest])
+  }, [applyAcceptedPromptStatus, latest])
 
   const handleSend = async (overrideOrOpts?: string | SendPromptOptions) => {
     const opts: SendPromptOptions = typeof overrideOrOpts === "string" ? { overrideText: overrideOrOpts } : (overrideOrOpts ?? {})
@@ -331,13 +362,14 @@ export function useComposerController(p: UseComposerControllerParams) {
     let assistantId = `opt-${seq}-a`
     if (opts.replaceAssistantTurnId) {
       assistantId = opts.replaceAssistantTurnId
-      const curTurns = session.turns
-      const idx = curTurns.findIndex((it) => it.id === opts.replaceAssistantTurnId)
-      if (idx > 0 && curTurns[idx - 1]?.role === "user") userId = curTurns[idx - 1].id
+      const precedingUser = findPrecedingUserTurnId(session.turns, opts.replaceAssistantTurnId)
+      if (precedingUser) userId = precedingUser
       set.setTurns((prev) => prev.map((it) =>
         it.id === assistantId
-          ? { ...it, text: "", thinking: "", tools: [], timeline: [], streaming: true, reconciling: false, error: undefined, failureKind: undefined, sentSnapshot, clientRequestId, timestamp: stamp }
-          : it,
+          ? { ...it, text: "", thinking: "", tools: [], timeline: [], streaming: true, reconciling: false, error: undefined, failureKind: undefined, serverAccepted: false, sentSnapshot, clientRequestId, timestamp: stamp }
+          : it.id === userId
+            ? { ...it, sentSnapshot, clientRequestId }
+            : it,
       ))
     } else {
       set.setTurns((prev) => [
@@ -351,7 +383,15 @@ export function useComposerController(p: UseComposerControllerParams) {
     refs.liveStatusSeqRef.current += 1
     set.setBusy(true)
     try {
-      await client.sendPrompt(text, attList, "queue", clientRequestId)
+      const res = await client.sendPrompt(text, attList, "queue", clientRequestId)
+      if (res?.duplicate) {
+        const dupFallback = res.error || t("appWave3.execFailed", { msg: res.status || "duplicate" })
+        if (!res.status || (res.status === "completed" && typeof res.output !== "string")) {
+          await reconcilePromptRequest(assistantId, sentSnapshot, dupFallback, userId)
+        } else {
+          applyAcceptedPromptStatus(assistantId, sentSnapshot, res, dupFallback, userId, false)
+        }
+      }
     } catch (err) {
       refs.pendingOptRef.current = null
       refs.liveStatusSeqRef.current += 1
@@ -362,7 +402,7 @@ export function useComposerController(p: UseComposerControllerParams) {
         void reconcilePromptRequest(assistantId, sentSnapshot, msg, userId)
         return
       }
-      set.setTurns((prev) => prev.map((item) => (item.id === assistantId ? { ...item, streaming: false, error: msg, failureKind: "not_accepted", text: "" } : item)))
+      set.setTurns((prev) => prev.map((item) => (item.id === assistantId ? { ...item, streaming: false, error: msg, failureKind: "not_accepted", serverAccepted: false, text: "" } : item)))
       showToast(msg)
     }
   }
@@ -422,16 +462,21 @@ export function useComposerController(p: UseComposerControllerParams) {
   }, [composerRef, latest, setComposerText])
 
   const handleRetrySnapshot = useCallback((snapshot: SentMessageSnapshot, opts?: { replaceAssistantTurnId?: string; freshRequestId?: boolean }) => {
-    void handleSend({
+    const targetTurn = opts?.replaceAssistantTurnId
+      ? latest.current.session.turns.find((it) => it.id === opts.replaceAssistantTurnId)
+      : undefined
+    const useFresh = Boolean(opts?.freshRequestId || targetTurn?.serverAccepted)
+    return handleSend({
       snapshot,
-      reuseClientRequestId: opts?.freshRequestId ? makeId("req") : snapshot.clientRequestId,
+      reuseClientRequestId: useFresh ? makeId("req") : snapshot.clientRequestId,
       replaceAssistantTurnId: opts?.replaceAssistantTurnId,
     })
-  }, [handleSend])
+  }, [handleSend, latest])
 
   const handleReconcileTurn = useCallback((assistantTurnId: string, snapshot: SentMessageSnapshot) => {
-    void reconcilePromptRequest(assistantTurnId, snapshot, t("turnActions.unknownAcceptance"))
-  }, [reconcilePromptRequest, t])
+    const resolvedUserId = findPrecedingUserTurnId(latest.current.session.turns, assistantTurnId)
+    return reconcilePromptRequest(assistantTurnId, snapshot, t("turnActions.unknownAcceptance"), resolvedUserId)
+  }, [latest, reconcilePromptRequest, t])
 
   const queueAndEditActions = useMemo(() => {
     const handleRemoveQueuedPrompt = (item: QueuedPromptItem) => runQueuedMutation(item, (c) => c.removeQueuedPrompt(item.id))

@@ -685,4 +685,138 @@ describe("W03 Session Reliability & Honest Status Invariants (D01, D02, D03, D04
     expect(partialHtml).toContain('data-testid="turn-continue-generating-btn"')
     expect(partialHtml).not.toContain('data-testid="turn-retry-original-btn"')
   })
+
+  test("D04 F-01/F-03: server-accepted failure retries with fresh clientRequestId, duplicate POST reconciles without hanging, and manual reconcile preserves userId", async () => {
+    const att: TypedBlock = { type: "DOCUMENT", name: "architecture.pdf", path: "/uploads/architecture.pdf", mimeType: "application/pdf", sizeBytes: 2048 }
+    const sendCalls: Array<{ input: string; attachments?: TypedBlock[]; clientRequestId?: string }> = []
+    let sendReply: Record<string, unknown> = { accepted: true, duplicate: false, status: "accepted" }
+    let statusReply: Record<string, unknown> = { found: true, accepted: true, status: "accepted" }
+
+    const mockClient = {
+      sendPrompt: async (input: string, attachments?: TypedBlock[], _behavior = "queue", clientRequestId?: string) => {
+        sendCalls.push({ input, attachments, clientRequestId })
+        return { clientRequestId, ...sendReply }
+      },
+      getPromptStatus: async (clientRequestId: string) => ({ clientRequestId, ...statusReply }),
+    } as unknown as DesktopDaemonClient
+
+    const pendingOptBox = { current: null as { userId: string; assistantId: string; clientRequestId?: string } | null }
+    const makeHook = () => {
+      const [turns, setTurns] = useState<ChatTurn[]>([])
+      const [busy, setBusy] = useState(false)
+      const session = {
+        busy, turns, approvalMode: "safe" as ApprovalMode, activeWorkspacePath: "/ws/demo",
+        skills: [], pluginCommands: [], mcpGateway: null, queuedPrompts: [],
+        streamingStore: createStreamingDeltaStore(),
+        refs: {
+          promptHistoryStateRef: { current: createPromptHistoryState() },
+          explicitNewSessionRef: { current: false },
+          pendingOptRef: pendingOptBox,
+          liveStatusSeqRef: { current: 0 },
+        },
+        set: { setTurns, setBusy, setQueuedPrompts: () => {}, setHarnessOverview: () => {} },
+      }
+      const ctrl = useComposerController({
+        client: mockClient, t: ((k: string) => k) as never, connected: true, session: session as never, datasets: [],
+        composerRef: { current: null }, isNearBottomRef: { current: true },
+        slashActionsRef: { current: { onNewSession: async () => {}, onUndo: async () => {}, onExportMarkdown: async () => {}, onCompact: async () => {}, onTogglePlanMode: async () => {}, onModeChange: async () => {}, onShowSecretEntry: () => {} } },
+        ensureDatasetMounted: () => {}, maybeRequestNotificationPermission: () => {}, showToast: () => {},
+        setNavPage: () => {}, setWorkbenchTab: () => {}, setRightDockTab: () => {}, setRightDockOpen: () => {}, setShowScrollDown: () => {},
+      })
+      return { ctrl, turns, setTurns, busy, setBusy }
+    }
+
+    await runWithHook(makeHook, async (get) => {
+      // F-01(a): Server accepted prompt, then upstream failed before first token (serverAccepted=true, failureKind=not_accepted).
+      // Retrying via handleRetrySnapshot MUST mint a fresh clientRequestId while preserving attachments & without duplicating user turn.
+      await act(async () => {
+        get().ctrl.setInput("检查架构文档")
+        get().ctrl.setAttachments([att])
+      })
+      await act(async () => {
+        await get().ctrl.handleSend()
+      })
+      const firstReqId = sendCalls[0].clientRequestId!
+      const assistantTurnId = get().turns[get().turns.length - 1].id
+      const userTurnId = get().turns[get().turns.length - 2].id
+
+      // Simulate SSE onTurnFail (upstream 401 before first token -> serverAccepted: true, failureKind: "not_accepted")
+      await act(async () => {
+        get().setBusy(false)
+        pendingOptBox.current = null
+        get().setTurns((prev) => prev.map((it) => (it.id === assistantTurnId ? { ...it, streaming: false, error: "Upstream 401", failureKind: "not_accepted", serverAccepted: true } : it)))
+      })
+
+      const turnsBeforeRetry = get().turns.length
+      const failedTurn = get().turns[get().turns.length - 1]
+      await act(async () => {
+        await get().ctrl.handleRetrySnapshot(failedTurn.sentSnapshot!, { replaceAssistantTurnId: failedTurn.id })
+      })
+      expect(get().turns.length).toBe(turnsBeforeRetry)
+      expect(sendCalls.length).toBe(2)
+      expect(sendCalls[1].clientRequestId).not.toBe(firstReqId)
+      expect(sendCalls[1].attachments?.length).toBe(1)
+      expect(sendCalls[1].attachments?.[0].name).toBe("architecture.pdf")
+      expect(get().turns.find((it) => it.id === userTurnId)?.sentSnapshot?.clientRequestId).toBe(sendCalls[1].clientRequestId)
+
+      // F-01(b): Duplicate replay from POST /session/prompt with terminal "failed" or "completed" MUST reconcile immediately (never hang in busy/streaming)
+      await act(async () => { get().setBusy(false) })
+      sendReply = { accepted: true, duplicate: true, status: "failed", partialOutput: false, error: "Upstream 429 rate limit" }
+      await act(async () => {
+        await get().ctrl.handleSend({ snapshot: failedTurn.sentSnapshot!, reuseClientRequestId: firstReqId, replaceAssistantTurnId: assistantTurnId })
+      })
+      expect(get().busy).toBe(false)
+      expect(pendingOptBox.current).toBeNull()
+      const dupFailedTurn = get().turns.find((it) => it.id === assistantTurnId)!
+      expect(dupFailedTurn.streaming).toBe(false)
+      expect(dupFailedTurn.serverAccepted).toBe(true)
+      expect(dupFailedTurn.failureKind).toBe("not_accepted")
+      expect(dupFailedTurn.error).toBe("Upstream 429 rate limit")
+
+      sendReply = { accepted: true, duplicate: true, status: "completed", turnId: "t-dup-done", output: "Already completed on server." }
+      await act(async () => {
+        await get().ctrl.handleSend({ snapshot: failedTurn.sentSnapshot!, reuseClientRequestId: firstReqId, replaceAssistantTurnId: assistantTurnId })
+      })
+      expect(get().busy).toBe(false)
+      expect(pendingOptBox.current).toBeNull()
+      expect(get().turns.some((it) => it.id === "t-dup-done-u")).toBe(true)
+      const dupDoneTurn = get().turns.find((it) => it.id === "t-dup-done-a")!
+      expect(dupDoneTurn.streaming).toBe(false)
+      expect(dupDoneTurn.text).toBe("Already completed on server.")
+
+      // F-03: Manual handleReconcileTurn resolves preceding userId both BEFORE turn.started (restores pendingOptRef) and AFTER turn.started (renames opt-u -> turnId-u)
+      const manualSnap: SentMessageSnapshot = {
+        clientRequestId: "req-manual-rec-1", rawText: "Manual reconcile check", text: "Manual reconcile check",
+        attachments: [att], mentionedFiles: [], quotedSnippets: [], selectedSkills: [],
+        approvalMode: "safe", workspacePath: "/ws/demo", createdAtMs: 1,
+      }
+      await act(async () => {
+        get().setBusy(false)
+        pendingOptBox.current = null
+        get().setTurns([
+          { id: "opt-9-u", role: "user", text: manualSnap.text, attachments: [att], timestamp: "12:01", sentSnapshot: manualSnap, clientRequestId: manualSnap.clientRequestId },
+          { id: "opt-9-a", role: "assistant", text: "", timestamp: "12:01", streaming: false, error: "Timed out", failureKind: "unknown_acceptance", sentSnapshot: manualSnap, clientRequestId: manualSnap.clientRequestId },
+        ])
+      })
+
+      // F-03(a): Server reports accepted (no turnId yet) -> pendingOptRef MUST be populated with opt-9-u / opt-9-a
+      statusReply = { found: true, accepted: true, status: "accepted" }
+      await act(async () => {
+        await get().ctrl.handleReconcileTurn("opt-9-a", manualSnap)
+      })
+      expect(get().busy).toBe(true)
+      expect(pendingOptBox.current).toEqual({ userId: "opt-9-u", assistantId: "opt-9-a", clientRequestId: "req-manual-rec-1" })
+      expect(get().turns.find((it) => it.id === "opt-9-a")?.streaming).toBe(true)
+
+      // F-03(b): Server reports running WITH turnId -> BOTH opt-9-u and opt-9-a MUST be renamed to t-manual-77-u / t-manual-77-a
+      statusReply = { found: true, accepted: true, status: "running", turnId: "t-manual-77" }
+      await act(async () => {
+        await get().ctrl.handleReconcileTurn("opt-9-a", manualSnap)
+      })
+      expect(pendingOptBox.current).toBeNull()
+      expect(get().turns.some((it) => it.id === "t-manual-77-u")).toBe(true)
+      expect(get().turns.some((it) => it.id === "t-manual-77-a")).toBe(true)
+      expect(get().turns.some((it) => it.id === "opt-9-u")).toBe(false)
+    })
+  })
 })
