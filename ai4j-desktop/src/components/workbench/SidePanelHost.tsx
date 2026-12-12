@@ -24,13 +24,16 @@ import { WorkerDetailPane, type WorkerDetailPaneProps, type WorkerPaneViewMode }
 import { normalizeReviewPath } from "@/lib/sessionTitle"
 import {
   canGoBackSidePanel,
+  captureSidePanelTriggerElement,
   clearSidePanelHistory,
   computeShellLayoutMetrics,
   createSidePanelHistory,
   getFocusableElements,
   popSidePanelHistory,
   pushSidePanelHistory,
+  restoreSidePanelTriggerElement,
   trapFocusKeyDown,
+  type CapturedSidePanelTrigger,
   type SidePanelHistoryEntry,
 } from "@/lib/sidePanelHistory"
 import { cn } from "@/lib/utils"
@@ -48,7 +51,7 @@ export interface SidePanelHostProps extends WorkerInherited, OverviewInherited {
   open: boolean; activeTarget: SidePanelTarget; onSelectTarget: (target: SidePanelTarget) => void
   onAutoReveal?: (target: "deliverables" | "changes", deliverable?: DeliverableItem) => void; onClose: () => void
   isMobileViewport?: boolean; isOverlay?: boolean; wide?: boolean; onWideChange?: (wide: boolean) => void
-  onRestoreTriggerFocus?: () => void
+  canExpandWide?: boolean; wideWidth?: number; onRestoreTriggerFocus?: () => void
   width: number; maxWidth?: number; onResizeWidth: (w: number) => void; onResetWidth?: () => void
   client: DesktopDaemonClient; sessionId?: string | null; connected?: boolean
   selectedDeliverable: DeliverableItem | null; onSelectDeliverable: (d: DeliverableItem | null) => void; previewFile: FileReadResult | null
@@ -112,10 +115,10 @@ export function SidePanelHost(p: SidePanelHostProps) {
     [viewportW, p.open, p.width, minWidth, maxWidth, isMobileSheet, requestedWide],
   )
   const isNarrowOverlay = !isMobileSheet && (p.isOverlay ?? layoutMetrics.isRightDockOverlay)
-  const canExpandWide = layoutMetrics.canExpandWide
+  const canExpandWide = p.canExpandWide ?? layoutMetrics.canExpandWide
   const isWide = !isMobileSheet && canExpandWide && requestedWide
   const isModal = isMobileSheet || isNarrowOverlay || isWide
-  const effectiveWidth = isMobileSheet ? viewportW : isWide ? layoutMetrics.widePanelWidth : layoutMetrics.basePanelWidth
+  const effectiveWidth = isMobileSheet ? viewportW : isWide ? (p.wideWidth ?? layoutMetrics.widePanelWidth) : layoutMetrics.basePanelWidth
 
   const toggleWide = () => {
     if (!canExpandWide) return
@@ -126,7 +129,9 @@ export function SidePanelHost(p: SidePanelHostProps) {
 
   const asideRef = useRef<HTMLElement | null>(null)
   const scrollBodyRef = useRef<HTMLDivElement | null>(null)
-  const savedFocusRef = useRef<HTMLElement | null>(null)
+  const standaloneTriggerRef = useRef<CapturedSidePanelTrigger | null>(null)
+  const onRestoreTriggerFocusRef = useRef(p.onRestoreTriggerFocus)
+  onRestoreTriggerFocusRef.current = p.onRestoreTriggerFocus
   const pendingRestoreRef = useRef<SidePanelHistoryEntry | null>(null)
   const historyPushHandledRef = useRef(false)
   const prevTargetRef = useRef<SidePanelTarget>(target)
@@ -323,9 +328,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
   // D06: Modal focus trap & focus restoration when SidePanelHost acts as a modal dialog
   useEffect(() => {
     if (!p.open || !isModal || typeof document === "undefined") return
-    const prevActive = document.activeElement as HTMLElement | null
-    if (prevActive && asideRef.current && !asideRef.current.contains(prevActive)) {
-      savedFocusRef.current = prevActive
+    if (!onRestoreTriggerFocusRef.current && !standaloneTriggerRef.current) {
+      standaloneTriggerRef.current = captureSidePanelTriggerElement()
     }
     const frame = window.requestAnimationFrame(() => {
       const container = asideRef.current
@@ -344,18 +348,27 @@ export function SidePanelHost(p: SidePanelHostProps) {
     return () => {
       window.cancelAnimationFrame(frame)
       document.removeEventListener("keydown", onKeyDown)
-      const toRestore = savedFocusRef.current
-      savedFocusRef.current = null
-      if (toRestore && typeof toRestore.focus === "function") {
-        window.requestAnimationFrame(() => {
-          if (document.body.contains(toRestore)) toRestore.focus()
-          else p.onRestoreTriggerFocus?.()
-        })
-      } else {
-        p.onRestoreTriggerFocus?.()
-      }
     }
-  }, [p.open, isModal, p.onRestoreTriggerFocus])
+  }, [p.open, isModal])
+
+  const triggerCloseFocusRestore = useCallback(() => {
+    if (onRestoreTriggerFocusRef.current) {
+      onRestoreTriggerFocusRef.current()
+      return
+    }
+    const captured = standaloneTriggerRef.current
+    standaloneTriggerRef.current = null
+    if (!captured) return
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => { restoreSidePanelTriggerElement(captured) })
+    } else {
+      restoreSidePanelTriggerElement(captured)
+    }
+  }, [])
+  useEffect(() => {
+    if (!p.open) triggerCloseFocusRestore()
+  }, [p.open, triggerCloseFocusRestore])
+  useEffect(() => () => { triggerCloseFocusRestore() }, [triggerCloseFocusRestore])
 
   useEffect(() => {
     const q = omnibox.q.trim()

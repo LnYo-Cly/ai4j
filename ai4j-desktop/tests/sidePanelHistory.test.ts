@@ -9,6 +9,7 @@ import { SidePanelHost, type SidePanelHostProps } from "../src/components/workbe
 import i18n from "../src/i18n"
 import {
   canGoBackSidePanel,
+  captureSidePanelTriggerElement,
   clearSidePanelHistory,
   COMPACT_CENTER_WIDTH,
   computeShellLayoutMetrics,
@@ -18,6 +19,7 @@ import {
   peekSidePanelHistory,
   popSidePanelHistory,
   pushSidePanelHistory,
+  restoreSidePanelTriggerElement,
   trapFocusKeyDown,
   type FocusableElementLike,
   type FocusContainerLike,
@@ -253,5 +255,104 @@ describe("D05/D06/D07: sidePanelHistory, modal focus trap & responsive layout me
     expect(libSrc).not.toMatch(/from\s+["']@\/components\//)
     expect(libSrc).not.toMatch(/from\s+["']@\/App["']/)
     expect(libSrc.split(/\r?\n/).length).toBeLessThanOrEqual(600)
+  })
+
+  test("F-02 regression: collapsed-sidebar wide-toggle consistency between useShellChrome and SidePanelHost", () => {
+    // 1280px with collapsed sidebar (56px) and 650px dock -> inline (1280-56-650=574 >= 560), widePanelWidth=717, delta=67 < 80 -> canExpandWide=false
+    const collapsedWideDock = computeShellLayoutMetrics({
+      viewportWidth: 1280, sidebarOpen: false, sidebarWidth: 252, collapsedSidebarWidth: 56,
+      rightDockOpen: true, rightDockWidth: 650, minRightDockWidth: 300, maxRightDockWidth: 664, isMobileViewport: false,
+    })
+    expect(collapsedWideDock.isRightDockOverlay).toBe(false)
+    expect(collapsedWideDock.canExpandWide).toBe(false)
+
+    // Authoritative canExpandWide={false} hides side-panel-wide-toggle so no dead no-op button renders
+    const hiddenWideHtml = renderToStaticMarkup(
+      React.createElement(
+        I18nextProvider,
+        { i18n },
+        React.createElement(
+          TooltipProvider,
+          null,
+          React.createElement(SidePanelHost, makeSidePanelProps({
+            isOverlay: false, width: 650, maxWidth: 664,
+            canExpandWide: collapsedWideDock.canExpandWide,
+            wideWidth: collapsedWideDock.widePanelWidth,
+          })),
+        ),
+      ),
+    )
+    expect(hiddenWideHtml).not.toContain('data-testid="side-panel-wide-toggle"')
+
+    // 1100x700 with collapsed sidebar (56px) and 420px dock -> inline (1100-56-420=624 >= 560), authoritative wideWidth=616 applied in wide mode
+    const collapsed1100 = computeShellLayoutMetrics({
+      viewportWidth: 1100, sidebarOpen: false, sidebarWidth: 252, collapsedSidebarWidth: 56,
+      rightDockOpen: true, rightDockWidth: 420, minRightDockWidth: 300, maxRightDockWidth: 484, isMobileViewport: false, wide: true,
+    })
+    expect(collapsed1100.isRightDockOverlay).toBe(false)
+    expect(collapsed1100.canExpandWide).toBe(true)
+    const wideAppliedHtml = renderToStaticMarkup(
+      React.createElement(
+        I18nextProvider,
+        { i18n },
+        React.createElement(
+          TooltipProvider,
+          null,
+          React.createElement(SidePanelHost, makeSidePanelProps({
+            isOverlay: false, wide: true, width: 420, maxWidth: 484,
+            canExpandWide: collapsed1100.canExpandWide,
+            wideWidth: collapsed1100.widePanelWidth,
+          })),
+        ),
+      ),
+    )
+    expect(wideAppliedHtml).toContain(`width:${collapsed1100.widePanelWidth}px`)
+  })
+
+  test("F-03 regression: synchronous pre-inert trigger capture and ephemeral popover fallback restoration", () => {
+    const focused: string[] = []
+    const body = { contains: (node: unknown) => node === headerBtn || node === overviewBtn }
+    const headerBtn = { focus: () => focused.push("header-side-panel-btn"), closest: () => null }
+    const overviewBtn = { focus: () => focused.push("header-overview-btn"), closest: () => null }
+    const popoverItemBtn = {
+      focus: () => focused.push("popover-item"),
+      closest: (sel: string) => (sel === "[data-radix-popper-content-wrapper]" ? {} : null),
+    }
+    const insidePanelBtn = {
+      focus: () => focused.push("inside-panel"),
+      closest: (sel: string) => (sel === '[data-testid="side-panel-host"]' ? {} : null),
+    }
+    const querySelector = (sel: string) => {
+      if (sel === '[data-testid="header-side-panel-btn"]') return headerBtn
+      if (sel === '[data-testid="header-overview-btn"]') return overviewBtn
+      return null
+    }
+
+    // 1. Capture before inert blurs activeElement to body, then restore after inert clears
+    const capturedDirect = captureSidePanelTriggerElement({ activeElement: headerBtn, body, querySelector })
+    expect(capturedDirect.element).toBe(headerBtn)
+    const restoredDirect = restoreSidePanelTriggerElement(capturedDirect, { activeElement: body, body, querySelector })
+    expect(restoredDirect).toBe(headerBtn)
+    expect(focused).toEqual(["header-side-panel-btn"])
+
+    // 2. Capture ephemeral popover item (unmounts before close) -> falls back to overview trigger, never body
+    const capturedPopover = captureSidePanelTriggerElement({ activeElement: popoverItemBtn, body, querySelector })
+    expect(capturedPopover.fallbackSelector).toBe('[data-testid="header-overview-btn"]')
+    const restoredPopover = restoreSidePanelTriggerElement(capturedPopover, { activeElement: body, body, querySelector })
+    expect(restoredPopover).toBe(overviewBtn)
+    expect(focused[focused.length - 1]).toBe("header-overview-btn")
+
+    // 3. Elements inside SidePanelHost are never captured; null capture falls back to mounted header side-panel toggle
+    const ignoredInside = captureSidePanelTriggerElement({ activeElement: insidePanelBtn, body, querySelector })
+    expect(ignoredInside.element).toBeNull()
+    const restoredFallback = restoreSidePanelTriggerElement(ignoredInside, { activeElement: body, body, querySelector })
+    expect(restoredFallback).toBe(headerBtn)
+
+    // 4. App.tsx wires useRightDockFocusState -> onRestoreTriggerFocus & authoritative canExpandWide/wideWidth
+    const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+    expect(appSrc).toContain("useRightDockFocusState")
+    expect(appSrc).toContain("onRestoreTriggerFocus={restoreTriggerFocus}")
+    expect(appSrc).toContain("canExpandWide={chrome.canExpandSidePanelWide}")
+    expect(appSrc).toContain("wideWidth={chrome.widePanelWidth}")
   })
 })

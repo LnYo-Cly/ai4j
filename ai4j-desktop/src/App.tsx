@@ -34,7 +34,7 @@ import { useDaemonSseHandler } from "@/hooks/useDaemonSseHandler"
 import { useIcebergWorkbench } from "@/hooks/useIcebergWorkbench"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { useSessionActions } from "@/hooks/useSessionActions"
-import { useShellChrome } from "@/hooks/useShellChrome"
+import { useRightDockFocusState, useShellChrome } from "@/hooks/useShellChrome"
 import { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
@@ -79,7 +79,7 @@ export default function App() {
   navPageRef.current = navPage
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("chat")
-  const [rightDockOpen, setRightDockOpen] = useState(false)
+  const { rightDockOpen, setRightDockOpen, restoreTriggerFocus } = useRightDockFocusState(false)
   const [rightDockTab, setRightDockTab] = useState<RightDockTab>("changes")
   const [dockFocus, setDockFocus] = useState<{ workerId: string | null; inspectJob: BackgroundJobItem | null; decisionsScope: "workspace" | "all" }>({ workerId: null, inspectJob: null, decisionsScope: "workspace" })
   const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
@@ -206,7 +206,7 @@ export default function App() {
   }
 
   const chrome = useShellChrome({
-    client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, rightDockOpen, settings: session.settings, setSettings: session.set.setSettings,
+    client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, rightDockOpen, onRestoreTriggerFocus: restoreTriggerFocus, settings: session.settings, setSettings: session.set.setSettings,
     commandPaletteOpen: modals.palette, setCommandPaletteOpen, shortcutsModalOpen: modals.shortcuts, setShortcutsModalOpen,
     hasBlockingModalOpen: Boolean(settingsModalOpen || modals.createWs || modals.teamDisable || actions.rewindDialogTarget || actions.forkDialogTarget || lightboxImage),
     setNavPage, setRightDockOpen, setRightDockTab, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionFocusSignal: conv.setSideQuestionFocusSignal,
@@ -546,8 +546,8 @@ export default function App() {
             <Suspense fallback={null}>
               <SidePanelHost
                 key={session.activeWorkspacePath || workspaceName} open={rightDockOpen} isMobileViewport={isMobile} isOverlay={chrome.isRightDockOverlay} activeTarget={rightDockTab} onSelectTarget={setRightDockTab}
-                onAutoReveal={(tgt, deliv) => openDock(tgt, deliv ? () => session.set.setSelectedDeliverable(deliv) : undefined)} onClose={() => setRightDockOpen(false)}
-                wide={chrome.sidePanelWide} onWideChange={chrome.setSidePanelWide} width={chrome.effectiveRightDockWidth} maxWidth={chrome.maxRightDockWidth}
+                onAutoReveal={(tgt, deliv) => openDock(tgt, deliv ? () => session.set.setSelectedDeliverable(deliv) : undefined)} onClose={() => setRightDockOpen(false)} onRestoreTriggerFocus={restoreTriggerFocus}
+                wide={chrome.sidePanelWide} onWideChange={chrome.setSidePanelWide} canExpandWide={chrome.canExpandSidePanelWide} wideWidth={chrome.widePanelWidth} width={chrome.effectiveRightDockWidth} maxWidth={chrome.maxRightDockWidth}
                 onResizeWidth={(w) => chrome.rightDockPane.setSize(Math.min(w, chrome.maxRightDockWidth))} onResetWidth={chrome.rightDockPane.resetSize}
                 client={client} sessionId={session.activeSessionId} connected={daemon.connected} kbClient={knowledge.kbClient}
                 knowledgeCitationTarget={knowledge.activeCitationTarget} onSelectKnowledgeCitation={knowledge.setActiveCitationTarget} onOpenInKnowledge={openKnowledgeDoc}
@@ -585,7 +585,7 @@ export default function App() {
             onOpenSecretVault={() => goToChat(() => iceberg.setShowSecretEntryCard(true))}
             onToggleSidebar={() => (isMobile ? chrome.setMobileDrawerOpen((v) => !v) : setSidebarOpen((v) => !v))}
             onToggleRightDock={handleToggleRightDock} onOpenPreview={() => openDock("preview", () => setNavPage("workbench"))}
-            workspaceName={workspaceName} onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onOpenFilesPanel={() => openDock("files", () => setNavPage("workbench"))}
+            workspaceName={workspaceName} onOpenFile={(fp) => { setNavPage("workbench"); fileTabs.handleOpenWorkspaceFileCb(fp) }} onOpenFilesPanel={() => openDock("files", () => setNavPage("workbench"))}
             onOpenCapabilitiesTab={(tab) => { setCapabilitiesInitialTab(tab); setNavPage("plugins") }} onNavigate={handleNavigate} showToast={showToast}
           />
         </div>

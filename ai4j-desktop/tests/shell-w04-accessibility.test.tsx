@@ -285,4 +285,12 @@ describe("W04: D09 Command Palette Synonyms, D10 Contrast & A11y, D11 Empty Stat
     const enKeys = collectKeys(en as unknown as Record<string, unknown>)
     expect(zhKeys).toEqual(enKeys)
   })
+
+  test("F-01 & N-02 regressions: CommandPalette onOpenFile switches to workbench and KnowledgeView resets accessDenied on REMOTE dataset", () => {
+    const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+    expect(appSrc).toMatch(/onOpenFile=\{\(fp\)\s*=>\s*\{\s*setNavPage\("workbench"\);\s*fileTabs\.handleOpenWorkspaceFileCb\(fp\)\s*\}\}/)
+
+    const kbSrc = readFileSync(resolve(SRC_ROOT, "components/knowledge/KnowledgeView.tsx"), "utf8")
+    expect(kbSrc).toMatch(/if\s*\(ds\?\.scope\s*===\s*"REMOTE"\)\s*\{\s*setLoadAccessDenied\(false\)/)
+  })
 })

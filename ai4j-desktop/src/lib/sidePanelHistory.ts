@@ -256,3 +256,66 @@ export function trapFocusKeyDown(
   }
   return false
 }
+
+export const SIDE_PANEL_FALLBACK_TRIGGER_SELECTORS = [
+  '[data-testid="header-side-panel-btn"]',
+  '[data-testid="header-overview-btn"]',
+] as const
+
+export interface CapturedSidePanelTrigger {
+  element: FocusableElementLike | null
+  fallbackSelector: string | null
+}
+
+export interface TriggerDocumentLike {
+  activeElement?: unknown
+  body?: { contains?: (node: unknown) => boolean } | null
+  documentElement?: unknown
+  querySelector?: (selector: string) => FocusableElementLike | null
+}
+
+export function captureSidePanelTriggerElement(doc?: TriggerDocumentLike | null): CapturedSidePanelTrigger {
+  const d = doc ?? (typeof document !== "undefined" ? (document as unknown as TriggerDocumentLike) : null)
+  if (!d) return { element: null, fallbackSelector: null }
+  const active = d.activeElement as (FocusableElementLike & { closest?: (sel: string) => unknown }) | null
+  if (!active || active === d.body || active === d.documentElement) {
+    return { element: null, fallbackSelector: null }
+  }
+  try {
+    if (active.closest?.('[data-testid="side-panel-host"]')) {
+      return { element: null, fallbackSelector: null }
+    }
+    const insidePopover = Boolean(active.closest?.("[data-radix-popper-content-wrapper]"))
+    const fallbackSelector = insidePopover ? '[data-testid="header-overview-btn"]' : null
+    return { element: active, fallbackSelector }
+  } catch {
+    return { element: active, fallbackSelector: null }
+  }
+}
+
+export function restoreSidePanelTriggerElement(
+  captured: CapturedSidePanelTrigger | null | undefined,
+  doc?: TriggerDocumentLike | null,
+): FocusableElementLike | null {
+  const d = doc ?? (typeof document !== "undefined" ? (document as unknown as TriggerDocumentLike) : null)
+  const el = captured?.element ?? null
+  if (el && typeof el.focus === "function") {
+    const connected = !d?.body?.contains || d.body.contains(el)
+    if (connected && !el.disabled && !el.hasAttribute?.("disabled")) {
+      el.focus()
+      return el
+    }
+  }
+  if (!d?.querySelector) return null
+  const selectors = captured?.fallbackSelector
+    ? [captured.fallbackSelector, ...SIDE_PANEL_FALLBACK_TRIGGER_SELECTORS]
+    : [...SIDE_PANEL_FALLBACK_TRIGGER_SELECTORS]
+  for (const sel of selectors) {
+    const fallback = d.querySelector(sel)
+    if (fallback && typeof fallback.focus === "function" && !fallback.disabled && !fallback.hasAttribute?.("disabled")) {
+      fallback.focus()
+      return fallback
+    }
+  }
+  return null
+}

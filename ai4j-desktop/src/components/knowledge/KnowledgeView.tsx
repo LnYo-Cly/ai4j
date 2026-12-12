@@ -158,6 +158,7 @@ export function KnowledgeView({
     async (datasetId: string) => {
       const ds = datasetsRef.current.find((d) => d.id === datasetId)
       if (ds?.scope === "REMOTE") {
+        setLoadAccessDenied(false)
         setDocumentsByDataset((prev) => ({ ...prev, [datasetId]: [] }))
         return
       }
