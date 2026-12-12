@@ -1,6 +1,7 @@
 import { Package, RefreshCw, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { EmptyStateCard, LIST_CARD_CLS, ListRow, RowActionMenu } from "@/components/modals/modalFormPrimitives"
+import { Button } from "@/components/ui/button"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
@@ -8,16 +9,29 @@ import type { PluginItem } from "@/types"
 
 export interface PluginsInstalledTabProps {
   plugins: PluginItem[]; filteredPlugins: PluginItem[]; pluginsDir: string; searchQuery: string
-  onClearSearch: () => void; onToggle: (id: string, enabled: boolean) => Promise<void>
+  onClearSearch: () => void; onBrowseMarket?: () => void; onOpenInstall?: () => void
+  onToggle: (id: string, enabled: boolean) => Promise<void>
   onUpdate: (id: string) => Promise<void>; onRemove: (id: string) => Promise<void>
 }
 
-export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, searchQuery, onClearSearch, onToggle, onUpdate, onRemove }: PluginsInstalledTabProps) {
+export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, searchQuery, onClearSearch, onBrowseMarket, onOpenInstall, onToggle, onUpdate, onRemove }: PluginsInstalledTabProps) {
   const { t } = useTranslation()
   return (
     <div className="space-y-3">
       {plugins.length === 0 ? (
-        <EmptyStateCard icon={<Package className="h-6 w-6 text-[var(--ai4j-text-dim)]" />} title={t("pluginsView.installed.emptyTitle")} description={t("pluginsView.installed.emptyDesc")} className="py-14" />
+        <EmptyStateCard
+          testId="capabilities-empty-plugins"
+          stateKind="missing"
+          icon={<Package className="h-5 w-5" />}
+          title={t("pluginsView.installed.emptyTitle")}
+          description={t("capabilities.emptyPluginsDesc")}
+          action={
+            <Button variant="primary" size="sm" data-testid="capabilities-empty-plugins-cta" onClick={() => (onBrowseMarket ? onBrowseMarket() : onOpenInstall?.())}>
+              <span>{t(onBrowseMarket ? "capabilities.emptyPluginsCta" : "pluginsView.actions.install")}</span>
+            </Button>
+          }
+          className="py-12"
+        />
       ) : filteredPlugins.length === 0 ? (
         <EmptyStateCard title={t("pluginsView.installed.noMatch", { query: searchQuery })} clearLabel={t("pluginsView.search.clearFilter")} onClear={onClearSearch} />
       ) : (

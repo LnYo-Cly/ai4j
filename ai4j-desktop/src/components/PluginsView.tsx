@@ -1,4 +1,4 @@
-import { Bot, Clock, Download, Play, Plus, RefreshCw, Users } from "lucide-react"
+import { Bot, Clock, Download, Lock, Play, Plus, RefreshCw, Users, WifiOff, Wrench } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -9,6 +9,7 @@ import { parseSmartMcpInput, PluginsMcpTab, SmartMcpModal } from "@/components/p
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { StructuredEmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
@@ -18,7 +19,9 @@ import type { HarnessOverview, MarketplaceItem, McpGatewayServerItem, McpGateway
 export type CapabilitiesTabId = "plugins" | "mcp" | "automation" | "identities"
 type PluginsSubTab = "installed" | "market" | "registries" | "skills"
 export interface PluginsViewProps {
-  client?: DesktopDaemonClient; plugins: PluginItem[]; marketplace: MarketplaceItem[]; pluginsDir: string
+  client?: DesktopDaemonClient; connected?: boolean; permissionDenied?: boolean
+  onReconnect?: () => void; onRequestPermission?: () => void
+  plugins: PluginItem[]; marketplace: MarketplaceItem[]; pluginsDir: string
   skills?: SkillItem[]; harnessOverview?: HarnessOverview | null; mcpGateway?: McpGatewaySnapshot | null
   registrySources?: PluginRegistrySource[]; registryCatalog?: PluginCatalogItem[]; initialTab?: CapabilitiesTabId
   onAddRegistry?: (url: string, name?: string) => Promise<void>; onRemoveRegistry?: (id: string) => Promise<void>
@@ -37,9 +40,10 @@ const EMPTY_SCHED = { open: false, name: "", mode: "DETECT" as "DETECT" | "REMED
 const SEARCH_KEY = { mcp: "pluginsView.search.mcpPlaceholder", automation: "capabilities.automationSearchPlaceholder", identities: "capabilities.identitiesSearchPlaceholder", market: "pluginsView.search.marketPlaceholder", registries: "pluginsView.search.registriesPlaceholder", installed: "pluginsView.search.installedPlaceholder", skills: "pluginsView.search.installedPlaceholder" } as const
 
 export function PluginsView(props: PluginsViewProps) {
-  const { client, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast } = props
+  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast } = props
   const { t } = useTranslation()
   const [tab, setTab] = useState<CapabilitiesTabId>(initialTab)
+  useEffect(() => { setTab(initialTab) }, [initialTab])
   const [pluginsSub, setPluginsSub] = useState<PluginsSubTab>("installed")
   const [searchQuery, setSearchQuery] = useState("")
   const [busy, setBusy] = useState({ main: null as string | null, mcp: null as string | null, reg: null as string | null })
@@ -166,15 +170,42 @@ export function PluginsView(props: PluginsViewProps) {
           </div>
         )}
         <SearchBox value={searchQuery} onChange={setSearchQuery} placeholder={t(SEARCH_KEY[tab === "plugins" ? pluginsSub : tab])} clearAriaLabel={t("pluginsView.search.clearAria")} />
-        {tab === "plugins" && pluginsSub === "installed" && <PluginsInstalledTab plugins={plugins} filteredPlugins={filtered.plugins} pluginsDir={pluginsDir} searchQuery={searchQuery} onClearSearch={() => setSearchQuery("")} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />}
+        {!connected ? (
+          <StructuredEmptyState
+            kind="disconnected"
+            testId="capabilities-empty-disconnected"
+            icon={<WifiOff className="h-5 w-5" />}
+            title={t("capabilities.emptyDisconnectedTitle")}
+            description={t("capabilities.emptyDisconnectedDesc")}
+            primaryAction={<Button variant="primary" size="sm" data-testid="capabilities-empty-reconnect-btn" onClick={() => (onReconnect ? onReconnect() : void onReload())}>{t("capabilities.emptyDisconnectedCta")}</Button>}
+          />
+        ) : permissionDenied ? (
+          <StructuredEmptyState
+            kind="no-permission"
+            testId="capabilities-empty-no-permission"
+            icon={<Lock className="h-5 w-5" />}
+            title={t("capabilities.emptyNoPermTitle")}
+            description={t("capabilities.emptyNoPermDesc")}
+            primaryAction={<Button variant="primary" size="sm" data-testid="capabilities-empty-request-access-btn" onClick={() => (onRequestPermission ? onRequestPermission() : onToast?.(t("capabilities.emptyNoPermToast")))}>{t("capabilities.emptyNoPermCta")}</Button>}
+          />
+        ) : (
+        <>
+        {tab === "plugins" && pluginsSub === "installed" && <PluginsInstalledTab plugins={plugins} filteredPlugins={filtered.plugins} pluginsDir={pluginsDir} searchQuery={searchQuery} onClearSearch={() => setSearchQuery("")} onBrowseMarket={() => setPluginsSub("market")} onOpenInstall={() => setInstall({ open: true, source: "" })} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />}
         {tab === "plugins" && pluginsSub === "skills" && (
-          <SectionList count={filtered.skills.length} emptyText={t("capabilities.skillsEmpty")}>
+          <SectionList
+            count={filtered.skills.length}
+            emptyIcon={<Wrench className="h-5 w-5" />}
+            emptyText={t("capabilities.skillsEmpty")}
+            emptyDescription={t("capabilities.emptySkillsDesc")}
+            emptyTestId="capabilities-empty-skills"
+            emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : <Button variant="primary" size="sm" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.emptySkillsCta")}</span></Button>}
+          >
             {filtered.skills.map((sk) => <ListRow key={sk.name} title={<><span className="font-mono text-[14px] font-medium text-[var(--ai4j-text-primary)]">/{sk.name}</span>{sk.source && <Badge variant="outline">{sk.source}</Badge>}</>} sub={sk.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{sk.description}</p>} />)}
           </SectionList>
         )}
-        {tab === "plugins" && pluginsSub === "market" && <PluginsMarketplaceTab filteredMarketplace={filtered.marketplace} normalizedQuery={q} searchQuery={searchQuery} busyKey={busy.main} onClearSearch={() => setSearchQuery("")} onInstall={handleInstall} />}
+        {tab === "plugins" && pluginsSub === "market" && <PluginsMarketplaceTab filteredMarketplace={filtered.marketplace} normalizedQuery={q} searchQuery={searchQuery} busyKey={busy.main} onClearSearch={() => setSearchQuery("")} onRefresh={() => void onReload()} onInstall={handleInstall} />}
         {tab === "plugins" && pluginsSub === "registries" && <PluginsRegistriesTab registrySources={registrySources} filteredRegistryCatalog={filtered.registryCatalog} installedPluginIds={installedIds} normalizedQuery={q} searchQuery={searchQuery} busyKey={busy.main} registryBusy={busy.reg} registryError={registryError} onClearSearch={() => setSearchQuery("")} onInstall={handleInstall} onAddRegistry={onAddRegistry} onRemoveRegistry={onRemoveRegistry} onRefreshRegistries={onRefreshRegistries} onRegistryAction={handleRegistryAction} />}
-        {tab === "mcp" && <PluginsMcpTab mcpGateway={mcpGateway} servers={servers} filteredServers={filtered.servers} searchQuery={searchQuery} mcpBusy={busy.mcp} snapFetchedAt={clock.fetchedAt} nowMs={clock.now} onClearSearch={() => setSearchQuery("")} onChangeMcpMode={onChangeMcpMode} onToggleMcp={onToggleMcp} onDeleteMcpServer={onDeleteMcpServer} onOpenEditMcp={openEditMcp} onMcpAction={handleMcpAction} />}
+        {tab === "mcp" && <PluginsMcpTab mcpGateway={mcpGateway} servers={servers} filteredServers={filtered.servers} searchQuery={searchQuery} mcpBusy={busy.mcp} snapFetchedAt={clock.fetchedAt} nowMs={clock.now} onClearSearch={() => setSearchQuery("")} onOpenAddServer={() => setMcpForm({ ...EMPTY_MCP, open: true })} onChangeMcpMode={onChangeMcpMode} onToggleMcp={onToggleMcp} onDeleteMcpServer={onDeleteMcpServer} onOpenEditMcp={openEditMcp} onMcpAction={handleMcpAction} />}
         {tab === "automation" && (
           <div data-testid="capabilities-automation-panel" className="space-y-4">
             <ListRow className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4"
@@ -184,7 +215,15 @@ export function PluginsView(props: PluginsViewProps) {
                 <Button variant="outline" size="sm" disabled={busy.main === "patrol-tick"} onClick={() => void runHarness("patrol-tick", async () => { await client.triggerAmbientTick() }, "capabilities.patrolTickToast")}><Play className="h-3 w-3" /><span>{t("capabilities.patrolTickNow")}</span></Button>
                 <Switch checked={Boolean(ambient?.enabled)} aria-label={t("capabilities.patrolEnabled")} onCheckedChange={(enabled) => void runHarness("patrol-toggle", async () => { await client.updateAmbientConfig({ enabled }) }, "capabilities.scheduleToggleToast")} />
               </>} />
-            <SectionList title={t("capabilities.schedulesTitle")} count={filtered.schedules.length} emptyText={t("capabilities.schedulesEmpty")}>
+            <SectionList
+              title={t("capabilities.schedulesTitle")}
+              count={filtered.schedules.length}
+              emptyIcon={<Clock className="h-5 w-5" />}
+              emptyText={t("capabilities.schedulesEmpty")}
+              emptyDescription={t("capabilities.emptySchedulesDesc")}
+              emptyTestId="capabilities-empty-schedules"
+              emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : client ? <Button variant="primary" size="sm" onClick={() => setSched({ ...EMPTY_SCHED, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button> : undefined}
+            >
               {filtered.schedules.map((s) => <ListRow key={s.scheduleId}
                 title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{s.name}</span><Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span></>}
                 sub={s.lastRunSummary && <p className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</p>}
@@ -197,7 +236,15 @@ export function PluginsView(props: PluginsViewProps) {
         )}
         {tab === "identities" && (
           <div data-testid="capabilities-identities-panel" className="space-y-4">
-            <SectionList title={t("capabilities.identitiesTitle")} count={filtered.blueprints.length} emptyText={t("capabilities.identitiesEmpty")}>
+            <SectionList
+              title={t("capabilities.identitiesTitle")}
+              count={filtered.blueprints.length}
+              emptyIcon={<Bot className="h-5 w-5" />}
+              emptyText={t("capabilities.identitiesEmpty")}
+              emptyDescription={t("capabilities.emptyIdentitiesDesc")}
+              emptyTestId="capabilities-empty-identities"
+              emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : onDispatchPrompt ? <Button variant="primary" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button> : undefined}
+            >
               {filtered.blueprints.map((bp) => <ListRow key={bp.name}
                 title={<><Bot className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
                 sub={bp.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{bp.description}</p>}
@@ -210,14 +257,16 @@ export function PluginsView(props: PluginsViewProps) {
             )}
           </div>
         )}
+        </>
+        )}
       </div>
       <Dialog open={install.open} onOpenChange={(open) => setInstall((p) => ({ ...p, open }))}>
         <DialogContent hideClose placement="top" className="max-w-lg overflow-hidden p-0">
           <DialogTitle className="sr-only">{t("pluginsView.installModal.title")}</DialogTitle>
           <div className="flex items-center gap-2.5 border-b border-[var(--ai4j-border-subtle)] px-4 py-3">
-            <Download className="h-4 w-4 text-[var(--ai4j-text-dim)]" />
+            <Download className="h-4 w-4 text-[var(--ai4j-text-muted)]" />
             <input autoFocus value={install.source} onChange={(e) => setInstall((p) => ({ ...p, source: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter" && install.source.trim()) void handleInstall(install.source) }} placeholder={t("pluginsView.installModal.placeholder")} className="flex-1 bg-transparent text-[14px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none" />
-            <ModalCloseButton onClick={() => setInstall((p) => ({ ...p, open: false }))} />
+            <ModalCloseButton ariaLabel={t("common.close")} onClick={() => setInstall((p) => ({ ...p, open: false }))} />
           </div>
           <div className="flex items-center justify-between bg-[var(--ai4j-surface-1)] px-4 py-2.5">
             <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installModal.hint")}</span>

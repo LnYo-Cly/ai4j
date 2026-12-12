@@ -144,6 +144,7 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     openFileRef: ["在右侧打开此文件", "Open file in right panel"],
     expandQuote: ["点击展开引用原文", "Click to expand quote"],
     collapseQuote: ["点击收起引用原文", "Click to collapse quote"],
+    attachmentCount: ["{{count}} 个附件", "{{count}} attachment(s)"],
   },
   chat: {
     heroTitle: ["AI4J Studio", "AI4J Studio"],

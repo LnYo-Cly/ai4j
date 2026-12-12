@@ -1,13 +1,14 @@
 import {
   AlertTriangle, Archive, ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Cloud, Copy, Edit3,
   Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
-  Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, SlidersHorizontal, Sparkles, Trash2, Upload, X,
+  PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, SlidersHorizontal, Trash2, Upload, X,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Kbd } from "@/components/ui/kbd"
 import { HighlightText } from "@/components/ui/marker"
 import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
@@ -15,6 +16,7 @@ import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } f
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
+import { formatSearchShortcut } from "@/lib/commandPaletteSearch"
 import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import { matchesWorkspacePath } from "@/lib/workbenchOverview"
@@ -182,11 +184,11 @@ export function LeftSidebar({
               <SessionRowStatus sessionId={s.sessionId} level={level} route={route} updatedAt={s.updatedAt} />
             </button>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.sessionActions")} onClick={(e) => e.stopPropagation()} className="hidden shrink-0 rounded-md p-0.5 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex data-[state=open]:inline-flex data-[state=open]:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><MoreHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger>
+              <DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.sessionActions")} onClick={(e) => e.stopPropagation()} className="hidden shrink-0 rounded-md p-0.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex group-focus-within:inline-flex focus-visible:inline-flex data-[state=open]:inline-flex data-[state=open]:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><MoreHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
                 {!s.archived && item(s.pinned ? PinOff : Pin, s.pinned ? "sidebar.unpinSession" : "sidebar.pinSession", () => void onPinSession(s.sessionId, !s.pinned))}
                 {item(Edit3, "sidebar.rename", startRename)}
-                {item(Sparkles, "sidebar.aiTitle", () => void onAutoTitleSession(s.sessionId), "text-[var(--ai4j-accent)]")}
+                {item(PenLine, "sidebar.aiTitle", () => void onAutoTitleSession(s.sessionId), "text-[var(--ai4j-accent)]")}
                 <DropdownMenuSeparator />
                 {item(Copy, "sidebar.copySessionId", () => onCopySessionId(s.sessionId))}
                 {item(s.archived ? ArchiveRestore : Archive, s.archived ? "sidebar.unarchiveSession" : "sidebar.archiveSession", () => void onArchiveSession(s.sessionId, !s.archived))}
@@ -210,19 +212,19 @@ export function LeftSidebar({
     if (!open) onToggleOpen()
   }
   const topNavItems = [
-    { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: isMac ? "⌘K" : "Ctrl K", dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
+    { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: formatSearchShortcut(isMac), dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
     { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge", shortcut: undefined, dot: knowledgeDirtyCount > 0, title: undefined, onClick: () => onSelectNav("knowledge") },
     { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins", shortcut: undefined, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
   ]
 
   return (
-    <aside data-window-chrome="true" data-collapsed={!open ? "true" : "false"} style={{ width: open ? width : getCollapsedSidebarWidth() }} className={cn("flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]", !dragging && "transition-[width] duration-200 ease-out")}>
+    <aside data-window-chrome="true" data-collapsed={!open ? "true" : "false"} style={{ width: open ? width : getCollapsedSidebarWidth() }} className={cn("flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]", dragging && "select-none")}>
       {macTauri && <div data-macos-titlebar-inset="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className="h-9 w-full shrink-0 select-none" />}
-      <div data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center transition-[padding] duration-200", macTauri ? "h-10" : "h-12", open ? "justify-between px-3.5" : "justify-center px-2")}>
+      <div data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center", macTauri ? "h-10" : "h-12", open ? "justify-between px-3.5" : "justify-center px-2")}>
         {open ? (
           <>
             <button type="button" onClick={onNewSession} className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-left cursor-pointer">{brandSlot}</button>
-            <Tip content={t("sidebar.collapseSidebar")} side="right"><button type="button" onClick={onToggleOpen} aria-label={t("sidebar.collapseSidebar")} className="shrink-0 rounded-lg p-1.5 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelLeftClose className="h-4 w-4" /></button></Tip>
+            <Tip content={t("sidebar.collapseSidebar")} side="right"><button type="button" onClick={onToggleOpen} aria-label={t("sidebar.collapseSidebar")} className="shrink-0 rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelLeftClose className="h-4 w-4" /></button></Tip>
           </>
         ) : (
           <Tip content={t("sidebar.expandSidebar")} side="right">
@@ -236,9 +238,9 @@ export function LeftSidebar({
 
       <div className={cn("shrink-0 pb-1.5", open ? "px-3" : "flex flex-col items-center px-2")}>
         <Tip content={t("sidebar.newSession")} shortcut={newShortcut} side="right" disabled={open}>
-          <button type="button" onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg bg-[var(--ai4j-alpha-soft)] text-[14px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-medium)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
-            <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)] transition-transform group-hover:scale-105" />{open && <span>{t("sidebar.newSession")}</span>}</span>
-            {open && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
+          <button type="button" aria-label={t("sidebar.newSession")} onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg bg-[var(--ai4j-alpha-soft)] text-[14px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-medium)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
+            <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />{open && <span>{t("sidebar.newSession")}</span>}</span>
+            {open && <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
           </button>
         </Tip>
       </div>
@@ -247,10 +249,10 @@ export function LeftSidebar({
       <nav className={cn("shrink-0", open ? "space-y-0.5 px-2.5 pb-2" : "flex flex-1 flex-col items-center gap-1 px-2 pt-1")}>
         {topNavItems.map(({ key, testId, label, Icon, active, shortcut, dot, title, onClick }) => (
           <Tip key={key} content={label} shortcut={shortcut} side="right" disabled={open}>
-            <button type="button" data-testid={testId} aria-label={label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
+            <button type="button" data-testid={testId} aria-label={shortcut ? `${label} (${shortcut})` : label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
               <Icon className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
               {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>}
-              {open && shortcut && <kbd className="shrink-0 font-mono text-[12px] leading-none text-[var(--ai4j-text-dim)]">{shortcut}</kbd>}
+              {open && shortcut && <Kbd size="xs">{shortcut}</Kbd>}
               {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500", !open && "absolute top-1.5 right-1.5")} />}
             </button>
           </Tip>
@@ -265,21 +267,21 @@ export function LeftSidebar({
           <div className="flex items-center justify-between gap-1 px-[var(--ai4j-space-md)] pb-1.5">
             {ui.searchOpen ? (
               <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] px-2">
-                <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
+                <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-muted)]" />
                 <input ref={searchInputRef} type="text" value={ui.searchQuery} onChange={(e) => patchUi({ searchQuery: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") closeSearch() }} placeholder={t("sidebar.searchPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
-                <button type="button" onClick={closeSearch} aria-label={t("common.clearSearch")} className="text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3 w-3" /></button>
+                <button type="button" onClick={closeSearch} aria-label={t("common.clearSearch")} className="text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3 w-3" /></button>
               </div>
             ) : (
               <>
-                <span className="px-1 text-[12px] font-medium tracking-wide whitespace-nowrap text-[var(--ai4j-text-dim)]">{t("sidebar.workspaces")}</span>
+                <span className="px-1 text-[12px] font-medium whitespace-nowrap text-[var(--ai4j-text-muted)]">{t("sidebar.workspaces")}</span>
                 <div className="flex items-center gap-0.5">
-                  <Tip content={t("sidebar.searchSessions")}><button type="button" onClick={openSearch} className={TB_BTN}><Search className="h-3.5 w-3.5" /></button></Tip>
+                  <Tip content={t("sidebar.searchSessions")}><button type="button" aria-label={t("sidebar.searchSessions")} onClick={openSearch} className={TB_BTN}><Search className="h-3.5 w-3.5" /></button></Tip>
                   <DropdownMenu>
-                    <Tip content={t("sidebar.archiveFilter")}><DropdownMenuTrigger asChild><button type="button" className={cn("rounded-md p-1 transition-colors cursor-pointer", ui.archiveFilter !== "active" ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><SlidersHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger></Tip>
+                    <Tip content={t("sidebar.archiveFilter")}><DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.archiveFilter")} className={cn("rounded-md p-1 transition-colors cursor-pointer", ui.archiveFilter !== "active" ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><SlidersHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger></Tip>
                     <DropdownMenuContent align="end" className="w-36">{([["active", "sidebar.hideArchived"], ["all", "sidebar.showAll"], ["archived", "sidebar.onlyArchived"]] as const).map(([val, key]) => <DropdownMenuItem key={val} onSelect={() => patchUi({ archiveFilter: val })}><span className="flex-1">{t(key)}</span>{ui.archiveFilter === val && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</DropdownMenuItem>)}</DropdownMenuContent>
                   </DropdownMenu>
-                  <Tip content={t("sidebar.createWorkspace")}><button type="button" onClick={onOpenCreateWorkspace} className={TB_BTN}><FolderPlus className="h-3.5 w-3.5" /></button></Tip>
-                  <Tip content={t("sidebar.refreshSessions")}><button type="button" onClick={triggerRefresh} className={TB_BTN}><RefreshCw className={cn("h-3 w-3", ui.spinning && "animate-spin text-[var(--ai4j-accent)]")} /></button></Tip>
+                  <Tip content={t("sidebar.createWorkspace")}><button type="button" aria-label={t("sidebar.createWorkspace")} onClick={onOpenCreateWorkspace} className={TB_BTN}><FolderPlus className="h-3.5 w-3.5" /></button></Tip>
+                  <Tip content={t("sidebar.refreshSessions")}><button type="button" aria-label={t("sidebar.refreshSessions")} onClick={triggerRefresh} className={TB_BTN}><RefreshCw className={cn("h-3 w-3", ui.spinning && "animate-spin text-[var(--ai4j-accent)]")} /></button></Tip>
                 </div>
               </>
             )}

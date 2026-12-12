@@ -1,14 +1,4 @@
-import {
-  Edit3,
-  FileText,
-  Layers,
-  Loader2,
-  Lock,
-  Save,
-  Sparkles,
-  StickyNote,
-  Upload,
-} from "lucide-react"
+import { Edit3, FileText, Layers, Loader2, Lock, Save, Upload, WifiOff } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
@@ -19,11 +9,9 @@ import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarte
 import { KnowledgeUnsavedConfirmDialog } from "@/components/knowledge/KnowledgeUnsavedConfirmDialog"
 import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
 import { KnowledgeWikiTab } from "@/components/knowledge/KnowledgeWikiTab"
-import {
-  KnowledgeZeroFrictionWelcome,
-  type DroppedKnowledgeFile,
-} from "@/components/knowledge/KnowledgeZeroFrictionWelcome"
+import { KnowledgeZeroFrictionWelcome, type DroppedKnowledgeFile } from "@/components/knowledge/KnowledgeZeroFrictionWelcome"
 import { Button } from "@/components/ui/button"
+import { StructuredEmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { useImeGuard } from "@/hooks/useImeGuard"
@@ -54,34 +42,21 @@ const SLICE_BAR_VARS = [
 ]
 
 export interface KnowledgeDocCanvasProps {
-  dataset: DatasetView | null
-  document: KnowledgeDocumentDetail | null
-  loading: boolean
-  activeTab: DocCanvasTab
-  onTabChange: (tab: DocCanvasTab) => void
-  livePreview: ChunkPreviewResponse | null
-  previewLoading: boolean
-  highlightedChunkId: string | null
-  highlightedRange?: { start: number; end: number } | null
-  kbClient?: KnowledgeApiClient
-  kbV3Client?: KnowledgeV3ApiClient
-  wikiCompileManager?: WikiCompileManager
-  isLocalTarget?: boolean
+  dataset: DatasetView | null; document: KnowledgeDocumentDetail | null; loading: boolean
+  activeTab: DocCanvasTab; onTabChange: (tab: DocCanvasTab) => void
+  livePreview: ChunkPreviewResponse | null; previewLoading: boolean
+  highlightedChunkId: string | null; highlightedRange?: { start: number; end: number } | null
+  kbClient?: KnowledgeApiClient; kbV3Client?: KnowledgeV3ApiClient; wikiCompileManager?: WikiCompileManager
+  isLocalTarget?: boolean; connected?: boolean; accessDenied?: boolean
+  onReconnect?: () => void; onRequestAccess?: () => void; onOpenSearchTest?: () => void
   resolveMediaUrl: (url: string) => string
   onSaveInlineNote: (payload: { title: string; content: string; tags: string[] }) => Promise<void>
-  onOpenCreateNote: () => void
-  onTriggerUpload: () => void
-  onOpenCreateDataset: () => void
-  onOpenLinkFolder?: () => void
+  onOpenCreateNote: () => void; onTriggerUpload: () => void; onOpenCreateDataset: () => void; onOpenLinkFolder?: () => void
   onDropAutoCreate?: (files: DroppedKnowledgeFile[], analysis: DropAnalysisResult) => Promise<void>
-  onNativeLocalDrop?: (paths: string[]) => Promise<void>
-  onJumpToWikiSource?: (target: WikiSourceJumpTarget) => void
-  onTestStarterQuestion?: (question: string) => void
-  onAskStarterInChat?: (question: string) => void
-  onRefreshDatasets?: () => Promise<void>
-  onDirtyChange?: (dirty: boolean) => void
-  onToast?: (msg: string) => void
-  onZoomImage?: (img: { src: string; name: string }) => void
+  onNativeLocalDrop?: (paths: string[]) => Promise<void>; onJumpToWikiSource?: (target: WikiSourceJumpTarget) => void
+  onTestStarterQuestion?: (question: string) => void; onAskStarterInChat?: (question: string) => void
+  onRefreshDatasets?: () => Promise<void>; onDirtyChange?: (dirty: boolean) => void
+  onToast?: (msg: string) => void; onZoomImage?: (img: { src: string; name: string }) => void
 }
 
 export function KnowledgeDocCanvas({
@@ -94,25 +69,11 @@ export function KnowledgeDocCanvas({
   previewLoading,
   highlightedChunkId,
   highlightedRange,
-  kbClient,
-  kbV3Client,
-  wikiCompileManager,
-  isLocalTarget = true,
-  resolveMediaUrl,
-  onSaveInlineNote,
-  onOpenCreateNote,
-  onTriggerUpload,
-  onOpenCreateDataset,
-  onOpenLinkFolder,
-  onDropAutoCreate,
-  onNativeLocalDrop,
-  onJumpToWikiSource,
-  onTestStarterQuestion,
-  onAskStarterInChat,
-  onRefreshDatasets,
-  onDirtyChange,
-  onToast,
-  onZoomImage,
+  kbClient, kbV3Client, wikiCompileManager, isLocalTarget = true,
+  connected = true, accessDenied = false, onReconnect, onRequestAccess, onOpenSearchTest,
+  resolveMediaUrl, onSaveInlineNote, onOpenCreateNote, onTriggerUpload, onOpenCreateDataset,
+  onOpenLinkFolder, onDropAutoCreate, onNativeLocalDrop, onJumpToWikiSource,
+  onTestStarterQuestion, onAskStarterInChat, onRefreshDatasets, onDirtyChange, onToast, onZoomImage,
 }: KnowledgeDocCanvasProps) {
   const { t } = useTranslation()
   const ime = useImeGuard()
@@ -214,54 +175,37 @@ export function KnowledgeDocCanvas({
     }
   }
 
+  if (!connected && !dataset) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+        <StructuredEmptyState kind="disconnected" testId="kb-empty-disconnected" className="w-full max-w-md" icon={<WifiOff className="h-5 w-5" />} title={t("knowledge.empty.disconnectedTitle")} description={t("knowledge.empty.disconnectedDesc")} primaryAction={<Button variant="primary" size="sm" data-testid="kb-empty-reconnect-btn" onClick={() => onReconnect?.()}>{t("knowledge.empty.disconnectedCta")}</Button>} />
+      </div>
+    )
+  }
+
+  if (accessDenied) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+        <StructuredEmptyState kind="no-permission" testId="kb-empty-no-permission" className="w-full max-w-md" icon={<Lock className="h-5 w-5" />} title={t("knowledge.empty.noPermTitle")} description={t("knowledge.empty.noPermDesc")} primaryAction={<Button variant="primary" size="sm" data-testid="kb-empty-request-access-btn" onClick={() => onRequestAccess?.()}>{t("knowledge.empty.noPermCta")}</Button>} />
+      </div>
+    )
+  }
+
   if (!dataset) {
     if (onDropAutoCreate) {
-      return (
-        <KnowledgeZeroFrictionWelcome
-          isLocalTarget={isLocalTarget}
-          onDropAutoCreate={onDropAutoCreate}
-          onNativeLocalDrop={onNativeLocalDrop}
-          onOpenLinkFolder={onOpenLinkFolder ?? onOpenCreateDataset}
-          onOpenCreateDataset={onOpenCreateDataset}
-          onTestStarterQuestion={onTestStarterQuestion}
-          onAskStarterInChat={onAskStarterInChat}
-        />
-      )
+      return <KnowledgeZeroFrictionWelcome isLocalTarget={isLocalTarget} connected={connected} accessDenied={accessDenied} onReconnect={onReconnect} onRequestAccess={onRequestAccess} onDropAutoCreate={onDropAutoCreate} onNativeLocalDrop={onNativeLocalDrop} onOpenLinkFolder={onOpenLinkFolder ?? onOpenCreateDataset} onOpenCreateDataset={onOpenCreateDataset} onTestStarterQuestion={onTestStarterQuestion} onAskStarterInChat={onAskStarterInChat} />
     }
     return (
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
-        <FileText className="h-10 w-10 text-[var(--ai4j-text-dim)]" />
-        <h3 className="mt-3 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
-          {t("knowledge.canvas.emptyDatasetTitle")}
-        </h3>
-        <p className="mt-1.5 max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
-          {t("knowledge.canvas.emptyDatasetDesc")}
-        </p>
-        <Button variant="primary" size="sm" className="mt-4" onClick={onOpenCreateDataset}>
-          {t("knowledge.actions.createDataset")}
-        </Button>
+      <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+        <StructuredEmptyState kind="missing" testId="kb-empty-missing" className="w-full max-w-md" icon={<FileText className="h-5 w-5" />} title={t("knowledge.canvas.emptyDatasetTitle")} description={t("knowledge.canvas.emptyDatasetDesc")} primaryAction={<Button variant="primary" size="sm" data-testid="kb-empty-add-materials-btn" onClick={onOpenCreateDataset}>{t("knowledge.actions.createDataset")}</Button>} />
       </div>
     )
   }
 
   if (dataset.scope === "REMOTE") {
     return (
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">
-          <Lock className="h-5 w-5 text-[var(--ai4j-accent)]" />
-        </div>
-        <h3 className="mt-3 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
-          {dataset.name}
-        </h3>
-        <p className="mt-1.5 max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
-          {t("knowledge.canvas.remoteReadOnlyNotice")}
-        </p>
-        {dataset.remote?.endpointUrl && (
-          <div className="mt-3 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
-            {dataset.remote.endpointUrl}
-            {dataset.remote.remoteDataset ? ` ${dataset.remote.remoteDataset}` : ""}
-          </div>
-        )}
+      <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+        <StructuredEmptyState kind="no-permission" testId="kb-empty-remote-readonly" className="w-full max-w-md" icon={<Lock className="h-5 w-5" />} title={dataset.name} description={t("knowledge.canvas.remoteReadOnlyNotice")} meta={dataset.remote?.endpointUrl ? <div className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{dataset.remote.endpointUrl}{dataset.remote.remoteDataset ? ` ${dataset.remote.remoteDataset}` : ""}</div> : undefined} primaryAction={<Button variant="primary" size="sm" onClick={() => (onOpenSearchTest ? onOpenSearchTest() : onRequestAccess?.())}>{t(onOpenSearchTest ? "knowledge.empty.remoteReadOnlyCta" : "knowledge.empty.noPermCta")}</Button>} />
       </div>
     )
   }
@@ -328,7 +272,7 @@ export function KnowledgeDocCanvas({
           {livePreview && (
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-[12px] text-[var(--ai4j-accent)]">
               <span className="inline-flex items-center gap-1.5 font-medium">
-                <Sparkles className="h-3.5 w-3.5" />
+                <Layers className="h-3.5 w-3.5" />
                 <span>
                   {t("knowledge.canvas.livePreviewBanner", { count: livePreview.chunkCount })}
                 </span>
@@ -347,33 +291,39 @@ export function KnowledgeDocCanvas({
       )}
 
       {!showDocChrome && !loading && !document && (
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
-          <FileText className="h-9 w-9 text-[var(--ai4j-text-dim)]" />
-          <h3 className="mt-3 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
-            {t("knowledge.canvas.emptyDocTitle")}
-          </h3>
-          <p className="mt-1.5 max-w-md text-[12px] text-[var(--ai4j-text-muted)]">
-            {t("knowledge.canvas.emptyDocDesc")}
-          </p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            {writable && (
-              <>
+        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+          {writable ? (
+            <StructuredEmptyState
+              kind="missing"
+              testId="kb-empty-doc"
+              className="w-full max-w-md"
+              icon={<FileText className="h-5 w-5" />}
+              title={t("knowledge.canvas.emptyDocTitle")}
+              description={t("knowledge.canvas.emptyDocDesc")}
+              primaryAction={
                 <Button variant="primary" size="sm" onClick={onTriggerUpload}>
                   <Upload className="h-3.5 w-3.5" />
                   <span>{t("knowledge.actions.uploadFile")}</span>
                 </Button>
-                <Button variant="secondary" size="sm" onClick={onOpenCreateNote}>
-                  <StickyNote className="h-3.5 w-3.5" />
-                  <span>{t("knowledge.actions.newNote")}</span>
-                </Button>
-              </>
-            )}
-            {kbClient && kbV3Client && (
-              <Button variant="secondary" size="sm" data-testid="kb-tab-wiki" onClick={() => onTabChange("wiki")}>
-                <span>{t("knowledgeV3.wiki.tabLabel")}</span>
-              </Button>
-            )}
-          </div>
+              }
+              secondaryLinks={
+                <>
+                  <button type="button" onClick={onOpenCreateNote} className="cursor-pointer transition-colors hover:text-[var(--ai4j-text-primary)]">{t("knowledge.actions.newNote")}</button>
+                  {kbClient && kbV3Client && <button type="button" data-testid="kb-tab-wiki" onClick={() => onTabChange("wiki")} className="cursor-pointer transition-colors hover:text-[var(--ai4j-text-primary)]">{t("knowledgeV3.wiki.tabLabel")}</button>}
+                </>
+              }
+            />
+          ) : (
+            <StructuredEmptyState
+              kind="no-permission"
+              testId="kb-empty-no-permission"
+              className="w-full max-w-md"
+              icon={<Lock className="h-5 w-5" />}
+              title={t("knowledge.empty.noPermTitle")}
+              description={t("knowledge.empty.noPermDesc")}
+              primaryAction={<Button variant="primary" size="sm" data-testid="kb-empty-request-access-btn" onClick={() => onRequestAccess?.()}>{t("knowledge.empty.noPermCta")}</Button>}
+            />
+          )}
         </div>
       )}
 

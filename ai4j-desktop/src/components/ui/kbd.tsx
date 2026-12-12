@@ -14,7 +14,7 @@ export function Kbd({ size = "sm", className, children, ...props }: KbdProps) {
     <kbd
       {...props}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-md border border-zinc-200/95 bg-zinc-50/95 font-mono font-medium text-zinc-600 shadow-[0_1px_0_rgba(0,0,0,0.06)] select-none dark:border-zinc-700/90 dark:bg-zinc-800/90 dark:text-zinc-300 dark:shadow-[0_1px_0_rgba(0,0,0,0.45)]",
+        "inline-flex shrink-0 items-center justify-center rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] font-mono font-medium text-[var(--ai4j-text-secondary)] shadow-[0_1px_0_rgba(0,0,0,0.06)] select-none dark:shadow-[0_1px_0_rgba(0,0,0,0.45)]",
         size === "xs"
           ? "min-w-[18px] px-1 py-[1px] text-[12px] leading-[1.35]"
           : "min-w-[22px] px-1.5 py-[2px] text-[12px] leading-[1.35]",
@@ -42,7 +42,7 @@ export function KbdGroup({
       {keys.map((key, idx) => (
         <span key={`${key}-${idx}`} className="inline-flex items-center gap-1">
           {idx > 0 && separator && (
-            <span className="text-[12px] text-zinc-400 dark:text-zinc-500">{separator}</span>
+            <span className="text-[12px] text-[var(--ai4j-text-muted)]">{separator}</span>
           )}
           <Kbd size={size}>{key}</Kbd>
         </span>

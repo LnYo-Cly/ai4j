@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
@@ -8,12 +8,20 @@ import { getCollapsedSidebarWidth, hasOverlayWindowControls } from "@/components
 import { clearTimerRef, makeId, useLatestRef, useMediaQuery, useWindowListener } from "@/hooks/hookUtils"
 import { useAppearance } from "@/hooks/useAppearance"
 import { useAppZoom } from "@/hooks/useAppZoom"
+import {
+  captureSidePanelTriggerElement,
+  computeShellLayoutMetrics,
+  MIN_CENTER_INLINE_WIDTH,
+  restoreSidePanelTriggerElement,
+  type CapturedSidePanelTrigger,
+} from "@/lib/sidePanelHistory"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import type { NavPage, QuotedSnippet, RightDockTab, SettingsSnapshot } from "@/types"
 
 type SetState<T> = Dispatch<SetStateAction<T>>
 export interface UseShellChromeParams {
   client: DesktopDaemonClient, t: TFunction, connected: boolean, busy: boolean, sidebarOpen: boolean
+  rightDockOpen?: boolean, onRestoreTriggerFocus?: () => void
   settings: SettingsSnapshot | null, setSettings: SetState<SettingsSnapshot | null>
   commandPaletteOpen: boolean, setCommandPaletteOpen: SetState<boolean>
   shortcutsModalOpen: boolean, setShortcutsModalOpen: SetState<boolean>, hasBlockingModalOpen: boolean
@@ -21,6 +29,46 @@ export interface UseShellChromeParams {
   setSideQuestionQuote: SetState<QuotedSnippet | null>, setSideQuestionFocusSignal: SetState<number>
   chatScrollRef: MutableRefObject<HTMLDivElement | null>, composerRef: MutableRefObject<InlineTokenComposerHandle | null>
   handleNewSessionRef: MutableRefObject<() => void>, flushAllStreamingToTurns: () => void, showToast: (msg: string) => void
+}
+
+/**
+ * Owns `rightDockOpen` and synchronously captures `document.activeElement`
+ * BEFORE React renders/commits `inert` on underlying surfaces, then restores
+ * focus exactly once (with mounted trigger fallback) after closing.
+ */
+export function useRightDockFocusState(initialOpen = false) {
+  const [rightDockOpen, setRawRightDockOpen] = useState(initialOpen)
+  const openRef = useRef(rightDockOpen)
+  openRef.current = rightDockOpen
+  const triggerRef = useRef<CapturedSidePanelTrigger | null>(null)
+  const restorePendingRef = useRef(false)
+
+  const setRightDockOpen = useCallback<SetState<boolean>>((next) => {
+    const prev = openRef.current
+    const resolved = typeof next === "function" ? next(prev) : next
+    if (!prev && resolved) {
+      triggerRef.current = captureSidePanelTriggerElement()
+      restorePendingRef.current = true
+    }
+    openRef.current = resolved
+    setRawRightDockOpen(resolved)
+  }, [])
+
+  const restoreTriggerFocus = useCallback(() => {
+    if (openRef.current || !restorePendingRef.current) return
+    restorePendingRef.current = false
+    const captured = triggerRef.current
+    triggerRef.current = null
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        restoreSidePanelTriggerElement(captured)
+      })
+    } else {
+      restoreSidePanelTriggerElement(captured)
+    }
+  }, [])
+
+  return { rightDockOpen, setRightDockOpen, restoreTriggerFocus }
 }
 
 function patchGuiSettings(setSettings: SetState<SettingsSnapshot | null>, guiPatch: Record<string, unknown>, theme?: string) {
@@ -52,11 +100,39 @@ export function useShellChrome(p: UseShellChromeParams) {
   const maxLeftSidebarWidth = Math.max(240, Math.min(420, viewportWidth - 460))
   const leftSidebarPane = useResizablePane("ai4j:pane:left-sidebar", 252, 200, maxLeftSidebarWidth)
   const minRightDockWidth = Math.min(hasOverlayWindowControls() ? 380 : 300, viewportWidth)
+  const sidebarRenderedWidth = isMobileViewport ? 0 : (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth())
+  const inlineAvailableMax = viewportWidth - sidebarRenderedWidth - MIN_CENTER_INLINE_WIDTH
   const maxRightDockWidth = isMobileViewport
     ? Math.max(minRightDockWidth, viewportWidth)
-    : Math.max(minRightDockWidth, Math.min(1120, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 320))
+    : inlineAvailableMax >= minRightDockWidth
+      ? Math.max(minRightDockWidth, Math.min(1120, inlineAvailableMax))
+      : Math.max(minRightDockWidth, Math.min(1120, viewportWidth - 48))
   const rightDockPane = useResizablePane("ai4j:pane:right-dock", 420, minRightDockWidth, maxRightDockWidth)
   const effectiveRightDockWidth = isMobileViewport ? Math.min(420, viewportWidth) : Math.max(minRightDockWidth, Math.min(rightDockPane.size, maxRightDockWidth))
+  const layoutMetrics = computeShellLayoutMetrics({
+    viewportWidth,
+    sidebarOpen,
+    sidebarWidth: leftSidebarPane.size,
+    collapsedSidebarWidth: getCollapsedSidebarWidth(),
+    rightDockOpen: Boolean(p.rightDockOpen),
+    rightDockWidth: effectiveRightDockWidth,
+    minRightDockWidth,
+    maxRightDockWidth,
+    isMobileViewport,
+    wide: sidePanelWide,
+  })
+  const sidePanelWideRef = useRef(sidePanelWide)
+  sidePanelWideRef.current = sidePanelWide
+  const prevRightDockOpenRef = useRef(Boolean(p.rightDockOpen))
+  useEffect(() => {
+    if (sidePanelWide && !layoutMetrics.canExpandWide) setSidePanelWide(false)
+  }, [sidePanelWide, layoutMetrics.canExpandWide])
+  useEffect(() => {
+    const isOpen = Boolean(p.rightDockOpen)
+    const wasOpen = prevRightDockOpenRef.current
+    prevRightDockOpenRef.current = isOpen
+    if (wasOpen && !isOpen) latest.current.onRestoreTriggerFocus?.()
+  }, [p.rightDockOpen])
 
   const handleUpdateSettingsSection = useCallback(async (namespace: string, patch: Record<string, unknown>) => {
     if (connected) setSettings(await client.updateSettings(namespace, patch))
@@ -125,8 +201,13 @@ export function useShellChrome(p: UseShellChromeParams) {
       if (!el || (!["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) && !el.isContentEditable)) return run(() => cur.setShortcutsModalOpen((v) => !v))
     }
     if (e.key === "Escape") {
+      if (e.defaultPrevented) return
       if (cur.commandPaletteOpen || cur.shortcutsModalOpen) return run(() => (cur.commandPaletteOpen ? cur.setCommandPaletteOpen(false) : cur.setShortcutsModalOpen(false)))
       if (cur.hasBlockingModalOpen) return
+      if (cur.rightDockOpen) {
+        if (sidePanelWideRef.current) return run(() => setSidePanelWide(false))
+        return run(() => cur.setRightDockOpen(false))
+      }
       if (!cur.busy) return
       const now = Date.now()
       if (now - lastEscAtRef.current < 1200) {
@@ -144,6 +225,9 @@ export function useShellChrome(p: UseShellChromeParams) {
   return {
     theme, viewportWidth, isMobileViewport, mobileDrawerOpen, setMobileDrawerOpen, maxLeftSidebarWidth,
     leftSidebarPane, maxRightDockWidth, rightDockPane, effectiveRightDockWidth, sidePanelWide,
-    setSidePanelWide, handleUpdateSettingsSection, handleRefreshSettings, handleToggleTheme,
+    setSidePanelWide, isRightDockOverlay: layoutMetrics.isRightDockOverlay, centerNetWidth: layoutMetrics.centerNetWidth,
+    isCompactCenter: layoutMetrics.isCompactCenter, canExpandSidePanelWide: layoutMetrics.canExpandWide,
+    widePanelWidth: layoutMetrics.widePanelWidth, isSidePanelModal: layoutMetrics.isSidePanelModal,
+    handleUpdateSettingsSection, handleRefreshSettings, handleToggleTheme,
   }
 }

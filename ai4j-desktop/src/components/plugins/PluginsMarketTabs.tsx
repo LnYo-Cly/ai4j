@@ -42,13 +42,21 @@ function CatalogPluginCard({ id, name, version, description, badge, author, tags
 
 export interface PluginsMarketplaceTabProps {
   filteredMarketplace: MarketplaceItem[]; normalizedQuery: string; searchQuery: string
-  busyKey: string | null; onClearSearch: () => void; onInstall: (source: string) => Promise<void>
+  busyKey: string | null; onClearSearch: () => void; onRefresh?: () => void; onInstall: (source: string) => Promise<void>
 }
 
-export function PluginsMarketplaceTab({ filteredMarketplace, normalizedQuery, searchQuery, busyKey, onClearSearch, onInstall }: PluginsMarketplaceTabProps) {
+export function PluginsMarketplaceTab({ filteredMarketplace, normalizedQuery, searchQuery, busyKey, onClearSearch, onRefresh, onInstall }: PluginsMarketplaceTabProps) {
   const { t } = useTranslation()
   if (filteredMarketplace.length === 0) {
-    return <EmptyStateCard title={normalizedQuery ? t("pluginsView.market.noMatch", { query: searchQuery }) : t("pluginsView.market.empty")} clearLabel={normalizedQuery ? t("pluginsView.search.clearFilter") : undefined} onClear={onClearSearch} />
+    return (
+      <EmptyStateCard
+        testId="capabilities-empty-market"
+        stateKind="missing"
+        icon={<Globe className="h-5 w-5" />}
+        title={normalizedQuery ? t("pluginsView.market.noMatch", { query: searchQuery }) : t("pluginsView.market.empty")}
+        action={normalizedQuery ? <Button variant="primary" size="sm" onClick={onClearSearch}>{t("pluginsView.search.clearFilter")}</Button> : onRefresh ? <Button variant="primary" size="sm" onClick={onRefresh}><RefreshCw className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.refresh")}</span></Button> : undefined}
+      />
+    )
   }
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -111,8 +119,8 @@ export function PluginsRegistriesTab({
                 </>}
                 sub={<><p className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{src.url}</p>{src.error && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-danger)]">{src.error}</p>}</>}
                 right={<div className="flex items-center gap-1">
-                  {onRefreshRegistries && <button type="button" disabled={registryBusy !== null} onClick={() => void onRegistryAction(`refresh:${src.id}`, () => onRefreshRegistries(src.id))} title={t("pluginsView.registries.refreshSource")} className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"><RefreshCw className={cn("h-3.5 w-3.5", registryBusy === `refresh:${src.id}` && "animate-spin")} /></button>}
-                  {onRemoveRegistry && <button type="button" disabled={registryBusy !== null} onClick={() => void onRegistryAction(`remove:${src.id}`, () => onRemoveRegistry(src.id))} title={t("pluginsView.registries.removeSource")} className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] disabled:opacity-40 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>}
+                  {onRefreshRegistries && <button type="button" disabled={registryBusy !== null} onClick={() => void onRegistryAction(`refresh:${src.id}`, () => onRefreshRegistries(src.id))} title={t("pluginsView.registries.refreshSource")} aria-label={t("pluginsView.registries.refreshSource")} className="rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"><RefreshCw className={cn("h-3.5 w-3.5", registryBusy === `refresh:${src.id}` && "animate-spin")} /></button>}
+                  {onRemoveRegistry && <button type="button" disabled={registryBusy !== null} onClick={() => void onRegistryAction(`remove:${src.id}`, () => onRemoveRegistry(src.id))} title={t("pluginsView.registries.removeSource")} aria-label={t("pluginsView.registries.removeSource")} className="rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] disabled:opacity-40 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>}
                 </div>} />
             ))}
           </div>

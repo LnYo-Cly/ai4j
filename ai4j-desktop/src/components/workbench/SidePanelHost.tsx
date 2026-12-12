@@ -22,6 +22,20 @@ import type { SessionOverviewCardProps } from "@/components/workbench/SessionOve
 import { useMobileViewport } from "@/components/workbench/useMobileViewport"
 import { WorkerDetailPane, type WorkerDetailPaneProps, type WorkerPaneViewMode } from "@/components/workbench/WorkerDetailPane"
 import { normalizeReviewPath } from "@/lib/sessionTitle"
+import {
+  canGoBackSidePanel,
+  captureSidePanelTriggerElement,
+  clearSidePanelHistory,
+  computeShellLayoutMetrics,
+  createSidePanelHistory,
+  getFocusableElements,
+  popSidePanelHistory,
+  pushSidePanelHistory,
+  restoreSidePanelTriggerElement,
+  trapFocusKeyDown,
+  type CapturedSidePanelTrigger,
+  type SidePanelHistoryEntry,
+} from "@/lib/sidePanelHistory"
 import { cn } from "@/lib/utils"
 import { createAutoRevealSnapshot, detectAutoRevealTarget, isHtmlDeliverable, normalizeSidePanelTarget, resolveLivePreviewSource, type SidePanelTarget } from "@/lib/workbenchOverview"
 import { SlotKeyedView, type KeyedSlotEntry, type SlotRenderProps, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
@@ -36,7 +50,8 @@ type OverviewInherited = Pick<SessionOverviewCardProps, "deliverables" | "jobs" 
 export interface SidePanelHostProps extends WorkerInherited, OverviewInherited {
   open: boolean; activeTarget: SidePanelTarget; onSelectTarget: (target: SidePanelTarget) => void
   onAutoReveal?: (target: "deliverables" | "changes", deliverable?: DeliverableItem) => void; onClose: () => void
-  isMobileViewport?: boolean; wide?: boolean; onWideChange?: (wide: boolean) => void
+  isMobileViewport?: boolean; isOverlay?: boolean; wide?: boolean; onWideChange?: (wide: boolean) => void
+  canExpandWide?: boolean; wideWidth?: number; onRestoreTriggerFocus?: () => void
   width: number; maxWidth?: number; onResizeWidth: (w: number) => void; onResetWidth?: () => void
   client: DesktopDaemonClient; sessionId?: string | null; connected?: boolean
   selectedDeliverable: DeliverableItem | null; onSelectDeliverable: (d: DeliverableItem | null) => void; previewFile: FileReadResult | null
@@ -62,7 +77,7 @@ const TARGET_META: Record<string, [string, React.ComponentType<{ className?: str
   worker: ["overviewPanel.targetWorker", Bot], knowledge: ["knowledge.chat.citationDockTitle", BookOpen],
 }
 const FLEX_TARGETS = new Set(["side-question", "knowledge", "task", "decisions", "agents", "worker"])
-const HDR_BTN = "flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+const HDR_BTN = "flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 export function SidePanelHost(p: SidePanelHostProps) {
   const { t } = useTranslation()
@@ -70,16 +85,64 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const target = normalizeSidePanelTarget(p.activeTarget)
   const detectedMobile = useMobileViewport()
   const isMobileSheet = p.isMobileViewport ?? detectedMobile
-  const isNarrowOverlay = useMobileViewport(1080)
+  const [viewportW, setViewportW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440))
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const onResize = () => setViewportW(window.innerWidth)
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [])
+  const showWindowControlsInset = !isMobileSheet && hasOverlayWindowControls()
+  const minWidth = showWindowControlsInset ? 380 : 300
+  const maxWidth = p.maxWidth ?? 1040
   const [internalWide, setInternalWide] = useState(false)
-  const isWide = !isMobileSheet && (p.wide !== undefined ? p.wide : internalWide)
+  const requestedWide = !isMobileSheet && (p.wide !== undefined ? p.wide : internalWide)
+
+  const layoutMetrics = useMemo(
+    () =>
+      computeShellLayoutMetrics({
+        viewportWidth: viewportW,
+        sidebarOpen: true,
+        sidebarWidth: 252,
+        collapsedSidebarWidth: 56,
+        rightDockOpen: p.open,
+        rightDockWidth: p.width,
+        minRightDockWidth: minWidth,
+        maxRightDockWidth: maxWidth,
+        isMobileViewport: isMobileSheet,
+        wide: requestedWide,
+      }),
+    [viewportW, p.open, p.width, minWidth, maxWidth, isMobileSheet, requestedWide],
+  )
+  const isNarrowOverlay = !isMobileSheet && (p.isOverlay ?? layoutMetrics.isRightDockOverlay)
+  const canExpandWide = p.canExpandWide ?? layoutMetrics.canExpandWide
+  const isWide = !isMobileSheet && canExpandWide && requestedWide
+  const isModal = isMobileSheet || isNarrowOverlay || isWide
+  const effectiveWidth = isMobileSheet ? viewportW : isWide ? (p.wideWidth ?? layoutMetrics.widePanelWidth) : layoutMetrics.basePanelWidth
+
   const toggleWide = () => {
+    if (!canExpandWide) return
     const next = !isWide
     if (p.wide === undefined) setInternalWide(next)
     p.onWideChange?.(next)
   }
 
+  const asideRef = useRef<HTMLElement | null>(null)
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null)
+  const standaloneTriggerRef = useRef<CapturedSidePanelTrigger | null>(null)
+  const onRestoreTriggerFocusRef = useRef(p.onRestoreTriggerFocus)
+  onRestoreTriggerFocusRef.current = p.onRestoreTriggerFocus
+  const pendingRestoreRef = useRef<SidePanelHistoryEntry | null>(null)
+  const historyPushHandledRef = useRef(false)
+  const prevTargetRef = useRef<SidePanelTarget>(target)
+  const [history, setHistory] = useState(() => createSidePanelHistory())
+
   const scopeKey = `${p.workspacePath || ""}::${p.sessionId || ""}`
+  useEffect(() => {
+    setHistory((prev) => clearSidePanelHistory(prev))
+    pendingRestoreRef.current = null
+  }, [scopeKey])
+
   const revealRef = useRef({ scope: scopeKey, snap: createAutoRevealSnapshot(p.deliverables, modifiedFiles) })
   useEffect(() => {
     const nextSnap = createAutoRevealSnapshot(p.deliverables, modifiedFiles)
@@ -114,6 +177,79 @@ export function SidePanelHost(p: SidePanelHostProps) {
     if (next && next !== prev) setWorkerViewMode("detail")
   }, [p.selectedWorkerId])
 
+  const getActiveScrollContainer = useCallback((): HTMLElement | null => {
+    const root = scrollBodyRef.current
+    if (!root) return null
+    const inner = typeof root.querySelector === "function" ? (root.querySelector('[data-side-panel-list-scroll="true"]') as HTMLElement | null) : null
+    return inner ?? root
+  }, [])
+
+  const captureCurrentSnapshot = useCallback(
+    (triggerFilePath?: string | null): SidePanelHistoryEntry => {
+      const scroller = getActiveScrollContainer()
+      const normFile = triggerFilePath ? normalizeReviewPath(triggerFilePath) : null
+      return {
+        target,
+        filterQuery: target === "files" ? tree.filter : target === "changes" ? omnibox.q : undefined,
+        expandedPaths: target === "files" ? Object.keys(tree.expanded) : undefined,
+        treeRoot: target === "files" ? tree.root : undefined,
+        changedOnly: target === "files" ? tree.changedOnly : undefined,
+        scrollTop: scroller?.scrollTop ?? 0,
+        triggerFilePath: normFile,
+        triggerSelector: normFile ? `[data-side-panel-file-path="${normFile.replace(/"/g, '\\"')}"]` : null,
+      }
+    },
+    [getActiveScrollContainer, omnibox.q, target, tree.changedOnly, tree.expanded, tree.filter, tree.root],
+  )
+
+  const openFileWithHistory = useCallback(
+    (filePath: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => {
+      if (!target.startsWith("file:")) {
+        const snap = captureCurrentSnapshot(filePath)
+        historyPushHandledRef.current = true
+        setHistory((prev) => pushSidePanelHistory(prev, snap))
+      }
+      p.onOpenFile(filePath, opts)
+    },
+    [captureCurrentSnapshot, p.onOpenFile, target],
+  )
+
+  const selectTargetWithHistory = useCallback(
+    (nextTarget: SidePanelTarget) => {
+      const normNext = normalizeSidePanelTarget(nextTarget)
+      if (normNext !== target && !target.startsWith("file:")) {
+        const snap = captureCurrentSnapshot(null)
+        historyPushHandledRef.current = true
+        setHistory((prev) => pushSidePanelHistory(prev, snap))
+      }
+      p.onSelectTarget(nextTarget)
+    },
+    [captureCurrentSnapshot, p.onSelectTarget, target],
+  )
+
+  useEffect(() => {
+    const prev = prevTargetRef.current
+    prevTargetRef.current = target
+    if (prev !== target && target.startsWith("file:") && !prev.startsWith("file:")) {
+      if (historyPushHandledRef.current) {
+        historyPushHandledRef.current = false
+      } else {
+        setHistory((cur) =>
+          pushSidePanelHistory(cur, {
+            target: prev,
+            filterQuery: prev === "files" ? tree.filter : prev === "changes" ? omnibox.q : undefined,
+            expandedPaths: prev === "files" ? Object.keys(tree.expanded) : undefined,
+            treeRoot: prev === "files" ? tree.root : undefined,
+            changedOnly: prev === "files" ? tree.changedOnly : undefined,
+            scrollTop: getActiveScrollContainer()?.scrollTop ?? 0,
+          }),
+        )
+      }
+    } else {
+      historyPushHandledRef.current = false
+    }
+  }, [getActiveScrollContainer, omnibox.q, target, tree.changedOnly, tree.expanded, tree.filter, tree.root])
+
   const loadRootTree = useCallback(async (rootOverride?: string) => {
     const targetRoot = rootOverride !== undefined ? rootOverride : tree.root
     setTree((prev) => ({ ...prev, loading: true }))
@@ -125,6 +261,115 @@ export function SidePanelHost(p: SidePanelHostProps) {
 
   useEffect(() => setTree((prev) => ({ ...prev, root: "", expanded: {}, entries: [] })), [p.workspacePath])
   useEffect(() => { if (p.open && target === "files" && !tree.entries.length) void loadRootTree() }, [p.open, target, tree.entries.length, loadRootTree])
+
+  const handleGoBack = useCallback(() => {
+    const { stack, entry } = popSidePanelHistory(history)
+    if (!entry) {
+      p.onSelectTarget("changes")
+      return
+    }
+    setHistory(stack)
+    pendingRestoreRef.current = entry
+    if (entry.target === "files") {
+      const restoreRoot = entry.treeRoot ?? ""
+      setTree((prev) => ({
+        ...prev,
+        root: restoreRoot,
+        filter: entry.filterQuery ?? "",
+        changedOnly: Boolean(entry.changedOnly),
+      }))
+      const missingPaths = (entry.expandedPaths ?? []).filter((dp) => !tree.expanded[dp])
+      if (missingPaths.length > 0) {
+        void Promise.all(
+          missingPaths.map(async (dp) => {
+            try {
+              const res = await p.client.listFileTree(dp, restoreRoot || undefined)
+              return [dp, res.entries] as const
+            } catch {
+              return null
+            }
+          }),
+        ).then((pairs) => {
+          const valid = pairs.filter((pair): pair is readonly [string, FileTreeEntry[]] => pair !== null)
+          if (valid.length > 0) {
+            setTree((prev) => ({ ...prev, expanded: { ...prev.expanded, ...Object.fromEntries(valid) } }))
+          }
+        })
+      }
+    } else if (entry.target === "changes") {
+      setOmnibox((prev) => ({ ...prev, q: entry.filterQuery ?? "" }))
+    }
+    p.onSelectTarget(entry.target)
+  }, [history, p.client, p.onSelectTarget, tree.expanded])
+
+  useEffect(() => {
+    const pending = pendingRestoreRef.current
+    if (!pending || target !== pending.target) return
+    pendingRestoreRef.current = null
+    if (typeof window === "undefined") return
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = getActiveScrollContainer()
+      if (scroller && typeof pending.scrollTop === "number") {
+        scroller.scrollTop = pending.scrollTop
+      }
+      const root = asideRef.current
+      if (root && pending.triggerFilePath) {
+        const candidates = Array.from(root.querySelectorAll("[data-side-panel-file-path]")) as HTMLElement[]
+        const match = candidates.find((el) => el.getAttribute("data-side-panel-file-path") === pending.triggerFilePath)
+        if (match && typeof match.focus === "function") {
+          match.focus()
+          return
+        }
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [getActiveScrollContainer, target, tree.entries.length])
+
+  // D06: Modal focus trap & focus restoration when SidePanelHost acts as a modal dialog
+  useEffect(() => {
+    if (!p.open || !isModal || typeof document === "undefined") return
+    if (!onRestoreTriggerFocusRef.current && !standaloneTriggerRef.current) {
+      standaloneTriggerRef.current = captureSidePanelTriggerElement()
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const container = asideRef.current
+      if (!container) return
+      if (document.activeElement && container.contains(document.activeElement)) return
+      const focusables = getFocusableElements(container)
+      if (focusables.length > 0) focusables[0].focus?.()
+      else container.focus?.()
+    })
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Tab") {
+        trapFocusKeyDown(e, asideRef.current, document.activeElement)
+      }
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [p.open, isModal])
+
+  const triggerCloseFocusRestore = useCallback(() => {
+    if (onRestoreTriggerFocusRef.current) {
+      onRestoreTriggerFocusRef.current()
+      return
+    }
+    const captured = standaloneTriggerRef.current
+    standaloneTriggerRef.current = null
+    if (!captured) return
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => { restoreSidePanelTriggerElement(captured) })
+    } else {
+      restoreSidePanelTriggerElement(captured)
+    }
+  }, [])
+  useEffect(() => {
+    if (!p.open) triggerCloseFocusRestore()
+  }, [p.open, triggerCloseFocusRestore])
+  useEffect(() => () => { triggerCloseFocusRestore() }, [triggerCloseFocusRestore])
+
   useEffect(() => {
     const q = omnibox.q.trim()
     if (!p.open || target !== "changes" || !q) {
@@ -147,8 +392,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
     const trimmed = raw.trim()
     if (!trimmed) return
     setPreview((prev) => ({ ...prev, input: trimmed, target: trimmed, nonce: prev.nonce + 1 }))
-    p.onSelectTarget("preview")
-  }, [p.onSelectTarget])
+    selectTargetWithHistory("preview")
+  }, [selectTargetWithHistory])
 
   const toggleDir = async (dirPath: string) => {
     if (tree.expanded[dirPath]) {
@@ -171,6 +416,14 @@ export function SidePanelHost(p: SidePanelHostProps) {
     p.onRefreshFileTab?.(filePath)
     void loadRootTree()
   }
+  const handleCloseFileTabWithHistory = (filePath: string) => {
+    const norm = filePath.replace(/\\/g, "/")
+    const isLastTab = openFileTabs.length <= 1 && target === `file:${norm}`
+    p.onCloseFileTab?.(filePath)
+    if (isLastTab && canGoBackSidePanel(history)) {
+      handleGoBack()
+    }
+  }
   const inspectJob = useCallback(async (job: BackgroundJobItem) => {
     setJobView((prev) => ({ ...prev, id: job.jobId }))
     try {
@@ -188,34 +441,59 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const workerCount = p.agents?.activities?.length ?? 0
   const meta = TARGET_META[target]
   const TargetIcon = meta?.[1] ?? Puzzle
-  const showWindowControlsInset = !isMobileSheet && hasOverlayWindowControls()
-  const minWidth = showWindowControlsInset ? 380 : 300
-  const maxWidth = p.maxWidth ?? 1040
-  const viewportW = typeof window !== "undefined" ? window.innerWidth : 1440
-  const effectiveWidth = isMobileSheet ? viewportW : isNarrowOverlay ? Math.min(Math.max(p.width, minWidth), viewportW) : isWide ? Math.max(minWidth, Math.min(maxWidth, Math.max(p.width, Math.round(viewportW * 0.52)))) : p.width
+  const panelTitle = activeFileTab ? activeFileTab.basename : meta ? t(meta[0]) : activePluginTab?.title ?? target
+  const showBackButton = !activeFileTab && canGoBackSidePanel(history)
+  const handleBackdropDismiss = () => {
+    if (isWide && !isNarrowOverlay) toggleWide()
+    else p.onClose()
+  }
 
   return (
     <>
-      {!isMobileSheet && isNarrowOverlay && <div data-side-panel-backdrop="true" data-right-dock-backdrop="true" aria-hidden="true" onClick={p.onClose} className="fixed inset-0 z-[var(--ai4j-z-drawer-backdrop,40)] bg-black/35 backdrop-blur-[1px]" />}
-      <aside data-testid="side-panel-host" data-mobile-sheet={isMobileSheet ? "true" : "false"} data-side-panel-target={target} data-side-panel-wide={isWide ? "true" : "false"} data-window-chrome="true" data-right-dock-overlay={isMobileSheet || isNarrowOverlay ? "true" : "false"} style={isMobileSheet ? undefined : { width: effectiveWidth }} className={cn("flex shrink-0 flex-col bg-[var(--ai4j-surface-1)]", isMobileSheet ? "fixed inset-0 z-50 h-[100dvh] w-full max-w-none pb-[env(safe-area-inset-bottom)] ai4j-mobile-sheet-in" : cn("h-full border-l border-[var(--ai4j-border-default)] transition-[width] duration-150", isNarrowOverlay ? "fixed inset-y-0 right-0 z-[var(--ai4j-z-drawer,45)] shadow-[var(--ai4j-shadow-lg)]" : "relative"))}>
+      {!isMobileSheet && isModal && <div data-side-panel-backdrop="true" data-right-dock-backdrop="true" aria-hidden="true" onClick={handleBackdropDismiss} className="fixed inset-0 z-[var(--ai4j-z-drawer-backdrop,40)] bg-black/35 backdrop-blur-[1px]" />}
+      <aside
+        ref={asideRef}
+        role={isModal ? "dialog" : undefined}
+        aria-modal={isModal ? "true" : undefined}
+        aria-label={panelTitle}
+        tabIndex={isModal ? -1 : undefined}
+        data-testid="side-panel-host"
+        data-mobile-sheet={isMobileSheet ? "true" : "false"}
+        data-side-panel-target={target}
+        data-side-panel-wide={isWide ? "true" : "false"}
+        data-side-panel-modal={isModal ? "true" : "false"}
+        data-window-chrome="true"
+        data-right-dock-overlay={isMobileSheet || isNarrowOverlay ? "true" : "false"}
+        style={isMobileSheet ? undefined : { width: effectiveWidth }}
+        className={cn(
+          "flex shrink-0 flex-col bg-[var(--ai4j-surface-1)] outline-none",
+          isMobileSheet
+            ? "fixed inset-0 z-50 h-[100dvh] w-full max-w-none pb-[env(safe-area-inset-bottom)] ai4j-mobile-sheet-in"
+            : cn(
+                "h-full border-l border-[var(--ai4j-border-default)]",
+                isModal ? "fixed inset-y-0 right-0 z-[var(--ai4j-z-drawer,45)] shadow-[var(--ai4j-shadow-lg)]" : "relative",
+              ),
+        )}
+      >
         {!isMobileSheet && !isWide && <ResizeHandle overlay="left" edge="grow-left" currentSize={p.width} minSize={minWidth} maxSize={maxWidth} onResize={p.onResizeWidth} onReset={p.onResetWidth} title={t("dock.dragResize")} />}
-        <div data-side-panel-header="true" data-right-dock-header="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex h-12 shrink-0 select-none items-center justify-between gap-1.5 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5", showWindowControlsInset && "pr-[144px]")}>
+        <div data-side-panel-header="true" data-right-dock-header="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3", showWindowControlsInset && "pr-[144px]")}>
           {isMobileSheet && !activeFileTab && <button type="button" data-testid="side-panel-mobile-back" onClick={p.onClose} aria-label={t("header.backToChat")} className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-lg pr-2 pl-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ChevronLeft className="h-4 w-4" /><span>{t("header.backToChat")}</span></button>}
           {activeFileTab ? (
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-              <button type="button" onClick={() => p.onSelectTarget("changes")} aria-label={t("dock.backToList")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>
+              <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("dock.backToList")} title={t("dock.backToList")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>
               {openFileTabs.map((ft) => {
                 const tabKey = `file:${ft.path.replace(/\\/g, "/")}`
                 return (
                   <div key={tabKey} className={cn("flex shrink-0 items-center gap-1 rounded-lg py-1 pr-1 pl-2 text-[12px] whitespace-nowrap", target === tabKey ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)]")}>
                     <button type="button" onClick={() => p.onSelectTarget(tabKey)} className="inline-flex cursor-pointer items-center gap-1.5"><WorkspaceFileIcon fileName={ft.basename} className="h-3.5 w-3.5" /><span className="max-w-[130px] truncate">{ft.basename}</span></button>
-                    {p.onCloseFileTab && <button type="button" onClick={() => p.onCloseFileTab?.(ft.path)} aria-label={t("common.close")} className="cursor-pointer rounded p-0.5 text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]"><X className="h-2.5 w-2.5" /></button>}
+                    {p.onCloseFileTab && <button type="button" onClick={() => handleCloseFileTabWithHistory(ft.path)} aria-label={t("common.close")} className="cursor-pointer rounded p-0.5 text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]"><X className="h-2.5 w-2.5" /></button>}
                   </div>
                 )
               })}
             </div>
           ) : isWorkerPanel ? (
-            <div className={cn("flex min-w-0 flex-1 items-center", isMobileSheet ? "justify-end" : "justify-start")}>
+            <div className={cn("flex min-w-0 flex-1 items-center gap-1", isMobileSheet ? "justify-end" : "justify-start")}>
+              {showBackButton && <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("overviewPanel.backToOrigin")} title={t("overviewPanel.backToOrigin")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>}
               <SegmentedControl<WorkerPaneViewMode>
                 size="xs"
                 value={workerViewMode}
@@ -229,29 +507,33 @@ export function SidePanelHost(p: SidePanelHostProps) {
               />
             </div>
           ) : (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2"><TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{meta ? t(meta[0]) : activePluginTab?.title ?? target}</span></div>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+              {showBackButton && <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("overviewPanel.backToOrigin")} title={t("overviewPanel.backToOrigin")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>}
+              <TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+              <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{panelTitle}</span>
+            </div>
           )}
-          <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-1">
             {isWorkerPanel && p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className={HDR_BTN}><RefreshCw className="h-3.5 w-3.5" /></button>}
-            {p.kbClient && p.knowledgeCitationTarget?.citation && target !== "knowledge" && <button type="button" data-testid="side-panel-knowledge-btn" onClick={() => p.onSelectTarget("knowledge")} title={t("knowledge.chat.citationDockTitle")} aria-label={t("knowledge.chat.citationDockTitle")} className={HDR_BTN}><BookOpen className="h-3.5 w-3.5" /></button>}
-            {!isMobileSheet && <button type="button" data-testid="side-panel-wide-toggle" aria-pressed={isWide} aria-label={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} title={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} onClick={toggleWide} className={HDR_BTN}>{isWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>}
+            {p.kbClient && p.knowledgeCitationTarget?.citation && target !== "knowledge" && <button type="button" data-testid="side-panel-knowledge-btn" onClick={() => selectTargetWithHistory("knowledge")} title={t("knowledge.chat.citationDockTitle")} aria-label={t("knowledge.chat.citationDockTitle")} className={HDR_BTN}><BookOpen className="h-3.5 w-3.5" /></button>}
+            {canExpandWide && <button type="button" data-testid="side-panel-wide-toggle" aria-pressed={isWide} aria-label={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} title={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} onClick={toggleWide} className={HDR_BTN}>{isWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>}
             {(!isMobileSheet || Boolean(activeFileTab)) && <button type="button" data-testid="side-panel-close-btn" aria-label={t("overviewPanel.closePanel")} title={t("overviewPanel.closePanel")} onClick={p.onClose} className={HDR_BTN}><X className="h-3.5 w-3.5" /></button>}
           </div>
         </div>
-        <div className={cn("min-h-0 flex-1", activeFileTab || FLEX_TARGETS.has(target) ? "flex flex-col overflow-hidden" : "overflow-y-auto")}>
-          {activeFileTab && <WorkspaceFileTabViewer tab={activeFileTab} effectiveDiffPatch={sessionFileDiffs[activeFileTab.path.replace(/\\/g, "/")] || activeFileTab.diffPatch} workspaceName={p.workspaceName} dockWidth={effectiveWidth} treeEntries={tree.entries} expandedDirs={tree.expanded} treeLoading={tree.loading} onToggleDir={(dp) => void toggleDir(dp)} onRefreshTree={() => void loadRootTree()} onOpenFile={(fp) => p.onOpenFile(fp)} onToggleViewMode={(n) => p.onToggleFileTabMode?.(activeFileTab.path, n)} onRefreshFile={() => handleRefreshFile(activeFileTab.path)} onCloseTab={() => p.onCloseFileTab?.(activeFileTab.path)} onOpenInLivePreview={openInLivePreview} onOpenInApp={p.onOpenInApp} onQuoteSelection={p.onQuoteSelection} onSideQuestionSelection={p.onSideQuestionSelection} slotRegistry={p.slotRegistry} slotProps={p.slotProps ?? {}} onDisablePlugin={p.onDisablePlugin} />}
-          {target === "changes" && <RightDockChangesTab omniboxQuery={omnibox.q} omniboxFiles={omnibox.files} omniboxSearching={omnibox.busy} modifiedFiles={modifiedFiles} reviewedPaths={reviewed} deliverables={p.deliverables} agents={p.agents} jobs={p.jobs} activeGoal={p.activeGoal} onOmniboxQueryChange={(q) => setOmnibox((prev) => ({ ...prev, q }))} onOpenFile={p.onOpenFile} onOpenInLivePreview={openInLivePreview} onSelectDeliverable={p.onSelectDeliverable} onInspectJob={(j) => void inspectJob(j)} onSelectTab={p.onSelectTarget} onToggleReviewed={(norm) => setReviewed((prev) => ({ ...prev, [norm]: !prev[norm] }))} onMarkAllReviewed={(rev) => setReviewed((prev) => ({ ...prev, ...Object.fromEntries(modifiedFiles.map((mf) => [normalizeReviewPath(mf.path), rev])) }))} />}
-          {target === "files" && <RightDockFilesTab workspacePath={p.workspacePath} workspaceName={p.workspaceName} additionalFolders={p.additionalFolders ?? []} activeTreeRoot={tree.root} fileFilter={tree.filter} changedOnly={tree.changedOnly} treeLoading={tree.loading} treeEntries={tree.entries} expandedDirs={tree.expanded} modifiedFiles={modifiedFiles} modifiedByPath={modifiedByPath} onSelectRoot={handleSelectRoot} onFileFilterChange={(filter) => setTree((prev) => ({ ...prev, filter }))} onToggleChangedOnly={() => setTree((prev) => ({ ...prev, changedOnly: !prev.changedOnly }))} onRefreshTree={() => void loadRootTree()} onToggleDir={(dp) => void toggleDir(dp)} onOpenFile={(fp) => p.onOpenFile(fp)} />}
+        <div ref={scrollBodyRef} className={cn("min-h-0 flex-1", activeFileTab || FLEX_TARGETS.has(target) ? "flex flex-col overflow-hidden" : "overflow-y-auto")}>
+          {activeFileTab && <WorkspaceFileTabViewer tab={activeFileTab} effectiveDiffPatch={sessionFileDiffs[activeFileTab.path.replace(/\\/g, "/")] || activeFileTab.diffPatch} workspaceName={p.workspaceName} dockWidth={effectiveWidth} treeEntries={tree.entries} expandedDirs={tree.expanded} treeLoading={tree.loading} onToggleDir={(dp) => void toggleDir(dp)} onRefreshTree={() => void loadRootTree()} onOpenFile={(fp) => openFileWithHistory(fp)} onToggleViewMode={(n) => p.onToggleFileTabMode?.(activeFileTab.path, n)} onRefreshFile={() => handleRefreshFile(activeFileTab.path)} onCloseTab={() => handleCloseFileTabWithHistory(activeFileTab.path)} onOpenInLivePreview={openInLivePreview} onOpenInApp={p.onOpenInApp} onQuoteSelection={p.onQuoteSelection} onSideQuestionSelection={p.onSideQuestionSelection} slotRegistry={p.slotRegistry} slotProps={p.slotProps ?? {}} onDisablePlugin={p.onDisablePlugin} />}
+          {target === "changes" && <RightDockChangesTab omniboxQuery={omnibox.q} omniboxFiles={omnibox.files} omniboxSearching={omnibox.busy} modifiedFiles={modifiedFiles} reviewedPaths={reviewed} deliverables={p.deliverables} agents={p.agents} jobs={p.jobs} activeGoal={p.activeGoal} onOmniboxQueryChange={(q) => setOmnibox((prev) => ({ ...prev, q }))} onOpenFile={openFileWithHistory} onOpenInLivePreview={openInLivePreview} onSelectDeliverable={p.onSelectDeliverable} onInspectJob={(j) => void inspectJob(j)} onSelectTab={selectTargetWithHistory} onToggleReviewed={(norm) => setReviewed((prev) => ({ ...prev, [norm]: !prev[norm] }))} onMarkAllReviewed={(rev) => setReviewed((prev) => ({ ...prev, ...Object.fromEntries(modifiedFiles.map((mf) => [normalizeReviewPath(mf.path), rev])) }))} />}
+          {target === "files" && <RightDockFilesTab workspacePath={p.workspacePath} workspaceName={p.workspaceName} additionalFolders={p.additionalFolders ?? []} activeTreeRoot={tree.root} fileFilter={tree.filter} changedOnly={tree.changedOnly} treeLoading={tree.loading} treeEntries={tree.entries} expandedDirs={tree.expanded} modifiedFiles={modifiedFiles} modifiedByPath={modifiedByPath} onSelectRoot={handleSelectRoot} onFileFilterChange={(filter) => setTree((prev) => ({ ...prev, filter }))} onToggleChangedOnly={() => setTree((prev) => ({ ...prev, changedOnly: !prev.changedOnly }))} onRefreshTree={() => void loadRootTree()} onToggleDir={(dp) => void toggleDir(dp)} onOpenFile={(fp) => openFileWithHistory(fp)} />}
           {target === "preview" && <LivePreviewPane previewInput={preview.input} previewTarget={preview.target} previewViewport={preview.viewport} previewNonce={preview.nonce} livePreviewResolved={resolveLivePreviewSource(preview.target, (fp, dl) => p.client.resolveRawFileUrl(fp, dl))} htmlDeliverables={p.deliverables.filter((d) => Boolean(d.path && isHtmlDeliverable(d)))} onPreviewInputChange={(input) => setPreview((prev) => ({ ...prev, input }))} onClearPreview={() => setPreview((prev) => ({ ...prev, input: "", target: "" }))} onOpenInLivePreview={openInLivePreview} onRefreshPreview={() => setPreview((prev) => ({ ...prev, nonce: prev.nonce + 1 }))} onViewportChange={(viewport) => setPreview((prev) => ({ ...prev, viewport }))} onInspectElementToComposer={p.onQuoteSelection} />}
-          {target === "deliverables" && <RightDockDeliverablesTab client={p.client} deliverables={p.deliverables} selectedDeliverable={p.selectedDeliverable} previewFile={p.previewFile} onSelectDeliverable={p.onSelectDeliverable} onOpenFile={(fp) => p.onOpenFile(fp)} onOpenInLivePreview={openInLivePreview} onZoomImage={p.onZoomImage} />}
+          {target === "deliverables" && <RightDockDeliverablesTab client={p.client} deliverables={p.deliverables} selectedDeliverable={p.selectedDeliverable} previewFile={p.previewFile} onSelectDeliverable={p.onSelectDeliverable} onOpenFile={(fp) => openFileWithHistory(fp)} onOpenInLivePreview={openInLivePreview} onZoomImage={p.onZoomImage} />}
           {target === "task" && <TaskInspectDrawerPane client={p.client} overview={p.harnessOverview ?? null} selectedTaskId={p.selectedHarnessTaskId ?? null} activeWorkspacePath={p.workspacePath ?? null} onSelectTaskId={(id) => p.onSelectHarnessTaskId?.(id)} onRefresh={() => p.onRefreshHarnessOverview?.()} />}
           {target === "jobs" && <RightDockJobsTab jobs={p.jobs} selectedJobId={jobView.id} jobOutputText={jobView.text} onRefreshJobs={p.onRefreshJobs} onKillJob={p.onKillJob} onInspectJob={(j) => void inspectJob(j)} />}
           {target === "decisions" && p.decisionsProps && <AsyncDecisionList {...p.decisionsProps} />}
-          {target === "side-question" && <SideQuestionPanel client={p.client} connected={p.connected ?? false} activeModel={p.slotProps?.session?.model ?? undefined} turns={p.sideQuestionTurns ?? []} onChangeTurns={p.onChangeSideQuestionTurns ?? (() => {})} pendingQuote={p.sideQuestionQuote ?? null} onClearPendingQuote={p.onClearSideQuestionQuote ?? (() => {})} mainContextExcerpt={p.mainContextExcerpt ?? ""} onPromoteToMainChat={p.onPromoteSideQuestionToMain ?? (() => {})} onQuoteToMain={p.onQuoteSelection} onQuoteToSide={p.onSideQuestionSelection} onOpenFile={(fp, opts) => p.onOpenFile(fp, opts)} focusSignal={p.sideQuestionFocusSignal ?? 0} />}
+          {target === "side-question" && <SideQuestionPanel client={p.client} connected={p.connected ?? false} activeModel={p.slotProps?.session?.model ?? undefined} turns={p.sideQuestionTurns ?? []} onChangeTurns={p.onChangeSideQuestionTurns ?? (() => {})} pendingQuote={p.sideQuestionQuote ?? null} onClearPendingQuote={p.onClearSideQuestionQuote ?? (() => {})} mainContextExcerpt={p.mainContextExcerpt ?? ""} onPromoteToMainChat={p.onPromoteSideQuestionToMain ?? (() => {})} onQuoteToMain={p.onQuoteSelection} onQuoteToSide={p.onSideQuestionSelection} onOpenFile={(fp, opts) => openFileWithHistory(fp, opts)} focusSignal={p.sideQuestionFocusSignal ?? 0} />}
           {target === "knowledge" && p.kbClient && <KnowledgeCitationDockPane kbClient={p.kbClient} target={p.knowledgeCitationTarget ?? null} onSelectTarget={p.onSelectKnowledgeCitation} onOpenInKnowledge={p.onOpenInKnowledge} onZoomImage={(img) => p.onZoomImage?.(img)} />}
           {(target === "worker" || target === "agents") && (
             <div data-testid="side-panel-worker-slot" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-              {target === "worker" && p.renderWorkerDetail ? p.renderWorkerDetail(p.selectedWorkerId ?? null) : <WorkerDetailPane client={p.client} agents={p.agents} selectedWorkerId={p.selectedWorkerId ?? null} onSelectWorkerId={p.onSelectWorkerId} initialViewMode={target === "agents" ? "canvas" : "detail"} viewMode={workerViewMode} onViewModeChange={setWorkerViewMode} hideToolbar harnessOverview={p.harnessOverview ?? null} harnessBlueprints={p.harnessBlueprints ?? []} harnessSquadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.slotProps?.session?.model ?? undefined} onRefreshAgents={p.onRefreshAgents} onFollowUpAgent={p.onFollowUpAgent} onOpenFile={p.onOpenFile} onToast={p.onToast} />}
+              {target === "worker" && p.renderWorkerDetail ? p.renderWorkerDetail(p.selectedWorkerId ?? null) : <WorkerDetailPane client={p.client} agents={p.agents} selectedWorkerId={p.selectedWorkerId ?? null} onSelectWorkerId={p.onSelectWorkerId} initialViewMode={target === "agents" ? "canvas" : "detail"} viewMode={workerViewMode} onViewModeChange={setWorkerViewMode} hideToolbar harnessOverview={p.harnessOverview ?? null} harnessBlueprints={p.harnessBlueprints ?? []} harnessSquadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.slotProps?.session?.model ?? undefined} onRefreshAgents={p.onRefreshAgents} onFollowUpAgent={p.onFollowUpAgent} onOpenFile={openFileWithHistory} onToast={p.onToast} />}
             </div>
           )}
           {activePluginTab && <div className="h-full overflow-y-auto"><SlotKeyedView entry={activePluginTab} slotId="rightdock.tab" props={p.slotProps ?? {}} onDisablePlugin={p.onDisablePlugin} /></div>}

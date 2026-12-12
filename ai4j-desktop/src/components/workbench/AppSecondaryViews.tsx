@@ -36,7 +36,7 @@ export interface AppSecondaryViewsProps {
   actions: ReturnType<typeof useSessionActions>; chrome: ReturnType<typeof useShellChrome>; conv: ReturnType<typeof useConversationUtils>
   composer: ReturnType<typeof useComposerController>; fileTabs: ReturnType<typeof useWorkspaceFileTabs>; knowledge: ReturnType<typeof useKnowledgeState>
   iceberg: ReturnType<typeof useIcebergWorkbench>; navPage: NavPage; workbenchTab: WorkbenchTab; workspaceName: string; isMac: boolean
-  effectiveContextLimit: number; poolAlertCount: number; settingsOpen?: boolean; settingsInitialSection: string | null; onCloseSettings?: () => void; updateCheckToken: number
+  effectiveContextLimit: number; poolAlertCount: number; settingsOpen?: boolean; settingsInitialSection: string | null; capabilitiesInitialTab?: "plugins" | "mcp" | "automation" | "identities"; onCloseSettings?: () => void; updateCheckToken: number
   knowledgeFocus: KnowledgeFocusTarget | null; slotRegistry: UiSlotRegistry; sharedSlotProps: Record<string, unknown>
   setNavPage: Dispatch<SetStateAction<NavPage>>; setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   onConsumeUpdateCheckToken: () => void; onClearKnowledgeFocus: () => void; onRefreshSettings: () => Promise<void>
@@ -165,6 +165,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
         <KnowledgeView
           kbClient={knowledge.kbClient} kbV2Client={knowledge.kbV2Client} kbV3Client={knowledge.kbV3Client} activeSessionId={session.activeSessionId}
           datasets={knowledge.datasets} mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} isLocalTarget={client.getTarget().isLocal}
+          connected={daemon.connected} onReconnect={() => void daemon.connectDaemon()}
           initialDatasetId={knowledgeFocus?.datasetId} initialDocumentId={knowledgeFocus?.documentId} initialChunkId={knowledgeFocus?.chunkId}
           initialRange={typeof knowledgeFocus?.startOffset === "number" && typeof knowledgeFocus?.endOffset === "number" && knowledgeFocus.endOffset > knowledgeFocus.startOffset ? { start: knowledgeFocus.startOffset, end: knowledgeFocus.endOffset } : null}
           onConsumeInitialFocus={onClearKnowledgeFocus} onRefreshDatasets={knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings}
@@ -194,7 +195,8 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     if (navPage === "plugins") {
       return (
         <PluginsView
-          client={client} plugins={session.plugins} marketplace={session.marketplace} pluginsDir={session.pluginsDir} skills={session.skills}
+          client={client} connected={daemon.connected} onReconnect={() => void daemon.connectDaemon()} initialTab={p.capabilitiesInitialTab}
+          plugins={session.plugins} marketplace={session.marketplace} pluginsDir={session.pluginsDir} skills={session.skills}
           harnessOverview={session.harnessOverview} mcpGateway={session.mcpGateway} registrySources={session.registrySources} registryCatalog={session.registryCatalog}
           onRefreshHarnessOverview={daemon.refreshHarnessOverview} onDispatchPrompt={dispatchPrompt} onToast={showToast}
           onAddRegistry={(url, name) => runReg({ action: "add", url, ...(name ? { name } : {}) }, t("appWave3.pluginSourceAdded", { name: name || url }))}
