@@ -12,13 +12,17 @@ mock.module("@radix-ui/react-use-layout-effect", () => ({
 
 import { HarnessCenterClient } from "../src/api/centerClient"
 import { CenterApiError, type ProjectBindingSpec, type ProjectMemberRecord, type ProjectMemberRevokeResponse } from "../src/api/centerTypes"
+import { HttpStatusError } from "../src/api/http"
+import { CenterAuthShell } from "../src/components/control-plane/CenterAuthShell"
 import { CenterFleetTab } from "../src/components/control-plane/CenterFleetTab"
 import { CenterLedgerPane } from "../src/components/control-plane/CenterLedgerPane"
+import { CenterOpsPanel } from "../src/components/control-plane/CenterOpsPanel"
 import { MultiCenterProfileBar } from "../src/components/control-plane/members/MultiCenterProfileBar"
 import { ProjectBindingDialog } from "../src/components/control-plane/members/ProjectBindingDialog"
 import { ProjectMemberPanel } from "../src/components/control-plane/members/ProjectMemberPanel"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
+import { CENTER_BINDINGS_UPDATED_EVENT, emitCenterBindingsUpdated } from "../src/hooks/useCenterBindings"
 import i18n from "../src/i18n"
 import { centerW08En, centerW08Zh } from "../src/i18n/locales/centerMembers"
 import {
@@ -30,6 +34,7 @@ import {
   filterRecordsByProjectScope,
   isPrivateWorkRecord,
   isRemoteBoundWorkspace,
+  parseLocalLedgerChoiceError,
   ProjectScopedDraftStore,
   purgeScopeOnAuthFailure,
 } from "../src/lib/centerIsolation"
@@ -264,6 +269,7 @@ function createDom() {
   doc.body = makeNode(1, "BODY", doc)
   doc.documentElement.appendChild(doc.head)
   doc.documentElement.appendChild(doc.body)
+  const winListeners = new Map<string, Set<(ev: unknown) => void>>()
   const win = {
     document: doc, navigator: { userAgent: "bun-test", clipboard: { writeText: async () => {} } },
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
@@ -272,7 +278,15 @@ function createDom() {
     CustomEvent: class { type: string; detail: unknown; constructor(t: string, o?: { detail?: unknown }) { this.type = t; this.detail = o?.detail } },
     MouseEvent: class { type: string; bubbles = true; constructor(t: string) { this.type = t } },
     KeyboardEvent: class { type: string; key: string; bubbles = true; constructor(t: string, o?: { key?: string }) { this.type = t; this.key = o?.key ?? "" } },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(t: string, fn: (ev: unknown) => void) {
+      if (!winListeners.has(t)) winListeners.set(t, new Set())
+      winListeners.get(t)!.add(fn)
+    },
+    removeEventListener(t: string, fn: (ev: unknown) => void) { winListeners.get(t)?.delete(fn) },
+    dispatchEvent(ev: { type: string }) {
+      for (const fn of [...(winListeners.get(ev.type) ?? [])]) fn(ev)
+      return true
+    },
     getComputedStyle: () => ({ animationName: "none", getPropertyValue: () => "" }),
     requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
@@ -729,6 +743,212 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
     const revokedHtml = renderToStaticMarkup(<I18nextProvider i18n={i18n}><CenterLedgerPane {...ledgerProps} accessRevoked={{ code: "MEMBER_NOT_ACTIVE", purgedCount: 3 }} /></I18nextProvider>)
     expect(revokedHtml).toContain('data-testid="center-ledger-revoked"')
     expect(revokedHtml).not.toContain("Shared Team Task")
+  })
+
+  test("B1/B2/B3/B4 & P1-P3 regressions: LeftSidebar daemon binding fetch + refresh event, HttpStatusError 409 rawBody + real daemon bind, blank projectId remote isolation, per-center scopeFilter, and quiet header", async () => {
+    // B4: blank projectId with non-empty centerId MUST stay remote:: and NEVER collide with local::
+    const blankA = buildProjectScopeKey({ centerId: "center-a", tenantId: "tenant-a", projectId: "", workspacePath: "" })
+    const blankB = buildProjectScopeKey({ centerId: "center-b", tenantId: "tenant-b", projectId: "", workspacePath: "" })
+    const blankLocal = buildProjectScopeKey({ workspacePath: "" })
+    expect(blankA).toBe("remote::center-a::tenant-a::_default_::")
+    expect(blankB).toBe("remote::center-b::tenant-b::_default_::")
+    expect(blankLocal).toBe("local::")
+    expect(new Set([blankA, blankB, blankLocal]).size).toBe(3)
+
+    // B2: parseLocalLedgerChoiceError parses HttpStatusError.rawBody JSON string on 409
+    const httpErr = new HttpStatusError(
+      409,
+      "Local ledger choice required",
+      JSON.stringify({
+        code: "LOCAL_LEDGER_CHOICE_REQUIRED",
+        hasLocalLedger: true,
+        workspacePath: "C:/work/personal/app",
+        detectedMarkers: [".harness"],
+        choices: ["KEEP_PERSONAL", "PICK_ANOTHER_DIR", "MIGRATE_PLANNED"],
+      }),
+    )
+    const parsedConflict = parseLocalLedgerChoiceError(httpErr)
+    expect(parsedConflict).not.toBeNull()
+    expect(parsedConflict?.code).toBe("LOCAL_LEDGER_CHOICE_REQUIRED")
+    expect(parsedConflict?.hasLocalLedger).toBe(true)
+    expect(parsedConflict?.choices).toEqual(["KEEP_PERSONAL", "PICK_ANOTHER_DIR", "MIGRATE_PLANNED"])
+
+    // B1: LeftSidebar auto-fetches GET /harness/center/bindings via daemonClient and refreshes on ai4j:center-bindings-updated
+    let bindingFetchCount = 0
+    let centerAOnline = false
+    const fakeDaemon = {
+      request: async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
+        if (method === "GET" && path === "/harness/center/bindings") {
+          bindingFetchCount++
+          return {
+            bindings: [
+              { scopeKey: "remote::center-a::t-a::proj-app::c:/work/center-a/app", centerId: "center-a", centerName: "Center A", tenantId: "t-a", projectId: "proj-app", workspacePath: "C:/work/center-a/app", authority: "REMOTE_CENTER_REQUIRED", centerReachable: centerAOnline },
+              { scopeKey: "remote::center-b::t-b::proj-app::c:/work/center-b/app", centerId: "center-b", centerName: "Center B", tenantId: "t-b", projectId: "proj-app", workspacePath: "C:/work/center-b/app", authority: "REMOTE_CENTER_REQUIRED", centerReachable: true },
+            ],
+            connectivity: {
+              "center-a": { centerId: "center-a", reachable: centerAOnline },
+              "center-b": { centerId: "center-b", reachable: true },
+            },
+          } as unknown as T
+        }
+        if (method === "POST" && path === "/harness/center/bindings/bind") {
+          const payload = body as Record<string, unknown>
+          if (!payload.localLedgerResolution) throw httpErr
+          return { bound: true, migrationPlanned: payload.localLedgerResolution === "MIGRATE_PLANNED", localLedgerPreserved: true } as unknown as T
+        }
+        return {} as T
+      },
+    }
+    const wsA: SessionSnapshot = { workspace: "C:/work/center-a/app", workspaceName: "app", sourceType: "center", mode: "standard", busy: false, configured: true, provider: "", protocol: "", model: "", contextTokens: 0, contextLimit: 128000, modifiedFiles: [], mcpServers: [], pendingApprovals: [] }
+    const wsB: SessionSnapshot = { ...wsA, workspace: "C:/work/center-b/app" }
+    const wsLocal: SessionSnapshot = { ...wsA, workspace: "C:/work/personal/app", sourceType: "local" }
+
+    await mountInteractive(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <LeftSidebar
+            open onToggleOpen={() => {}} brandSlot={<span>AI4J</span>} brandMarkOnly={<span>A</span>}
+            navPage="workbench" onSelectNav={() => {}} pluginMainPanels={[]}
+            workspaceName="app" workspacePath={wsB.workspace} workspaces={[wsA, wsB, wsLocal]}
+            sessions={[]} activeSessionId={null} activeSessionBusy={false}
+            activePendingApprovalCount={0} activePendingQuestionCount={0}
+            daemonClient={fakeDaemon} connected
+            onNewSession={() => {}} onRefresh={() => {}} onSwitchWorkspace={() => {}}
+            onOpenCreateWorkspace={() => {}} onRemoveWorkspace={async () => {}}
+            onResumeSession={() => {}} onRenameSession={async () => {}}
+            onPinSession={async () => {}} onArchiveSession={async () => {}}
+            onAutoTitleSession={async () => {}} onDeleteSession={async () => {}} onCopySessionId={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+      async ({ doc }) => {
+        await act(async () => { await Promise.resolve() })
+        expect(bindingFetchCount).toBeGreaterThanOrEqual(1)
+        expect(doc.querySelectorAll('[data-testid="sidebar-remote-center-badge"]').length).toBe(2)
+        expect(doc.querySelectorAll('[data-testid="sidebar-center-disconnected"]').length).toBe(1)
+        expect(doc.querySelectorAll('[data-testid="sidebar-workspace-qualifier"]').length).toBe(3)
+
+        // Dispatch ai4j:center-bindings-updated with Center A now back online -> disconnected pill disappears
+        centerAOnline = true
+        await act(async () => {
+          emitCenterBindingsUpdated()
+          await Promise.resolve()
+        })
+        expect(bindingFetchCount).toBeGreaterThanOrEqual(2)
+        expect(doc.querySelectorAll('[data-testid="sidebar-center-disconnected"]').length).toBe(0)
+      },
+    )
+
+    // B2 + B4 + P1: CenterOpsPanel invokes real daemonClient.request("POST", "/harness/center/bindings/bind"), isolates scopeFilter per center & marks SSE disconnected on disconnect
+    const bindRequests: Array<Record<string, unknown>> = []
+    let failCenterA = false
+    const origFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (failCenterA && url.startsWith("https://a.test")) {
+        throw new TypeError("Failed to fetch")
+      }
+      if (url.includes("/auth/methods")) return jsonResp({ methods: [{ providerId: "local", displayName: "Local", authMode: "LOCAL_SINGLE_OWNER", loginSupported: true, logoutSupported: true, tokenRevocationSupported: true, directorySupported: false, multiTenantSupported: true, loginFields: [], metadata: {} }], multiTenant: true, minEdgeProtocolVersion: 1, currentEdgeProtocolVersion: 1 })
+      if (url.includes("/auth/me")) return jsonResp({ principalId: "human:admin", tenantId: "t-a", displayName: "Admin", roles: ["ADMIN"] })
+      if (url.includes("/works") || url.includes("/tasks") || url.includes("/executions")) return jsonResp({ items: [], nextCursor: null, hasMore: false })
+      if (url.includes("/agenda")) return jsonResp({ actorId: "human:admin", awaitingRuling: [], answeredPendingFollowUp: [] })
+      if (url.includes("/nodes")) return jsonResp([])
+      if (url.includes("/events/ticket")) return jsonResp({ ticket: "sse-1" })
+      return jsonResp({})
+    }) as typeof fetch
+    const opsDaemon = {
+      request: async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
+        if (method === "POST" && path === "/harness/center/bindings/bind") {
+          bindRequests.push(body as Record<string, unknown>)
+          if (!(body as Record<string, unknown>).localLedgerResolution) throw httpErr
+          return { bound: true, migrationPlanned: true, localLedgerPreserved: true } as unknown as T
+        }
+        return {} as T
+      },
+    }
+    try {
+      await mountInteractive(
+        <I18nextProvider i18n={i18n}>
+          <CenterOpsPanel
+            daemonClient={opsDaemon}
+            workspacePath="C:/work/personal/app"
+            initialProfiles={[
+              { id: "center-a", name: "Center A", baseUrl: "https://a.test", basePath: "/api/harness", tenantId: "t-a", accessToken: "tok-a" },
+              { id: "center-b", name: "Center B", baseUrl: "https://b.test", basePath: "/api/harness", tenantId: "t-b", accessToken: "tok-b" },
+            ]}
+            onToast={() => {}}
+          />
+        </I18nextProvider>,
+        async ({ doc }) => {
+          await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+          // B4: Set scopeFilter in Center A, switch to Center B -> Center B starts clean (no Center A scope leak)
+          const scopeInputA = doc.querySelector("input") as HTMLInputElement | null
+          expect(scopeInputA).not.toBeNull()
+          await changeInput(scopeInputA, "alpha-only")
+          expect((doc.querySelector("input") as HTMLInputElement).value).toBe("alpha-only")
+          await clickNode(doc.querySelector('[data-testid="multi-center-pill-center-b"]'))
+          await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+          expect((doc.querySelector("input") as HTMLInputElement).value).toBe("")
+          await clickNode(doc.querySelector('[data-testid="multi-center-pill-center-a"]'))
+          await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+          expect((doc.querySelector("input") as HTMLInputElement).value).toBe("alpha-only")
+
+          // B2: Open binding dialog, submit -> hits real daemonClient.request and surfaces 409 conflict
+          await clickNode(doc.querySelector('[data-testid="multi-center-open-bind"]'))
+          await changeInput(doc.querySelector('[data-testid="project-binding-project-id"]'), "proj-app")
+          await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
+          expect(bindRequests.length).toBe(1)
+          expect(doc.querySelector('[data-testid="project-binding-local-ledger-conflict"]')).not.toBeNull()
+
+          // Select MIGRATE_PLANNED and confirm -> submits second real daemon call
+          const migRadio = doc.querySelector('[data-testid="project-binding-choice-MIGRATE_PLANNED"]')?.querySelector("input") ?? null
+          await changeInput(migRadio, "MIGRATE_PLANNED")
+          await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
+          expect(bindRequests.length).toBe(2)
+          expect(bindRequests[1].localLedgerResolution).toBe("MIGRATE_PLANNED")
+
+          // P1: When Center A disconnects on refresh, ledger shows disconnected state AND SSE badge is NOT connected
+          failCenterA = true
+          await clickNode(doc.querySelector('[data-testid="center-refresh-btn"]'))
+          await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+          expect(doc.querySelector('[data-testid="center-ledger-disconnected"]')).not.toBeNull()
+          const sseText = doc.querySelector('[data-testid="center-sse-badge"]')?.textContent ?? ""
+          expect(sseText).not.toContain(i18n.t("center.sse.connected"))
+          expect(sseText).toContain(i18n.t("center.sse.disconnected"))
+        },
+      )
+    } finally {
+      globalThis.fetch = origFetch
+    }
+
+    // P3: CenterAuthShell hides duplicate profile <select> when showMultiBar && principal
+    const authHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CenterAuthShell
+          profiles={[
+            { id: "center-a", name: "Center A", baseUrl: "https://a.test", basePath: "/api/harness" },
+            { id: "center-b", name: "Center B", baseUrl: "https://b.test", basePath: "/api/harness" },
+          ]}
+          activeProfile={{ id: "center-a", name: "Center A", baseUrl: "https://a.test", basePath: "/api/harness" }}
+          discovery={null}
+          principal={{ principalId: "human:admin", tenantId: "t-a", displayName: "Admin", roles: ["ADMIN"] }}
+          onSelectProfile={() => {}}
+          onSaveProfile={() => {}}
+          onDiscover={() => {}}
+          onLogin={() => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(authHtml).toContain('data-testid="multi-center-profile-bar"')
+    expect(authHtml).not.toContain("<select")
+
+    // B3: WebHostedHubShell clears inline theme vars on live toggle & P2 solid danger revoke CTA
+    const hubSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/WebHostedHubShell.tsx"), "utf8")
+    expect(hubSrc).toContain('root.style.removeProperty("--ai4j-surface-0")')
+    expect(hubSrc).toContain('root.style.removeProperty("--ai4j-text-primary")')
+    expect(CENTER_BINDINGS_UPDATED_EVENT).toBe("ai4j:center-bindings-updated")
+    const memberPanelSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/members/ProjectMemberPanel.tsx"), "utf8")
+    expect(memberPanelSrc).toContain("bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]")
   })
 
   test("Craft & i18n guardrails: 1:1 zh/en W08 locale parity, Graphite tokens only in new member components, zero Sparkles/transition-all", () => {

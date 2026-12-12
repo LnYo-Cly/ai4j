@@ -113,7 +113,9 @@ export function CenterAuthShell({
             <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
               {activeProfile.isSameOrigin ? <Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /> : <Server className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
             </span>
-            <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-elevated)] px-2" />
+            {!showMultiBar && (
+              <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-elevated)] px-2" />
+            )}
             <div data-testid="center-auth-principal" className="flex flex-wrap items-center gap-1.5 text-[12px]">
               <UserCheck className="h-3.5 w-3.5 text-[var(--radix-green-11)]" />
               <span className="font-medium text-[var(--ai4j-text-primary)]">{principal.displayName || principal.principalId}</span>

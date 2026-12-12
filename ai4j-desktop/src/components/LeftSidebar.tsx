@@ -15,7 +15,9 @@ import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMac
 import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { useCenterBindings } from "@/hooks/useCenterBindings"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
+import type { HttpTransport } from "@/api/http"
 import { formatSearchShortcut } from "@/lib/commandPaletteSearch"
 import {
   buildProjectScopeKey, isRemoteBoundWorkspace, resolveWorkspaceBinding, workspaceBasename,
@@ -38,6 +40,7 @@ export interface LeftSidebarProps {
   activeSessionId: string | null; activeSessionBusy: boolean; activePendingApprovalCount: number; activePendingQuestionCount: number
   harnessOverview?: HarnessOverview | null; agentsSnapshot?: AgentsSnapshot | null
   pendingDecisions?: IcebergInboxItem[]; workspaceInboxSummaries?: IcebergWorkspaceInboxSummary[]
+  daemonClient?: HttpTransport | null
   projectBindings?: ProjectBindingEntry[]; centerConnectivity?: Record<string, CenterConnectivityStatus>
   connected: boolean; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
   onNewSession: () => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void; onOpenCreateWorkspace: () => void
@@ -92,12 +95,18 @@ export function LeftSidebar({
   switchingWorkspacePath = null, workspaces, sessions, sessionsLoading = false, activeSessionId,
   activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
   harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [],
-  projectBindings = [], centerConnectivity = {}, connected,
+  daemonClient = null, projectBindings: propProjectBindings, centerConnectivity: propCenterConnectivity, connected,
   onOpenCommandPalette, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
   onRemoveWorkspace, onResumeSession, onRenameSession, onPinSession, onArchiveSession,
   onAutoTitleSession, onDeleteSession, onCopySessionId,
 }: LeftSidebarProps) {
   const { t } = useTranslation()
+  const { projectBindings, centerConnectivity } = useCenterBindings({
+    daemonClient,
+    workspacesCount: workspaces.length,
+    overrideBindings: propProjectBindings,
+    overrideConnectivity: propCenterConnectivity,
+  })
   const [ui, setUi] = useState({ searchOpen: false, searchQuery: "", archiveFilter: "active" as ArchiveFilter, wsExpanded: true, visibleLimit: 6, spinning: false, rename: null as { id: string; draft: string } | null, confirm: null as ConfirmModal | null, confirmBusy: false })
   const patchUi = (p: Partial<typeof ui>) => setUi((prev) => ({ ...prev, ...p }))
   const renameIme = useImeGuard()

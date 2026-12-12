@@ -544,6 +544,7 @@ export function ProjectMemberPanel({
               variant="destructive"
               data-testid="project-member-revoke-confirm"
               disabled={Boolean(busyKey)}
+              className="bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]"
               onClick={() => void handleConfirmRevoke()}
             >
               {busyKey?.startsWith("revoke:") && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}

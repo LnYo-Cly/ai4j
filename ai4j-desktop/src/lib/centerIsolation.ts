@@ -70,15 +70,16 @@ export function workspaceBasename(raw?: string | null): string {
 export function buildProjectScopeKey(tuple: ProjectScopeTuple): string {
   const normPath = normalizeWorkspacePath(tuple.workspacePath)
   const centerId = (tuple.centerId || "").trim()
-  const projectId = (tuple.projectId || "").trim()
-  if (!centerId || !projectId) return `local::${normPath}`
-  const tenantId = (tuple.tenantId || "").trim() || "default"
-  return `remote::${encodeURIComponent(centerId)}::${encodeURIComponent(tenantId)}::${encodeURIComponent(projectId)}::${normPath}`
+  if (!centerId) return `local::${normPath}`
+  const normTenant = (tuple.tenantId || "").trim() || "_default_"
+  const normProject = (tuple.projectId || "").trim() || "_default_"
+  return `remote::${encodeURIComponent(centerId)}::${encodeURIComponent(normTenant)}::${encodeURIComponent(normProject)}::${normPath}`
 }
 
-export function buildProjectPrefix(centerId: string, tenantId: string | null | undefined, projectId: string): string {
-  const t = (tenantId || "").trim() || "default"
-  return `remote::${encodeURIComponent(centerId.trim())}::${encodeURIComponent(t)}::${encodeURIComponent(projectId.trim())}::`
+export function buildProjectPrefix(centerId: string, tenantId: string | null | undefined, projectId?: string | null): string {
+  const t = (tenantId || "").trim() || "_default_"
+  const p = (projectId || "").trim() || "_default_"
+  return `remote::${encodeURIComponent(centerId.trim())}::${encodeURIComponent(t)}::${encodeURIComponent(p)}::`
 }
 
 export function createProjectBindingEntry(params: {
@@ -89,7 +90,7 @@ export function createProjectBindingEntry(params: {
   const centerId = (params.centerId || params.spec?.centerId || "").trim() || undefined
   const tenantId = (params.tenantId || params.spec?.tenantId || "").trim() || (centerId ? "default" : undefined)
   const projectId = (params.projectId || params.spec?.projectId || "").trim() || undefined
-  const isRemote = Boolean(centerId && projectId)
+  const isRemote = Boolean(centerId)
   return {
     scopeKey: buildProjectScopeKey({ centerId, tenantId, projectId, workspacePath: params.workspacePath }),
     authority: isRemote ? "REMOTE_CENTER_REQUIRED" : "LOCAL_PERSONAL",
@@ -204,14 +205,24 @@ export function isAuthRevocationError(err: unknown): boolean {
 
 export function parseLocalLedgerChoiceError(err: unknown): LocalLedgerChoiceRequiredPayload | null {
   if (!err || typeof err !== "object") return null
-  const rec = err as Record<string, unknown>
-  if (extractErrorCode(err) !== "LOCAL_LEDGER_CHOICE_REQUIRED" && rec.hasLocalLedger !== true) return null
+  let rec = err as Record<string, unknown>
+  if (typeof rec.rawBody === "string" && rec.rawBody.trim()) {
+    try {
+      const parsed = JSON.parse(rec.rawBody) as unknown
+      if (parsed && typeof parsed === "object") rec = { ...rec, ...(parsed as Record<string, unknown>) }
+    } catch { /* ignore non-JSON rawBody */ }
+  }
+  const code = typeof rec.code === "string" ? rec.code : typeof rec.errorCode === "string" ? rec.errorCode : extractErrorCode(err)
+  if (code !== "LOCAL_LEDGER_CHOICE_REQUIRED" && rec.hasLocalLedger !== true) return null
+  const rawChoices = Array.isArray(rec.choices)
+    ? rec.choices.filter((c): c is LocalLedgerResolution => LOCAL_LEDGER_CHOICES.includes(c as LocalLedgerResolution))
+    : []
   return {
     code: "LOCAL_LEDGER_CHOICE_REQUIRED", hasLocalLedger: true,
     workspacePath: typeof rec.workspacePath === "string" ? rec.workspacePath : undefined,
     detectedMarkers: Array.isArray(rec.detectedMarkers)
       ? rec.detectedMarkers.filter((m): m is string => typeof m === "string") : undefined,
-    choices: [...LOCAL_LEDGER_CHOICES],
+    choices: rawChoices.length > 0 ? rawChoices : [...LOCAL_LEDGER_CHOICES],
     message: typeof rec.message === "string" ? rec.message : undefined,
   }
 }
@@ -308,7 +319,7 @@ export class CenterScopedBodyCache {
     return { purgedCount, purgedScopes: [key] }
   }
 
-  purgeProject(centerId: string, tenantId: string | null | undefined, projectId: string): { purgedCount: number; purgedScopes: string[] } {
+  purgeProject(centerId: string, tenantId: string | null | undefined, projectId?: string | null): { purgedCount: number; purgedScopes: string[] } {
     const prefix = buildProjectPrefix(centerId, tenantId, projectId)
     let purgedCount = 0
     const purgedScopes: string[] = []
@@ -342,7 +353,7 @@ export function purgeScopeOnAuthFailure(
   const exact = cache.purgeScope(scope)
   let total = exact.purgedCount
   const scopes = new Set<string>(exact.purgedScopes)
-  if (typeof scope !== "string" && scope.centerId && scope.projectId) {
+  if (typeof scope !== "string" && scope.centerId) {
     const byProject = cache.purgeProject(scope.centerId, scope.tenantId, scope.projectId)
     total += byProject.purgedCount
     for (const s of byProject.purgedScopes) scopes.add(s)
