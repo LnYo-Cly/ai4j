@@ -31,6 +31,7 @@
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
         "headerImage": "icons/nsis-header.bmp",
+        "installerHooks": "windows/nsis-hooks.nsh",
         "languages": [
           "SimpChinese",
           "English"
