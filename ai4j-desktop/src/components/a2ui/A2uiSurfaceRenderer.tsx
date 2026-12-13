@@ -1,6 +1,13 @@
 import { AlertTriangle, Archive, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Copy, RefreshCw } from "lucide-react"
-import { Component, type ErrorInfo, type ReactNode, useEffect, useState } from "react"
+import { Component, type ErrorInfo, type ReactNode, useEffect, useState, useSyncExternalStore } from "react"
+import { useTranslation } from "react-i18next"
 import type { A2uiComponent, A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
+import {
+  getA2uiSurfaceConflict,
+  hasA2uiSurfaceRefreshHandler,
+  requestA2uiSurfaceRefresh,
+  subscribeA2uiSurfaceConflicts,
+} from "@/api/a2uiClient"
 import { A2uiUnknownFallbackCard } from "@/components/a2ui/A2uiUnknownFallbackCard"
 import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/basicCatalog"
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
@@ -204,9 +211,17 @@ export function A2uiSurfaceRenderer({
   onRpc,
   onOpenFile,
 }: A2uiSurfaceRendererProps) {
+  const { t } = useTranslation()
   const isHistorical = surface.state !== "active" && surface.state !== "streaming"
   const [collapsed, setCollapsed] = useState<boolean>(Boolean(defaultCollapsed && isHistorical))
   const [copiedMd, setCopiedMd] = useState(false)
+  const subscribedConflict = useSyncExternalStore(
+    subscribeA2uiSurfaceConflicts,
+    () => getA2uiSurfaceConflict(surface.surfaceId),
+    () => getA2uiSurfaceConflict(surface.surfaceId),
+  )
+  const effectiveConflict = versionConflict ?? subscribedConflict
+  const effectiveRefresh = onRefreshSurface ?? (hasA2uiSurfaceRefreshHandler() ? requestA2uiSurfaceRefresh : undefined)
 
   useEffect(() => {
     if (!isHistorical) {
@@ -466,7 +481,7 @@ export function A2uiSurfaceRenderer({
         ) : (
           <div className="absolute top-2 right-2 z-10">{copyMarkdownButton}</div>
         )}
-        {versionConflict && (
+        {effectiveConflict && (
           <div
             data-testid="w14-a2ui-version-conflict"
             data-auto-approve="false"
@@ -476,18 +491,21 @@ export function A2uiSurfaceRenderer({
             <div className="flex min-w-0 items-center gap-1.5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="break-words">
-                {versionConflict.message || "Surface state changed on the server; refresh before retrying."}
+                {effectiveConflict.message ||
+                  t("w14Resilience.versionConflictNotice", {
+                    defaultValue: "Surface state changed on the server; refresh the authoritative snapshot before retrying.",
+                  })}
               </span>
             </div>
-            {onRefreshSurface && (
+            {effectiveRefresh && (
               <button
                 type="button"
                 data-testid="w14-a2ui-conflict-refresh"
-                onClick={() => onRefreshSurface(surface.surfaceId)}
+                onClick={() => effectiveRefresh(surface.surfaceId)}
                 className="inline-flex items-center gap-1 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-surface-elevated)] px-2 py-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-surface-2)] cursor-pointer"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                <span>Refresh</span>
+                <span>{t("w14Resilience.versionConflictRefresh", { defaultValue: "Refresh" })}</span>
               </button>
             )}
           </div>

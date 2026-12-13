@@ -108,23 +108,26 @@ final class A2uiDaemonHandler {
         A2uiSessionDispatcher dispatcher = bridge.getDispatcher();
         A2uiSurfaceSnapshot snap = surfaceId == null ? null : dispatcher.getSurface(surfaceId);
 
-        // 1. Idempotency replay check (executes strictly once per surfaceId + idempotencyKey)
+        // 1. Concurrent-safe idempotency coordination (strictly once per surfaceId + idempotencyKey)
+        A2uiSessionDispatcher.IdempotencyReservation reservation = null;
         if (idempotencyKey != null) {
-            A2uiSessionDispatcher.CachedActionRecord cached = dispatcher.lookupIdempotentAction(surfaceId, idempotencyKey);
-            if (cached != null) {
-                if (cached.getActionName() != null && !cached.getActionName().equals(actionName)) {
-                    Map<String, Object> conflict = errorPayload(
-                            A2uiSessionDispatcher.ERROR_IDEMPOTENCY_KEY_CONFLICT,
-                            "Idempotency key '" + idempotencyKey + "' was already used for action '" + cached.getActionName() + "'");
-                    conflict.put("surfaceId", surfaceId);
-                    conflict.put("idempotencyKey", idempotencyKey);
-                    if (snap != null) {
-                        conflict.put("currentVersion", Long.valueOf(snap.getVersion()));
-                    }
-                    return new Response(409, "Conflict", conflict);
+            reservation = dispatcher.acquireIdempotencySlot(surfaceId, idempotencyKey, actionName);
+            if (reservation.getStatus() == A2uiSessionDispatcher.ReservationStatus.CONFLICT) {
+                Map<String, Object> conflict = errorPayload(
+                        A2uiSessionDispatcher.ERROR_IDEMPOTENCY_KEY_CONFLICT,
+                        "Idempotency key '" + idempotencyKey + "' was already used for action '"
+                                + reservation.getConflictingActionName() + "'");
+                conflict.put("surfaceId", surfaceId);
+                conflict.put("idempotencyKey", idempotencyKey);
+                if (snap != null) {
+                    conflict.put("currentVersion", Long.valueOf(snap.getVersion()));
                 }
+                return new Response(409, "Conflict", conflict);
+            }
+            if (reservation.getStatus() == A2uiSessionDispatcher.ReservationStatus.REPLAY) {
+                A2uiSessionDispatcher.CachedActionRecord cached = reservation.getCached();
                 Map<String, Object> replay = new LinkedHashMap<String, Object>();
-                if (cached.getResponsePayload() != null) {
+                if (cached != null && cached.getResponsePayload() != null) {
                     replay.putAll(cached.getResponsePayload());
                 }
                 replay.put("ok", Boolean.TRUE);
@@ -135,41 +138,46 @@ final class A2uiDaemonHandler {
                 if (surfaceId != null) {
                     replay.put("surfaceId", surfaceId);
                 }
-                if (snap != null) {
-                    replay.put("currentVersion", Long.valueOf(snap.getVersion()));
-                    replay.put("surfaceVersion", Long.valueOf(snap.getVersion()));
+                A2uiSurfaceSnapshot latestSnap = surfaceId == null ? null : dispatcher.getSurface(surfaceId);
+                if (latestSnap != null) {
+                    replay.put("currentVersion", Long.valueOf(latestSnap.getVersion()));
+                    replay.put("surfaceVersion", Long.valueOf(latestSnap.getVersion()));
                 }
                 return new Response(200, "OK", replay);
             }
         }
 
-        // 2. Reject actions originating from unknown/unsupported component types (never auto-approve)
-        if (sourceComponentId != null && snap != null) {
-            A2uiComponent sourceComp = findComponent(snap, sourceComponentId);
-            if (sourceComp != null && !isKnownComponent(bridge, snap, sourceComp)) {
-                Map<String, Object> unknownPayload = errorPayload(
-                        A2uiSessionDispatcher.ERROR_UNKNOWN_COMPONENT_ACTION,
-                        "Action from unsupported component type '" + sourceComp.getComponent() + "' is rejected");
-                unknownPayload.put("surfaceId", surfaceId);
-                unknownPayload.put("sourceComponentId", sourceComponentId);
-                unknownPayload.put("componentType", sourceComp.getComponent());
-                unknownPayload.put("currentVersion", Long.valueOf(snap.getVersion()));
-                return new Response(400, "Bad Request", unknownPayload);
-            }
-        }
-
-        // 3. Optimistic version check (409 A2UI_VERSION_CONFLICT on stale/mismatched version)
-        if (expectedVersion != null && snap != null && expectedVersion.longValue() != snap.getVersion()) {
-            Map<String, Object> conflict = errorPayload(
-                    A2uiSessionDispatcher.ERROR_VERSION_CONFLICT,
-                    "Surface '" + surfaceId + "' expected version " + expectedVersion + " but current version is " + snap.getVersion());
-            conflict.put("surfaceId", surfaceId);
-            conflict.put("expectedVersion", expectedVersion);
-            conflict.put("currentVersion", Long.valueOf(snap.getVersion()));
-            return new Response(409, "Conflict", conflict);
-        }
-
+        boolean slotCompleted = false;
         try {
+            // Re-read snapshot after acquiring slot so version/component checks see latest state
+            snap = surfaceId == null ? null : dispatcher.getSurface(surfaceId);
+
+            // 2. Reject actions originating from unknown/unsupported component types (never auto-approve)
+            if (sourceComponentId != null && snap != null) {
+                A2uiComponent sourceComp = findComponent(snap, sourceComponentId);
+                if (sourceComp != null && !isKnownComponent(bridge, snap, sourceComp)) {
+                    Map<String, Object> unknownPayload = errorPayload(
+                            A2uiSessionDispatcher.ERROR_UNKNOWN_COMPONENT_ACTION,
+                            "Action from unsupported component type '" + sourceComp.getComponent() + "' is rejected");
+                    unknownPayload.put("surfaceId", surfaceId);
+                    unknownPayload.put("sourceComponentId", sourceComponentId);
+                    unknownPayload.put("componentType", sourceComp.getComponent());
+                    unknownPayload.put("currentVersion", Long.valueOf(snap.getVersion()));
+                    return new Response(400, "Bad Request", unknownPayload);
+                }
+            }
+
+            // 3. Optimistic version check (409 A2UI_VERSION_CONFLICT on stale/mismatched version)
+            if (expectedVersion != null && snap != null && expectedVersion.longValue() != snap.getVersion()) {
+                Map<String, Object> conflict = errorPayload(
+                        A2uiSessionDispatcher.ERROR_VERSION_CONFLICT,
+                        "Surface '" + surfaceId + "' expected version " + expectedVersion + " but current version is " + snap.getVersion());
+                conflict.put("surfaceId", surfaceId);
+                conflict.put("expectedVersion", expectedVersion);
+                conflict.put("currentVersion", Long.valueOf(snap.getVersion()));
+                return new Response(409, "Conflict", conflict);
+            }
+
             Map<String, Object> res = bridge.handleAction(body);
             boolean ok = Boolean.TRUE.equals(res.get("ok"));
             res.put("handled", Boolean.valueOf(ok));
@@ -190,11 +198,16 @@ final class A2uiDaemonHandler {
                 return new Response(409, "Conflict", res);
             }
             if (idempotencyKey != null) {
-                dispatcher.recordIdempotentActionPayload(surfaceId, idempotencyKey, actionName, res);
+                dispatcher.completeIdempotencySlotWithPayload(reservation, surfaceId, idempotencyKey, actionName, res);
+                slotCompleted = true;
             }
             return new Response(200, "OK", res);
         } catch (IllegalArgumentException ex) {
             return error(400, "Bad Request", "INVALID_A2UI_ACTION", ex.getMessage());
+        } finally {
+            if (reservation != null && !slotCompleted) {
+                dispatcher.releaseIdempotencySlotOnFailure(reservation);
+            }
         }
     }
 

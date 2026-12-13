@@ -258,10 +258,18 @@ export function openCenterSseSubscription(
         return
       }
 
+      const isResyncControl =
+        eventName === "resync_required" ||
+        eventType === "resync_required" ||
+        payload.resyncRequired === true ||
+        payload.unresumable === true ||
+        payload.cursorExpired === true
+
       const frameProjectId = extractFrameProjectId(rawParsed, payload)
       if (expectedProjectId) {
         const isConnectedControl = eventName === "connected" && eventType === "connected" && !frameProjectId
-        if (!isConnectedControl && (!frameProjectId || !matchesProjectScope(expectedProjectId, frameProjectId))) {
+        const isStreamLevelResync = isResyncControl && !frameProjectId
+        if (!isConnectedControl && !isStreamLevelResync && (!frameProjectId || !matchesProjectScope(expectedProjectId, frameProjectId))) {
           droppedCrossProjectCount += 1
           options.onCrossProjectDrop?.({
             expectedProjectId,
@@ -277,13 +285,7 @@ export function openCenterSseSubscription(
       }
 
       // 2. Explicit resync / unresumable cursor signal from server
-      if (
-        eventName === "resync_required" ||
-        eventType === "resync_required" ||
-        payload.resyncRequired === true ||
-        payload.unresumable === true ||
-        payload.cursorExpired === true
-      ) {
+      if (isResyncControl) {
         awaitingReconnectFirstFrame = false
         void triggerSnapshotResync("resync_required", {
           lastSeq,
@@ -293,19 +295,7 @@ export function openCenterSseSubscription(
         return
       }
 
-      // 3. Reconnect sequence gap detection -> trigger authoritative snapshot resync
-      if (awaitingReconnectFirstFrame && seq > 0) {
-        awaitingReconnectFirstFrame = false
-        if (lastSeq > 0 && seq > lastSeq + 1 && options.onRequireSnapshotResync) {
-          void triggerSnapshotResync("sequence_gap", {
-            lastSeq,
-            incomingSeq: seq,
-            projectId: expectedProjectId,
-          })
-        }
-      }
-
-      // 4. Strict monotonic cursorSeq guard (ignore replayed/out-of-order old events)
+      // 3. Strict monotonic cursorSeq guard BEFORE clearing reconnect gap flag
       if (seq > 0 && seq <= lastSeq) {
         droppedStaleCount += 1
         options.onStaleEventDrop?.({
@@ -315,6 +305,18 @@ export function openCenterSseSubscription(
           droppedCount: droppedStaleCount,
         })
         return
+      }
+
+      // 4. Reconnect sequence gap detection -> trigger authoritative snapshot resync
+      if (awaitingReconnectFirstFrame && seq > lastSeq) {
+        awaitingReconnectFirstFrame = false
+        if (lastSeq > 0 && seq > lastSeq + 1 && options.onRequireSnapshotResync) {
+          void triggerSnapshotResync("sequence_gap", {
+            lastSeq,
+            incomingSeq: seq,
+            projectId: expectedProjectId,
+          })
+        }
       }
 
       // 5. Strict monotonic per-entity entityVersion guard (UI state never regresses)

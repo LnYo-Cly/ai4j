@@ -102,6 +102,33 @@ public class W14SquadGatesCleanupAndA2uiTest {
                 Assert.assertTrue(expected.getMessage().contains("Completion gates failed"));
                 Assert.assertTrue(expected.getMessage().contains(modeName));
             }
+
+            // F1 regression: enforceGates=true with ALL gate/review fields omitted must still fail closed!
+            ObjectNode omittedParams = CliJson.newObject();
+            omittedParams.put("executionMode", modeName);
+            omittedParams.put("enforceGates", true);
+            try {
+                HarnessTeamExecutor.execute(
+                        "Gate fail-closed check " + modeName,
+                        "lead",
+                        Collections.singletonList("worker-1"),
+                        2,
+                        omittedParams,
+                        null,
+                        null,
+                        new HarnessTeamExecutor.RuntimeInvoker() {
+                            @Override
+                            public String invoke(String role, String systemPrompt, String userPrompt) {
+                                return "done-" + role;
+                            }
+                        },
+                        null
+                );
+                Assert.fail("Expected enforceGates=true with omitted fields to fail closed for mode " + modeName);
+            } catch (IllegalStateException expected) {
+                Assert.assertTrue(expected.getMessage().contains("Completion gates failed"));
+                Assert.assertTrue(expected.getMessage().contains("independentReview=required"));
+            }
         }
     }
 
@@ -364,6 +391,93 @@ public class W14SquadGatesCleanupAndA2uiTest {
             Assert.assertEquals(Boolean.TRUE, formSecond.payload.get("handled"));
             Assert.assertEquals(Boolean.TRUE, formSecond.payload.get("idempotentReplay"));
             Assert.assertNotNull(pending.get(3, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    public void concurrentDuplicateA2uiActionsExecuteStrictlyOnceAndReleaseReservationOnFailure() throws Exception {
+        final TuiA2uiBridge bridge = new TuiA2uiBridge(tmp.getRoot().toPath(), null);
+        A2uiOperations.CreateSurfaceOp createOp = new A2uiOperations.CreateSurfaceOp("concurrent_s1", A2uiVersion.BASIC_CATALOG_ID);
+        A2uiComponent root = new A2uiComponent("root", "Button");
+        root.setProperty("label", "Approve");
+        createOp.setComponents(Collections.singletonList(root));
+
+        final AtomicInteger executions = new AtomicInteger(0);
+        final java.util.concurrent.CountDownLatch enteredHandler = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch releaseHandler = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean shouldFail = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        bridge.getDispatcher().trackOutbound(A2uiEnvelope.createSurface(createOp));
+        bridge.getDispatcher().onAction(new A2uiSessionDispatcher.ActionHandler() {
+            @Override
+            public A2uiSessionDispatcher.DispatchOutcome onAction(A2uiOperations.A2uiActionEvent action,
+                                                                  io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot snapshot) {
+                executions.incrementAndGet();
+                enteredHandler.countDown();
+                try {
+                    releaseHandler.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                if (shouldFail.get()) {
+                    return A2uiSessionDispatcher.DispatchOutcome.rejected("TEMP_FAILURE", "Simulated transient failure");
+                }
+                return A2uiSessionDispatcher.DispatchOutcome.accepted(
+                        action.getSurfaceId(), snapshot.getState(), Long.valueOf(snapshot.getVersion()));
+            }
+        });
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            final ObjectNode body = CliJson.parseObjectOrNull(
+                    "{\"surfaceId\":\"concurrent_s1\",\"name\":\"approve\",\"sourceComponentId\":\"root\","
+                            + "\"idempotencyKey\":\"idem-concurrent-1\",\"expectedVersion\":1}");
+
+            Future<A2uiDaemonHandler.Response> f1 = pool.submit(() -> A2uiDaemonHandler.handle("POST", "/a2ui/action", body, bridge));
+            Assert.assertTrue("First request should enter handler", enteredHandler.await(3, TimeUnit.SECONDS));
+
+            // Launch 3 concurrent duplicate clicks while f1 is still in flight
+            Future<A2uiDaemonHandler.Response> f2 = pool.submit(() -> A2uiDaemonHandler.handle("POST", "/a2ui/action", body, bridge));
+            Future<A2uiDaemonHandler.Response> f3 = pool.submit(() -> A2uiDaemonHandler.handle("POST", "/a2ui/action", body, bridge));
+            Future<A2uiDaemonHandler.Response> f4 = pool.submit(() -> A2uiDaemonHandler.handle("POST", "/a2ui/action", body, bridge));
+
+            Thread.sleep(60L);
+            Assert.assertEquals("Concurrent duplicates must await in-flight execution", 1, executions.get());
+            releaseHandler.countDown();
+
+            List<A2uiDaemonHandler.Response> responses = Arrays.asList(
+                    f1.get(3, TimeUnit.SECONDS),
+                    f2.get(3, TimeUnit.SECONDS),
+                    f3.get(3, TimeUnit.SECONDS),
+                    f4.get(3, TimeUnit.SECONDS));
+            int replays = 0;
+            for (A2uiDaemonHandler.Response r : responses) {
+                Assert.assertEquals(200, r.status);
+                Assert.assertEquals(Boolean.TRUE, r.payload.get("handled"));
+                Assert.assertEquals(Boolean.FALSE, r.payload.get("autoApproved"));
+                if (Boolean.TRUE.equals(r.payload.get("idempotentReplay"))) {
+                    replays++;
+                }
+            }
+            Assert.assertEquals("Action handler must execute strictly once across 4 concurrent clicks", 1, executions.get());
+            Assert.assertEquals("3 concurrent waiters must receive idempotentReplay=true", 3, replays);
+
+            // Verify failed attempt releases reservation so retry with same key succeeds once failure clears
+            shouldFail.set(true);
+            ObjectNode retryBody = CliJson.parseObjectOrNull(
+                    "{\"surfaceId\":\"concurrent_s1\",\"name\":\"approve\",\"sourceComponentId\":\"root\","
+                            + "\"idempotencyKey\":\"idem-retry-after-fail\",\"expectedVersion\":1}");
+            A2uiDaemonHandler.Response failed = A2uiDaemonHandler.handle("POST", "/a2ui/action", retryBody, bridge);
+            Assert.assertEquals(409, failed.status);
+            Assert.assertEquals(Boolean.FALSE, failed.payload.get("handled"));
+
+            shouldFail.set(false);
+            A2uiDaemonHandler.Response retriedOk = A2uiDaemonHandler.handle("POST", "/a2ui/action", retryBody, bridge);
+            Assert.assertEquals(200, retriedOk.status);
+            Assert.assertEquals(Boolean.TRUE, retriedOk.payload.get("handled"));
+            Assert.assertEquals(Boolean.FALSE, retriedOk.payload.get("idempotentReplay"));
         } finally {
             pool.shutdownNow();
         }

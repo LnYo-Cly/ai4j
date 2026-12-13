@@ -48,6 +48,40 @@ public class W14A2uiAndAguiMonotonicStreamTest {
     }
 
     @Test
+    public void a2uiStreamBridgeHandlesNullDispatcherConsecutiveVersionsDeleteRecreateAndClosedSink() throws Exception {
+        RecordingSink sink = new RecordingSink();
+        A2uiAguiStreamBridge bridge = new A2uiAguiStreamBridge(
+                sink, new AguiSseCodec(), A2uiCatalogRegistry.withStudioDefaults(), null);
+
+        A2uiOperations.CreateSurfaceOp createOp = new A2uiOperations.CreateSurfaceOp("s_null_disp", A2uiVersion.BASIC_CATALOG_ID);
+        createOp.setComponents(Collections.singletonList(new A2uiComponent("root", "Text")));
+        A2uiEnvelope createEnv = A2uiEnvelope.createSurface(createOp);
+        A2uiEnvelope updateEnv = A2uiEnvelope.updateDataModel("s_null_disp", "/status", "v2");
+        A2uiEnvelope deleteEnv = A2uiEnvelope.deleteSurface("s_null_disp");
+
+        // Consecutive versions 1 -> 2 -> 3 must ALL emit when sessionDispatcher == null (no double-bump!)
+        Assert.assertTrue(bridge.emitSurfaceIfNewer("m1", createEnv, 1L));
+        Assert.assertEquals(1L, bridge.getSurfaceVersion("s_null_disp"));
+        Assert.assertTrue(bridge.emitSurfaceIfNewer("m2", updateEnv, 2L));
+        Assert.assertEquals(2L, bridge.getSurfaceVersion("s_null_disp"));
+        Assert.assertTrue(bridge.emitSurfaceIfNewer("m3", updateEnv, 3L));
+        Assert.assertEquals(3L, bridge.getSurfaceVersion("s_null_disp"));
+        Assert.assertFalse("Stale version 2 after 3 must be dropped", bridge.emitSurfaceIfNewer("m3-stale", updateEnv, 2L));
+
+        // deleteSurface followed by re-creation at version 1 must succeed cleanly
+        Assert.assertTrue(bridge.emitSurfaceIfNewer("m4-del", deleteEnv, 4L));
+        Assert.assertEquals(0L, bridge.getSurfaceVersion("s_null_disp"));
+        Assert.assertTrue(bridge.emitSurfaceIfNewer("m5-recreate", createEnv, 1L));
+        Assert.assertEquals(1L, bridge.getSurfaceVersion("s_null_disp"));
+
+        // Closed sink must NOT mutate surfaceVersions
+        sink.complete();
+        Assert.assertFalse(bridge.emitSurfaceIfNewer("m6-closed", updateEnv, 2L));
+        Assert.assertEquals("Closed sink must not advance version", 1L, bridge.getSurfaceVersion("s_null_disp"));
+        Assert.assertEquals(5, sink.events.size());
+    }
+
+    @Test
     public void aguiAgentStreamListenerStampsMonotonicIdsAndGuardsEntityVersions() {
         RecordingSink sink = new RecordingSink();
         AguiAgentStreamListener listener = new AguiAgentStreamListener(sink, "thread-w14", "run-w14");

@@ -196,3 +196,59 @@ export const callA2uiAgentFunction = (transport: A2uiHttpTransport, envelope: A2
 
 export const fetchA2uiSurfaces = (transport: A2uiHttpTransport): Promise<DaemonSurfacesResponse> =>
   transport.request("GET", "/a2ui/surfaces")
+
+export interface A2uiSurfaceConflictNotice {
+  surfaceId: string
+  expectedVersion?: number
+  currentVersion?: number
+  message?: string
+}
+
+const activeConflictsBySurface = new Map<string, A2uiSurfaceConflictNotice>()
+const conflictListeners = new Set<() => void>()
+let activeSurfaceRefreshHandler: ((surfaceId: string) => void) | null = null
+
+const notifyConflictListeners = () => {
+  for (const listener of conflictListeners) listener()
+}
+
+export function subscribeA2uiSurfaceConflicts(listener: () => void): () => void {
+  conflictListeners.add(listener)
+  return () => { conflictListeners.delete(listener) }
+}
+
+export function getA2uiSurfaceConflict(surfaceId: string): A2uiSurfaceConflictNotice | null {
+  return activeConflictsBySurface.get(surfaceId) ?? null
+}
+
+export function publishA2uiSurfaceConflict(notice: A2uiSurfaceConflictNotice): void {
+  if (!notice.surfaceId) return
+  activeConflictsBySurface.set(notice.surfaceId, notice)
+  notifyConflictListeners()
+}
+
+export function clearA2uiSurfaceConflict(surfaceId: string): void {
+  if (activeConflictsBySurface.delete(surfaceId)) notifyConflictListeners()
+}
+
+export function clearAllA2uiSurfaceConflicts(): void {
+  if (activeConflictsBySurface.size > 0) {
+    activeConflictsBySurface.clear()
+    notifyConflictListeners()
+  }
+}
+
+export function registerA2uiSurfaceRefreshHandler(handler: ((surfaceId: string) => void) | null): () => void {
+  activeSurfaceRefreshHandler = handler
+  return () => {
+    if (activeSurfaceRefreshHandler === handler) activeSurfaceRefreshHandler = null
+  }
+}
+
+export function hasA2uiSurfaceRefreshHandler(): boolean {
+  return activeSurfaceRefreshHandler !== null
+}
+
+export function requestA2uiSurfaceRefresh(surfaceId: string): void {
+  activeSurfaceRefreshHandler?.(surfaceId)
+}

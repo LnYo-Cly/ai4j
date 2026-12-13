@@ -387,6 +387,8 @@ final class HarnessTeamExecutor {
             }
         }
 
+        HarnessTeamGateAndCleanupSupport.clearRunTracking(teamId);
+
         HarnessTeamGateAndCleanupSupport.GateVerificationResult gateVerification =
                 HarnessTeamGateAndCleanupSupport.evaluateParamsGates(executionMode, params);
         if (gateVerification != null && params != null && params.path("enforceGates").asBoolean(false)

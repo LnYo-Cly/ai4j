@@ -239,12 +239,24 @@ export function CenterOpsPanel({
     else if (!(reuse && initialPublicBoard)) void refreshPublicBoard()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProfile.id])
+  const activeSseProjectId = (currentScopeFilter || boundScope || "").trim() || undefined
   useEffect(() => {
     if (!state.principal || !client.getAccessToken() || activeConnectivity === "disconnected") return
-    const handle = client.subscribeEvents({ afterSeq: state.lastEventSeq, onError: handleCenterError, onStatusChange: (sseStatus) => setState((p) => ({ ...p, sseStatus })), onEvent: (frame) => setState((p) => applyCenterSseEvent(p, frame)) })
+    const handle = client.subscribeEvents({
+      projectId: activeSseProjectId,
+      tenantId: state.principal.tenantId,
+      afterSeq: state.lastEventSeq,
+      onError: handleCenterError,
+      onStatusChange: (sseStatus) => setState((p) => ({ ...p, sseStatus })),
+      onEvent: (frame) => setState((p) => applyCenterSseEvent(p, frame)),
+      onRequireSnapshotResync: async () => {
+        onToast(t("w14Resilience.sseSnapshotResync"))
+        await loadInitialPages({ scope: activeSseProjectId })
+      },
+    })
     return () => handle.close()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, state.principal?.principalId, state.principal?.tenantId, activeConnectivity])
+  }, [client, state.principal?.principalId, state.principal?.tenantId, activeConnectivity, activeSseProjectId])
 
   const runAction = async <T,>(key: string, entityId: string | null, fn: () => Promise<T>, toastMsg?: (res: T) => string, reload = false): Promise<T | null> => {
     patchUi({ busyAction: key })

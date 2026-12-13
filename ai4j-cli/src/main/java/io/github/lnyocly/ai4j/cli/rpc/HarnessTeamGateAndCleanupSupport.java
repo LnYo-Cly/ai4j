@@ -179,8 +179,11 @@ final class HarnessTeamGateAndCleanupSupport {
         boolean reclaimed;
     }
 
+    private static final int MAX_TRACKED_RUNS = 256;
     private static final Map<String, RunResourceState> RUN_RESOURCES =
             new ConcurrentHashMap<String, RunResourceState>();
+    private static final java.util.concurrent.ConcurrentLinkedQueue<String> RUN_ORDER =
+            new java.util.concurrent.ConcurrentLinkedQueue<String>();
 
     private static final Pattern SECRET_VALUE_PATTERN = Pattern.compile(
             "(?i)(?:\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}\\b"
@@ -330,8 +333,12 @@ final class HarnessTeamGateAndCleanupSupport {
     }
 
     static GateVerificationResult evaluateParamsGates(ExecutionMode mode, ObjectNode params) {
-        if (params == null || (!params.has("requiredGates") && !params.has("gateEvidence")
-                && !params.has("independentReviewApproved"))) {
+        if (params == null) {
+            return null;
+        }
+        boolean enforceGates = params.path("enforceGates").asBoolean(false);
+        if (!enforceGates && !params.has("requiredGates") && !params.has("gateEvidence")
+                && !params.has("independentReviewApproved")) {
             return null;
         }
         List<String> required = new ArrayList<String>();
@@ -669,7 +676,29 @@ final class HarnessTeamGateAndCleanupSupport {
         }
         RunResourceState created = new RunResourceState();
         RunResourceState raced = RUN_RESOURCES.putIfAbsent(runId, created);
-        return raced != null ? raced : created;
+        if (raced != null) {
+            return raced;
+        }
+        RUN_ORDER.add(runId);
+        evictExcessRunStates();
+        return created;
+    }
+
+    private static void evictExcessRunStates() {
+        while (RUN_RESOURCES.size() > MAX_TRACKED_RUNS) {
+            String oldest = RUN_ORDER.poll();
+            if (oldest == null) {
+                break;
+            }
+            RunResourceState candidate = RUN_RESOURCES.get(oldest);
+            if (candidate != null) {
+                synchronized (candidate) {
+                    if (candidate.reclaimed && candidate.handles.isEmpty()) {
+                        RUN_RESOURCES.remove(oldest, candidate);
+                    }
+                }
+            }
+        }
     }
 
     private static void deleteDirectoryQuietly(Path root) {

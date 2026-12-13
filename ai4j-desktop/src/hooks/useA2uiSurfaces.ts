@@ -1,12 +1,16 @@
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { A2uiEnvelope, A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
 import {
   type A2uiHttpTransport,
   callA2uiAgentFunction,
+  clearA2uiSurfaceConflict,
+  clearAllA2uiSurfaceConflicts,
   fetchA2uiSurfaces,
   generateA2uiIdempotencyKey,
   isA2uiVersionConflict,
   postA2uiAction,
+  publishA2uiSurfaceConflict,
+  registerA2uiSurfaceRefreshHandler,
 } from "@/api/a2uiClient"
 import { toErrMsg } from "@/hooks/hookUtils"
 import {
@@ -31,6 +35,7 @@ export interface UseA2uiSurfacesOptions {
 
 const KNOWN_A2UI_COMPONENTS = new Set([
   "Text", "Button", "Card", "Row", "Column", "Divider", "Icon", "Image", "List", "Modal", "Tabs",
+  "Video", "AudioPlayer", "FormStatusBanner",
   "TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", "Select",
   "KeyValueMetric", "ProgressBar", "StatusBadge", "CodePreviewCard", "RagCitationCard",
   "DiffView", "DataTable", "Chart",
@@ -115,6 +120,7 @@ export function useA2uiSurfaces({ transport, onFollowupMessage, onToast }: UseA2
   }, [])
 
   const clearConflict = useCallback((surfaceId: string) => {
+    clearA2uiSurfaceConflict(surfaceId)
     setVersionConflicts((prev) => {
       if (!prev[surfaceId]) return prev
       const next = { ...prev }
@@ -169,10 +175,13 @@ export function useA2uiSurfaces({ transport, onFollowupMessage, onToast }: UseA2
         }
         surfaceVersionsRef.current = nextVers
         setSurfaceVersions(nextVers)
+        clearAllA2uiSurfaceConflicts()
         setVersionConflicts({})
       }
     } catch { /* ignore */ }
   }, [transport])
+
+  useEffect(() => registerA2uiSurfaceRefreshHandler(() => { void hydrateSurfaces() }), [hydrateSurfaces])
 
   const hydrateFromResumeTurns = useCallback((rawTurns: unknown) => {
     const records = extractSurfacesFromResumeTurns(rawTurns)
@@ -184,6 +193,7 @@ export function useA2uiSurfaces({ transport, onFollowupMessage, onToast }: UseA2
     surfaceVersionsRef.current = {}
     inFlightActionLockRef.current.clear()
     attemptIdempotencyKeysRef.current.clear()
+    clearAllA2uiSurfaceConflicts()
     setSurfaceVersions({})
     setVersionConflicts({})
     setStore(createEmptyA2uiStore())
@@ -239,14 +249,16 @@ export function useA2uiSurfaces({ transport, onFollowupMessage, onToast }: UseA2
         )
         if (isA2uiVersionConflict(resp)) {
           const message = resp.errorMessage || "Surface version changed; reloading authoritative state."
+          const notice: A2uiVersionConflictNotice = {
+            surfaceId,
+            expectedVersion: resp.expectedVersion ?? expectedVersion,
+            currentVersion: resp.currentVersion,
+            message,
+          }
+          publishA2uiSurfaceConflict(notice)
           setVersionConflicts((prev) => ({
             ...prev,
-            [surfaceId]: {
-              surfaceId,
-              expectedVersion: resp.expectedVersion ?? expectedVersion,
-              currentVersion: resp.currentVersion,
-              message,
-            },
+            [surfaceId]: notice,
           }))
           if (typeof resp.currentVersion === "number") updateVersionMonotonic(surfaceId, resp.currentVersion)
           onToast?.(message)

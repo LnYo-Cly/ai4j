@@ -74,12 +74,64 @@ public class A2uiSessionDispatcher {
         }
     }
 
+    public enum ReservationStatus {
+        OWNER,
+        REENTRANT_OWNER,
+        REPLAY,
+        CONFLICT
+    }
+
+    public static final class IdempotencyReservation {
+        private final ReservationStatus status;
+        private final String cacheKey;
+        private final InFlightAction inFlight;
+        private final CachedActionRecord cached;
+        private final String conflictingActionName;
+
+        private IdempotencyReservation(ReservationStatus status,
+                                       String cacheKey,
+                                       InFlightAction inFlight,
+                                       CachedActionRecord cached,
+                                       String conflictingActionName) {
+            this.status = status;
+            this.cacheKey = cacheKey;
+            this.inFlight = inFlight;
+            this.cached = cached;
+            this.conflictingActionName = conflictingActionName;
+        }
+
+        public ReservationStatus getStatus() {
+            return status;
+        }
+
+        public CachedActionRecord getCached() {
+            return cached;
+        }
+
+        public String getConflictingActionName() {
+            return conflictingActionName;
+        }
+    }
+
+    private static final class InFlightAction {
+        final String actionName;
+        final long ownerThreadId;
+        final CompletableFuture<CachedActionRecord> future = new CompletableFuture<CachedActionRecord>();
+
+        InFlightAction(String actionName, long ownerThreadId) {
+            this.actionName = actionName;
+            this.ownerThreadId = ownerThreadId;
+        }
+    }
+
     private final A2uiFunctionRegistry functionRegistry;
     private final Map<String, A2uiSurfaceSnapshot> surfaces = new ConcurrentHashMap<String, A2uiSurfaceSnapshot>();
     private final Map<String, CompletableFuture<A2uiOperations.A2uiActionEvent>> blockingWaits =
             new ConcurrentHashMap<String, CompletableFuture<A2uiOperations.A2uiActionEvent>>();
     private final Map<String, CachedActionRecord> idempotentActions =
             new ConcurrentHashMap<String, CachedActionRecord>();
+    private final ConcurrentHashMap<String, InFlightAction> inFlightIdempotentActions =
+            new ConcurrentHashMap<String, InFlightAction>();
     private volatile ActionHandler actionHandler;
     private volatile ErrorHandler errorHandler;
 
@@ -224,77 +276,188 @@ public class A2uiSessionDispatcher {
         Long expectedVersion = resolveExpectedVersion(action);
         A2uiSurfaceSnapshot snap = surfaceId == null ? null : surfaces.get(surfaceId);
 
+        IdempotencyReservation reservation = null;
         if (idempotencyKey != null) {
-            CachedActionRecord cached = lookupIdempotentAction(surfaceId, idempotencyKey);
-            if (cached != null && cached.outcome != null) {
-                if (cached.actionName != null && action.getName() != null
-                        && !cached.actionName.equals(action.getName())) {
-                    return DispatchOutcome.rejected(
-                            ERROR_IDEMPOTENCY_KEY_CONFLICT,
-                            "Idempotency key '" + idempotencyKey + "' was already used for action '" + cached.actionName + "'",
-                            surfaceId,
-                            snap == null ? null : Long.valueOf(snap.getVersion()));
-                }
-                return cached.outcome.asIdempotentReplay(snap == null ? cached.outcome.getCurrentVersion() : Long.valueOf(snap.getVersion()));
-            }
-        }
-
-        CompletableFuture<A2uiOperations.A2uiActionEvent> pending = null;
-        if (snap != null) {
-            synchronized (snap) {
-                if (expectedVersion != null && expectedVersion.longValue() != snap.getVersion()) {
-                    return DispatchOutcome.versionConflict(surfaceId, expectedVersion.longValue(), snap.getVersion());
-                }
-                if (!snap.getState().acceptsActions()) {
-                    return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
-                            "Surface '" + surfaceId + "' is " + snap.getState().getWireValue() + " and no longer accepts actions",
-                            surfaceId,
-                            Long.valueOf(snap.getVersion()));
-                }
-                if (action.getDataModel() != null) {
-                    snap.setDataModel(action.getDataModel());
-                }
-                if (surfaceId != null) {
-                    pending = blockingWaits.remove(surfaceId);
-                }
-                if (pending != null) {
-                    snap.setState(A2uiSurfaceLifecycleState.SUBMITTED);
-                } else if (snap.isBlocking()) {
-                    return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
-                            "Blocking surface '" + surfaceId + "' is no longer awaiting submission",
-                            surfaceId,
-                            Long.valueOf(snap.getVersion()));
-                }
-            }
-        } else if (surfaceId != null) {
-            pending = blockingWaits.remove(surfaceId);
-        }
-
-        DispatchOutcome outcome;
-        if (pending != null) {
-            pending.complete(action);
-            outcome = DispatchOutcome.accepted(surfaceId, A2uiSurfaceLifecycleState.SUBMITTED,
-                    snap == null ? null : Long.valueOf(snap.getVersion()));
-        } else {
-            ActionHandler handler = this.actionHandler;
-            if (handler != null) {
-                outcome = handler.onAction(action, snap);
-                if (outcome != null && outcome.isAccepted() && snap != null && outcome.getCurrentVersion() == null) {
-                    outcome = outcome.withCurrentVersion(Long.valueOf(snap.getVersion()));
-                }
-            } else {
-                outcome = DispatchOutcome.accepted(surfaceId,
-                        snap == null ? null : snap.getState(),
+            reservation = acquireIdempotencySlot(surfaceId, idempotencyKey, action.getName());
+            if (reservation.getStatus() == ReservationStatus.CONFLICT) {
+                return DispatchOutcome.rejected(
+                        ERROR_IDEMPOTENCY_KEY_CONFLICT,
+                        "Idempotency key '" + idempotencyKey + "' was already used for action '"
+                                + reservation.getConflictingActionName() + "'",
+                        surfaceId,
                         snap == null ? null : Long.valueOf(snap.getVersion()));
             }
+            if (reservation.getStatus() == ReservationStatus.REPLAY && reservation.getCached() != null) {
+                DispatchOutcome cachedOutcome = reservation.getCached().outcome;
+                if (cachedOutcome != null) {
+                    return cachedOutcome.asIdempotentReplay(
+                            snap == null ? cachedOutcome.getCurrentVersion() : Long.valueOf(snap.getVersion()));
+                }
+            }
         }
 
-        if (idempotencyKey != null && outcome != null && outcome.isAccepted()) {
-            idempotentActions.putIfAbsent(
-                    idempotencyCacheKey(surfaceId, idempotencyKey),
-                    new CachedActionRecord(surfaceId, idempotencyKey, action.getName(), outcome, null));
+        boolean completedSlot = false;
+        try {
+            CompletableFuture<A2uiOperations.A2uiActionEvent> pending = null;
+            if (snap != null) {
+                synchronized (snap) {
+                    if (expectedVersion != null && expectedVersion.longValue() != snap.getVersion()) {
+                        return DispatchOutcome.versionConflict(surfaceId, expectedVersion.longValue(), snap.getVersion());
+                    }
+                    if (!snap.getState().acceptsActions()) {
+                        return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
+                                "Surface '" + surfaceId + "' is " + snap.getState().getWireValue() + " and no longer accepts actions",
+                                surfaceId,
+                                Long.valueOf(snap.getVersion()));
+                    }
+                    if (action.getDataModel() != null) {
+                        snap.setDataModel(action.getDataModel());
+                    }
+                    if (surfaceId != null) {
+                        pending = blockingWaits.remove(surfaceId);
+                    }
+                    if (pending != null) {
+                        snap.setState(A2uiSurfaceLifecycleState.SUBMITTED);
+                    } else if (snap.isBlocking()) {
+                        return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
+                                "Blocking surface '" + surfaceId + "' is no longer awaiting submission",
+                                surfaceId,
+                                Long.valueOf(snap.getVersion()));
+                    }
+                }
+            } else if (surfaceId != null) {
+                pending = blockingWaits.remove(surfaceId);
+            }
+
+            DispatchOutcome outcome;
+            if (pending != null) {
+                pending.complete(action);
+                outcome = DispatchOutcome.accepted(surfaceId, A2uiSurfaceLifecycleState.SUBMITTED,
+                        snap == null ? null : Long.valueOf(snap.getVersion()));
+            } else {
+                ActionHandler handler = this.actionHandler;
+                if (handler != null) {
+                    outcome = handler.onAction(action, snap);
+                    if (outcome != null && outcome.isAccepted() && snap != null && outcome.getCurrentVersion() == null) {
+                        outcome = outcome.withCurrentVersion(Long.valueOf(snap.getVersion()));
+                    }
+                } else {
+                    outcome = DispatchOutcome.accepted(surfaceId,
+                            snap == null ? null : snap.getState(),
+                            snap == null ? null : Long.valueOf(snap.getVersion()));
+                }
+            }
+
+            if (reservation != null && reservation.getStatus() == ReservationStatus.OWNER
+                    && outcome != null && outcome.isAccepted()) {
+                completeIdempotencySlot(reservation,
+                        new CachedActionRecord(surfaceId, idempotencyKey, action.getName(), outcome, null));
+                completedSlot = true;
+            }
+            return outcome;
+        } finally {
+            if (reservation != null && reservation.getStatus() == ReservationStatus.OWNER && !completedSlot) {
+                releaseIdempotencySlotOnFailure(reservation);
+            }
         }
-        return outcome;
+    }
+
+    /**
+     * Coordinates concurrent duplicate submissions per {@code (surfaceId, idempotencyKey)} so only one
+     * execution runs while concurrent callers await the in-flight result and receive an idempotent replay.
+     */
+    public IdempotencyReservation acquireIdempotencySlot(String surfaceId, String idempotencyKey, String actionName) {
+        String key = trimToNull(idempotencyKey);
+        if (key == null) {
+            return new IdempotencyReservation(ReservationStatus.REENTRANT_OWNER, null, null, null, null);
+        }
+        String cacheKey = idempotencyCacheKey(surfaceId, key);
+        long selfThread = Thread.currentThread().getId();
+        while (true) {
+            CachedActionRecord cached = idempotentActions.get(cacheKey);
+            if (cached != null) {
+                if (cached.actionName != null && actionName != null && !cached.actionName.equals(actionName)) {
+                    return new IdempotencyReservation(ReservationStatus.CONFLICT, cacheKey, null, null, cached.actionName);
+                }
+                return new IdempotencyReservation(ReservationStatus.REPLAY, cacheKey, null, cached, null);
+            }
+            InFlightAction mine = new InFlightAction(actionName, selfThread);
+            InFlightAction existing = inFlightIdempotentActions.putIfAbsent(cacheKey, mine);
+            if (existing == null) {
+                // Re-check cache in case a concurrent completer finished right before our putIfAbsent.
+                CachedActionRecord raced = idempotentActions.get(cacheKey);
+                if (raced != null) {
+                    inFlightIdempotentActions.remove(cacheKey, mine);
+                    mine.future.complete(raced);
+                    if (raced.actionName != null && actionName != null && !raced.actionName.equals(actionName)) {
+                        return new IdempotencyReservation(ReservationStatus.CONFLICT, cacheKey, null, null, raced.actionName);
+                    }
+                    return new IdempotencyReservation(ReservationStatus.REPLAY, cacheKey, null, raced, null);
+                }
+                return new IdempotencyReservation(ReservationStatus.OWNER, cacheKey, mine, null, null);
+            }
+            if (existing.ownerThreadId == selfThread) {
+                return new IdempotencyReservation(ReservationStatus.REENTRANT_OWNER, cacheKey, existing, null, null);
+            }
+            if (existing.actionName != null && actionName != null && !existing.actionName.equals(actionName)) {
+                return new IdempotencyReservation(ReservationStatus.CONFLICT, cacheKey, null, null, existing.actionName);
+            }
+            try {
+                CachedActionRecord completed = existing.future.get();
+                if (completed != null) {
+                    if (completed.actionName != null && actionName != null && !completed.actionName.equals(actionName)) {
+                        return new IdempotencyReservation(ReservationStatus.CONFLICT, cacheKey, null, null, completed.actionName);
+                    }
+                    return new IdempotencyReservation(ReservationStatus.REPLAY, cacheKey, null, completed, null);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return new IdempotencyReservation(ReservationStatus.REENTRANT_OWNER, cacheKey, null, null, null);
+            } catch (Exception ignored) {
+                // First attempt failed and released slot; retry loop to let caller attempt cleanly.
+            }
+        }
+    }
+
+    public void completeIdempotencySlot(IdempotencyReservation reservation, CachedActionRecord record) {
+        if (reservation == null || reservation.getStatus() != ReservationStatus.OWNER || reservation.cacheKey == null) {
+            return;
+        }
+        if (record != null) {
+            idempotentActions.put(reservation.cacheKey, record);
+        }
+        if (reservation.inFlight != null) {
+            inFlightIdempotentActions.remove(reservation.cacheKey, reservation.inFlight);
+            reservation.inFlight.future.complete(record);
+        }
+    }
+
+    public void completeIdempotencySlotWithPayload(IdempotencyReservation reservation,
+                                                   String surfaceId,
+                                                   String idempotencyKey,
+                                                   String actionName,
+                                                   Map<String, Object> responsePayload) {
+        String key = trimToNull(idempotencyKey);
+        A2uiSurfaceSnapshot snap = surfaceId == null ? null : surfaces.get(surfaceId);
+        DispatchOutcome synthetic = DispatchOutcome.accepted(
+                surfaceId,
+                snap == null ? null : snap.getState(),
+                snap == null ? null : Long.valueOf(snap.getVersion()));
+        CachedActionRecord record = new CachedActionRecord(surfaceId, key, actionName, synthetic, responsePayload);
+        if (reservation != null && reservation.getStatus() == ReservationStatus.OWNER) {
+            completeIdempotencySlot(reservation, record);
+        } else if (key != null && responsePayload != null) {
+            idempotentActions.put(idempotencyCacheKey(surfaceId, key), record);
+        }
+    }
+
+    public void releaseIdempotencySlotOnFailure(IdempotencyReservation reservation) {
+        if (reservation == null || reservation.getStatus() != ReservationStatus.OWNER
+                || reservation.cacheKey == null || reservation.inFlight == null) {
+            return;
+        }
+        inFlightIdempotentActions.remove(reservation.cacheKey, reservation.inFlight);
+        reservation.inFlight.future.complete(null);
     }
 
     public CachedActionRecord lookupIdempotentAction(String surfaceId, String idempotencyKey) {
@@ -391,6 +554,10 @@ public class A2uiSessionDispatcher {
         expirePendingBlockingSurfaces("Session cleared");
         surfaces.clear();
         idempotentActions.clear();
+        for (InFlightAction pending : inFlightIdempotentActions.values()) {
+            pending.future.complete(null);
+        }
+        inFlightIdempotentActions.clear();
     }
 
     public List<A2uiSurfaceSnapshot> snapshotSurfaces() {

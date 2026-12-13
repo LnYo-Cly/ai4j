@@ -6,11 +6,15 @@ import {
   A2UI_UNKNOWN_COMPONENT_ACTION_CODE,
   A2UI_VERSION_CONFLICT_CODE,
   type A2uiHttpTransport,
+  clearAllA2uiSurfaceConflicts,
   postA2uiAction,
+  publishA2uiSurfaceConflict,
+  registerA2uiSurfaceRefreshHandler,
 } from "../src/api/a2uiClient"
 import { type EventSourceLike, openCenterSseSubscription } from "../src/api/centerSse"
 import { HttpStatusError } from "../src/api/http"
 import { A2uiSurfaceRenderer } from "../src/components/a2ui/A2uiSurfaceRenderer"
+import { A2uiTurnSurfaces } from "../src/components/a2ui/A2uiTurnSurfaces"
 import { extractSanitizedUnknownFields } from "../src/components/a2ui/A2uiUnknownFallbackCard"
 import { centerM2En, centerM2Zh } from "../src/i18n/centerM2Locales"
 import { applyA2uiEnvelope, buildOutboundActionEnvelope, createEmptyA2uiStore } from "../src/lib/a2uiStore"
@@ -219,13 +223,48 @@ test("W14 SSE reconnect triggers snapshot resync on sequence gap / resync_requir
   })
   expect(deliveredSeqs).toEqual([5, 12])
 
-  // Server explicit resync_required frame
+  // Server explicit resync_required frame WITH projectId
   ctrl.emit(1, "resync_required", {
     tenantId: "tenant-1", projectId: "proj-alpha", seq: 21, payload: { resyncRequired: true },
   })
   await Promise.resolve()
   expect(resyncCalls.length).toBe(2)
   expect(resyncCalls[1].reason).toBe("resync_required")
+
+  // F3 regression 1: Stream-level resync_required WITHOUT projectId must NOT be dropped by project filter!
+  ctrl.emit(1, "resync_required", {
+    tenantId: "tenant-1", seq: 22, payload: { resyncRequired: true },
+  })
+  await Promise.resolve()
+  expect(resyncCalls.length).toBe(3)
+  expect(resyncCalls[2].reason).toBe("resync_required")
+
+  // F3 regression 1b: resync_required with MISMATCHED projectId must STILL be dropped!
+  const dropsBefore = handle.getStats().droppedCrossProjectCount
+  ctrl.emit(1, "resync_required", {
+    tenantId: "tenant-1", projectId: "proj-other", seq: 23, payload: { resyncRequired: true },
+  })
+  await Promise.resolve()
+  expect(resyncCalls.length).toBe(3)
+  expect(handle.getStats().droppedCrossProjectCount).toBe(dropsBefore + 1)
+
+  // F3 regression 2: Replayed stale frame (seq <= lastSeq) on reconnect MUST NOT mask subsequent sequence_gap!
+  ctrl.sources[1].es.onerror?.(new Error("drop-2"))
+  scheduled.shift()?.()
+  await Promise.resolve()
+  ctrl.sources[2].es.onopen?.({})
+  // First frame after reconnect is a stale replay (seq 19 <= lastSeq 20)
+  ctrl.emit(2, "task.updated", {
+    tenantId: "tenant-1", projectId: "proj-alpha", seq: 19, entityType: "TASK", entityId: "t1", entityVersion: 6, payload: {},
+  })
+  // Next frame jumps from lastSeq=20 -> 30 (sequence gap must STILL fire!)
+  ctrl.emit(2, "task.updated", {
+    tenantId: "tenant-1", projectId: "proj-alpha", seq: 30, entityType: "TASK", entityId: "t1", entityVersion: 7, payload: {},
+  })
+  await Promise.resolve()
+  expect(resyncCalls.length).toBe(4)
+  expect(resyncCalls[3]).toEqual({ reason: "sequence_gap", lastSeq: 20, incomingSeq: 30 })
+
   handle.close()
 
   // Fetch HTTP 410 triggers snapshot resync cleanly
@@ -371,6 +410,30 @@ test("W14 unknown A2UI component degrades to Graphite summary card with zero aut
   expect(fallbackSnippet).not.toContain("<button")
   expect(html).toContain('data-testid="w14-a2ui-version-conflict"')
   expect(html).toContain('data-testid="w14-a2ui-conflict-refresh"')
+
+  // B1 live wiring check: A2uiTurnSurfaces + conflict bus renders version-conflict banner even without explicit prop
+  const unregister = registerA2uiSurfaceRefreshHandler(() => {})
+  publishA2uiSurfaceConflict({
+    surfaceId: "s_unknown",
+    expectedVersion: 1,
+    currentVersion: 4,
+    message: "Live conflict from bus",
+  })
+  try {
+    const turnHtml = renderToStaticMarkup(
+      <A2uiTurnSurfaces
+        surfaces={[store.surfaces.s_unknown]}
+        onUpdatePath={() => {}}
+        onAction={() => {}}
+      />,
+    )
+    expect(turnHtml).toContain('data-testid="w14-a2ui-version-conflict"')
+    expect(turnHtml).toContain('data-testid="w14-a2ui-conflict-refresh"')
+    expect(turnHtml).toContain("Live conflict from bus")
+  } finally {
+    clearAllA2uiSurfaceConflicts()
+    unregister()
+  }
 })
 
 test("W14 static guardrails: tokens.css variable verification, zero hardcoded Tailwind hues, and zh/en locale parity (D22 + cjk.md)", () => {

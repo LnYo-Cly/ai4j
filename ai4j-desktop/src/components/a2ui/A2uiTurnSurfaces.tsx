@@ -1,9 +1,11 @@
 import type { A2uiSurfaceState } from "@/a2ui/types"
-import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
+import { A2uiSurfaceRenderer, type A2uiSurfaceVersionConflict } from "@/components/a2ui/A2uiSurfaceRenderer"
 
 export interface A2uiTurnSurfacesProps {
   surfaces?: A2uiSurfaceState[]
   busyAction?: string | null
+  versionConflicts?: Record<string, A2uiSurfaceVersionConflict>
+  onRefreshSurface?: (surfaceId: string) => void
   onUpdatePath: (surfaceId: string, pointer: string, value: unknown) => void
   onAction: (
     surfaceId: string,
@@ -26,6 +28,8 @@ export type A2uiTurnCallbacks = Omit<A2uiTurnSurfacesProps, "surfaces" | "onOpen
 export function A2uiTurnSurfaces({
   surfaces,
   busyAction,
+  versionConflicts,
+  onRefreshSurface,
   onUpdatePath,
   onAction,
   onRpc,
@@ -40,6 +44,8 @@ export function A2uiTurnSurfaces({
           surface={surface}
           defaultCollapsed={surface.state !== "active" && surface.state !== "streaming"}
           busyAction={busyAction}
+          versionConflict={versionConflicts?.[surface.surfaceId]}
+          onRefreshSurface={onRefreshSurface}
           onUpdatePath={onUpdatePath}
           onAction={onAction}
           onRpc={onRpc}
