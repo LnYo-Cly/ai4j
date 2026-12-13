@@ -3,7 +3,7 @@ import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { splitContextInjections } from "@/lib/contextInjections"
 import { normalizeModeKey } from "@/components/ai/ComposerParts"
-import { fetchAndSyncModelCatalog, hydrateResumedSession, runWithToast, toErrMsg, writeStorage } from "@/hooks/hookUtils"
+import { fetchAndSyncModelCatalog, hydrateResumedSession, runWithToast, toErrMsg, useLatestRef, writeStorage } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { resetPromptHistory } from "@/lib/promptHistory"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
@@ -38,9 +38,12 @@ const sliceTurnsBefore = (turns: ChatTurn[], turnId: string) => {
 }
 
 export function useSessionActions(p: UseSessionActionsParams) {
+  const latest = useLatestRef(p)
   const { client, t, connected, session, showToast } = p
   const { streamingStore, refs, set, patchState, applySnapshot } = session
   const [switchingWorkspacePath, setSwitchingWorkspacePath] = useState<string | null>(null)
+  const switchingWsRef = useRef(switchingWorkspacePath)
+  switchingWsRef.current = switchingWorkspacePath
   const [approvalSwitching, setApprovalSwitching] = useState(false)
   const [modeSwitching, setModeSwitching] = useState(false)
   const [refreshingModelMeta, setRefreshingModelMeta] = useState(false)
@@ -219,32 +222,34 @@ export function useSessionActions(p: UseSessionActionsParams) {
     }
     await commitTeamCollaboration(next)
   }
-  const handleSwitchNode = async (node: RemoteNodeConnection) => {
-    refs.explicitNewSessionRef.current = false
-    client.setTarget(node.isLocal ? null : node.baseUrl, node.isLocal ? undefined : node.token)
-    set.setActiveNodeId(node.id)
-    p.resetWorkspaceScopedState(client.getWorkspace())
-    await p.connectDaemon()
-    showToast(t("appWave3.targetSwitched", { name: node.name }))
-  }
-  const handleSwitchWorkspace = async (workspacePath: string) => {
-    if (switchingWorkspacePath) return
-    refs.explicitNewSessionRef.current = false
+  const handleSwitchNode = useCallback(async (node: RemoteNodeConnection) => {
+    const cur = latest.current
+    cur.session.refs.explicitNewSessionRef.current = false
+    cur.client.setTarget(node.isLocal ? null : node.baseUrl, node.isLocal ? undefined : node.token)
+    cur.session.set.setActiveNodeId(node.id)
+    cur.resetWorkspaceScopedState(cur.client.getWorkspace())
+    await cur.connectDaemon()
+    cur.showToast(cur.t("appWave3.targetSwitched", { name: node.name }))
+  }, [latest])
+  const handleSwitchWorkspace = useCallback(async (workspacePath: string) => {
+    if (switchingWsRef.current) return
+    const cur = latest.current
+    cur.session.refs.explicitNewSessionRef.current = false
     const isGeneral = isNoProjectWorkspace(workspacePath)
-    const matched = session.workspaces.find((w) => w.workspace?.toLowerCase() === workspacePath.toLowerCase())
-    const fallbackName = isGeneral ? t("workspacePicker.noProject") : workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
-    if (isGeneral) p.setRightDockOpen(false)
+    const matched = cur.session.workspaces.find((w) => w.workspace?.toLowerCase() === workspacePath.toLowerCase())
+    const fallbackName = isGeneral ? cur.t("workspacePicker.noProject") : workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
+    if (isGeneral) cur.setRightDockOpen(false)
     setSwitchingWorkspacePath(workspacePath)
-    patchState({ harnessLoading: true, harnessOverview: null })
+    cur.session.patchState({ harnessLoading: true, harnessOverview: null })
     try {
-      client.setWorkspace(workspacePath)
-      p.resetWorkspaceScopedState(workspacePath, isGeneral ? fallbackName : matched?.workspaceName || fallbackName)
-      await p.connectDaemon()
+      cur.client.setWorkspace(workspacePath)
+      cur.resetWorkspaceScopedState(workspacePath, isGeneral ? fallbackName : matched?.workspaceName || fallbackName)
+      await cur.connectDaemon()
     } finally {
       setSwitchingWorkspacePath(null)
-      set.setHarnessLoading(false)
+      cur.session.set.setHarnessLoading(false)
     }
-  }
+  }, [latest])
   const handleNewSession = async () => {
     refs.explicitNewSessionRef.current = true
     const reqEpoch = bumpEpoch()
@@ -264,22 +269,26 @@ export function useSessionActions(p: UseSessionActionsParams) {
       set.setSessions(await client.listSessions().catch(() => []))
     } catch (err) { if (refs.sessionDataEpochRef.current === reqEpoch) showToast(toErrMsg(err)) }
   }
-  const handleResumeSession = async (sessionId: string) => {
-    refs.explicitNewSessionRef.current = false
-    openChat()
-    if ((sessionId && sessionId === refs.activeSessionIdRef.current) || !connected) return
-    const reqEpoch = ++refs.sessionDataEpochRef.current
-    const isStale = () => refs.sessionDataEpochRef.current !== reqEpoch
+  const handleResumeSession = useCallback(async (sessionId: string) => {
+    const cur = latest.current
+    cur.session.refs.explicitNewSessionRef.current = false
+    cur.setNavPage("workbench")
+    cur.setWorkbenchTab("chat")
+    cur.onFocusChatPane?.()
+    if ((sessionId && sessionId === cur.session.refs.activeSessionIdRef.current) || !cur.connected) return
+    const reqEpoch = ++cur.session.refs.sessionDataEpochRef.current
+    const isStale = () => cur.session.refs.sessionDataEpochRef.current !== reqEpoch
     try {
-      await hydrateResumedSession({ client, session, sessionId, isStale, hydrateA2ui: p.hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText, syncCheckpoints: true })
-    } catch (err) { if (!isStale()) showToast(toErrMsg(err)) }
-  }
-  const handleJumpToSession = async (sessionId: string, workspacePath?: string | null) => {
+      await hydrateResumedSession({ client: cur.client, session: cur.session, sessionId, isStale, hydrateA2ui: cur.hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText, syncCheckpoints: true })
+    } catch (err) { if (!isStale()) cur.showToast(toErrMsg(err)) }
+  }, [latest])
+  const handleJumpToSession = useCallback(async (sessionId: string, workspacePath?: string | null) => {
     const cleanSid = (sessionId || "").trim()
     if (!cleanSid) return
-    if (workspacePath && session.activeWorkspacePath && !matchesWorkspacePath(workspacePath, session.activeWorkspacePath)) await handleSwitchWorkspace(workspacePath)
+    const cur = latest.current
+    if (workspacePath && cur.session.activeWorkspacePath && !matchesWorkspacePath(workspacePath, cur.session.activeWorkspacePath)) await handleSwitchWorkspace(workspacePath)
     await handleResumeSession(cleanSid)
-  }
+  }, [handleResumeSession, handleSwitchWorkspace, latest])
   const handleModeChange = async (nextMode: AgentMode) => {
     const targetKey = normalizeModeKey(nextMode)
     if (modeSwitching || normalizeModeKey(session.mode) === targetKey) return

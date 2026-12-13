@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
+import { AlertCircle, ArrowUp, Bot, ChevronLeft, Columns2, Cpu, FileDiff, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -24,6 +24,7 @@ export interface WorkerDetailPaneProps {
   viewMode?: WorkerPaneViewMode; onViewModeChange?: (mode: WorkerPaneViewMode) => void; hideToolbar?: boolean
   harnessOverview?: HarnessOverview | null; harnessBlueprints?: HarnessBlueprint[]; harnessSquadRuns?: HarnessSquadRun[]
   activeGoal?: ActiveGoal | null; workspaceName?: string; activeModel?: string; liveStreamText?: string; onRefreshAgents?: () => void; onFollowUpAgent?: (prompt: string) => void
+  onOpenWorkerPane?: (worker: AgentActivityItem) => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void; onToast?: (msg: string) => void
 }
 
@@ -193,7 +194,14 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
                 </div>
               </div>
             </div>
-            <StatusBadge status={status} spin className="shrink-0" />
+            <div className="flex shrink-0 items-center gap-1.5">
+              {p.onOpenWorkerPane && (
+                <button type="button" data-testid="worker-open-in-pane-btn" title={t("panes.openWorkerInPane")} aria-label={t("panes.openWorkerInPane")} onClick={() => p.onOpenWorkerPane?.(worker)} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+                  <Columns2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <StatusBadge status={status} spin className="shrink-0" />
+            </div>
           </div>
           <div data-testid="worker-transcript" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-[13px] sm:px-3.5">
             {worker.summary && <div className="ml-auto max-w-[92%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 leading-relaxed text-[var(--ai4j-text-primary)]"><div className="mb-0.5 font-medium text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerTaskPrompt")}</div><div className="whitespace-pre-wrap break-words">{worker.summary}</div></div>}

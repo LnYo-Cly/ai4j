@@ -178,5 +178,7 @@ export const { zh: icebergZh, en: icebergEn } = expandLocalePairs({
     diffPaneTitle: ["差异查看", "Diff"],
     deliverablePaneTitle: ["交付物", "Deliverable"],
     workerPaneTitle: ["子会话", "Worker"],
+    openDiffInPane: ["在中心窗格查看差异", "Open diff in pane"],
+    openWorkerInPane: ["在中心窗格查看子会话", "Open worker in pane"],
   },
 })

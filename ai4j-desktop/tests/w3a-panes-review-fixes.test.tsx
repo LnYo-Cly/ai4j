@@ -3,8 +3,13 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import React, { act, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { I18nextProvider } from "react-i18next"
-import { AppSecondaryViews } from "../src/components/workbench/AppSecondaryViews"
+import { RightDockChangesTab } from "../src/components/dock/RightDockChangesTab"
+import { TooltipProvider } from "../src/components/ui/tooltip"
+import { AppSecondaryViews, useAppSecondaryViews } from "../src/components/workbench/AppSecondaryViews"
 import { ChatMessageStream } from "../src/components/workbench/ChatMessageStream"
+import { SessionOverviewCard } from "../src/components/workbench/SessionOverviewCard"
+import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
+import { useConversationUtils } from "../src/hooks/useConversationUtils"
 import { useDaemonSseHandler } from "../src/hooks/useDaemonSseHandler"
 import { useSessionActions } from "../src/hooks/useSessionActions"
 import { useWorkbenchPersistence } from "../src/hooks/useWorkbenchPersistence"
@@ -13,12 +18,12 @@ import { estimateTurnOffset, VIRTUALIZATION_TURN_THRESHOLD } from "../src/lib/ch
 import { createStreamingDeltaStore } from "../src/lib/streamingDeltaBuffer"
 import { WorkbenchPersistenceStore } from "../src/lib/workbenchPersistence"
 import { PaneManager, type IsolatedPaneRenderContext } from "../src/panes/PaneManager"
-import { useAppPaneController } from "../src/panes/paneNavigation"
+import { applyWorkbenchNavPage, buildDiffPaneDescriptor, buildWorkerPaneDescriptor, useAppPaneController } from "../src/panes/paneNavigation"
 import { createPaneStore, type PaneStore } from "../src/panes/paneStore"
 import { PRIMARY_CHAT_PANE_ID } from "../src/panes/paneTypes"
 import { UiSlotRegistry } from "../src/slots/UiSlotRegistry"
-import type { DeliverableItem, NavPage, WorkbenchTab } from "../src/types"
-import { createMemoryStorage, installTestDom, makeMockSession, makeTurns, waitForSelector } from "./helpers/minimalDom"
+import type { AgentActivityItem, DeliverableItem, NavPage, WorkbenchTab } from "../src/types"
+import { createMemoryStorage, installTestDom, makeMockSession, makeSecondaryProps, makeSessionActionsBase, makeTurns, waitForSelector } from "./helpers/minimalDom"
 
 const SRC_ROOT = resolve(import.meta.dir, "../src")
 const cleanups: Array<() => Promise<void>> = []
@@ -58,16 +63,9 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
       const focusPrimaryChat = useCallback(() => paneStore.focusPane(PRIMARY_CHAT_PANE_ID), [])
 
       actionsApi = useSessionActions({
-        client, t: i18n.t.bind(i18n), connected: true, session: session as never, goalDraft: "",
-        isNearBottomRef, chatBottomRef, handleSendRef,
-        resetWorkspaceScopedState: () => {}, connectDaemon: async () => {}, hydrateA2uiFromResumeTurns: () => {},
-        setComposerText: (txt) => composedTexts.push(txt), showToast: () => {},
-        setNavPage, setWorkbenchTab, setRightDockOpen: () => {}, setShowScrollDown: () => {},
-        setQuotedSnippets: () => {}, setMentionedFiles: () => {}, setPastedTexts: () => {},
-        setAttachments: () => {}, setSideQuestionQuote: () => {}, setSideQuestionTurns: () => {},
-        setExpandedCompactIds: () => {}, setEffortMenuOpen: () => {}, setTeamDisableConfirmOpen: () => {},
-        setGoalEditing: () => {}, onFocusChatPane: focusPrimaryChat,
-      })
+        ...makeSessionActionsBase({ setComposerText: (txt: string) => composedTexts.push(txt), setNavPage, setWorkbenchTab, onFocusChatPane: focusPrimaryChat }),
+        client, t: i18n.t.bind(i18n), session: session as never, isNearBottomRef, chatBottomRef, handleSendRef,
+      } as never)
 
       askInChatFn = (_dsId: string | null, question: string) => {
         setNavPage("workbench")
@@ -383,33 +381,7 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
       deliverables: [deliverable], selectedDeliverable: deliverable,
       files: [{ path: "src/App.tsx", added: 8, removed: 2 }],
     })
-    const secondaryProps = {
-      client: {
-        getTarget: () => ({ isLocal: true }), resolveRawFileUrl: (fp: string) => `/raw/${fp}`,
-        previewWorkspaceFile: async () => null, getStatsHeatmap: async () => ({ days: [] }),
-        getRemoteStatus: async () => null,
-      } as never,
-      daemon: { connected: true, connectDaemon: async () => {}, refreshHarnessOverview: async () => {}, handleDisablePlugin: () => {} } as never,
-      session: mockSession as never,
-      actions: { handleSwitchWorkspace: async () => {}, handleJumpToSession: async () => {}, handleToggleTeamCollaboration: async () => {}, handleCompact: async () => {}, handleResumeSession: async () => {}, handleRefreshModelMeta: async () => {}, handleSwitchNode: async () => {} } as never,
-      chrome: { theme: "light", handleToggleTheme: () => {}, handleUpdateSettingsSection: async () => {} } as never,
-      conv: { desktopNotificationsEnabled: false, handleToggleDesktopNotifications: () => {}, handleOpenSideQuestion: () => {} } as never,
-      composer: { setComposerText: () => {}, handleQuoteSelection: () => {} } as never,
-      fileTabs: {
-        openFileTabs: [], previewFile: null, sessionFileDiffs: {},
-        handleOpenWorkspaceFileCb: () => {}, handleToggleFileTabMode: () => {},
-        handleRefreshFileTab: () => {}, handleOpenInAppCb: () => {},
-      } as never,
-      knowledge: { kbClient: {}, kbV2Client: {}, kbV3Client: {}, datasets: [], sessionMount: { mountedDatasetIds: [] }, refreshDatasets: async () => {}, toggleDatasetMount: async () => {}, ensureDatasetMounted: async () => {} } as never,
-      iceberg: { localMicroCards: [], globalInbox: { items: [] }, globalInboxLoading: false, syncConflicts: [], refreshGlobalInbox: async () => {}, handleInspectTask: () => {}, handleApproveItem: async () => {}, handleRejectItem: async () => {}, handleAnswerEscalation: async () => {}, handleResolveDecision: async () => {}, handleSteerItem: async () => {}, handleCancelItem: async () => {} } as never,
-      navPage: "workbench" as NavPage, workbenchTab: "chat" as WorkbenchTab, workspaceName: "orders", isMac: false,
-      paneStore: realStore, isCompactCenter: false, effectiveContextLimit: 128000, poolAlertCount: 0,
-      settingsOpen: false, settingsInitialSection: null, updateCheckToken: 0, knowledgeFocus: null,
-      slotRegistry: new UiSlotRegistry(), sharedSlotProps: {},
-      setNavPage: () => {}, setWorkbenchTab: () => {}, onConsumeUpdateCheckToken: () => {},
-      onClearKnowledgeFocus: () => {}, onRefreshSettings: async () => {}, onOpenCommandPalette: () => {},
-      onOpenInLivePreview: () => {}, onOpenFilesPanel: () => {}, onZoomImage: () => {}, showToast: () => {},
-    }
+    const secondaryProps = makeSecondaryProps(realStore, { session: mockSession as never })
 
     await act(async () => {
       root.render(
@@ -457,5 +429,166 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     expect(decisionsSrc).not.toContain("overviewPanel.emptyDecisionsDesc")
     expect(drawerSrc).not.toContain("iceberg.drawerEmpty")
     expect(archiveSrc.match(/\btext-xs\b/g) ?? []).toHaveLength(0)
+  })
+
+  test("F-02 regression: openControlPlane, goWorkbench('trajectory'), and right-dock setNavPage('workbench') never clobber non-chat activePaneId while chat actions still focus chat", async () => {
+    const { root } = installTestDom(cleanups)
+    const paneStore = createPaneStore("Chat")
+    let viewsApi: ReturnType<typeof useAppSecondaryViews> | null = null
+    let convApi: ReturnType<typeof useConversationUtils> | null = null
+    let actionsApi: ReturnType<typeof useSessionActions> | null = null
+    let setNavPageFn: ((next: NavPage | ((prev: NavPage) => NavPage)) => void) | null = null
+
+    function NavHarness() {
+      const [navPage, setRawNavPage] = useState<NavPage>("workbench")
+      const [workbenchTab, setRawWorkbenchTab] = useState<WorkbenchTab>("chat")
+      const navRef = useRef(navPage); navRef.current = navPage
+      const session = useMemo(() => makeMockSession({ turns: [] }), [])
+      const composerInputRef = useRef("")
+      const composerRef = useRef(null)
+      const isNearBottomRef = useRef(true)
+      const chatBottomRef = useRef<HTMLDivElement | null>(null)
+      const handleSendRef = useRef(async () => {})
+      const focusChat = useCallback(() => paneStore.focusPane(PRIMARY_CHAT_PANE_ID), [])
+      const setNavPage = useCallback((next: NavPage | ((prev: NavPage) => NavPage)) => {
+        const resolved = typeof next === "function" ? next(navRef.current) : next
+        applyWorkbenchNavPage(resolved, { paneStore, t: i18n.t.bind(i18n), workspacePath: "/ws/orders", split: false, setRawNavPage, setRawWorkbenchTab })
+      }, [])
+      setNavPageFn = setNavPage
+      convApi = useConversationUtils({
+        client: {} as never, t: i18n.t.bind(i18n), connected: true, turns: [], activeSessionId: "sess-1", activeWorkspacePath: "/ws/orders",
+        workspaceName: "orders", model: "gpt-5", mode: "standard", composerInputRef, streamingStore: session.streamingStore, composerRef,
+        setComposerText: () => {}, setNavPage, setWorkbenchTab: setRawWorkbenchTab, setRightDockOpen: () => {}, setRightDockTab: () => {}, onFocusChatPane: focusChat, showToast: () => {},
+      })
+      actionsApi = useSessionActions({
+        ...makeSessionActionsBase({ setNavPage, setWorkbenchTab: setRawWorkbenchTab, onFocusChatPane: focusChat }),
+        client: { clearSession: async () => ({ sessionId: "sess-n" }), listSessions: async () => [], resumeSession: async (sid: string) => ({ session: { sessionId: sid }, turns: [] }), getTrajectory: async () => ({ entries: [] }), listCheckpoints: async () => ({ canRedo: false }) } as never,
+        t: i18n.t.bind(i18n), session: session as never, isNearBottomRef, chatBottomRef, handleSendRef,
+      } as never)
+      viewsApi = useAppSecondaryViews(makeSecondaryProps(paneStore, { session: session as never, isCompactCenter: true, setNavPage, setWorkbenchTab: setRawWorkbenchTab, navPage, workbenchTab }))
+      return <div data-nav={navPage} />
+    }
+
+    await act(async () => { root.render(<I18nextProvider i18n={i18n}><NavHarness /></I18nextProvider>) })
+    // Empty session + compact viewport: openControlPlane & goWorkbench("trajectory") keep non-chat activePaneId
+    await act(async () => { viewsApi!.openControlPlane() })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("fleet")
+    await act(async () => { viewsApi!.goWorkbench("trajectory") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("trajectory")
+    // Right-dock setNavPage("workbench") & handleOpenSideQuestion preserve active "archive" pane
+    await act(async () => { paneStore.openPane({ id: "archive", kind: "archive", title: "Archive" }, { split: false }) })
+    await act(async () => { setNavPageFn!("workbench"); convApi!.handleOpenSideQuestion("keep archive focused") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("archive")
+    // Real chat-returning actions still explicitly focus PRIMARY_CHAT_PANE_ID (F-01 preserved)
+    await act(async () => { await actionsApi!.handleResumeSession("sess-2") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+    await act(async () => { viewsApi!.openControlPlane() })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("fleet")
+    await act(async () => { await actionsApi!.handleNewSession() })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+    await act(async () => { viewsApi!.goWorkbench("trajectory") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("trajectory")
+    await act(async () => { viewsApi!.goWorkbench("chat") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+
+    const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+    expect(appSrc).not.toContain('if (resolved === "workbench") paneStore.focusPane(PRIMARY_CHAT_PANE_ID)')
+  })
+
+  test("F-04 regression: renderCenterPane & session callbacks stay === identical with 0 sibling re-renders on ticks, and production UI opens diff & worker panes", async () => {
+    const { container, root } = installTestDom(cleanups)
+    const paneStore = createPaneStore("Chat")
+    const slotRegistry = new UiSlotRegistry()
+    let siblingPluginRenders = 0
+    slotRegistry.createScopedApi("probe").registerKeyed("main.panel", "probe-pane", {
+      title: "Probe", order: 1,
+      render: () => { siblingPluginRenders += 1; return <div data-testid="probe-sibling">Probe</div> },
+    })
+    paneStore.openPane({ id: "plugin:probe-pane", kind: "sandbox-plugin", title: "Probe", pluginId: "probe-pane" }, { split: true })
+
+    const seenRenderFns: Array<ReturnType<typeof useAppSecondaryViews>["renderCenterPane"]> = []
+    const seenSwitchWs: Array<ReturnType<typeof useSessionActions>["handleSwitchWorkspace"]> = []
+    const seenSwitchNode: Array<ReturnType<typeof useSessionActions>["handleSwitchNode"]> = []
+    const seenJump: Array<ReturnType<typeof useSessionActions>["handleJumpToSession"]> = []
+    let bumpTick: (() => void) | null = null
+
+    function StabilityHarness() {
+      const [tick, setTick] = useState(0)
+      bumpTick = () => setTick((n) => n + 1)
+      const sharedSlotProps = useMemo(() => ({ stable: true }), [])
+      const stableClient = useMemo(() => ({ getTarget: () => ({ isLocal: true }), resolveRawFileUrl: (fp: string) => fp }) as never, [])
+      const baseSession = useMemo(() => makeMockSession({ busy: true }), [])
+      const session = useMemo(() => ({ ...baseSession, busyElapsedSec: tick }), [baseSession, tick])
+      const actions = useSessionActions({
+        ...makeSessionActionsBase(),
+        client: stableClient, t: i18n.t.bind(i18n), session: session as never,
+        isNearBottomRef: useRef(true), chatBottomRef: useRef(null), handleSendRef: useRef(async () => {}),
+      } as never)
+      seenSwitchWs.push(actions.handleSwitchWorkspace)
+      seenSwitchNode.push(actions.handleSwitchNode)
+      seenJump.push(actions.handleJumpToSession)
+      const views = useAppSecondaryViews(makeSecondaryProps(paneStore, { client: stableClient, session: session as never, actions, slotRegistry, sharedSlotProps, onOpenCommandPalette: () => {}, showToast: () => {} }))
+      seenRenderFns.push(views.renderCenterPane)
+      return <PaneManager store={paneStore} primaryChatNode={<div data-testid="tick-chat">{tick}</div>} renderPane={views.renderCenterPane} />
+    }
+
+    await act(async () => { root.render(<I18nextProvider i18n={i18n}><StabilityHarness /></I18nextProvider>) })
+    const baseSiblingRenders = siblingPluginRenders
+    expect(baseSiblingRenders).toBeGreaterThan(0)
+    for (let i = 0; i < 5; i++) await act(async () => { bumpTick!() })
+
+    expect(seenRenderFns.length).toBeGreaterThanOrEqual(6)
+    for (const fn of seenRenderFns) expect(fn).toBe(seenRenderFns[0])
+    for (const fn of seenSwitchWs) expect(fn).toBe(seenSwitchWs[0])
+    for (const fn of seenSwitchNode) expect(fn).toBe(seenSwitchNode[0])
+    for (const fn of seenJump) expect(fn).toBe(seenJump[0])
+    expect(siblingPluginRenders).toBe(baseSiblingRenders)
+
+    // Real production UI triggers open kind:"diff" & kind:"worker" panes in PaneStore
+    const uiPaneStore = createPaneStore("Chat")
+    const workerAct: AgentActivityItem = { id: "w-42", category: "subagent", label: "SQL Indexer", status: "running", primarySessionId: "sess-w42" }
+    const openDiff = (fp: string) => uiPaneStore.openPane(buildDiffPaneDescriptor(fp, "/ws/orders"), { split: false })
+    const openWorker = (w: AgentActivityItem) => uiPaneStore.openPane(buildWorkerPaneDescriptor(w, "/ws/orders", "sess-1"), { split: false })
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <RightDockChangesTab
+              omniboxQuery="" omniboxFiles={[]} omniboxSearching={false} modifiedFiles={[{ path: "src/App.tsx", added: 8, removed: 2 }]}
+              reviewedPaths={{}} deliverables={[]} agents={{ subagentTotal: 1, subagentRunning: 1, teamTotal: 0, teamRunning: 0, workerTotal: 0, workerRunning: 0, activities: [workerAct] }}
+              jobs={{ jobs: [], runningCount: 0, totalCount: 0 }} onOmniboxQueryChange={() => {}} onOpenFile={() => {}} onOpenDiffPane={openDiff}
+              onOpenInLivePreview={() => {}} onSelectDeliverable={() => {}} onInspectJob={() => {}} onSelectTab={() => {}} onToggleReviewed={() => {}} onMarkAllReviewed={() => {}}
+            />
+            <SessionOverviewCard
+              modifiedFiles={[]} deliverables={[]} agents={{ subagentTotal: 1, subagentRunning: 1, teamTotal: 0, teamRunning: 0, workerTotal: 0, workerRunning: 0, activities: [workerAct] }}
+              jobs={{ jobs: [], runningCount: 0, totalCount: 0 }} onOpenTarget={() => {}} onOpenFile={() => {}} onOpenWorkerPane={openWorker} onOpenControlPlane={() => {}}
+            />
+            <WorkerDetailPane client={{ steerExecution: async () => ({}) }} agents={{ subagentTotal: 1, subagentRunning: 1, teamTotal: 0, teamRunning: 0, workerTotal: 0, workerRunning: 0, activities: [workerAct] }} selectedWorkerId="w-42" onOpenWorkerPane={openWorker} />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+    })
+
+    const diffBtn = container.querySelector('[data-testid="open-diff-pane-src/App.tsx"]')
+    expect(diffBtn).toBeTruthy()
+    await act(async () => { diffBtn!.click() })
+    expect(uiPaneStore.getLayoutSnapshot().activePaneId).toBe("diff:src/App.tsx")
+    expect(uiPaneStore.getLayoutSnapshot().tabs.find((t) => t.id === "diff:src/App.tsx")).toMatchObject({ kind: "diff", resourceId: "src/App.tsx", meta: { path: "src/App.tsx" } })
+
+    const overviewWorkerBtn = container.querySelector('[data-testid="overview-open-worker-pane-w-42"]')
+    expect(overviewWorkerBtn).toBeTruthy()
+    await act(async () => { overviewWorkerBtn!.click() })
+    expect(uiPaneStore.getLayoutSnapshot().activePaneId).toBe("worker:w-42")
+    expect(uiPaneStore.getLayoutSnapshot().tabs.find((t) => t.id === "worker:w-42")).toMatchObject({ kind: "worker", resourceId: "w-42", sessionId: "sess-w42" })
+
+    const detailWorkerBtn = container.querySelector('[data-testid="worker-open-in-pane-btn"]')
+    expect(detailWorkerBtn).toBeTruthy()
+    await act(async () => { uiPaneStore.focusPane(PRIMARY_CHAT_PANE_ID); detailWorkerBtn!.click() })
+    expect(uiPaneStore.getLayoutSnapshot().activePaneId).toBe("worker:w-42")
+
+    const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+    expect(appSrc).toContain("onOpenDiffPane={handleOpenDiffPane}")
+    expect(appSrc).toContain("onOpenWorkerPane={handleOpenWorkerPane}")
   })
 })
