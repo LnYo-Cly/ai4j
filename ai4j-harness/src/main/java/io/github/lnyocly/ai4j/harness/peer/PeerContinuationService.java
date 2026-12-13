@@ -12,6 +12,7 @@ import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.LeaseRecord;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -32,6 +33,7 @@ import java.util.Map;
 public class PeerContinuationService {
 
     public static final String ERROR_STEWARDSHIP_EPOCH_FENCED = "STEWARDSHIP_EPOCH_FENCED";
+    public static final String ERROR_STEWARD_OWNERSHIP_REQUIRED = "STEWARD_OWNERSHIP_REQUIRED";
     public static final String ERROR_HUMAN_CONFIRMATION_REQUIRED = "HUMAN_CONFIRMATION_REQUIRED";
     public static final String ERROR_PACKET_NOT_PENDING = "CONTINUATION_PACKET_NOT_PENDING";
     public static final long DEFAULT_LEASE_DURATION_MILLIS = 60_000L;
@@ -65,6 +67,7 @@ public class PeerContinuationService {
         return incrementalStore.inWriteTransaction(ctx -> {
             ExecutionRecord exec = requireActiveExecution(ctx, executionId);
             ContinuationPacketRecord latest = findLatestPacket(ctx, executionId);
+            assertCurrentSteward(exec, latest, effectiveActor, "checkpoint");
             long currentEpoch = latest == null ? 0L : latest.getStewardshipEpoch();
             assertExpectedEpoch(request.getExpectedStewardshipEpoch(), currentEpoch, executionId);
 
@@ -151,6 +154,7 @@ public class PeerContinuationService {
         return incrementalStore.inWriteTransaction(ctx -> {
             ExecutionRecord exec = requireActiveExecution(ctx, executionId);
             ContinuationPacketRecord latest = findLatestPacket(ctx, executionId);
+            assertCurrentSteward(exec, latest, effectiveActor, "handoff");
             long currentEpoch = latest == null ? 0L : latest.getStewardshipEpoch();
             assertExpectedEpoch(request.getExpectedStewardshipEpoch(), currentEpoch, executionId);
 
@@ -541,6 +545,68 @@ public class PeerContinuationService {
                     + exec.getStatus() + "): " + executionId);
         }
         return exec;
+    }
+
+    private static void assertCurrentSteward(ExecutionRecord exec,
+                                             ContinuationPacketRecord latest,
+                                             HarnessActor effectiveActor,
+                                             String operation) {
+        String callerId = effectiveActor == null ? null : HarnessSupport.trimToNull(effectiveActor.getId());
+        if (effectiveActor == null || callerId == null || effectiveActor.isUnknown()) {
+            throw new HarnessAuthorizationException(ERROR_STEWARD_OWNERSHIP_REQUIRED,
+                    operation + " requires an authenticated steward actor on execution " + exec.getExecutionId());
+        }
+        if (latest != null && latest.getStewardActor() != null) {
+            HarnessActor steward = latest.getStewardActor();
+            if (!isSameActor(effectiveActor, steward)) {
+                throw new HarnessAuthorizationException(ERROR_STEWARD_OWNERSHIP_REQUIRED,
+                        operation + " rejected for " + formatActor(effectiveActor)
+                                + ": execution " + exec.getExecutionId() + " is currently stewarded by "
+                                + formatActor(steward)
+                                + "; non-steward seizure requires human-confirmed forceTakeover");
+            }
+            return;
+        }
+        String ownerAgentId = HarnessSupport.trimToNull(exec.getAgentId());
+        String ownerWorkerId = HarnessSupport.trimToNull(exec.getWorkerId());
+        if (ownerAgentId != null || ownerWorkerId != null) {
+            boolean matchesAgent = ownerAgentId != null && ownerAgentId.equals(callerId);
+            boolean matchesWorker = ownerWorkerId != null && ownerWorkerId.equals(callerId);
+            if (!matchesAgent && !matchesWorker) {
+                String ownerDesc = ownerAgentId != null && ownerWorkerId != null
+                        ? ("agent=" + ownerAgentId + "/worker=" + ownerWorkerId)
+                        : (ownerAgentId != null ? ("agent=" + ownerAgentId) : ("worker=" + ownerWorkerId));
+                throw new HarnessAuthorizationException(ERROR_STEWARD_OWNERSHIP_REQUIRED,
+                        operation + " rejected for " + formatActor(effectiveActor)
+                                + ": active execution " + exec.getExecutionId() + " is owned by "
+                                + ownerDesc
+                                + "; non-steward seizure requires human-confirmed forceTakeover");
+            }
+            return;
+        }
+        if (!effectiveActor.isHumanOrOwner()) {
+            throw new HarnessAuthorizationException(ERROR_STEWARD_OWNERSHIP_REQUIRED,
+                    operation + " rejected for " + formatActor(effectiveActor)
+                            + ": execution " + exec.getExecutionId()
+                            + " has no assigned steward yet; only a HUMAN or OWNER may initiate continuation");
+        }
+    }
+
+    private static boolean isSameActor(HarnessActor left, HarnessActor right) {
+        if (left == null || right == null) {
+            return false;
+        }
+        String leftId = HarnessSupport.trimToNull(left.getId());
+        String rightId = HarnessSupport.trimToNull(right.getId());
+        return leftId != null && leftId.equals(rightId) && left.resolveKind() == right.resolveKind();
+    }
+
+    private static String formatActor(HarnessActor actor) {
+        if (actor == null) {
+            return "unknown:null";
+        }
+        String id = HarnessSupport.trimToNull(actor.getId());
+        return actor.resolveKind().wireValue() + ":" + (id == null ? "null" : id);
     }
 
     private static void assertExpectedEpoch(Long expectedEpoch, long currentEpoch, String executionId) {

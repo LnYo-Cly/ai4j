@@ -212,6 +212,7 @@ public class HarnessAuditExporter {
         final String id = HarnessSupport.requireText(taskId, "taskId");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
         final String issuerKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
+        final Map<String, Long> gateEventSeqs = collectGateEventSeqs();
 
         DeliveryCertificateRecord certificate = incrementalStore.inWriteTransaction(ctx -> {
             TaskRecord task = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, id, TaskRecord.class);
@@ -282,25 +283,48 @@ public class HarnessAuditExporter {
 
             List<String> gateRunIds = new ArrayList<String>();
             List<String> gateDigests = new ArrayList<String>();
-            boolean allGatesPassed = true;
+            Map<String, GateRunRecord> latestGateRunsByName = new LinkedHashMap<String, GateRunRecord>();
             for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_GATE_RUN, id)) {
                 GateRunRecord gr = row == null ? null : row.decode(GateRunRecord.class);
-                if (gr != null && id.equals(gr.getTaskId())) {
+                if (gr != null && id.equals(gr.getTaskId())
+                        && (gr.getSubmissionId() == null || submissionId.equals(gr.getSubmissionId()))) {
                     gateRunIds.add(gr.getGateRunId());
                     gateDigests.add(gr.getDigest() != null ? gr.getDigest() : HarnessDigests.sha256Hex(HarnessJson.toJson(gr)));
-                    if (!gr.isPassed()) {
-                        allGatesPassed = false;
+                    String gateKey = HarnessSupport.trimToNull(gr.getGateName());
+                    if (gateKey == null) {
+                        gateKey = gr.getGateRunId();
+                    }
+                    GateRunRecord previous = latestGateRunsByName.get(gateKey);
+                    if (previous == null || isNewerGateRun(gr, previous, gateEventSeqs)) {
+                        latestGateRunsByName.put(gateKey, gr);
                     }
                 }
             }
+            Map<String, GateRecord> latestGatesByName = new LinkedHashMap<String, GateRecord>();
             for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_GATE, submissionId)) {
                 GateRecord g = row == null ? null : row.decode(GateRecord.class);
                 if (g != null && submissionId.equals(g.getSubmissionId())) {
                     gateRunIds.add(g.getGateId());
                     gateDigests.add(HarnessDigests.sha256Hex(HarnessJson.toJson(g)));
-                    if (g.getStatus() != GateStatus.PASS) {
-                        allGatesPassed = false;
+                    String gateKey = HarnessSupport.trimToNull(g.getName());
+                    if (gateKey == null) {
+                        gateKey = g.getGateId();
                     }
+                    GateRecord previous = latestGatesByName.get(gateKey);
+                    if (previous == null || isNewerGateRecord(g, previous, gateEventSeqs)) {
+                        latestGatesByName.put(gateKey, g);
+                    }
+                }
+            }
+            boolean allGatesPassed = true;
+            for (GateRunRecord latestRun : latestGateRunsByName.values()) {
+                if (!latestRun.isPassed()) {
+                    allGatesPassed = false;
+                }
+            }
+            for (GateRecord latestGate : latestGatesByName.values()) {
+                if (latestGate.getStatus() != GateStatus.PASS) {
+                    allGatesPassed = false;
                 }
             }
 
@@ -390,6 +414,93 @@ public class HarnessAuditExporter {
             }
         }
         return out;
+    }
+
+    private Map<String, Long> collectGateEventSeqs() {
+        Map<String, Long> seqByEntityId = new LinkedHashMap<String, Long>();
+        long cursor = 0L;
+        final int batchSize = 1000;
+        while (true) {
+            List<HarnessEventRecord> events = incrementalStore.listEventsSince(cursor, batchSize);
+            if (events == null || events.isEmpty()) {
+                break;
+            }
+            long lastSeq = cursor;
+            for (HarnessEventRecord event : events) {
+                if (event == null) {
+                    continue;
+                }
+                if (event.getSeq() > lastSeq) {
+                    lastSeq = event.getSeq();
+                }
+                String entityId = HarnessSupport.trimToNull(event.getEntityId());
+                if (entityId == null) {
+                    continue;
+                }
+                String entityType = HarnessSupport.trimToNull(event.getEntityType());
+                String eventType = HarnessSupport.trimToNull(event.getEventType());
+                if (HarnessEntityIndex.TYPE_GATE_RUN.equals(entityType)
+                        || HarnessEntityIndex.TYPE_GATE.equals(entityType)
+                        || "witness.gate_run".equals(eventType)
+                        || "gate.recorded".equals(eventType)) {
+                    Long prev = seqByEntityId.get(entityId);
+                    if (prev == null || event.getSeq() > prev.longValue()) {
+                        seqByEntityId.put(entityId, Long.valueOf(event.getSeq()));
+                    }
+                }
+            }
+            if (events.size() < batchSize || lastSeq <= cursor) {
+                break;
+            }
+            cursor = lastSeq;
+        }
+        return seqByEntityId;
+    }
+
+    private static boolean isNewerGateRun(GateRunRecord candidate,
+                                          GateRunRecord current,
+                                          Map<String, Long> gateEventSeqs) {
+        return compareGateOrder(
+                candidate.getGateRunId(), candidate.getCreatedAtEpochMs(),
+                current.getGateRunId(), current.getCreatedAtEpochMs(),
+                gateEventSeqs) > 0;
+    }
+
+    private static boolean isNewerGateRecord(GateRecord candidate,
+                                             GateRecord current,
+                                             Map<String, Long> gateEventSeqs) {
+        return compareGateOrder(
+                candidate.getGateId(), candidate.getEvaluatedAtEpochMs(),
+                current.getGateId(), current.getEvaluatedAtEpochMs(),
+                gateEventSeqs) > 0;
+    }
+
+    private static int compareGateOrder(String leftId,
+                                        long leftEpochMs,
+                                        String rightId,
+                                        long rightEpochMs,
+                                        Map<String, Long> gateEventSeqs) {
+        long leftSeq = lookupSeq(gateEventSeqs, leftId);
+        long rightSeq = lookupSeq(gateEventSeqs, rightId);
+        if (leftSeq > 0L && rightSeq > 0L && leftSeq != rightSeq) {
+            return Long.compare(leftSeq, rightSeq);
+        }
+        int timeCmp = Long.compare(leftEpochMs, rightEpochMs);
+        if (timeCmp != 0) {
+            return timeCmp;
+        }
+        if (leftSeq != rightSeq) {
+            return Long.compare(leftSeq, rightSeq);
+        }
+        return String.valueOf(leftId).compareTo(String.valueOf(rightId));
+    }
+
+    private static long lookupSeq(Map<String, Long> seqByEntityId, String entityId) {
+        if (seqByEntityId == null || entityId == null) {
+            return 0L;
+        }
+        Long seq = seqByEntityId.get(entityId);
+        return seq == null ? 0L : seq.longValue();
     }
 
     private static String resolvePayloadJson(HarnessEventRecord event) {

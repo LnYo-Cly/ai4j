@@ -76,7 +76,8 @@ public final class CapabilityEvaluator {
         result.add(evaluateApprove(task, latestSubmission, actor, independentReviewRequired));
         result.add(evaluateConsent(task, latestSubmission, consentSatisfied, actor));
         result.add(evaluateComplete(task, latestSubmission, escalations, pendingGates,
-                approvedReviewRequired, reviewApproved, consentRequired, consentSatisfied));
+                approvedReviewRequired, reviewApproved, consentRequired, consentSatisfied,
+                actor, contract));
         result.add(evaluateSync(gitLocked, hasDocConflicts));
         result.add(evaluatePrivilegedHumanAction(ACTION_FORCE_TAKEOVER,
                 "Force takeover of an active execution lease", actor,
@@ -258,7 +259,9 @@ public final class CapabilityEvaluator {
                                                            boolean approvedReviewRequired,
                                                            boolean reviewApproved,
                                                            boolean consentRequired,
-                                                           boolean consentSatisfied) {
+                                                           boolean consentSatisfied,
+                                                           HarnessActor actor,
+                                                           HarnessContract contract) {
         if (task.getStatus() == TaskStatus.DONE) {
             return CapabilityAvailability.unavailable(
                     ACTION_COMPLETE,
@@ -272,6 +275,25 @@ public final class CapabilityEvaluator {
                     "TASK_CANCELLED",
                     "Cancelled task " + task.getTaskId() + " cannot be completed.",
                     "Create a new task if work must resume.");
+        }
+        if (actor == null || HarnessSupport.trimToNull(actor.getId()) == null) {
+            return CapabilityAvailability.unavailable(
+                    ACTION_COMPLETE,
+                    "ACTOR_REQUIRED",
+                    "An authenticated actor permitted by contract is required to complete task "
+                            + task.getTaskId() + ".",
+                    "Provide an authorized HUMAN or OWNER actor identity.");
+        }
+        boolean allowedByContract = contract != null
+                ? contract.mayComplete(actor, latestSubmission)
+                : actor.isHumanOrOwner();
+        if (!allowedByContract) {
+            return CapabilityAvailability.unavailable(
+                    ACTION_COMPLETE,
+                    "COMPLETION_ACTOR_FORBIDDEN",
+                    "Actor " + actor.resolveKind().wireValue() + ":" + actor.getId().trim()
+                            + " is not permitted by contract to complete task " + task.getTaskId() + ".",
+                    "Have an authorized HUMAN or OWNER supervisor complete task " + task.getTaskId() + ".");
         }
         if (!openEscalations.isEmpty()) {
             return CapabilityAvailability.unavailable(

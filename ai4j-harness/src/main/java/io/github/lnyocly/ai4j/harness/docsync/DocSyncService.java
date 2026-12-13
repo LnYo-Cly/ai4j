@@ -414,7 +414,8 @@ public class DocSyncService {
                 ? tracked.getBaseFrontmatterSha256()
                 : centerParsed.getFrontmatterSha256();
         if (!localParsed.isHasFrontmatter() || !localParsed.getFrontmatterSha256().equals(expectedFmSha)) {
-            if (!localParsed.getFrontmatterSha256().equals(centerParsed.getFrontmatterSha256())) {
+            if (!localParsed.isHasFrontmatter()
+                    || !localParsed.getFrontmatterSha256().equals(centerParsed.getFrontmatterSha256())) {
                 return new DocEvaluation(DocSyncRecord.Status.FRONTMATTER_VIOLATION,
                         "Machine-managed YAML frontmatter was altered locally; frontmatter is protected by refresh-region-policy.",
                         localParsed, false);
@@ -424,23 +425,34 @@ public class DocSyncService {
         String baseBodySha = tracked != null && tracked.getBaseBodySha256() != null
                 ? tracked.getBaseBodySha256()
                 : centerParsed.getBodySha256();
-        boolean localChanged = !localParsed.getBodySha256().equals(baseBodySha);
-        boolean centerChanged = !centerParsed.getBodySha256().equals(baseBodySha);
+        boolean localBodyChanged = !localParsed.getBodySha256().equals(baseBodySha);
+        boolean centerBodyChanged = !centerParsed.getBodySha256().equals(baseBodySha);
+        boolean centerFrontmatterChanged = !centerParsed.getFrontmatterSha256().equals(expectedFmSha)
+                && !localParsed.getFrontmatterSha256().equals(centerParsed.getFrontmatterSha256());
 
-        if (!localChanged && !centerChanged) {
+        if (!localBodyChanged && !centerBodyChanged && !centerFrontmatterChanged) {
             boolean echo = guard.shouldSuppressEcho(file, localRaw);
             return new DocEvaluation(DocSyncRecord.Status.CLEAN,
                     echo ? "Echo-suppressed materialized document." : "In sync.", localParsed, echo);
         }
-        if (localChanged && !centerChanged) {
-            return new DocEvaluation(DocSyncRecord.Status.LOCAL_MODIFIED,
-                    "Local authored prose changed; ready to push to canonical ledger.", localParsed, false);
+        if (localBodyChanged && !centerBodyChanged) {
+            String detail = centerFrontmatterChanged
+                    ? "Local authored prose changed and canonical frontmatter updated; ready to push prose and refresh frontmatter."
+                    : "Local authored prose changed; ready to push to canonical ledger.";
+            return new DocEvaluation(DocSyncRecord.Status.LOCAL_MODIFIED, detail, localParsed, false);
         }
-        if (!localChanged && centerChanged) {
-            return new DocEvaluation(DocSyncRecord.Status.CENTER_MODIFIED,
-                    "Canonical ledger changed; ready to pull to local Markdown.", localParsed, false);
+        if (!localBodyChanged && (centerBodyChanged || centerFrontmatterChanged)) {
+            String detail = centerBodyChanged
+                    ? "Canonical ledger changed; ready to pull to local Markdown."
+                    : "Canonical ledger frontmatter changed; ready to refresh local Markdown frontmatter.";
+            return new DocEvaluation(DocSyncRecord.Status.CENTER_MODIFIED, detail, localParsed, false);
         }
         if (localParsed.getBodySha256().equals(centerParsed.getBodySha256())) {
+            if (centerFrontmatterChanged) {
+                return new DocEvaluation(DocSyncRecord.Status.CENTER_MODIFIED,
+                        "Local and center converged on identical prose; refreshing canonical frontmatter.",
+                        localParsed, false);
+            }
             return new DocEvaluation(DocSyncRecord.Status.CLEAN,
                     "Local and center converged on identical prose.", localParsed, false);
         }

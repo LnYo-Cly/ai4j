@@ -9,6 +9,7 @@ import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
+import io.github.lnyocly.ai4j.harness.HarnessDigests;
 import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
@@ -136,6 +137,24 @@ public class HarnessAuditOfflineVerifierTest {
                         .evidenceIds(Collections.singletonList(ev.getEvidenceId()))
                         .deliverables(Collections.singletonList("HarnessOfflineAuditVerifier.java"))
                         .build(), worker);
+        // F-04: Historical failed gate run followed by passing witnessRerun MUST resolve allGatesPassed=true!
+        gateway.witnessRerun(WitnessRunSpec.builder()
+                .gateName("unit-tests")
+                .taskId(task.getTaskId())
+                .executionId(exec.getExecutionId())
+                .submissionId(submission.getSubmissionId())
+                .command("mvn test")
+                .build(), new WitnessRunner() {
+            @Override
+            public WitnessResult run(WitnessRequest request) {
+                return WitnessResult.builder()
+                        .exitCode(1)
+                        .passed(false)
+                        .output("FAIL: flaky assertion")
+                        .summary("unit-tests failed initially")
+                        .build();
+            }
+        }, human);
         gateway.witnessRerun(WitnessRunSpec.builder()
                 .gateName("unit-tests")
                 .taskId(task.getTaskId())
@@ -149,7 +168,7 @@ public class HarnessAuditOfflineVerifierTest {
                         .exitCode(0)
                         .passed(true)
                         .output("OK")
-                        .summary("unit-tests passed")
+                        .summary("unit-tests passed on rerun")
                         .build();
             }
         }, human);
@@ -275,6 +294,79 @@ public class HarnessAuditOfflineVerifierTest {
                 verifier.verifyDeliveryCertificate(cert, slice1.getManifest());
         Assert.assertFalse("Certificate bound to mismatched manifest must be rejected",
                 mismatchedManifestRes.isValid());
+
+        // 8. F-04 negative check: if a LATER witnessRerun FAILS after an earlier pass, allGatesPassed MUST fail closed
+        gateway.witnessRerun(WitnessRunSpec.builder()
+                .gateName("unit-tests")
+                .taskId(task.getTaskId())
+                .executionId(exec.getExecutionId())
+                .submissionId(submission.getSubmissionId())
+                .command("mvn test")
+                .build(), new WitnessRunner() {
+            @Override
+            public WitnessResult run(WitnessRequest request) {
+                return WitnessResult.builder()
+                        .exitCode(1)
+                        .passed(false)
+                        .output("FAIL: regression")
+                        .summary("unit-tests regressed on later rerun")
+                        .build();
+            }
+        }, human);
+        DeliveryCertificateRecord failedLatestCert = exporter.issueDeliveryCertificate(
+                task.getTaskId(), slice2.getManifest(), null, human);
+        Assert.assertFalse("Latest failed gate run must produce allGatesPassed=false",
+                failedLatestCert.isAllGatesPassed());
+        Assert.assertFalse("Offline verifier must reject certificate with allGatesPassed=false",
+                verifier.verifyDeliveryCertificate(failedLatestCert, slice2.getManifest()).isValid());
+
+        // 9. F-05: Empty audit slice (entryCount=0 / empty JSONL) with forged lastChainHash MUST fail closed
+        Path emptyEntriesPath = exportDir.resolve("empty-forged.jsonl");
+        Files.write(emptyEntriesPath, new byte[0]);
+        AuditManifest forgedEmptyManifest = AuditManifest.builder()
+                .schemaVersion(AuditManifest.SCHEMA_VERSION)
+                .sliceId("slice_0_0")
+                .harnessId(slice1.getManifest().getHarnessId())
+                .tenantId(slice1.getManifest().getTenantId())
+                .entriesFileName("empty-forged.jsonl")
+                .firstSeq(0L)
+                .lastSeq(0L)
+                .entryCount(0)
+                .prevRootHash(AuditChainRecord.GENESIS_HASH)
+                .firstPrevChainHash(AuditChainRecord.GENESIS_HASH)
+                .lastChainHash("deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
+                .entriesDigest(HarnessDigests.sha256Hex(new byte[0]))
+                .exportedAtEpochMs(System.currentTimeMillis())
+                .exportedBy("human:owner-alice")
+                .build();
+        forgedEmptyManifest.setRootHash(forgedEmptyManifest.computeRootHash());
+        Path forgedEmptyManifestPath = exportDir.resolve("empty-forged.manifest.json");
+        Files.write(forgedEmptyManifestPath,
+                HarnessJson.toPrettyJson(forgedEmptyManifest).getBytes(StandardCharsets.UTF_8));
+        HarnessOfflineAuditVerifier.AuditVerificationResult emptyForgedRes = verifier.verifySlice(
+                forgedEmptyManifestPath, emptyEntriesPath);
+        Assert.assertFalse("Empty slice with forged lastChainHash must return valid=false",
+                emptyForgedRes.isValid());
+        boolean sawEmptyCode = false;
+        for (String failure : emptyForgedRes.getFailures()) {
+            if (failure != null && failure.contains(HarnessOfflineAuditVerifier.ERROR_EMPTY_SLICE)) {
+                sawEmptyCode = true;
+            }
+        }
+        Assert.assertTrue("Failures must include explicit EMPTY_AUDIT_SLICE code, got: "
+                + emptyForgedRes.getFailures(), sawEmptyCode);
+
+        // Even an empty slice whose lastChainHash == GENESIS_HASH MUST be rejected fail-closed
+        AuditManifest genesisEmptyManifest = forgedEmptyManifest.toBuilder()
+                .lastChainHash(AuditChainRecord.GENESIS_HASH)
+                .build();
+        genesisEmptyManifest.setRootHash(genesisEmptyManifest.computeRootHash());
+        Path genesisEmptyManifestPath = exportDir.resolve("empty-genesis.manifest.json");
+        Files.write(genesisEmptyManifestPath,
+                HarnessJson.toPrettyJson(genesisEmptyManifest).getBytes(StandardCharsets.UTF_8));
+        HarnessOfflineAuditVerifier.AuditVerificationResult emptyGenesisRes = verifier.verifySlice(
+                genesisEmptyManifestPath, emptyEntriesPath);
+        Assert.assertFalse("Empty slice must never verify as valid=true", emptyGenesisRes.isValid());
     }
 
     private static void deleteQuietly(Path dir) {
