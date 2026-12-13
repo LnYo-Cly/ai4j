@@ -36,14 +36,37 @@ foreach ($tool in @("pg_restore", "psql")) {
     }
 }
 
-$pgDumpFile = Join-Path $BundleDir "harness-ledger.pgdump"
-$blobArchiveFile = Join-Path $BundleDir "harness-blobs.zip"
-$blobChecksumsFile = Join-Path $BundleDir "blobs.sha256"
-$manifestFile = Join-Path $BundleDir "backup-manifest.json"
+if (-not (Test-Path -LiteralPath $BundleDir -PathType Container)) {
+    throw "Backup bundle directory does not exist: $BundleDir"
+}
+$resolvedBundleDir = (Resolve-Path -LiteralPath $BundleDir).Path
+
+$pgDumpFile = Join-Path $resolvedBundleDir "harness-ledger.pgdump"
+$blobArchiveFile = Join-Path $resolvedBundleDir "harness-blobs.zip"
+$blobChecksumsFile = Join-Path $resolvedBundleDir "blobs.sha256"
+$manifestFile = Join-Path $resolvedBundleDir "backup-manifest.json"
 
 foreach ($req in @($pgDumpFile, $blobArchiveFile, $blobChecksumsFile, $manifestFile)) {
     if (-not (Test-Path -LiteralPath $req -PathType Leaf)) {
         throw "Missing required backup artifact: $req"
+    }
+}
+
+# 0. Fail-closed verification of backup-manifest.json SHA-256 digests BEFORE pg_restore or blobs.sha256.
+Write-Host "[drill] Verifying backup-manifest.json SHA-256 digests before restore"
+$manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+foreach ($entry in @(
+    @{ Field = "pgDumpSha256"; Path = $pgDumpFile },
+    @{ Field = "blobArchiveSha256"; Path = $blobArchiveFile },
+    @{ Field = "blobChecksumsSha256"; Path = $blobChecksumsFile }
+)) {
+    $expected = [string]$manifest.($entry.Field)
+    if ([string]::IsNullOrWhiteSpace($expected)) {
+        throw "Missing required checksum field '$($entry.Field)' in $manifestFile"
+    }
+    $actual = (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $expected.Trim().ToLowerInvariant()) {
+        throw "BUNDLE_INTEGRITY_MISMATCH for $($entry.Field) ($($entry.Path)): expected=$expected, actual=$actual"
     }
 }
 
@@ -57,8 +80,9 @@ if ($existingTables -ne "0") {
 
 # 2. Verify isolated target blob directory is empty.
 New-Item -ItemType Directory -Path $DrillBlobDir -Force | Out-Null
-if ((Get-ChildItem -LiteralPath $DrillBlobDir -Force | Measure-Object).Count -gt 0) {
-    throw "Target drill blob directory is not empty: $DrillBlobDir"
+$resolvedDrillBlobs = (Resolve-Path -LiteralPath $DrillBlobDir).Path
+if ((Get-ChildItem -LiteralPath $resolvedDrillBlobs -Force | Measure-Object).Count -gt 0) {
+    throw "Target drill blob directory is not empty: $resolvedDrillBlobs"
 }
 
 # 3. Restore pg_dump into empty DB.
@@ -67,9 +91,8 @@ Write-Host "[drill] Restoring $pgDumpFile into empty database '$DrillDatabase'"
 if ($LASTEXITCODE -ne 0) { throw "pg_restore failed with exit code $LASTEXITCODE" }
 
 # 4. Extract blobs and verify SHA-256 checksums.
-Write-Host "[drill] Restoring blobs to $DrillBlobDir and verifying SHA-256 checksums"
-Expand-Archive -LiteralPath $blobArchiveFile -DestinationPath $DrillBlobDir -Force
-$resolvedDrillBlobs = (Resolve-Path -LiteralPath $DrillBlobDir).Path
+Write-Host "[drill] Restoring blobs to $resolvedDrillBlobs and verifying SHA-256 checksums"
+Expand-Archive -LiteralPath $blobArchiveFile -DestinationPath $resolvedDrillBlobs -Force
 foreach ($line in Get-Content -LiteralPath $blobChecksumsFile) {
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
     $parts = $line -split '\s{2,}', 2
@@ -85,8 +108,9 @@ foreach ($line in Get-Content -LiteralPath $blobChecksumsFile) {
     }
 }
 
-# 5. Bump restoreAuthorityEpoch & fence stale pre-restore leases/nodes atomically.
-Write-Host "[drill] Bumping restoreAuthorityEpoch and fencing stale pre-restore leases/nodes"
+# 5. Bump restoreAuthorityEpoch & fence stale pre-restore leases/nodes atomically
+#    (updating BOTH scalar columns AND payload_json via jsonb_build_object merge).
+Write-Host "[drill] Bumping restoreAuthorityEpoch and fencing stale pre-restore leases/nodes (scalar + payload_json)"
 $fenceSql = @"
 BEGIN;
 SELECT set_config('app.tenant_id', '$TenantId', true);
@@ -99,20 +123,39 @@ UPDATE $PgSchema.ai4j_harness_heads
 UPDATE $PgSchema.ai4j_harness_leases
    SET status = 'EXPIRED',
        released_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
-       updated_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
- WHERE tenant_id = '$TenantId' AND status NOT IN ('RELEASED', 'EXPIRED');
+       updated_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
+       payload_json = (
+         COALESCE(NULLIF(payload_json, ''), '{}')::jsonb
+         || jsonb_build_object(
+              'status', 'EXPIRED',
+              'releasedAtEpochMs', (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
+            )
+       )::text
+ WHERE tenant_id = '$TenantId'
+   AND (status NOT IN ('RELEASED', 'EXPIRED')
+        OR COALESCE(payload_json::jsonb->>'status', '') NOT IN ('RELEASED', 'EXPIRED'));
 UPDATE $PgSchema.ai4j_harness_nodes
    SET status = 'REVOKED',
        unregistered_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
        unregister_reason = 'STALE_AUTHORITY_AFTER_RESTORE',
-       updated_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
- WHERE tenant_id = '$TenantId' AND status <> 'REVOKED';
+       updated_at = (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
+       payload_json = (
+         COALESCE(NULLIF(payload_json, ''), '{}')::jsonb
+         || jsonb_build_object(
+              'status', 'REVOKED',
+              'unregisteredAtEpochMs', (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT,
+              'unregisterReason', 'STALE_AUTHORITY_AFTER_RESTORE'
+            )
+       )::text
+ WHERE tenant_id = '$TenantId'
+   AND (status <> 'REVOKED'
+        OR COALESCE(payload_json::jsonb->>'status', '') <> 'REVOKED');
 COMMIT;
 "@
 $fenceSql | & psql --set ON_ERROR_STOP=1 "--host=$PgHost" "--port=$PgPort" "--username=$PgUser" "--dbname=$DrillDatabase"
 if ($LASTEXITCODE -ne 0) { throw "Failed bumping restoreAuthorityEpoch / fencing stale authorities" }
 
-# 6. Read-back verification.
+# 6. Read-back verification & fail-closed stale-authority assertion (scalar + payload_json).
 $verifySql = @"
 BEGIN;
 SELECT set_config('app.tenant_id', '$TenantId', true);
@@ -120,11 +163,25 @@ SELECT 'restore_authority_epoch=' || COALESCE(MAX(writer_epoch), 0) FROM $PgSche
 SELECT 'submissions=' || COUNT(*) FROM $PgSchema.ai4j_harness_entities WHERE tenant_id = '$TenantId' AND entity_type = 'SUBMISSION';
 SELECT 'decisions=' || COUNT(*) FROM $PgSchema.ai4j_harness_entities WHERE tenant_id = '$TenantId' AND entity_type = 'DECISION';
 SELECT 'artifacts=' || COUNT(*) FROM $PgSchema.ai4j_harness_entities WHERE tenant_id = '$TenantId' AND entity_type = 'TYPED_ARTIFACT';
-SELECT 'active_stale_leases=' || COUNT(*) FROM $PgSchema.ai4j_harness_leases WHERE tenant_id = '$TenantId' AND status NOT IN ('RELEASED', 'EXPIRED');
-SELECT 'active_stale_nodes=' || COUNT(*) FROM $PgSchema.ai4j_harness_nodes WHERE tenant_id = '$TenantId' AND status = 'ACTIVE';
+SELECT 'active_stale_leases=' || COUNT(*) FROM $PgSchema.ai4j_harness_leases
+ WHERE tenant_id = '$TenantId'
+   AND (status NOT IN ('RELEASED', 'EXPIRED')
+        OR COALESCE(payload_json::jsonb->>'status', '') NOT IN ('RELEASED', 'EXPIRED'));
+SELECT 'active_stale_nodes=' || COUNT(*) FROM $PgSchema.ai4j_harness_nodes
+ WHERE tenant_id = '$TenantId'
+   AND (status = 'ACTIVE' OR (payload_json::jsonb->>'status') = 'ACTIVE');
 COMMIT;
 "@
-$verifySql | & psql --set ON_ERROR_STOP=1 --tuples-only --no-align "--host=$PgHost" "--port=$PgPort" "--username=$PgUser" "--dbname=$DrillDatabase"
+$verifyLines = $verifySql | & psql --set ON_ERROR_STOP=1 --tuples-only --no-align "--host=$PgHost" "--port=$PgPort" "--username=$PgUser" "--dbname=$DrillDatabase"
 if ($LASTEXITCODE -ne 0) { throw "Post-restore read-back verification failed" }
 
-Write-Host "[drill] Isolated DR restore drill PASS (db=$DrillDatabase, blobs=$DrillBlobDir)"
+$verifyLines | ForEach-Object { Write-Host $_ }
+$staleLeases = ($verifyLines | Where-Object { $_ -like "active_stale_leases=*" } | Select-Object -Last 1)
+$staleNodes = ($verifyLines | Where-Object { $_ -like "active_stale_nodes=*" } | Select-Object -Last 1)
+$staleLeaseCount = if ($staleLeases) { $staleLeases.Split('=', 2)[1].Trim() } else { "1" }
+$staleNodeCount = if ($staleNodes) { $staleNodes.Split('=', 2)[1].Trim() } else { "1" }
+if ($staleLeaseCount -ne "0" -or $staleNodeCount -ne "0") {
+    throw "Stale post-restore authority remained active (active_stale_leases=$staleLeaseCount, active_stale_nodes=$staleNodeCount)"
+}
+
+Write-Host "[drill] Isolated DR restore drill PASS (db=$DrillDatabase, blobs=$resolvedDrillBlobs)"

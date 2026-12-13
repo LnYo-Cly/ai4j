@@ -47,6 +47,7 @@ $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
 $backupId = "pgbkp_$stamp"
 $bundleDir = Join-Path $BackupRoot $backupId
 New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
+$bundleDir = (Resolve-Path -LiteralPath $bundleDir).Path
 
 $pgDumpFile = Join-Path $bundleDir "harness-ledger.pgdump"
 $blobArchiveFile = Join-Path $bundleDir "harness-blobs.zip"
@@ -83,12 +84,13 @@ foreach ($file in $blobFiles) {
 [System.IO.File]::WriteAllLines($blobChecksumsFile, $checksumLines, [System.Text.UTF8Encoding]::new($false))
 
 if (Test-Path -LiteralPath $blobArchiveFile) { Remove-Item -LiteralPath $blobArchiveFile -Force }
-Compress-Archive -Path (Join-Path $resolvedBlobDir "*") -DestinationPath $blobArchiveFile -Force -ErrorAction SilentlyContinue
-if (-not (Test-Path -LiteralPath $blobArchiveFile)) {
-    # Empty blob dir fallback: create empty zip archive
+if ($blobFiles.Count -eq 0) {
+    # Empty blob dir: create an empty zip archive explicitly
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::Open($blobArchiveFile, [System.IO.Compression.ZipArchiveMode]::Create)
     $zip.Dispose()
+} else {
+    Compress-Archive -Path (Join-Path $resolvedBlobDir "*") -DestinationPath $blobArchiveFile -Force -ErrorAction Stop
 }
 
 $prevEpoch = 0

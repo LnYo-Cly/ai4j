@@ -672,12 +672,22 @@ public class W17DisasterRecoveryAndThreeStoriesTest {
             final AtomicInteger externalWriteCount = new AtomicInteger(0);
             final AtomicInteger tick1HandlerRuns = new AtomicInteger(0);
             final String[] escalationIdHolder = new String[1];
+            final java.util.function.BiConsumer<ScheduleContext, Boolean> patrolWriteSink =
+                    new java.util.function.BiConsumer<ScheduleContext, Boolean>() {
+                        @Override
+                        public void accept(ScheduleContext ctx, Boolean approvedWrite) {
+                            if (Boolean.TRUE.equals(approvedWrite) && ctx.getMode() == ScheduleMode.REMEDIATE) {
+                                externalWriteCount.incrementAndGet();
+                            }
+                        }
+                    };
             ScheduleHandler detectHandler = new ScheduleHandler() {
                 @Override
                 public String run(ScheduleContext context) {
                     tick1HandlerRuns.incrementAndGet();
                     Assert.assertEquals("Nightly patrol must execute read-only DETECT mode",
                             ScheduleMode.DETECT, context.getMode());
+                    patrolWriteSink.accept(context, Boolean.FALSE);
                     EscalationRecord esc = gw.escalate(HarnessEscalateSpec.builder()
                             .escalationId("esc-patrol-20261213")
                             .taskId(patrolTask.getTaskId())
@@ -698,15 +708,38 @@ public class W17DisasterRecoveryAndThreeStoriesTest {
                     "2026-12-13T02:00Z", "headless-patrol-01", detectHandler, patrolNode);
             Assert.assertEquals(tick1.getScheduleRunId(), tick1Dup.getScheduleRunId());
             Assert.assertEquals(1, tick1HandlerRuns.get());
+            Assert.assertEquals(0, externalWriteCount.get());
             Assert.assertEquals(1, gw.getState().getEscalations().size());
             Assert.assertEquals(EscalationStatus.OPEN,
                     gw.getState().getEscalations().get(escalationIdHolder[0]).getStatus());
 
-            // 3. Approved once on Channel A invalidates Channel B
+            // 3. Approved once on Channel A invalidates Channel B and authorizes exactly 1 write-capable remediation
             EscalationRecord answeredA = gw.answerEscalation(escalationIdHolder[0],
                     "Approved single-shot replay via Feishu Channel A", "APPROVE_ONCE",
                     "On-call verified DLQ backlog", channelA);
             Assert.assertEquals(EscalationStatus.ANSWERED, answeredA.getStatus());
+
+            ScheduleRecord oneShotWriteSchedule = gw.createSchedule(ScheduleSpec.builder()
+                    .scheduleId("sched-patrol-oneshot-write")
+                    .scopeKey("proj/orders")
+                    .name("One-Shot Approved DLQ Replay")
+                    .mode(ScheduleMode.REMEDIATE)
+                    .cronExpression("0 2 * * *")
+                    .targetNodeId("headless-patrol-01")
+                    .enabled(true)
+                    .build(), HarnessActor.owner("ops-owner"));
+            ScheduleRunRecord approvedWriteRun = gw.triggerSchedule(oneShotWriteSchedule.getScheduleId(),
+                    "2026-12-13T02:05Z", "headless-patrol-01", new ScheduleHandler() {
+                        @Override
+                        public String run(ScheduleContext context) {
+                            Assert.assertEquals(ScheduleMode.REMEDIATE, context.getMode());
+                            patrolWriteSink.accept(context, Boolean.TRUE);
+                            return "REMEDIATED:dlq_replayed=542";
+                        }
+                    }, patrolNode);
+            Assert.assertEquals(ScheduleRunStatus.COMPLETED, approvedWriteRun.getStatus());
+            Assert.assertEquals("Single-shot approved remediation must record exactly 1 external write",
+                    1, externalWriteCount.get());
 
             try {
                 gw.answerEscalation(escalationIdHolder[0],
@@ -717,21 +750,27 @@ public class W17DisasterRecoveryAndThreeStoriesTest {
                 Assert.assertTrue("Expected already-answered/conflict error on Channel B, got: " + ex.getMessage(),
                         ex instanceof HarnessConflictException || ex instanceof HarnessValidationException);
             }
+            Assert.assertEquals("Rejected Channel B approval must not trigger any additional write",
+                    1, externalWriteCount.get());
 
-            // 4. Next nightly run (tick 2) reverts to read-only DETECT mode
+            // 4. Next nightly run (tick 2) reverts to read-only DETECT mode (0 additional writes)
             ScheduleRunRecord tick2 = gw.triggerSchedule(schedule.getScheduleId(),
                     "2026-12-14T02:00Z", "headless-patrol-01", new ScheduleHandler() {
                         @Override
                         public String run(ScheduleContext context) {
                             Assert.assertEquals(ScheduleMode.DETECT, context.getMode());
+                            patrolWriteSink.accept(context, Boolean.FALSE);
                             return "HEALTHY:dlq=0";
                         }
                     }, patrolNode);
             Assert.assertEquals(ScheduleRunStatus.COMPLETED, tick2.getStatus());
             Assert.assertEquals(ScheduleMode.DETECT,
                     gw.getState().getSchedules().get(schedule.getScheduleId()).getMode());
+            Assert.assertEquals("Next read-only DETECT run must not increment external writes",
+                    1, externalWriteCount.get());
 
             // 5. All hosts offline on tick 3 -> records missed/failed run with ZERO blind duplicate external writes
+            int writesBeforeOffline = externalWriteCount.get();
             ScheduleRunRecord tick3Offline = gw.triggerSchedule(schedule.getScheduleId(),
                     "2026-12-15T02:00Z", "offline-watchdog", new ScheduleHandler() {
                         @Override
@@ -742,7 +781,7 @@ public class W17DisasterRecoveryAndThreeStoriesTest {
             Assert.assertEquals(ScheduleRunStatus.FAILED, tick3Offline.getStatus());
             Assert.assertTrue(tick3Offline.getError().contains("ALL_HOSTS_OFFLINE"));
             Assert.assertEquals("All-hosts-offline must perform zero blind duplicate external writes",
-                    0, externalWriteCount.get());
+                    writesBeforeOffline, externalWriteCount.get());
         } finally {
             ds.close();
             deleteRecursively(tempRoot);

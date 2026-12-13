@@ -42,6 +42,7 @@ sha256_file() {
 }
 
 mkdir -p "${BUNDLE_DIR}"
+BUNDLE_DIR="$(cd "${BUNDLE_DIR}" && pwd)"
 
 PG_DUMP_FILE="${BUNDLE_DIR}/harness-ledger.pgdump"
 BLOB_ARCHIVE_FILE="${BUNDLE_DIR}/harness-blobs.tar.gz"
