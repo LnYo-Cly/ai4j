@@ -3,12 +3,14 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.peer.A2aPayloadIntegrityGuard;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierConfig;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierMeshService;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierPeerInfo;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierStatus;
 
 import java.io.Closeable;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -26,6 +28,8 @@ final class HarnessMeshRoutes implements Closeable {
     static final String PATH_STATUS = "/mesh/status";
     static final String PATH_TOGGLE = "/mesh/toggle";
     static final String PATH_PEERS = "/mesh/peers";
+    static final String PATH_A2A_ROUTE_POLICY = "/mesh/a2a/route-policy";
+    static final String ERROR_DIRECT_A2A_EXPOSURE_FORBIDDEN = "DIRECT_A2A_EXPOSURE_FORBIDDEN";
 
     static final class Response {
         final int status;
@@ -106,7 +110,61 @@ final class HarnessMeshRoutes implements Closeable {
             }
             return handleToggle(body);
         }
+        if (PATH_A2A_ROUTE_POLICY.equals(path)) {
+            if (!"GET".equals(normalizedMethod) && !"POST".equals(normalizedMethod)) {
+                return error(405, "Method Not Allowed", "Method " + normalizedMethod + " not allowed for " + path);
+            }
+            return handleA2aRoutePolicy(body);
+        }
         return error(404, "Not Found", "Unknown mesh route: " + normalizedMethod + " " + path);
+    }
+
+    private Response handleA2aRoutePolicy(ObjectNode body) {
+        EasyTierStatus status = meshService.status();
+        String targetUrl = body == null ? null : CliJson.getString(body, "targetUrl");
+        boolean meshRunning = status.isEnabled() && "RUNNING".equalsIgnoreCase(status.getState().name());
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("ok", Boolean.TRUE);
+        out.put("localBindHost", "127.0.0.1");
+        out.put("loopbackOnly", Boolean.TRUE);
+        out.put("crossMachineTransports", java.util.Arrays.asList("hub:/peers/a2a/*", "mesh:easytier"));
+        out.put("meshActive", Boolean.valueOf(meshRunning));
+        if (targetUrl != null && !targetUrl.trim().isEmpty()) {
+            boolean allowed = validateCrossMachineA2aTarget(targetUrl.trim(), status);
+            if (!allowed) {
+                Map<String, Object> denied = new LinkedHashMap<String, Object>();
+                denied.put("ok", Boolean.FALSE);
+                denied.put("errorCode", ERROR_DIRECT_A2A_EXPOSURE_FORBIDDEN);
+                denied.put("error", "Cross-machine A2A target must use 127.0.0.1, Hub /peers/a2a/*, or an active EasyTier mesh peer");
+                return new Response(403, "Forbidden", denied);
+            }
+            out.put("targetAllowed", Boolean.TRUE);
+        }
+        return new Response(200, "OK", out);
+    }
+
+    static boolean validateCrossMachineA2aTarget(String rawUrl, EasyTierStatus status) {
+        try {
+            URI uri = new URI(rawUrl);
+            String host = uri.getHost();
+            String path = uri.getPath() == null ? "" : uri.getPath();
+            if (A2aPayloadIntegrityGuard.isLoopbackHost(host)) {
+                return true;
+            }
+            if (path.contains("/peers/a2a/") || path.contains("/api/harness/a2a/")) {
+                return true;
+            }
+            if (status != null && status.isEnabled() && host != null) {
+                for (EasyTierPeerInfo peer : status.getPeers()) {
+                    if (peer != null && host.equals(peer.getIpv4())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private Response handleToggle(ObjectNode body) {

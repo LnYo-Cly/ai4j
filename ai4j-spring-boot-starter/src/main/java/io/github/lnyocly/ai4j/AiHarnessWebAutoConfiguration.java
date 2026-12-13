@@ -142,4 +142,44 @@ public class AiHarnessWebAutoConfiguration {
                 wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
                 artifactStoreServiceProvider == null ? null : artifactStoreServiceProvider.getIfAvailable());
     }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessA2aDirectoryService.class)
+    public HarnessA2aDirectoryService harnessA2aDirectoryService(
+            ObjectProvider<ProjectMemberService> projectMemberServiceProvider) {
+        ProjectMemberService memberService = projectMemberServiceProvider == null
+                ? null : projectMemberServiceProvider.getIfAvailable();
+        return new HarnessA2aDirectoryService(
+                System::currentTimeMillis,
+                null,
+                HarnessA2aDirectoryService.fromProjectMemberService(memberService));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessA2aDirectoryController.class)
+    public HarnessA2aDirectoryController harnessA2aDirectoryController(
+            HarnessCommandGateway gateway,
+            ObjectProvider<FleetCenterService> fleetCenterProvider,
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            HarnessCenterSseHub sseHub,
+            ObjectProvider<JdbcNodeOnboardingStore> nodeOnboardingStoreProvider,
+            ObjectProvider<HarnessAuthorizer> authorizerProvider,
+            ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+            ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
+            ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider,
+            HarnessA2aDirectoryService a2aDirectoryService) {
+        return new HarnessA2aDirectoryController(
+                gateway,
+                fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
+                propertiesProvider == null ? null : propertiesProvider.getIfAvailable(),
+                sseHub,
+                nodeOnboardingStoreProvider == null ? null : nodeOnboardingStoreProvider.getIfAvailable(),
+                authorizerProvider == null ? null : authorizerProvider.getIfAvailable(),
+                identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
+                extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
+                a2aDirectoryService);
+    }
 }
