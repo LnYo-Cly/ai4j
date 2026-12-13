@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * (3) ACCEPTED_SYNCING blocks duplicate submission until projection catches up;
  * (4) concurrent description/spec edits trigger ThreeWayEntityMerger DETECT_AND_REPORT with authors & diff.
  */
-public class W09LeaseFencingAndOutboxTest {
+public class LeaseFencingAndOutboxTest {
 
     @Rule
     public TemporaryFolder temporaryFolder = new TemporaryFolder();

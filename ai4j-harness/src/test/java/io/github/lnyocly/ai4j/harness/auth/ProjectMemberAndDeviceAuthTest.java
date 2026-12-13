@@ -51,7 +51,7 @@ import java.util.function.Supplier;
  * real {@link OrphanHandoffExport} without private session leakage, no grant reuse on rejoin),
  * binding-spec read-back, and PG/H2 SQL dialect compatibility.
  */
-public class W07ProjectMemberAndDeviceAuthTest {
+public class ProjectMemberAndDeviceAuthTest {
 
     private static final String TENANT = "tenant-w07";
     private static final String PROJECT = "proj-alpha";

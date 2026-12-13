@@ -27,7 +27,7 @@ import static org.junit.Assert.assertTrue;
  * live RBAC revocation with zero snippet leakage, and preview-to-commit experience distillation
  * governed by {@link io.github.lnyocly.ai4j.cli.rpc.ProjectScopedMemoryProvenanceGate}.
  */
-public class W11CliKnowledgeVersioningAndDistillTest {
+public class CliKnowledgeVersioningAndDistillTest {
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();

@@ -21,7 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-public class W16ChannelCardCallbackVersionTest {
+public class ChannelCardCallbackVersionTest {
 
     @Test
     public void codecEncodesAndDecodesVersionAndOverrideScopeWithin64Bytes() {

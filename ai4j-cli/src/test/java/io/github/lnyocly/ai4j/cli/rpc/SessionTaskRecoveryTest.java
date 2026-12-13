@@ -40,7 +40,7 @@ import static org.junit.Assert.assertTrue;
  *       {@code producer}, {@code accessibleLocation}, {@code verificationSummary}, {@code uncoveredItems})</li>
  * </ul>
  */
-public class W06SessionTaskRecoveryTest {
+public class SessionTaskRecoveryTest {
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();

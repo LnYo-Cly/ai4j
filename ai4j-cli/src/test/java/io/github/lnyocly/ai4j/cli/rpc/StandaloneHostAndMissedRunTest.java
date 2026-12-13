@@ -33,7 +33,7 @@ import java.util.Properties;
  * - Atomic host migration with lease-epoch fencing & active run draining
  * - Pause history preservation, stop-run, delete-impact, and quit-impact summary
  */
-public class W15StandaloneHostAndMissedRunTest {
+public class StandaloneHostAndMissedRunTest {
 
     private Path tempDir;
 

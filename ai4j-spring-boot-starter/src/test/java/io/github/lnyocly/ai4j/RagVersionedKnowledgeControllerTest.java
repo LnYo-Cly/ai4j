@@ -51,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * anti-header-spoofing and zero snippet leakage across /knowledge/*, /api/rag/search,
  * /api/rag/ask, and /api/rag/ask/agui, plus governed experience distillation).
  */
-public class W11RagVersionedKnowledgeControllerTest {
+public class RagVersionedKnowledgeControllerTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 

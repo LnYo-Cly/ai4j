@@ -40,7 +40,7 @@ import static org.junit.Assert.assertTrue;
  * W11 unit tests for 5-state indexing enum, immutable document version stores,
  * deterministic experience desensitization, and Non-Decision metadata invariants.
  */
-public class W11KnowledgeVersioningAndDistillTest {
+public class KnowledgeVersioningAndDistillTest {
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();

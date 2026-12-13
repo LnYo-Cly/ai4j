@@ -28,7 +28,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class W14SquadGatesCleanupAndA2uiTest {
+public class SquadGatesCleanupAndA2uiTest {
 
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();

@@ -61,7 +61,7 @@ import static org.junit.Assert.fail;
  *   <li>Zero-vector AutoTune {@code baseline} skipping unnecessary LLM QueryPlanner</li>
  * </ul>
  */
-public class KnowledgeWave2PolishTest {
+public class KnowledgeWorkbenchPolishTest {
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();

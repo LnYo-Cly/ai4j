@@ -38,7 +38,7 @@ import java.util.Map;
  * composite-key {@code (executionId, leaseEpoch, sourceEventId)} offline event deduplication,
  * and three-way editable description/spec conflict detection via {@link ThreeWayEntityMerger}.
  */
-public class W09FleetFencingAndThreeWayTest {
+public class FleetFencingAndThreeWayTest {
 
     @Rule
     public TemporaryFolder temporaryFolder = new TemporaryFolder();

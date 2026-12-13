@@ -56,7 +56,7 @@ import static org.junit.Assert.assertTrue;
  * V1 SSE pre-200 HTTP 404/400 validation + {@code /sync} client-disconnect cancellation,
  * and CLI / Serve help documentation.
  */
-public class KnowledgeWave2BridgeAndHttpTest {
+public class KnowledgeBridgeAndHttpTest {
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();

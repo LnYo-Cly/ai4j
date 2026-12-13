@@ -37,7 +37,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-public class W16ScheduleDryRunAndOverrideTest {
+public class ScheduleDryRunAndOverrideTest {
 
     @Test
     public void dryRunIsStrictlySideEffectFreeAndFlagsUnassignedHost() {

@@ -49,7 +49,7 @@ import static org.junit.Assert.assertTrue;
  *       immediately purges cached remote bodies for that revoked project scope.</li>
  * </ol>
  */
-public class W08MultiCenterBindingIsolationTest {
+public class MultiCenterBindingIsolationTest {
 
     @Rule
     public TemporaryFolder tmp = new TemporaryFolder();

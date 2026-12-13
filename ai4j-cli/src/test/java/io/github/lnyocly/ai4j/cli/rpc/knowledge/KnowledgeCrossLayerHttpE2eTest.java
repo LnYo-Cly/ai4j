@@ -64,7 +64,7 @@ import static org.junit.Assert.assertTrue;
  *       while rejecting missing/unsupported/conflicting payloads.</li>
  * </ol>
  */
-public class KnowledgeWave1CrossLayerHttpE2eTest {
+public class KnowledgeCrossLayerHttpE2eTest {
 
     @Rule
     public TemporaryFolder temp = new TemporaryFolder();

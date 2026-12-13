@@ -23,7 +23,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class W14A2uiAndAguiMonotonicStreamTest {
+public class A2uiAndAguiMonotonicStreamTest {
 
     @Test
     public void a2uiStreamBridgeEnforcesMonotonicSeqAndDropsStaleSurfaceVersions() throws Exception {

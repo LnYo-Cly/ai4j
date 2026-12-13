@@ -91,7 +91,7 @@ import java.util.stream.Stream;
  *       next run reverting to read-only, and all-hosts-offline missed run without blind external write).</li>
  * </ul>
  */
-public class W17DisasterRecoveryAndThreeStoriesTest {
+public class DisasterRecoveryAndThreeStoriesTest {
 
     @Test
     public void t28FullBackupAndIsolatedEmptyDbRestoreDrillWithStaleAuthorityFencing() throws Exception {

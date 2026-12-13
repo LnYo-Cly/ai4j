@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link HarnessScheduleHostController}, {@link HarnessScheduleHostService}, and
  * {@link HarnessScheduleHostAutoConfiguration}.
  */
-public class W15ScheduleHostControllerMockMvcTest {
+public class ScheduleHostControllerMockMvcTest {
 
     private static final String TENANT_A = "tenant-a";
     private static final String TENANT_B = "tenant-b";

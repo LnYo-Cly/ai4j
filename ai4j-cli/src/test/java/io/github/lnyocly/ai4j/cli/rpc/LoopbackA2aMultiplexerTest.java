@@ -32,7 +32,7 @@ import static org.junit.Assert.fail;
  * SHA-256 frozen-payload integrity ({@code 400 PAYLOAD_DIGEST_MISMATCH}), and read-only
  * capability enforcement ({@code 403 CAPABILITY_FORBIDDEN}) ({@code T21}).
  */
-public class W12LoopbackA2aMultiplexerTest {
+public class LoopbackA2aMultiplexerTest {
 
     private static final String TEST_SECRET = "w12-test-scoped-a2a-secret-key";
 

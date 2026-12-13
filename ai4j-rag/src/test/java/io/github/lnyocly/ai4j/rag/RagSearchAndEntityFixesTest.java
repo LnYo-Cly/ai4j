@@ -28,7 +28,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
-public class Wave2RagP2P3FixesTest {
+public class RagSearchAndEntityFixesTest {
 
     @Test
     public void knowledgeWikiPromptsDoesNotTreatSDocIdsAsCitationIdsAndAcceptsStrictSNumber() {

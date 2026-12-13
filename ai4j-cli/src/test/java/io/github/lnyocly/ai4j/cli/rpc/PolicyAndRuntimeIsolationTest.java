@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *       temporary subagents, and Squad members without silent fallback or D22 budget/ETA violations.</li>
  * </ol>
  */
-public class W05PolicyAndRuntimeIsolationTest {
+public class PolicyAndRuntimeIsolationTest {
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();

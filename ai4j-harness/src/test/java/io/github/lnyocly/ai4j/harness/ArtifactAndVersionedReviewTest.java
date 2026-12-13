@@ -22,7 +22,7 @@ import java.util.UUID;
  * {@code v1} artifacts/diff readable), and {@code T17} (gate-witnessed completion blocking until
  * all required gates pass).
  */
-public class W10ArtifactAndVersionedReviewTest {
+public class ArtifactAndVersionedReviewTest {
 
     private Path tempDir;
 

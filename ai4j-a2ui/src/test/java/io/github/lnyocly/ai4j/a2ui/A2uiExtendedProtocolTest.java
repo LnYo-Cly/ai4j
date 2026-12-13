@@ -24,7 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class A2uiWave2ProtocolTest {
+public class A2uiExtendedProtocolTest {
 
     @Test
     public void shouldValidateWave2GoldenFixtureAndRejectMalformedWave2Payloads() throws Exception {

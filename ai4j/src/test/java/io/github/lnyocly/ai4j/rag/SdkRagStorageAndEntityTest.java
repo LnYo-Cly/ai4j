@@ -47,7 +47,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class Wave2SdkP2StorageAndEntityTest {
+public class SdkRagStorageAndEntityTest {
 
     @Rule
     public TemporaryFolder temporaryFolder = new TemporaryFolder();
@@ -483,7 +483,7 @@ public class Wave2SdkP2StorageAndEntityTest {
 
     private static Connection createMockConnection(final List<String> sqlLog, final List<List<Object>> paramLog) {
         return (Connection) Proxy.newProxyInstance(
-                Wave2SdkP2StorageAndEntityTest.class.getClassLoader(),
+                SdkRagStorageAndEntityTest.class.getClassLoader(),
                 new Class<?>[]{Connection.class},
                 new InvocationHandler() {
                     @Override
@@ -504,7 +504,7 @@ public class Wave2SdkP2StorageAndEntityTest {
 
     private static PreparedStatement createMockPreparedStatement(final List<Object> params) {
         return (PreparedStatement) Proxy.newProxyInstance(
-                Wave2SdkP2StorageAndEntityTest.class.getClassLoader(),
+                SdkRagStorageAndEntityTest.class.getClassLoader(),
                 new Class<?>[]{PreparedStatement.class},
                 new InvocationHandler() {
                     @Override
@@ -528,7 +528,7 @@ public class Wave2SdkP2StorageAndEntityTest {
 
     private static ResultSet createEmptyResultSet() {
         return (ResultSet) Proxy.newProxyInstance(
-                Wave2SdkP2StorageAndEntityTest.class.getClassLoader(),
+                SdkRagStorageAndEntityTest.class.getClassLoader(),
                 new Class<?>[]{ResultSet.class},
                 new InvocationHandler() {
                     @Override
