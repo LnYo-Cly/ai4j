@@ -49,14 +49,14 @@ export function ContextInjectionBlock({ block, defaultOpen = false }: { block: P
   const Chevron = open ? ChevronUp : ChevronRight
   return (
     <div className="my-0.5">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-xs text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[13px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
         <Chevron className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <span className="shrink-0 font-medium text-[var(--ai4j-text-muted)]">{t("agentBlocks.contextInjection")}</span>
         <span className="truncate font-mono text-[var(--ai4j-text-dim)]">{block.source}</span>
       </button>
       {open && (
-        <div className="mt-1 mb-2 ml-5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-xs leading-relaxed">
+        <div className="mt-1 mb-2 ml-5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-[13px] leading-relaxed">
           {block.supersedes && <div className="mb-1 font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.supersedesSnapshot")}</div>}
           <div className="mb-1 font-mono text-[var(--ai4j-text-dim)]">{block.source}</div>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[var(--ai4j-text-secondary)]">{block.body}</pre>

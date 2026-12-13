@@ -145,7 +145,7 @@ export function SandboxPluginFrame({
         data-testid="sandbox-plugin-blocked"
         data-plugin-id={pluginId}
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-2.5 text-xs text-rose-800 dark:border-rose-900/70 dark:bg-rose-500/12 dark:text-rose-200",
+          "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-2.5 text-[13px] text-rose-800 dark:border-rose-900/70 dark:bg-rose-500/12 dark:text-rose-200",
           className,
         )}
       >
@@ -160,7 +160,7 @@ export function SandboxPluginFrame({
           <button
             type="button"
             onClick={() => onDisablePlugin(pluginId)}
-            className="shrink-0 cursor-pointer rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700"
+            className="shrink-0 cursor-pointer rounded-md bg-rose-600 px-2.5 py-1 text-[13px] font-medium text-white hover:bg-rose-700"
           >
             停用插件
           </button>
@@ -183,7 +183,7 @@ export function SandboxPluginFrame({
         <PauseCircle className="h-6 w-6 text-[var(--ai4j-text-dim)]" />
         <div className="space-y-1">
           <div className="text-sm font-medium text-[var(--ai4j-text-primary)]">{title}</div>
-          <div className="text-xs text-[var(--ai4j-text-muted)]">
+          <div className="text-[13px] text-[var(--ai4j-text-muted)]">
             已休眠释放内存（活跃沙箱上限 {lruSnapshot.maxActive}）
           </div>
         </div>
@@ -191,7 +191,7 @@ export function SandboxPluginFrame({
           type="button"
           data-testid="sandbox-plugin-wake-btn"
           onClick={() => lruManager.wake(effectiveKey, { pluginId, title })}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 text-xs font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-opacity hover:opacity-90"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 text-[13px] font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-opacity hover:opacity-90"
         >
           <Play className="h-3.5 w-3.5" />
           <span>唤醒插件</span>
@@ -207,7 +207,7 @@ export function SandboxPluginFrame({
       data-frame-key={effectiveKey}
       className={cn("flex min-h-0 flex-col gap-1.5", className)}
     >
-      <div className="flex items-center justify-between gap-2 px-1 text-xs text-[var(--ai4j-text-muted)]">
+      <div className="flex items-center justify-between gap-2 px-1 text-[13px] text-[var(--ai4j-text-muted)]">
         <div className="flex min-w-0 items-center gap-1.5">
           <Shield className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
           <span className="truncate font-medium text-[var(--ai4j-text-secondary)]">{title}</span>
@@ -216,7 +216,7 @@ export function SandboxPluginFrame({
           type="button"
           data-testid="sandbox-plugin-hibernate-btn"
           onClick={() => lruManager.hibernate(effectiveKey)}
-          className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-xs text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+          className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[13px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
         >
           休眠
         </button>

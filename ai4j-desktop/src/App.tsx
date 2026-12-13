@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2 } from "lucide-react"
+import { Loader2 } from "lucide-react"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast as sonnerToast } from "sonner"
@@ -10,13 +10,13 @@ import { normalizeModeKey } from "@/components/ai/ComposerParts"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { LeftSidebar } from "@/components/LeftSidebar"
-import { SETTINGS_MODELS_ID } from "@/components/settings/settingsIds"
+import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
 import { ResizeHandle } from "@/components/ui/resize-handle"
 import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
 import { AppModalsHost, type AppModalsState, type LightboxImageTarget } from "@/components/workbench/AppModalsHost"
 import { AppSecondaryViews } from "@/components/workbench/AppSecondaryViews"
-import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
+import { PrimaryChatPane } from "@/components/workbench/PrimaryChatPane"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
 import { MobileSidebarDrawer } from "@/components/workbench/MobileWorkbenchOverlays"
 import { BrandMark, modeDisplay } from "@/components/workbench/studioMeta"
@@ -39,7 +39,9 @@ import { useWorkbenchPersistence } from "@/hooks/useWorkbenchPersistence"
 import { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution } from "@/lib/workbenchOverview"
-import { buildSyncConflictMessages, hasSessionGoalInteraction, useAppPaneController } from "@/panes/paneNavigation"
+import { buildSyncConflictMessages, hasSessionGoalInteraction, resolveNavPaneDescriptor, useAppPaneController } from "@/panes/paneNavigation"
+import { createPaneStore } from "@/panes/paneStore"
+import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { BackgroundJobItem, DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeCitationItem, KnowledgeFocusTarget } from "@/types/knowledge"
@@ -80,10 +82,13 @@ export default function App() {
   const navPageRef = useRef<NavPage>(navPage)
   navPageRef.current = navPage
   const [settingsModalOpen, setSettingsModalOpen] = useState(false)
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("chat")
+  const [workbenchTab, setRawWorkbenchTab] = useState<WorkbenchTab>("chat")
+  const workbenchTabRef = useRef<WorkbenchTab>(workbenchTab)
+  workbenchTabRef.current = workbenchTab
   const { rightDockOpen, setRightDockOpen, restoreTriggerFocus } = useRightDockFocusState(false)
   const [rightDockTab, setRightDockTab] = useState<RightDockTab>("changes")
   const [dockFocus, setDockFocus] = useState<{ workerId: string | null; inspectJob: BackgroundJobItem | null; decisionsScope: "workspace" | "all" }>({ workerId: null, inspectJob: null, decisionsScope: "workspace" })
+  const [livePreviewRequest, setLivePreviewRequest] = useState<{ target: string; nonce: number } | null>(null)
   const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
   const [capabilitiesInitialTab, setCapabilitiesInitialTab] = useState<"plugins" | "mcp" | "automation" | "identities">("plugins")
   const [updateCheckToken, setUpdateCheckToken] = useState(0)
@@ -95,21 +100,52 @@ export default function App() {
   const [questionDraft, setQuestionDraft] = useState("")
   const [goalUi, setGoalUi] = useState({ editing: false, draft: "" })
 
+  const paneStore = useMemo(() => createPaneStore(), [])
+  const tRef = useRef(t)
+  tRef.current = t
+  const activeWorkspacePathRef = useRef<string | null>(null)
+  const canSplitBesideChatRef = useRef(false)
+  const focusPrimaryChat = useCallback(() => paneStore.focusPane(PRIMARY_CHAT_PANE_ID), [paneStore])
+
   const setNavPage = useCallback((next: NavPage | ((prev: NavPage) => NavPage)) => {
     const resolved = typeof next === "function" ? next(navPageRef.current) : next
-    if (resolved === "settings") {
-      setSettingsModalOpen(true)
-      return
-    }
-    if (resolved === "models") {
-      setSettingsInitialSection(SETTINGS_MODELS_ID)
+    if (resolved === "settings" || resolved === "models") {
+      if (resolved === "models") setSettingsInitialSection(SETTINGS_MODELS_ID)
       setSettingsModalOpen(true)
       return
     }
     setSettingsModalOpen(false)
     setSettingsInitialSection(null)
-    setRawNavPage(resolved)
-  }, [])
+    const desc = resolveNavPaneDescriptor(resolved, undefined, tRef.current, activeWorkspacePathRef.current)
+    if (desc && desc.id !== PRIMARY_CHAT_PANE_ID) {
+      paneStore.openPane(desc, { split: canSplitBesideChatRef.current })
+      setRawNavPage("workbench")
+      setRawWorkbenchTab("chat")
+      return
+    }
+    if (resolved === "workbench") paneStore.focusPane(PRIMARY_CHAT_PANE_ID)
+    setRawNavPage("workbench")
+  }, [paneStore])
+  const setWorkbenchTab = useCallback((next: WorkbenchTab | ((prev: WorkbenchTab) => WorkbenchTab)) => {
+    const resolved = typeof next === "function" ? next(workbenchTabRef.current) : next
+    if (resolved === "chat") {
+      setRawWorkbenchTab("chat")
+      paneStore.focusPane(PRIMARY_CHAT_PANE_ID)
+      return
+    }
+    if (resolved === "stats") {
+      setSettingsInitialSection(SETTINGS_USAGE_ID)
+      setSettingsModalOpen(true)
+      return
+    }
+    const desc = resolveNavPaneDescriptor("workbench", resolved, tRef.current, activeWorkspacePathRef.current)
+    if (desc && desc.id !== PRIMARY_CHAT_PANE_ID) {
+      paneStore.openPane(desc, { split: canSplitBesideChatRef.current })
+      setRawWorkbenchTab("chat")
+      return
+    }
+    setRawWorkbenchTab(resolved)
+  }, [paneStore])
   const closeSettingsModal = useCallback(() => {
     setSettingsModalOpen(false)
     setSettingsInitialSection(null)
@@ -141,6 +177,7 @@ export default function App() {
   const slashActionsRef = useRef<ComposerSlashActions>({ onNewSession: NOOP_ASYNC, onUndo: NOOP_ASYNC, onExportMarkdown: NOOP_ASYNC, onCompact: NOOP_ASYNC, onTogglePlanMode: NOOP_ASYNC, onModeChange: NOOP_ASYNC, onShowSecretEntry: NOOP })
 
   const session = useAppSessionState(client, slotRegistry)
+  activeWorkspacePathRef.current = session.activeWorkspacePath
   const workspaceName = resolveDisplayWorkspaceName(session.rawWorkspaceName, t("appWave3.defaultWorkspace"))
   const a2ui = useA2uiSurfaces({ transport: client, onToast: showToast, onFollowupMessage: useCallback((txt: string) => setComposerTextRef.current(txt, "end"), []) })
   const a2uiTurnCallbacks = useMemo<A2uiTurnCallbacks>(() => ({ busyAction: a2ui.busyAction, onUpdatePath: a2ui.handleUpdatePath, onAction: a2ui.handleAction, onRpc: a2ui.handleRpc }), [a2ui.busyAction, a2ui.handleUpdatePath, a2ui.handleAction, a2ui.handleRpc])
@@ -169,8 +206,14 @@ export default function App() {
   const goToChat = useCallback((before?: () => void) => {
     setNavPage("workbench")
     setWorkbenchTab("chat")
+    focusPrimaryChat()
     before?.()
-  }, [])
+  }, [focusPrimaryChat, setNavPage, setWorkbenchTab])
+  const handleOpenInLivePreview = useCallback((target: string) => {
+    setLivePreviewRequest((prev) => ({ target, nonce: (prev?.nonce ?? 0) + 1 }))
+    openDock("preview")
+  }, [openDock])
+  const handleOpenFilesPanel = useCallback(() => openDock("files"), [openDock])
 
   const iceberg = useIcebergWorkbench({
     client, activeWorkspacePath: session.activeWorkspacePath, activeWorkspaceName: workspaceName, activeSessionId: session.activeSessionId, sessions: session.sessions, harnessOverview: session.harnessOverview,
@@ -181,13 +224,13 @@ export default function App() {
     client, t, connected: daemon.connected, turns: session.turns, activeSessionId: session.activeSessionId, activeWorkspacePath: session.activeWorkspacePath,
     workspaceName, model: session.model, mode: session.mode, composerInputRef, streamingStore: session.streamingStore, composerRef,
     setComposerText: useCallback((txt: string, pos?: "start" | "end") => setComposerTextRef.current(txt, pos), []),
-    setNavPage, setWorkbenchTab, setRightDockOpen, setRightDockTab, showToast,
+    setNavPage, setWorkbenchTab, setRightDockOpen, setRightDockTab, onFocusChatPane: focusPrimaryChat, showToast,
   })
   const composer = useComposerController({
     client, t, connected: daemon.connected, session, datasets: knowledge.datasets, composerRef, isNearBottomRef: conv.isNearBottomRef,
     slashActionsRef, ensureDatasetMounted: knowledge.ensureDatasetMounted, maybeRequestNotificationPermission: conv.maybeRequestNotificationPermission,
     showToast, setNavPage, setWorkbenchTab, setRightDockTab, setRightDockOpen, setShowScrollDown: conv.setShowScrollDown,
-    onClearPersistedDraft: useCallback(() => clearPersistedDraftRef.current(), []),
+    onClearPersistedDraft: useCallback(() => clearPersistedDraftRef.current(), []), onFocusChatPane: focusPrimaryChat,
   })
   composerInputRef.current = composer.input
   setComposerTextRef.current = composer.setComposerText
@@ -199,7 +242,7 @@ export default function App() {
     setComposerText: composer.setComposerText, showToast, setNavPage, setWorkbenchTab, setRightDockOpen, setShowScrollDown: conv.setShowScrollDown,
     setQuotedSnippets: composer.setQuotedSnippets, setMentionedFiles: composer.setMentionedFiles, setPastedTexts: composer.setPastedTexts,
     setAttachments: composer.setAttachments, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionTurns: conv.setSideQuestionTurns,
-    setExpandedCompactIds: conv.setExpandedCompactIds, setEffortMenuOpen, setTeamDisableConfirmOpen, setGoalEditing,
+    setExpandedCompactIds: conv.setExpandedCompactIds, setEffortMenuOpen, setTeamDisableConfirmOpen, setGoalEditing, onFocusChatPane: focusPrimaryChat,
   })
   handleNewSessionRef.current = () => { void actions.handleNewSession() }
   handleSwitchWorkspaceRef.current = actions.handleSwitchWorkspace
@@ -243,7 +286,7 @@ export default function App() {
     onAttachChatFiles: composer.handleFilePick, onAppendAttachments: (blocks) => composer.setAttachments((prev) => [...prev, ...blocks]), onToast: showToast,
   })
   handleSseEventRef.current = useDaemonSseHandler({
-    client, t, session, workspaceName, handleA2uiSseEvent: a2ui.handleA2uiSseEvent, handleKnowledgeTurnStarted: knowledge.handleTurnStarted,
+    client, t, session, workspaceName, paneStore, handleA2uiSseEvent: a2ui.handleA2uiSseEvent, handleKnowledgeTurnStarted: knowledge.handleTurnStarted,
     handleKnowledgeTurnFinished: knowledge.handleTurnFinished, recordKnowledgeCitations: knowledge.recordTurnCitations,
     refreshGlobalInbox: iceberg.refreshGlobalInbox, sendDesktopNotification: conv.sendDesktopNotification, showToast, setRightDockTab, setRightDockOpen,
   })
@@ -323,8 +366,10 @@ export default function App() {
     if (next) setNavPage("workbench")
     return next
   })
-  const { paneStore, activePaneKind, splitPaneKind, handleNavigate, handleOpenProjectArchive } = useAppPaneController({
-    t, activeWorkspacePath: session.activeWorkspacePath, turnsCount: session.turns.length, isCompactViewport: isMobile || chrome.isCompactCenter,
+  const isCompactCenter = isMobile || chrome.isCompactCenter
+  canSplitBesideChatRef.current = !isCompactCenter && session.turns.length > 0
+  const { activePaneKind, splitPaneKind, handleNavigate, handleOpenProjectArchive } = useAppPaneController({
+    store: paneStore, t, activeWorkspacePath: session.activeWorkspacePath, turnsCount: session.turns.length, isCompactViewport: isCompactCenter,
     setNavPage, setWorkbenchTab, setSettingsModalOpen, closePalette: () => setModal("palette", false), closeMobile,
     onRefreshHarnessOverview: daemon.refreshHarnessOverview, onRefreshGlobalInbox: iceberg.refreshGlobalInbox, onRefreshDatasets: knowledge.refreshDatasets,
   })
@@ -342,7 +387,7 @@ export default function App() {
       onOpenCreateWorkspace={() => setModal("createWs", true)}
     />
   )
-  const composerCardElement = (
+  const composerCardElement = useMemo(() => (
     <FloatingComposerCard
       client={client} daemon={daemon} session={session} actions={actions} composer={composer} composerDrop={composerDrop} knowledge={knowledge}
       fileTabs={fileTabs} conv={conv} isEmptyLanding={isEmptyLanding} isMobileViewport={isMobile} showTelemetryFooter={showTelemetryFooter}
@@ -352,7 +397,26 @@ export default function App() {
       onPreviewImage={setLightboxImage} onOpenSecretVault={() => iceberg.setShowSecretEntryCard(true)} onOpenRightDockFiles={() => openDock("files")}
       onOpenKnowledgeWorkspace={() => navigateTo("knowledge", () => void knowledge.refreshDatasets())} onOpenModelsPage={() => setNavPage("models")} showToast={showToast}
     />
-  )
+  ), [actions, client, composer, composerDrop, conv, daemon, effectiveContextLimit, fileTabs, goalUi.draft, goalUi.editing, iceberg, isEmptyLanding, isMobile, knowledge, modals.effort, navigateTo, openDock, session, sessionHasGoalInteraction, setModal, setNavPage, sharedSlotProps, showTelemetryFooter, showToast, slotRegistry, slotRevision])
+  const openCreateWorkspaceModal = useCallback(() => setModal("createWs", true), [setModal])
+  const handleOpenHarnessBrief = useCallback((tid?: string) => openDock("task", () => { if (tid) iceberg.setSelectedDrawerTaskId(tid); void daemon.refreshHarnessOverview() }), [daemon.refreshHarnessOverview, iceberg.setSelectedDrawerTaskId, openDock])
+  const landingBranchSlot = useMemo(() => (
+    <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={session.activeWorkspacePath} fallbackBranch={activeWsObj?.branch || null} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onBranchChanged={() => void daemon.connectDaemon()} onToast={showToast} />
+  ), [actions.handleSwitchWorkspace, activeWsObj?.branch, daemon.connectDaemon, gitChangedFilesCount, gitWorktreeClient, session.activeWorkspacePath, showToast])
+  const primaryChatNode = useMemo(() => (
+    <PrimaryChatPane
+      ChatMessageStream={ChatMessageStream} ComposerInteractionCards={ComposerInteractionCards} client={client} daemon={daemon} session={session} actions={actions} conv={conv} composer={composer}
+      fileTabs={fileTabs} knowledge={knowledge} iceberg={iceberg} a2ui={a2ui} a2uiTurnCallbacks={a2uiTurnCallbacks} persistence={persistence} workspaceName={workspaceName}
+      activeWorkspaceBranch={activeWsObj?.branch || null} gitChangedFilesCount={gitChangedFilesCount} isEmptyLanding={isEmptyLanding} isMobile={isMobile} isMac={isMac}
+      readingMaxWidthPx={readingMaxWidthPx} chatProcessMode={chatProcessMode} skillsByName={skillsByName} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
+      composerCardElement={composerCardElement} branchSlot={landingBranchSlot} activeApproval={activeApproval} activeQuestion={activeQuestion}
+      pendingHighRiskApproval={pendingHighRiskApproval} onSetPendingHighRisk={setPendingHighRiskApproval} questionDraft={questionDraft} onChangeQuestionDraft={setQuestionDraft}
+      minimapTurnPairs={conv.minimapTurnPairs} onOpenHarnessBrief={handleOpenHarnessBrief} onOpenDock={openDock} onOpenCreateWorkspace={openCreateWorkspaceModal}
+      onRegenerateTurn={handleRegenerateTurn} onContinueErrorTurn={handleContinueErrorTurn} onReviewChanges={handleReviewChanges} onZoomImage={setLightboxImage}
+      onPreviewDeliverable={handlePreviewDeliverable} resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
+    />
+  ), [a2ui, a2uiTurnCallbacks, actions, activeApproval, activeQuestion, activeWsObj?.branch, chatProcessMode, client, composer, composerCardElement, conv, daemon, fileTabs, gitChangedFilesCount, handleContinueErrorTurn, handleOpenHarnessBrief, handleOpenKnowledgeCitation, handlePreviewDeliverable, handleRegenerateTurn, handleReviewChanges, iceberg, isEmptyLanding, isMac, isMobile, knowledge, landingBranchSlot, openCreateWorkspaceModal, openDock, pendingHighRiskApproval, persistence, questionDraft, readingMaxWidthPx, resolveKnowledgeMediaUrl, session, sharedSlotProps, skillsByName, slotRegistry, workspaceName])
+
   const leftSidebarElement = (
     <LeftSidebar
       open={isMobile ? true : sidebarOpen} width={isMobile ? 272 : chrome.leftSidebarPane.size} dragging={chrome.leftSidebarPane.dragging}
@@ -398,7 +462,7 @@ export default function App() {
               <div data-splash-drag-region="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className="absolute inset-x-0 top-0 h-12 select-none" />
               <div className="flex flex-col items-center gap-4">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs"><BrandMark className="h-8 w-8" /></div>
-                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</span><div className="flex items-center gap-2 text-xs text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-text-dim)]" /><span>{t("chat.syncingWorkspace")}</span></div></div>
+                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</span><div className="flex items-center gap-2 text-[13px] text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-text-dim)]" /><span>{t("chat.syncingWorkspace")}</span></div></div>
               </div>
             </div>
           )}
@@ -455,83 +519,15 @@ export default function App() {
             <AppSecondaryViews
               client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
               knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}
-              paneStore={paneStore} isCompactCenter={isMobile || chrome.isCompactCenter}
+              paneStore={paneStore} isCompactCenter={isCompactCenter}
               effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection} capabilitiesInitialTab={capabilitiesInitialTab}
               onCloseSettings={closeSettingsModal} updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
               setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab} onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
               onClearKnowledgeFocus={clearKnowledgeFocus} onRefreshSettings={chrome.handleRefreshSettings} onOpenCommandPalette={() => setModal("palette", true)}
+              onOpenInLivePreview={handleOpenInLivePreview} onOpenFilesPanel={handleOpenFilesPanel}
               onZoomImage={setLightboxImage} onResolveConflict={handleResolveConflict} showToast={showToast}
             >
-              <div className="flex min-h-0 flex-1 overflow-hidden">
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  {session.interruptedTurn && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-3 py-2 text-xs sm:px-6 dark:border-amber-900/50 dark:bg-amber-500/12">
-                      <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200"><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" /><span className="truncate font-medium">{t("chat.interruptedBanner", { stepCount: session.interruptedTurn.stepCount, snippet: session.interruptedTurn.userText.slice(0, 48) })}</span></div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button type="button" disabled={session.busy} onClick={() => void actions.handleContinueInterruptedTurn()} className="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700 disabled:opacity-50">{t("chat.interruptedContinue")}</button>
-                        <button type="button" onClick={() => void actions.handleDismissInterruptedTurn()} className="cursor-pointer rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50">{t("chat.interruptedDismiss")}</button>
-                      </div>
-                    </div>
-                  )}
-
-                  {isEmptyLanding ? (
-                    <EmptyLandingHero
-                      harnessOverview={session.harnessOverview} workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath} activeWorkspaceBranch={activeWsObj?.branch || null}
-                      workspaces={session.workspaces} switchingWorkspacePath={actions.switchingWorkspacePath} gitChangedFilesCount={gitChangedFilesCount}
-                      canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} isMac={isMac} hasComposerDraft={composer.hasComposerPayload} composerCard={composerCardElement}
-                      branchSlot={branchPopover({ bordered: true, side: "bottom" })} onOpenHarnessBrief={(tid) => openDock("task", () => { if (tid) iceberg.setSelectedDrawerTaskId(tid); void daemon.refreshHarnessOverview() })}
-                      onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)}
-                      onSelectNoProject={() => void actions.handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)} onOpenCreateWorkspace={() => setModal("createWs", true)}
-                      onOpenRightWorkspaceFiles={() => openDock("files")} onRedo={() => void actions.handleRedo()} onSelectStarterPrompt={composer.handleFillSuggestion}
-                    />
-                  ) : (
-                    <>
-                      <Suspense fallback={<div className="min-h-0 flex-1" />}>
-                        <ChatMessageStream
-                          turns={session.turns} visibleTurnsWindow={conv.visibleTurnsWindow} loadingOlderHistory={conv.loadingOlderHistory} activeSessionId={session.activeSessionId}
-                          readingMaxWidthPx={readingMaxWidthPx} streamingStore={session.streamingStore} deliverables={session.deliverables} minimapTurnPairs={conv.minimapTurnPairs}
-                          activeMinimapTurnId={conv.activeMinimapTurnId} minimapCompactBoundaries={conv.minimapCompactBoundaries} expandedCompactIds={conv.expandedCompactIds}
-                          copiedTurnId={conv.copiedTurnId} openTurnUsageId={conv.openTurnUsageId} turnFeedback={conv.turnFeedback} busy={session.busy} busyElapsedSec={session.busyElapsedSec}
-                          compacting={session.compacting} compactElapsedSec={session.compactElapsedSec} turnRetry={session.turnRetry} chatProcessMode={chatProcessMode}
-                          skillsByName={skillsByName} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps} chatScrollRef={conv.chatScrollRef} chatBottomRef={conv.chatBottomRef}
-                          isNearBottomRef={conv.isNearBottomRef} showScrollDown={conv.showScrollDown} onShowScrollDownChange={conv.setShowScrollDown}
-                          onLoadOlderHistory={conv.handleLoadOlderHistory} onScheduleMinimapSync={conv.scheduleMinimapSync} onJumpToTurn={conv.handleJumpToTurn}
-                          onQuoteSelection={composer.handleQuoteSelection} onOpenSideQuestion={conv.handleOpenSideQuestion} onToggleCompact={conv.handleToggleCompactTurn}
-                          onCopyTurnText={conv.handleCopyTurnText} onRequestRewind={actions.handleRequestRewind} onRequestFork={actions.handleRequestFork}
-                          onEditResend={composer.handleEditResend} onRegenerate={handleRegenerateTurn} onContinueErrorTurn={handleContinueErrorTurn}
-                          onRetrySnapshot={composer.handleRetrySnapshot} onEditSnapshot={composer.handleEditSnapshot} onReconcileTurn={composer.handleReconcileTurn}
-                          onToggleFeedback={conv.handleToggleTurnFeedback} onToggleUsage={conv.handleToggleTurnUsage} onDisablePlugin={daemon.handleDisablePlugin}
-                          onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb} onReviewChanges={handleReviewChanges} onOpenInApp={fileTabs.handleOpenInAppCb}
-                          resolveRawFileUrl={fileTabs.resolveRawFileUrl} onZoomImage={setLightboxImage} onPreviewDeliverable={handlePreviewDeliverable}
-                          a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn} a2uiCallbacks={a2uiTurnCallbacks} knowledgeCitationsByTurn={knowledge.citationsByTurn}
-                          resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
-                          onScrollPositionChange={persistence.handleChatScrollPersist} onStreamMounted={persistence.notifyChatStreamMounted}
-                        />
-                      </Suspense>
-                      <div className="shrink-0 px-2.5 pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3.5">
-                        <div style={{ maxWidth: `${readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
-                          {(session.queuedPrompts.length > 0 || activeApproval || activeQuestion || a2ui.activeBlockingSurface || session.canRedo) && (
-                            <Suspense fallback={null}>
-                              <ComposerInteractionCards
-                                queuedPrompts={session.queuedPrompts} queuedTrayExpanded={composer.queuedTrayExpanded} onToggleQueuedTray={() => composer.setQueuedTrayExpanded((v) => !v)}
-                                onSteerQueued={(item) => void composer.handleSteerQueuedPrompt(item)} onEditQueued={(item) => void composer.handleEditQueuedPrompt(item)}
-                                onRemoveQueued={(item) => void composer.handleRemoveQueuedPrompt(item)} activeApproval={activeApproval} approvalsCount={session.approvals.length}
-                                isMobileViewport={isMobile} hasPairedDeviceToken={daemon.hasPairedDeviceToken} pendingHighRiskApproval={pendingHighRiskApproval}
-                                onSetPendingHighRisk={setPendingHighRiskApproval} onApprove={(id, decision) => void client.approve(id, decision)} activeQuestion={activeQuestion}
-                                questionDraft={questionDraft} onChangeQuestionDraft={setQuestionDraft} onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
-                                activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath}
-                                onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
-                                canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} onRedo={() => void actions.handleRedo()}
-                              />
-                            </Suspense>
-                          )}
-                          {composerCardElement}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </div>
+              {primaryChatNode}
             </AppSecondaryViews>
           </main>
 
@@ -544,6 +540,7 @@ export default function App() {
                 onResizeWidth={(w) => chrome.rightDockPane.setSize(Math.min(w, chrome.maxRightDockWidth))} onResetWidth={chrome.rightDockPane.resetSize}
                 client={client} sessionId={session.activeSessionId} sessions={session.sessions} connected={daemon.connected} kbClient={knowledge.kbClient}
                 knowledgeCitationTarget={knowledge.activeCitationTarget} onSelectKnowledgeCitation={knowledge.setActiveCitationTarget} onOpenInKnowledge={openKnowledgeDoc}
+                livePreviewRequest={livePreviewRequest}
                 jobs={session.jobs} agents={session.agentsSnapshot} deliverables={session.deliverables} selectedDeliverable={session.selectedDeliverable}
                 onSelectDeliverable={session.set.setSelectedDeliverable} previewFile={fileTabs.previewFile} modifiedFiles={session.files} workspaceName={workspaceName}
                 workspacePath={session.activeWorkspacePath} additionalFolders={session.activeWorkspaceAdditionalFolders} openFileTabs={fileTabs.openFileTabs}

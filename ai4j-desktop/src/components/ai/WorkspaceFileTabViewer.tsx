@@ -31,11 +31,11 @@ interface WorkspaceFileTabViewerProps {
   effectiveDiffPatch?: string
   workspaceName?: string
   dockWidth?: number
-  treeEntries: FileTreeEntry[]
-  expandedDirs: Record<string, FileTreeEntry[]>
-  treeLoading: boolean
-  onToggleDir: (dirPath: string) => void
-  onRefreshTree: () => void
+  treeEntries?: FileTreeEntry[]
+  expandedDirs?: Record<string, FileTreeEntry[]>
+  treeLoading?: boolean
+  onToggleDir?: (dirPath: string) => void
+  onRefreshTree?: () => void
   onOpenFile: (path: string) => void
   onToggleViewMode: (next: "code" | "diff") => void
   onRefreshFile: () => void

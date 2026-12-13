@@ -6,6 +6,7 @@ import type { MinimapCompactBoundary, MinimapTurnPair } from "@/components/ai/Co
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { modeDisplay } from "@/components/workbench/studioMeta"
 import { clearTimerRef, makeId, readStorage, readStorageJson, useLatestRef, useWindowListener, writeStorage } from "@/hooks/hookUtils"
+import { estimateTurnOffset, VIRTUALIZATION_TURN_THRESHOLD } from "@/lib/chatVirtualization"
 import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
 import { mergeTurnWithStreamingOverlay, type StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { stripMarkdownPreview } from "@/lib/trajectoryHydrator"
@@ -13,7 +14,6 @@ import { formatTokens } from "@/lib/utils"
 import { getDefaultWorkbenchPersistenceStore } from "@/lib/workbenchPersistence"
 import type { AgentMode, ChatToolCall, ChatTurn, NavPage, QuotedSnippet, RightDockTab, SideQuestionTurn, WorkbenchTab } from "@/types"
 
-const DEFAULT_VISIBLE_TURNS = 12
 const FEEDBACK_KEY = "ai4j-desktop-turn-feedback"
 const NOTIF_KEY = "ai4j-studio-desktop-notifications"
 const hasNotifApi = () => typeof window !== "undefined" && "Notification" in window
@@ -119,6 +119,7 @@ export interface UseConversationUtilsParams {
   setComposerText: (nextText: string, caretPos?: "start" | "end") => void
   setNavPage: Dispatch<SetStateAction<NavPage>>, setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   setRightDockOpen: Dispatch<SetStateAction<boolean>>, setRightDockTab: Dispatch<SetStateAction<RightDockTab>>
+  onFocusChatPane?: () => void
   showToast: (msg: string) => void
 }
 export function useConversationUtils(p: UseConversationUtilsParams) {
@@ -129,7 +130,7 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
   const prevScrollHeightRef = useRef<number | null>(null)
   const loadingOlderTimerRef = useRef<number | null>(null)
   const minimapRafRef = useRef<number | null>(null)
-  const [visibleTurnsWindow, setVisibleTurnsWindow] = useState(DEFAULT_VISIBLE_TURNS)
+  const visibleTurnsWindow = Math.max(p.turns.length, VIRTUALIZATION_TURN_THRESHOLD)
   const [loadingOlderHistory, setLoadingOlderHistory] = useState(false)
   const [showScrollDown, setShowScrollDown] = useState(false)
   const [activeMinimapTurnId, setActiveMinimapTurnId] = useState<string | null>(null)
@@ -145,7 +146,6 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
   const [sideQuestionTurns, setSideQuestionTurns] = useState<SideQuestionTurn[]>([])
   const [sideQuestionFocusSignal, setSideQuestionFocusSignal] = useState(0)
   useEffect(() => {
-    setVisibleTurnsWindow(DEFAULT_VISIBLE_TURNS)
     setLoadingOlderHistory(false)
     prevScrollHeightRef.current = null
     const savedScroll = getDefaultWorkbenchPersistenceStore().getScrollState(p.activeWorkspacePath, p.activeSessionId)
@@ -196,23 +196,38 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
     p.turns.filter((i) => (i.role === "user" || i.role === "assistant") && i.text.trim()).slice(-6)
       .map((i) => `[${i.role === "user" ? "User" : "Assistant"}]\n${i.text.trim().length > 700 ? `${i.text.trim().slice(0, 700)}…` : i.text.trim()}`).join("\n\n"), [p.turns])
   const handleJumpToTurn = useCallback((turnId: string, _pairIndex: number, anchorId?: string) => {
-    const fullIdx = latest.current.turns.findIndex((item) => item.id === turnId)
+    const curTurns = latest.current.turns
+    const fullIdx = curTurns.findIndex((item) => item.id === turnId)
     if (fullIdx < 0) return
-    const needed = latest.current.turns.length - fullIdx
-    const needsExpand = needed > visibleTurnsWindow
-    if (needsExpand) {
-      prevScrollHeightRef.current = null
-      setVisibleTurnsWindow(needed)
-    }
     isNearBottomRef.current = false
+    setShowScrollDown(true)
     setActiveMinimapTurnId(turnId)
-    const scroll = () => {
+    const scrollToMountedAnchor = () => {
       const el = chatScrollRef.current
-      const target = el && ((anchorId ? el.querySelector<HTMLElement>(`[data-steer-anchor="${escapeSelector(anchorId)}"]`) : null) ?? el.querySelector<HTMLElement>(`[data-turn-anchor="${escapeSelector(turnId)}"]`))
-      target?.scrollIntoView({ behavior: "smooth", block: "start" })
+      if (!el) return false
+      const target =
+        (anchorId ? el.querySelector<HTMLElement>(`[data-steer-anchor="${escapeSelector(anchorId)}"]`) : null) ??
+        el.querySelector<HTMLElement>(`[data-turn-anchor="${escapeSelector(turnId)}"]`)
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" })
+        return true
+      }
+      return false
     }
-    window.requestAnimationFrame(() => (needsExpand ? window.requestAnimationFrame(scroll) : scroll()))
-  }, [latest, visibleTurnsWindow])
+    if (!scrollToMountedAnchor()) {
+      const el = chatScrollRef.current
+      const est = estimateTurnOffset(curTurns, turnId)
+      if (el && est) {
+        el.scrollTop = Math.max(0, est.offsetPx)
+        el.dispatchEvent(new Event("scroll"))
+      }
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          scrollToMountedAnchor()
+        })
+      })
+    }
+  }, [latest])
 
   const stableActions = useMemo(() => ({
     sendDesktopNotification: (title: string, body: string) => {
@@ -240,15 +255,8 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
         }).catch(() => {})
       } else if (Notification.permission === "denied") latest.current.showToast(latest.current.t("appWave3.notifBlocked"))
     },
-    handleLoadOlderHistory: (scrollHeight: number) => {
-      setLoadingOlderHistory(true)
-      prevScrollHeightRef.current = scrollHeight
-      clearTimerRef(loadingOlderTimerRef)
-      loadingOlderTimerRef.current = window.setTimeout(() => {
-        setVisibleTurnsWindow((w) => w + 16)
-        setLoadingOlderHistory(false)
-        loadingOlderTimerRef.current = null
-      }, 180)
+    handleLoadOlderHistory: (_scrollHeight: number) => {
+      setLoadingOlderHistory(false)
     },
     exportConversationMarkdown: async () => {
       const cur = latest.current
@@ -304,6 +312,7 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
       const cur = latest.current
       cur.setNavPage("workbench")
       cur.setWorkbenchTab("chat")
+      cur.onFocusChatPane?.()
       const curText = cur.composerRef.current?.getSnapshot().inlineText ?? cur.composerInputRef.current
       cur.setComposerText(curText.trim() ? `${curText.trim()}\n\n${cleaned}` : cleaned, "end")
       cur.showToast(cur.t("appWave3.sentToMainComposer"))

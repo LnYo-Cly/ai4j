@@ -2,7 +2,7 @@ import {
   Archive, BellDot, BookOpen, Bot, Brain, Columns2, FileCode, FileText, GitBranch,
   MessageSquare, Puzzle, Settings, ShieldCheck, X,
 } from "lucide-react"
-import React from "react"
+import React, { useCallback } from "react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import { usePaneLayout, usePaneState, type PaneStore } from "./paneStore"
@@ -45,6 +45,24 @@ export function renderPaneIcon(kind: PaneKind, className = "h-3.5 w-3.5 shrink-0
   return <Icon className={className} />
 }
 
+export const PrimaryChatSlot = React.memo(function PrimaryChatSlot({
+  visible,
+  children,
+}: {
+  visible: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div
+      data-testid="pane-primary-chat-slot"
+      data-pane-visible={visible ? "true" : "false"}
+      className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", !visible && "hidden")}
+    >
+      {children}
+    </div>
+  )
+})
+
 /**
  * Isolated per-pane subscriber boundary: ONLY re-renders when `pane.id`'s own payload changes.
  * Sibling panes remain completely untouched during high-frequency streaming deltas.
@@ -61,14 +79,16 @@ export const IsolatedPaneHost = React.memo(function IsolatedPaneHost({
   renderPane: (ctx: IsolatedPaneRenderContext) => React.ReactNode
 }) {
   const payload = usePaneState(store, pane.id)
+  const onClose = useCallback(() => store.closePane(pane.id), [store, pane.id])
+  const onToggleSplit = useCallback(() => store.toggleSplitPane(pane.id), [store, pane.id])
   return (
     <div data-testid={`pane-host-${pane.id}`} data-pane-revision={payload.revision} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {renderPane({
         pane,
         payload,
         isSplit,
-        onClose: () => store.closePane(pane.id),
-        onToggleSplit: () => store.toggleSplitPane(pane.id),
+        onClose,
+        onToggleSplit,
       })}
     </div>
   )
@@ -89,14 +109,17 @@ export const PaneManager = React.memo(function PaneManager({
   const primaryShowsChat = activePane.id === PRIMARY_CHAT_PANE_ID
   const canSplitCurrent = layout.tabs.length > 1 && !compact
 
+  const handleSplitRatioChange = useCallback((ratio: number) => store.setSplitRatio(ratio), [store])
+  const handleResetSplitRatio = useCallback(() => store.resetSplitRatio(), [store])
+  const handleExpandSecondary = useCallback(() => store.expandSplitToFull(), [store])
+  const splitPaneId = splitPane?.id ?? null
+  const handleCloseSecondary = useCallback(() => {
+    if (splitPaneId) store.closePane(splitPaneId)
+  }, [splitPaneId, store])
+
   const primaryContent = (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div
-        data-testid="pane-primary-chat-slot"
-        className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", !primaryShowsChat && "hidden")}
-      >
-        {primaryChatNode}
-      </div>
+      <PrimaryChatSlot visible={primaryShowsChat}>{primaryChatNode}</PrimaryChatSlot>
       {!primaryShowsChat && activePane && (
         <IsolatedPaneHost store={store} pane={activePane} isSplit={false} renderPane={renderPane} />
       )}
@@ -108,7 +131,7 @@ export const PaneManager = React.memo(function PaneManager({
   ) : null
 
   return (
-    <div data-testid="pane-manager" className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+    <div data-testid="pane-manager" data-compact={compact ? "true" : "false"} className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
       {showTabBar && (
         <div
           data-testid="pane-manager-tabbar"
@@ -118,13 +141,13 @@ export const PaneManager = React.memo(function PaneManager({
         >
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
             {layout.tabs.map((tab) => {
-              const isActive = tab.id === layout.activePaneId || tab.id === layout.splitPaneId
-              const isSplitPartner = tab.id === layout.splitPaneId
+              const isSplitPartner = !compact && tab.id === layout.splitPaneId
+              const isActive = tab.id === layout.activePaneId || isSplitPartner
               return (
                 <div
                   key={tab.id}
                   className={cn(
-                    "group flex h-7 max-w-[200px] shrink-0 items-center gap-1 rounded-lg px-2 text-xs transition-colors",
+                    "group flex h-7 max-w-[200px] shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] transition-colors",
                     isActive
                       ? "bg-[var(--ai4j-surface-0)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-subtle)]"
                       : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
@@ -135,7 +158,7 @@ export const PaneManager = React.memo(function PaneManager({
                     role="tab"
                     data-testid={`pane-tab-${tab.id}`}
                     aria-selected={isActive}
-                    onClick={() => store.focusPane(tab.id)}
+                    onClick={() => store.focusPane(tab.id, { forceFull: compact })}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                   >
                     {renderPaneIcon(tab.kind)}
@@ -169,7 +192,7 @@ export const PaneManager = React.memo(function PaneManager({
               aria-pressed={Boolean(splitPane)}
               onClick={() => store.toggleSplitPane()}
               className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs transition-colors",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors",
                 splitPane
                   ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]"
                   : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
@@ -189,10 +212,10 @@ export const PaneManager = React.memo(function PaneManager({
         secondaryIcon={splitPane ? renderPaneIcon(splitPane.kind) : undefined}
         splitRatio={layout.splitRatio}
         compact={compact}
-        onSplitRatioChange={(ratio) => store.setSplitRatio(ratio)}
-        onResetSplitRatio={() => store.resetSplitRatio()}
-        onExpandSecondary={() => store.expandSplitToFull()}
-        onCloseSecondary={() => { if (splitPane) store.closePane(splitPane.id) }}
+        onSplitRatioChange={handleSplitRatioChange}
+        onResetSplitRatio={handleResetSplitRatio}
+        onExpandSecondary={handleExpandSecondary}
+        onCloseSecondary={handleCloseSecondary}
       />
     </div>
   )

@@ -16,6 +16,8 @@ import {
   appendCompactTurnIfMissing, buildCompactTurn, extractCompactInfoFromEntry,
   extractCompactInfoFromRecord, extractContextBlockFromEntry, hhmm, stripMarkdownPreview,
 } from "@/lib/trajectoryHydrator"
+import type { PaneStore } from "@/panes/paneStore"
+import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
 import type {
   AgentsSnapshot, DeliverableItem, HarnessOverview, JobsSnapshot, McpGatewaySnapshot, PendingApproval,
   PendingQuestion, PluginsPayload, RightDockTab, SessionListItem, SessionSnapshot, SessionStats,
@@ -25,6 +27,7 @@ import type { KnowledgeCitationsEventPayload } from "@/types/knowledge"
 
 export interface UseDaemonSseHandlerParams {
   client: DesktopDaemonClient, t: TFunction, session: AppSessionState, workspaceName: string
+  paneStore?: PaneStore
   handleA2uiSseEvent: (event: string, data: Record<string, unknown>) => boolean
   handleKnowledgeTurnStarted: (turnId: string, sessionId: string | null) => void
   handleKnowledgeTurnFinished: (turnId: string | null) => void
@@ -66,6 +69,29 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       if (!delta) return
       clearTurnRetryIfActive()
       streamingStore.pushDelta(`${String(d.turnId || "")}-a`, event === "assistant.delta" ? "text" : "thinking", delta)
+      const workerId = typeof d.workerId === "string" && d.workerId.trim()
+        ? d.workerId.trim()
+        : typeof d.agentId === "string" && d.agentId.trim()
+          ? d.agentId.trim()
+          : null
+      const targetPaneId = workerId ? `worker:${workerId}` : PRIMARY_CHAT_PANE_ID
+      const sid = typeof d.sessionId === "string" && d.sessionId.trim() ? d.sessionId.trim() : refs.activeSessionIdRef.current
+      cur.paneStore?.publishPaneDelta(targetPaneId, delta, {
+        sessionId: sid,
+        status: "streaming",
+        meta: { event, turnId: String(d.turnId || "") },
+      })
+    }
+    const onWorkerDelta = (d: SseData) => {
+      const delta = String(d.delta ?? d.text ?? "")
+      const workerId = String(d.workerId ?? d.agentId ?? d.id ?? "").trim()
+      if (!delta || !workerId) return
+      const sid = typeof d.sessionId === "string" && d.sessionId.trim() ? d.sessionId.trim() : refs.activeSessionIdRef.current
+      cur.paneStore?.publishPaneDelta(`worker:${workerId}`, delta, {
+        sessionId: sid,
+        status: "streaming",
+        meta: { event, workerId },
+      })
     }
     const onToolUpdate = (d: SseData) => {
       const id = `${String(d.turnId || "")}-a`
@@ -82,6 +108,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       refs.liveStatusSeqRef.current += 1
       set.setBusy(false)
       clearTurnRetryIfActive()
+      cur.paneStore?.setPanePayload(PRIMARY_CHAT_PANE_ID, { status: "error", sessionId: refs.activeSessionIdRef.current })
       set.setTurns((prev) => applyDrainedOverlaysToTurns(prev, drainMap(id)).map((item) => {
         if (!((id && item.id === id) || (!id && item.streaming))) return item
         const partial = hasPartialAssistantOutput(item)
@@ -130,6 +157,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
         if (turnId) cur.handleKnowledgeTurnStarted(`${turnId}-a`, startedSid)
         refs.liveStatusSeqRef.current += 1
         if (startedSid && startedSid !== refs.activeSessionIdRef.current) refs.activeSessionIdRef.current = startedSid
+        cur.paneStore?.setPanePayload(PRIMARY_CHAT_PANE_ID, { text: "", status: "streaming", sessionId: startedSid ?? refs.activeSessionIdRef.current })
         patchState({ busy: true, canRedo: false, interruptedTurn: null, ...(startedSid ? { activeSessionId: startedSid } : {}) })
         set.setStats((cs) => {
           refs.turnStartStatsRef.current = {
@@ -155,6 +183,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
         }
       },
       "assistant.delta": onDelta, "thinking.delta": onDelta, "reasoning.delta": onDelta,
+      "worker.delta": onWorkerDelta, "agent.delta": onWorkerDelta,
       "turn.retry": (d) => {
         const [turnId, resetPartial] = [String(d.turnId || ""), Boolean(d.resetPartial)]
         const id = turnId ? `${turnId}-a` : ""
@@ -183,6 +212,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
         refs.liveStatusSeqRef.current += 1
         set.setBusy(false)
         clearTurnRetryIfActive()
+        cur.paneStore?.setPanePayload(PRIMARY_CHAT_PANE_ID, { status: "done", sessionId: refs.activeSessionIdRef.current })
         sendDesktopNotification("AI4J Studio 回复已完成", finalOutput ? stripMarkdownPreview(finalOutput).slice(0, 120) : `${cur.workspaceName} 回合执行完成`)
         set.setTurns((prev) => applyTurnCompletedToTurns(prev, id, drained, finalOutput, directTurnUsage))
         void refreshPostTurnTelemetry(client, {
@@ -212,7 +242,24 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
         void client.getHarnessOverview().then(set.setHarnessOverview).catch(() => {})
         void cur.refreshGlobalInbox()
       },
-      "agents.updated": (d) => set.setAgentsSnapshot(d as unknown as AgentsSnapshot),
+      "agents.updated": (d) => {
+        const snap = d as unknown as AgentsSnapshot
+        set.setAgentsSnapshot(snap)
+        if (cur.paneStore && Array.isArray(snap?.activities)) {
+          for (const act of snap.activities) {
+            if (!act?.id || typeof act.liveOutput !== "string" || !act.liveOutput) continue
+            const paneId = `worker:${act.id}`
+            const prev = cur.paneStore.getPanePayload(paneId)
+            const st = (act.status || "").toLowerCase()
+            const status = st === "running" ? "streaming" : st === "failed" || st === "error" ? "error" : "done"
+            if (act.liveOutput.startsWith(prev.text) && act.liveOutput.length > prev.text.length) {
+              cur.paneStore.publishPaneDelta(paneId, act.liveOutput.slice(prev.text.length), { status })
+            } else if (act.liveOutput !== prev.text || prev.status !== status) {
+              cur.paneStore.setPanePayload(paneId, { text: act.liveOutput, status })
+            }
+          }
+        }
+      },
       "team.board.updated": (d) => patchState({ teamBoard: d as unknown as TeamBoardSnapshot, teamCollaborationEnabled: Boolean(d.enabled) }),
       "sessions.updated": (d) => { if (Array.isArray(d.sessions)) set.setSessions(d.sessions as SessionListItem[]) },
       "jobs.updated": (d) => set.setJobs(d as unknown as JobsSnapshot),

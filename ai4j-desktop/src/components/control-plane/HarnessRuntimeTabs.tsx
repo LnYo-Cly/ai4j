@@ -91,7 +91,7 @@ export function HarnessLiveFloorTab({ ctx, topBarLeft }: { ctx: HarnessSubViewCo
           onToast={onToast}
         />
       ) : viewMode === "canvas" ? (
-        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
           <OrchestrationCanvas
             agents={overview?.agents ?? null} blueprints={overview?.agentBlueprints ?? []} squadRuns={overview?.squadRuns ?? []}
             activeGoal={overview?.activeGoal} workspaceName={workspaceName} activeModel={activeModel} client={client}

@@ -1,6 +1,5 @@
 import { Maximize2, X } from "lucide-react"
-import type React from "react"
-import { useCallback, useRef, useState } from "react"
+import React, { useCallback, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import { DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, type PaneDescriptor } from "./paneTypes"
@@ -18,7 +17,7 @@ export interface SplitPaneLayoutProps {
   onCloseSecondary: () => void
 }
 
-export function SplitPaneLayout({
+export const SplitPaneLayout = React.memo(function SplitPaneLayout({
   primaryNode,
   secondaryPane,
   secondaryNode,
@@ -147,4 +146,4 @@ export function SplitPaneLayout({
       )}
     </div>
   )
-}
+})

@@ -145,7 +145,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
 
   return (
     <div ref={composerDrop.composerContainerRef} data-testid="floating-composer-card" data-slot-rev={p.slotRevision} {...composerDrop.htmlDropProps} className={cn("ai4j-composer-shell relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 focus-within:border-[var(--ai4j-accent)] sm:px-3.5 sm:pt-3 sm:pb-2.5", composerDrop.isDragOverComposer ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] ring-4 ring-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] hover:border-[var(--ai4j-border-strong)]")}>
-      {composerDrop.isDragOverComposer && <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-xs font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">{t("composer.dropFilesHint")}</div>}
+      {composerDrop.isDragOverComposer && <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-[13px] font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">{t("composer.dropFilesHint")}</div>}
       {composer.slashQuery !== null && <SlashCommandPopup query={composer.slashQuery} items={composer.filteredSlashCmds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.filteredSlashCmds.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickSlashCommand} />}
       {composer.atToken !== null && <FileMentionPopup token={composer.atToken} files={composer.atFiles} mcpResources={composer.atMcpResources} loading={composer.atLoading} activeIndex={Math.min(composer.popupIndex, Math.max(0, atPopupLen - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickMentionedFile} />}
       {composer.hashMatch !== null && composer.hashDatasets.length > 0 && <KnowledgeMentionPopup query={composer.hashMatch.query} datasets={composer.hashDatasets} mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.hashDatasets.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickKnowledgeDataset} />}
@@ -193,19 +193,19 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
             </>
           )}
           {session.planMode && (
-            <button type="button" onClick={() => void actions.handleTogglePlanMode(false)} title={t("composer.planActiveTooltip")} className="group inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-xs font-medium text-[var(--ai4j-accent)] hover:opacity-90">
+            <button type="button" onClick={() => void actions.handleTogglePlanMode(false)} title={t("composer.planActiveTooltip")} className="group inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-[13px] font-medium text-[var(--ai4j-accent)] hover:opacity-90">
               <Compass className="h-3 w-3 group-hover:hidden" /><X className="hidden h-3 w-3 group-hover:inline" /><span>{t("composer.planActiveChip")}</span>
             </button>
           )}
           {(goal.active || goal.editing) && (
             <Popover open={goal.editing ? true : undefined} onOpenChange={(o) => { if (!o && goal.editing) goal.onCancelEdit() }}>
               <PopoverTrigger asChild>
-                <button type="button" data-testid="session-goal-pill" className={cn("inline-flex h-6 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors sm:max-w-[180px]", goal.active?.status === "paused" ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]")}>
+                <button type="button" data-testid="session-goal-pill" className={cn("inline-flex h-6 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[13px] font-medium transition-colors sm:max-w-[180px]", goal.active?.status === "paused" ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]")}>
                   <Target className="h-3 w-3 shrink-0" /><span className="truncate">{goal.active?.title || t("taskGoalTray.setGoalBtn")}</span>
                   {goal.active?.maxGoalRounds ? <span className="shrink-0 font-mono opacity-75">R{goal.active.roundsStarted ?? 0}/{goal.active.maxGoalRounds}</span> : null}
                 </button>
               </PopoverTrigger>
-              <PopoverContent side="top" align="start" sideOffset={8} className="w-80 max-w-[calc(100vw-24px)] rounded-2xl p-3 text-xs">
+              <PopoverContent side="top" align="start" sideOffset={8} className="w-80 max-w-[calc(100vw-24px)] rounded-2xl p-3 text-[13px]">
                 {goal.editing ? (
                   <div className="space-y-2">
                     <input type="text" autoFocus value={goal.draft} onChange={(e) => goal.onChangeDraft(e.target.value)} {...goalIme.compositionProps} onKeyDown={(e) => {

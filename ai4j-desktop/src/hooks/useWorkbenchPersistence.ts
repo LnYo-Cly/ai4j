@@ -53,7 +53,7 @@ export function useWorkbenchPersistence(p: UseWorkbenchPersistenceParams) {
 
   const scrollTimerRef = useRef<number | null>(null)
   const pendingScrollWriteRef = useRef<PendingScrollWrite | null>(null)
-  const pendingScrollRestoreRef = useRef<{ scopeKey: string; targetTop: number; settledFrames: number } | null>(null)
+  const pendingScrollRestoreRef = useRef<{ scopeKey: string; targetTop: number; settledFrames: number; lastAppliedTop: number | null } | null>(null)
   const restoreRafRef = useRef<number | null>(null)
   const [streamMountSeq, setStreamMountSeq] = useState(0)
 
@@ -113,7 +113,7 @@ export function useWorkbenchPersistence(p: UseWorkbenchPersistenceParams) {
     if (savedScroll && !savedScroll.pinnedAtBottom && savedScroll.scrollTop > 0) {
       cur.isNearBottomRef.current = false
       cur.setShowScrollDown(true)
-      pendingScrollRestoreRef.current = { scopeKey, targetTop: savedScroll.scrollTop, settledFrames: 0 }
+      pendingScrollRestoreRef.current = { scopeKey, targetTop: savedScroll.scrollTop, settledFrames: 0, lastAppliedTop: null }
     } else {
       pendingScrollRestoreRef.current = null
     }
@@ -183,9 +183,17 @@ export function useWorkbenchPersistence(p: UseWorkbenchPersistenceParams) {
       if (el && el.scrollHeight > el.clientHeight + 4) {
         const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
         const target = Math.min(curPending.targetTop, maxTop)
+        // If restore already applied `target` and an explicit jump/scroll moved away from it, yield immediately
+        if (curPending.settledFrames > 0 && curPending.lastAppliedTop !== null && target === curPending.lastAppliedTop && Math.abs(el.scrollTop - curPending.lastAppliedTop) > 4) {
+          pendingScrollRestoreRef.current = null
+          restoreRafRef.current = null
+          return
+        }
         latest.current.isNearBottomRef.current = false
         latest.current.setShowScrollDown(el.scrollHeight - target - el.clientHeight > BOTTOM_PIN_TOLERANCE_PX)
         el.scrollTop = target
+        curPending.lastAppliedTop = target
+        el.dispatchEvent(new Event("scroll"))
         // Confirm for 2 animation frames in case lazy layout/fonts expand scrollHeight
         if (curPending.settledFrames < 2) {
           curPending.settledFrames += 1

@@ -37,6 +37,7 @@ export interface UseComposerControllerParams {
   setNavPage: Dispatch<SetStateAction<NavPage>>, setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   setRightDockTab: Dispatch<SetStateAction<RightDockTab>>, setRightDockOpen: Dispatch<SetStateAction<boolean>>
   setShowScrollDown: Dispatch<SetStateAction<boolean>>, onClearPersistedDraft?: () => void
+  onFocusChatPane?: () => void
 }
 
 const NAV_SLASH_MAP: Record<string, NavPage> = {
@@ -192,6 +193,7 @@ export function useComposerController(p: UseComposerControllerParams) {
     const openWorkbench = (tab: WorkbenchTab, extra?: () => void) => {
       p.setNavPage("workbench")
       p.setWorkbenchTab(tab)
+      if (tab === "chat") p.onFocusChatPane?.()
       extra?.()
       return true
     }
@@ -394,6 +396,7 @@ export function useComposerController(p: UseComposerControllerParams) {
       return
     }
     p.setNavPage("workbench")
+    p.onFocusChatPane?.()
     const seq = ++optSeqRef.current
     const stamp = hhmm()
     let userId = `opt-${seq}-u`

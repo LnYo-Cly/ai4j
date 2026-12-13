@@ -27,6 +27,7 @@ export interface UseSessionActionsParams {
   setPastedTexts: SetState<PastedTextChip[]>, setAttachments: SetState<TypedBlock[]>, setSideQuestionQuote: SetState<QuotedSnippet | null>
   setSideQuestionTurns: SetState<SideQuestionTurn[]>, setExpandedCompactIds: SetState<Record<string, boolean>>
   setEffortMenuOpen: SetState<boolean>, setTeamDisableConfirmOpen: SetState<boolean>, setGoalEditing: SetState<boolean>
+  onFocusChatPane?: () => void
 }
 
 const cleanInjectedText = (raw: string) => splitContextInjections(raw).cleanText
@@ -57,6 +58,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
   const openChat = () => {
     p.setNavPage("workbench")
     p.setWorkbenchTab("chat")
+    p.onFocusChatPane?.()
   }
   const bumpEpoch = () => {
     streamingStore.resetEpoch()

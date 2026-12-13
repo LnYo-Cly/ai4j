@@ -52,7 +52,7 @@ export interface ChatTurnItemProps extends ChatTurnSharedProps {
   a2uiSurfaces?: A2uiSurfaceState[]; knowledgeCitations?: KnowledgeCitationItem[]
 }
 
-const ACTION_BTN = "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-45"
+const ACTION_BTN = "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[13px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-45"
 
 function renderSkills(text: string, skills: Map<string, SkillItem>, onOpen: (p: string) => void): React.ReactNode {
   if (!skills.size || !text.includes("/")) return text
@@ -76,7 +76,7 @@ function renderUserBody(body: string, skills: Map<string, SkillItem>, onOpen: (p
     if (text) blocks.push(<div key={`t-${i}`} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{renderSkills(text, skills, onOpen)}</div>)
     if (i + 2 < parts.length) {
       const lang = parts[i + 1]?.trim()
-      blocks.push(<div key={`c-${i}`} className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-left text-xs">{lang && <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-0.5 font-mono text-[var(--ai4j-text-dim)]">{lang}</div>}<pre className="max-h-56 overflow-x-auto px-3 py-2 font-mono leading-relaxed whitespace-pre text-[var(--ai4j-text-primary)]"><code>{parts[i + 2].replace(/\n$/, "")}</code></pre></div>)
+      blocks.push(<div key={`c-${i}`} className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-left text-[13px]">{lang && <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-0.5 font-mono text-[var(--ai4j-text-dim)]">{lang}</div>}<pre className="max-h-56 overflow-x-auto px-3 py-2 font-mono leading-relaxed whitespace-pre text-[var(--ai4j-text-primary)]"><code>{parts[i + 2].replace(/\n$/, "")}</code></pre></div>)
     }
   }
   return <div className="space-y-2">{blocks}</div>
@@ -87,7 +87,7 @@ export const CompactTurnRow = React.memo(function CompactTurnRow({ turn, turnSpa
   const cp = turn.compact ?? { compactionId: turn.id, beforeTokens: 0, afterTokens: 0, summary: turn.text }
   const summary = (cp.summary || turn.text || "").trim()
   return (
-    <div className={cn(turnSpacingClass, "ai4j-turn-settled space-y-2.5 text-xs")}>
+    <div className={cn(turnSpacingClass, "ai4j-turn-settled space-y-2.5 text-[13px]")}>
       <div className="flex items-center gap-3">
         <div className="h-px flex-1 bg-[var(--ai4j-border-subtle)]" />
         <button type="button" onClick={() => onToggleCompact(turn.id)} className="inline-flex max-w-full cursor-pointer flex-wrap items-center justify-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-teal-800 shadow-2xs transition-colors hover:bg-teal-500/15 dark:text-teal-200">
@@ -150,7 +150,7 @@ export const UserTurnRow = React.memo(function UserTurnRow(p: UserTurnRowProps) 
         {body && (
           <div className="min-w-0 max-w-[88%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ai4j-text-primary)] [overflow-wrap:anywhere] sm:max-w-[82%] sm:px-4 sm:py-2.5">
             <div className={cn("relative", isFolded && "max-h-[11.5rem] overflow-hidden")}>{renderUserBody(body, p.skillsByName, p.onOpenWorkspaceFile)}{isFolded && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--ai4j-surface-2)] to-transparent" />}</div>
-            {lineCount > 8 && <button type="button" data-testid="user-turn-expand-btn" onClick={() => setExpanded((v) => !v)} className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[var(--ai4j-accent)] hover:underline">{expanded ? <><ChevronUp className="h-3.5 w-3.5" /><span>{t("turnActions.collapsePrompt")}</span></> : <><ChevronDown className="h-3.5 w-3.5" /><span>{t("turnActions.expandFullPrompt", { lines: lineCount })}</span></>}</button>}
+            {lineCount > 8 && <button type="button" data-testid="user-turn-expand-btn" onClick={() => setExpanded((v) => !v)} className="mt-1.5 inline-flex cursor-pointer items-center gap-1 text-[13px] font-medium text-[var(--ai4j-accent)] hover:underline">{expanded ? <><ChevronUp className="h-3.5 w-3.5" /><span>{t("turnActions.collapsePrompt")}</span></> : <><ChevronDown className="h-3.5 w-3.5" /><span>{t("turnActions.expandFullPrompt", { lines: lineCount })}</span></>}</button>}
           </div>
         )}
         {cleanText && (
@@ -243,7 +243,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
             role="alert"
             data-testid="turn-failure-banner"
             data-failure-kind={resolvedKind}
-            className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-xs text-[var(--ai4j-danger)]"
+            className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[13px] text-[var(--ai4j-danger)]"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -331,14 +331,14 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
           {tuTotal > 0 && (
             <Popover open={p.usageOpen} onOpenChange={(next) => { if (next !== p.usageOpen) p.onToggleUsage(turn.id) }}>
               <PopoverTrigger asChild><button type="button" data-turn-usage-popover className={cn(ACTION_BTN, p.usageOpen && "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]")}><Database className="h-3.5 w-3.5" /><span className="font-mono">{t("turnActions.usagePill", { tokens: formatTokens(tuTotal) })}</span></button></PopoverTrigger>
-              <PopoverContent data-turn-usage-popover side="top" align="start" sideOffset={8} className="w-[280px] max-w-[calc(100vw-24px)] rounded-2xl p-3.5 text-xs">
+              <PopoverContent data-turn-usage-popover side="top" align="start" sideOffset={8} className="w-[280px] max-w-[calc(100vw-24px)] rounded-2xl p-3.5 text-[13px]">
                 <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] pb-2"><span className="font-medium text-[var(--ai4j-text-primary)]">{t("turnActions.usageTitle")}</span><span className="font-mono font-semibold text-[var(--ai4j-text-primary)]">{Math.round(tuTotal).toLocaleString("en-US")} tok</span></div>
                 <div className="mt-2 space-y-1.5">{usageRows.map(([label, val, cls]) => <div key={label} className="flex items-center justify-between gap-2"><span className="shrink-0 text-[var(--ai4j-text-muted)]">{label}</span><span className={cn("min-w-0 truncate font-mono text-[var(--ai4j-text-primary)]", cls)}>{val}</span></div>)}</div>
               </PopoverContent>
             </Popover>
           )}
           <SlotListView registry={p.slotRegistry} slotId="message.assistant.actions" props={{ ...p.sharedSlotProps, turn, text: turn.text }} compact onDisablePlugin={p.onDisablePlugin} />
-          {turn.timestamp && <span className="ml-1 font-mono text-xs text-[var(--ai4j-text-dim)]">{turn.timestamp}</span>}
+          {turn.timestamp && <span className="ml-1 font-mono text-[11px] text-[var(--ai4j-text-dim)]">{turn.timestamp}</span>}
         </div>
       )}
     </div>
