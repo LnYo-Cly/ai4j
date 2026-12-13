@@ -1,6 +1,6 @@
 import { Bell, Check, ChevronRight, Globe, Languages, ShieldCheck, Smartphone, Users, X } from "lucide-react"
 import type React from "react"
-import { useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
@@ -35,11 +35,14 @@ export interface SettingsViewProps {
   modal?: boolean; onClose?: () => void
 }
 
+const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").then((m) => ({ default: m.DocSyncConflictPane })))
+const DutyGovernancePane = lazy(() => import("@/panes/DutyGovernancePane").then((m) => ({ default: m.DutyGovernancePane })))
+
 type GeneralSubTab = "general" | "appearance"
-type SystemSubTab = "doctor" | "host" | "network" | "about" | "usage"
+type SystemSubTab = "doctor" | "host" | "network" | "docsync" | "duty" | "about" | "usage"
 
 const initGeneralSub = (sec?: string | null): GeneralSubTab => (sec === SETTINGS_APPEARANCE_ID ? "appearance" : "general")
-const initSystemSub = (sec?: string | null): SystemSubTab => (sec === "host" ? "host" : sec === "network" ? "network" : sec === SETTINGS_ABOUT_ID ? "about" : sec === SETTINGS_USAGE_ID ? "usage" : "doctor")
+const initSystemSub = (sec?: string | null): SystemSubTab => (sec === "host" ? "host" : sec === "network" ? "network" : sec === "docsync" ? "docsync" : sec === "duty" ? "duty" : sec === SETTINGS_ABOUT_ID ? "about" : sec === SETTINGS_USAGE_ID ? "usage" : "doctor")
 const resolveGroup = (sec?: string | null): SettingsGroupId => (sec === "host" ? SETTINGS_SYSTEM_ID : resolveSettingsGroup(sec))
 const FIELD_INPUT_CLS = "h-[var(--ai4j-control-h)] rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] placeholder:text-[var(--ai4j-text-dim)] focus:ring-[var(--ai4j-accent)]"
 
@@ -215,11 +218,13 @@ export function SettingsView({
               </div>
             ) : nav.group === SETTINGS_REMOTE_ID ? <div className="mx-auto max-w-2xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div> : (
               <div data-testid="settings-system-panel" className="mx-auto max-w-3xl space-y-5">
-                <SettingsSectionHeader title={t("settings6.groupSystem")} actions={<SegmentedControl<SystemSubTab> size="sm" value={nav.systemSub} onValueChange={(systemSub) => setNav((p) => ({ ...p, systemSub }))} options={[{ value: "doctor", label: t("settings6.subDoctor") }, { value: "host", label: getHostLifecycleCopy(activeLocale).subTabLabel }, { value: "network", label: t("settings6.subNetwork") }, { value: "about", label: t("settings6.subAbout") }, ...(usagePanel ? [{ value: "usage" as const, label: t("settings6.subUsage") }] : [])]} />} />
+                <SettingsSectionHeader title={t("settings6.groupSystem")} actions={<SegmentedControl<SystemSubTab> size="sm" value={nav.systemSub} onValueChange={(systemSub) => setNav((p) => ({ ...p, systemSub }))} options={[{ value: "doctor", label: t("settings6.subDoctor") }, { value: "host", label: getHostLifecycleCopy(activeLocale).subTabLabel }, { value: "network", label: t("settings6.subNetwork") }, { value: "docsync", label: t("ade.archiveDocSyncBtn") }, { value: "duty", label: t("ade.archiveDutyBtn") }, { value: "about", label: t("settings6.subAbout") }, ...(usagePanel ? [{ value: "usage" as const, label: t("settings6.subUsage") }] : [])]} />} />
                 {onOpenControlPlane && <div className={SETTINGS_CARD_CLS}><SettingsRow icon={<ShieldCheck className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.controlPlaneTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-control-plane" onClick={onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>}
                 {nav.systemSub === "doctor" && <SettingsDoctorPanel activeLocale={activeLocale} doctorReport={doctor.report} doctorLoading={doctor.loading} doctorExporting={doctor.exporting} doctorExportResult={doctor.exportResult} doctorError={doctor.error} onRunChecks={() => void runDoctorChecks()} onExportDoctor={() => void handleExportDoctor()} />}
                 {nav.systemSub === "host" && <HostLifecyclePanel client={client} connected={connected} activeLocale={activeLocale} onToast={onToast} />}
                 {nav.systemSub === "network" && <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />}
+                {nav.systemSub === "docsync" && <Suspense fallback={<div className="py-8 text-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DocSyncConflictPane client={client} onToast={onToast} /></Suspense>}
+                {nav.systemSub === "duty" && <Suspense fallback={<div className="py-8 text-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DutyGovernancePane client={client} onToast={onToast} /></Suspense>}
                 {nav.systemSub === "about" && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} onToast={onToast} />}
                 {nav.systemSub === "usage" && usagePanel && <div className="-mx-[var(--ai4j-panel-px)] sm:-mx-8">{usagePanel}</div>}
               </div>

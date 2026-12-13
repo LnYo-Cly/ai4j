@@ -1,7 +1,7 @@
 import {
   ArrowLeft, BookOpen, Check, ChevronDown, Folder, Loader2, RefreshCw, Search,
 } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { AcpPresetPicker } from "@/components/control-plane/AcpPresetPicker"
@@ -46,6 +46,10 @@ export interface HarnessViewProps {
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDiff?: boolean }) => void
   onToast: (msg: string) => void
 }
+
+const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").then((m) => ({ default: m.DocSyncConflictPane })))
+const DutyGovernancePane = lazy(() => import("@/panes/DutyGovernancePane").then((m) => ({ default: m.DutyGovernancePane })))
+const FleetTopologyPane = lazy(() => import("@/panes/FleetTopologyPane").then((m) => ({ default: m.FleetTopologyPane })))
 
 const INIT_RT = { name: "", type: "acp" as "ai4j-sdk" | "acp" | "a2a", command: "opencode", args: "acp", baseUrl: "http://127.0.0.1:8090", token: "", model: "", apiKey: "" }
 const INIT_NODE = { kind: "remote" as "remote" | "edge", name: "", url: "", token: "", edgeId: "", edgeTags: "ops, gpu" }
@@ -104,7 +108,7 @@ export function HarnessView(props: HarnessViewProps) {
     nav === "overview" ? "overview"
       : nav === "work" ? "work"
         : nav === "live" || nav === "agentSquad" || nav === "providers" ? "runtime"
-          : nav === "approvals" || nav === "ledger" ? "governance"
+          : nav === "approvals" || nav === "ledger" || nav === "duty" ? "governance"
             : "system"
 
   const primaryNavItems = useMemo(
@@ -278,26 +282,29 @@ export function HarnessView(props: HarnessViewProps) {
         )}
         {!showSkeleton && primarySection === "governance" && (
           <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
-            <SegmentedControl<"approvals" | "ledger">
+            <SegmentedControl<"approvals" | "ledger" | "duty">
               size="sm"
-              value={nav === "ledger" ? "ledger" : "approvals"}
+              value={nav === "ledger" || nav === "duty" ? nav : "approvals"}
               onValueChange={(next) => setNav(next)}
               options={[
                 { value: "approvals", label: t("harness.nav.approvals.title"), count: attentionCount || undefined },
                 { value: "ledger", label: t("harness.nav.ledger.title"), count: (overview?.decisions?.length ?? 0) + (overview?.facts?.length ?? 0) },
+                { value: "duty", label: t("ade.archiveDutyBtn") },
               ]}
             />
           </div>
         )}
         {!showSkeleton && primarySection === "system" && (
           <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
-            <SegmentedControl<"system" | "center" | "presets">
+            <SegmentedControl<"system" | "topology" | "docsync" | "center" | "presets">
               size="sm"
               testIdPrefix="harness-subnav"
-              value={nav === "center" || nav === "presets" ? nav : "system"}
+              value={nav === "center" || nav === "presets" || nav === "topology" || nav === "docsync" ? nav : "system"}
               onValueChange={(next) => setNav(next)}
               options={[
                 { value: "system", label: t("harness.nav.system.title") },
+                { value: "topology", label: t("ade.archiveFleetBtn") },
+                { value: "docsync", label: t("ade.archiveDocSyncBtn") },
                 { value: "center", label: t("harness.nav.centerShort") },
                 { value: "presets", label: t("harness.nav.presets.title"), count: (overview?.presets?.length ?? 0) + (overview?.verticalCatalog?.length ?? 0) || undefined },
               ]}
@@ -322,6 +329,9 @@ export function HarnessView(props: HarnessViewProps) {
           : nav === "live" ? <HarnessLiveFloorTab ctx={subCtx} topBarLeft={runtimeSubSwitcher} />
           : nav === "approvals" ? <HarnessApprovalsTab ctx={subCtx} />
           : nav === "ledger" ? <HarnessLedgerTab ctx={subCtx} />
+          : nav === "duty" ? <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DutyGovernancePane client={client} onToast={props.onToast} /></Suspense>
+          : nav === "topology" ? <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><FleetTopologyPane client={client} onToast={props.onToast} /></Suspense>
+          : nav === "docsync" ? <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DocSyncConflictPane client={client} onToast={props.onToast} /></Suspense>
           : nav === "agentSquad" ? <HarnessAgentSquadTab ctx={subCtx} initialSelectedAgentId={focusedAgentId} />
           : nav === "providers" ? <HarnessProvidersTab ctx={subCtx} />
           : nav === "presets" ? <HarnessPresetsTab ctx={subCtx} />

@@ -4,7 +4,7 @@ import type { HarnessOverview, ProviderConfigSnapshot, RemoteNodeConnection } fr
 
 export type HarnessNavId =
   | "overview" | "center" | "work" | "live" | "approvals"
-  | "ledger" | "agentSquad" | "providers" | "presets" | "system"
+  | "ledger" | "duty" | "agentSquad" | "providers" | "presets" | "topology" | "docsync" | "system"
 
 const VERTICAL_PAIRS: Record<string, [string, string]> = {
   coding: ["研发", "Coding"], standard: ["研发", "Coding"], fix: ["修复", "Fix"],

@@ -6,9 +6,10 @@ import { dockTrajectoryEn } from "./viewsDockTrajectory"
 import { icebergEn } from "./viewsIceberg"
 import { pluginsStatsEn } from "./viewsPluginsStats"
 import { settingsModelsEn } from "./viewsSettingsModels"
+import { adeFinalEn } from "./viewsAdeFinal"
 import { workspaceFoldersEn } from "./viewsWorkspace"
 
 export const en = {
   ...coreCommonEn, ...coreHarnessEn, ...centerEn, ...settingsModelsEn,
-  ...pluginsStatsEn, ...dockTrajectoryEn, ...workspaceFoldersEn, ...decisionsEn, ...icebergEn,
+  ...pluginsStatsEn, ...dockTrajectoryEn, ...workspaceFoldersEn, ...decisionsEn, ...icebergEn, ...adeFinalEn,
 } as const
