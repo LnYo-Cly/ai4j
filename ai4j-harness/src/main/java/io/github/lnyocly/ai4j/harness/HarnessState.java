@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.harness;
 
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
+import io.github.lnyocly.ai4j.harness.auth.DelegatedExecutionTokenRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
 import io.github.lnyocly.ai4j.harness.dispatch.SquadPackageRecord;
@@ -108,6 +109,8 @@ public class HarnessState {
     private Map<String, DecisionsProviderRecord> decisionsProviders = new LinkedHashMap<String, DecisionsProviderRecord>();
     private DecisionsSettingsRecord decisionsSettings;
     @Builder.Default
+    private Map<String, DelegatedExecutionTokenRecord> delegatedTokens = new LinkedHashMap<String, DelegatedExecutionTokenRecord>();
+    @Builder.Default
     private Map<String, String> idempotency = new LinkedHashMap<String, String>();
     @Builder.Default
     private List<HarnessEventRecord> events = new ArrayList<HarnessEventRecord>();
@@ -167,6 +170,7 @@ public class HarnessState {
         if (learnedRules == null) learnedRules = new LinkedHashMap<String, HarnessRule>();
         if (decisionsProviders == null) decisionsProviders = new LinkedHashMap<String, DecisionsProviderRecord>();
         if (decisionsSettings != null) decisionsSettings.ensureDefaults();
+        if (delegatedTokens == null) delegatedTokens = new LinkedHashMap<String, DelegatedExecutionTokenRecord>();
         if (idempotency == null) idempotency = new LinkedHashMap<String, String>();
         if (events == null) events = new ArrayList<HarnessEventRecord>();
     }

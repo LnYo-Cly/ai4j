@@ -125,30 +125,30 @@ public interface HarnessContract {
     }
 
     default boolean mayApprove(HarnessActor actor, SubmissionRecord submission) {
-        return actor != null && !actor.isAgent();
+        return actor != null && (actor.isHumanOrOwner() || actor.isSystem());
     }
 
     default boolean mayComplete(HarnessActor actor, SubmissionRecord submission) {
-        return actor != null && !actor.isAgent();
+        return actor != null && (actor.isHumanOrOwner() || actor.isSystem());
     }
 
     /**
-     * Allows a non-Agent actor to resolve an execution that became UNKNOWN
-     * after its lease expired. Reconciliation is intentionally separate from
-     * normal Agent execution because the external side effect may already
-     * have happened.
+     * Allows a whitelisted human/owner (or system) principal to resolve an execution
+     * that became UNKNOWN after its lease expired. Reconciliation is intentionally
+     * separate from normal Agent/Worker execution because the external side effect
+     * may already have happened.
      */
     default boolean mayReconcile(HarnessActor actor,
                                  ExecutionRecord execution,
                                  ExecutionStatus resolution) {
-        return actor != null && !actor.isAgent();
+        return actor != null && (actor.isHumanOrOwner() || actor.isSystem());
     }
 
     /** External side-effect lookup may reconcile a durable tool invocation. */
     default boolean mayReconcileToolInvocation(HarnessActor actor,
                                                 ToolInvocationRecord invocation,
                                                 ToolInvocationStatus resolution) {
-        return actor != null && !actor.isAgent();
+        return actor != null && (actor.isHumanOrOwner() || actor.isSystem());
     }
 
     /**
@@ -343,30 +343,30 @@ public interface HarnessContract {
 
                 @Override
                 public boolean mayApprove(HarnessActor actor, SubmissionRecord submission) {
-                    return actor != null && (!actor.isAgent())
-                            && (systemApproval || !actor.isSystem());
+                    return actor != null && (actor.isHumanOrOwner()
+                            || (systemApproval && actor.isSystem()));
                 }
 
                 @Override
                 public boolean mayComplete(HarnessActor actor, SubmissionRecord submission) {
-                    return actor != null && (!actor.isAgent())
-                            && (systemCompletion || !actor.isSystem());
+                    return actor != null && (actor.isHumanOrOwner()
+                            || (systemCompletion && actor.isSystem()));
                 }
 
                 @Override
                 public boolean mayReconcile(HarnessActor actor,
                                             ExecutionRecord execution,
                                             ExecutionStatus resolution) {
-                    return actor != null && (!actor.isAgent())
-                            && (systemReconciliation || !actor.isSystem());
+                    return actor != null && (actor.isHumanOrOwner()
+                            || (systemReconciliation && actor.isSystem()));
                 }
 
                 @Override
                 public boolean mayReconcileToolInvocation(HarnessActor actor,
                                                           ToolInvocationRecord invocation,
                                                           ToolInvocationStatus resolution) {
-                    return actor != null && (!actor.isAgent())
-                            && (systemReconciliation || !actor.isSystem());
+                    return actor != null && (actor.isHumanOrOwner()
+                            || (systemReconciliation && actor.isSystem()));
                 }
 
                 @Override

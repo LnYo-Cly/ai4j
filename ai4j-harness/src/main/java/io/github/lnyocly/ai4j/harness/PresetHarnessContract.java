@@ -82,6 +82,11 @@ public final class PresetHarnessContract implements HarnessContract {
     }
 
     @Override
+    public boolean requiresIndependentReview(TaskRecord task, SubmissionRecord submission) {
+        return resolve(task).requiresIndependentReview(task, submission);
+    }
+
+    @Override
     public boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
         return resolve(task).requiresCompletionEvidence(task, submission);
     }

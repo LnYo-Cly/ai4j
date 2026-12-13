@@ -26,7 +26,7 @@ import java.util.Locale;
 public final class KernelGovernanceGuard {
 
     private static final String[] ACTOR_PREFIXES = new String[]{
-            "human:", "owner:", "agent:", "worker:", "user:", "fleet-node:", "fleet-worker:"
+            "human:", "owner:", "agent:", "worker:", "user:", "system:", "unknown:", "fleet-node:", "fleet-worker:"
     };
 
     private KernelGovernanceGuard() {
@@ -171,13 +171,20 @@ public final class KernelGovernanceGuard {
     }
 
     private static String stripActorPrefix(String value) {
-        String lower = value.toLowerCase(Locale.ROOT);
-        for (String prefix : ACTOR_PREFIXES) {
-            if (lower.startsWith(prefix)) {
-                return value.substring(prefix.length()).trim();
+        String current = value.trim();
+        boolean stripped = true;
+        while (stripped && !current.isEmpty()) {
+            stripped = false;
+            String lower = current.toLowerCase(Locale.ROOT);
+            for (String prefix : ACTOR_PREFIXES) {
+                if (lower.startsWith(prefix)) {
+                    current = current.substring(prefix.length()).trim();
+                    stripped = true;
+                    break;
+                }
             }
         }
-        return value;
+        return current;
     }
 
     private static final class GuardedAuthorizer implements HarnessAuthorizer {

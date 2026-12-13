@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.harness;
 
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
+import io.github.lnyocly.ai4j.harness.auth.DelegatedExecutionTokenRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
 import io.github.lnyocly.ai4j.harness.dispatch.SquadPackageRecord;
@@ -48,6 +49,7 @@ public final class HarnessEntityIndex {
     static final String TYPE_RULE = "RULE";
     static final String TYPE_DECISIONS_PROVIDER = "DECISIONS_PROVIDER";
     static final String TYPE_DECISIONS_SETTINGS = "DECISIONS_SETTINGS";
+    public static final String TYPE_DELEGATED_TOKEN = "DELEGATED_TOKEN";
     static final String TYPE_SESSION = "SESSION";
     static final String TYPE_IDEMPOTENCY = "IDEMPOTENCY";
 
@@ -275,6 +277,38 @@ public final class HarnessEntityIndex {
                 null, null, null, r.getDefaultProviderId(), mode, r.getUpdatedAtEpochMs(), r);
     }
 
+    public static HarnessEntityRecord fromDelegatedToken(String tenantId, String harnessId, DelegatedExecutionTokenRecord r) {
+        return record(tenantId, harnessId, TYPE_DELEGATED_TOKEN, r.getTokenId(), Math.max(1L, r.getVersion()),
+                r.getScopeKey(), r.getTaskId(), r.getExecutionId(), r.getRuntimeSessionId(),
+                r.isRevoked() ? "REVOKED" : "ACTIVE",
+                Math.max(r.getIssuedAtEpochMs(), r.getRevokedAtEpochMs()), r);
+    }
+
+    static void extractDelegatedTokens(String harnessId,
+                                       HarnessState state,
+                                       Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> target) {
+        if (state == null || state.getDelegatedTokens() == null) {
+            return;
+        }
+        for (DelegatedExecutionTokenRecord r : state.getDelegatedTokens().values()) {
+            if (r != null && r.getTokenId() != null) {
+                put(target, fromDelegatedToken(null, harnessId, r));
+            }
+        }
+    }
+
+    static boolean applyDelegatedToken(HarnessState state, String id, String json) {
+        DelegatedExecutionTokenRecord r = HarnessJson.fromJson(json, DelegatedExecutionTokenRecord.class);
+        if (r == null) {
+            return false;
+        }
+        if (r.getTokenId() == null) {
+            r.setTokenId(id);
+        }
+        state.getDelegatedTokens().put(id, r);
+        return true;
+    }
+
     static HarnessEntityRecord fromSession(String tenantId, String harnessId, String sessionId, AgentSessionSnapshot r) {
         long updatedAt = r.getMetadata() == null ? 0L : r.getMetadata().getUpdatedAtEpochMs();
         return record(tenantId, harnessId, TYPE_SESSION, sessionId, 1L,
@@ -461,6 +495,9 @@ public final class HarnessEntityIndex {
         if (state.getDecisionsSettings() != null) {
             put(result, fromDecisionsSettings(tenantId, harnessId, state.getDecisionsSettings()));
         }
+        for (DelegatedExecutionTokenRecord r : state.getDelegatedTokens().values()) {
+            if (r != null && r.getTokenId() != null) put(result, fromDelegatedToken(tenantId, harnessId, r));
+        }
         for (Map.Entry<String, AgentSessionSnapshot> entry : state.getSessions().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null) {
                 put(result, fromSession(tenantId, harnessId, entry.getKey(), entry.getValue()));
@@ -544,6 +581,7 @@ public final class HarnessEntityIndex {
         if (TYPE_RULE.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("decisionId")));
         if (TYPE_DECISIONS_PROVIDER.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("vendor")));
         if (TYPE_DECISIONS_SETTINGS.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("defaultProviderId")));
+        if (TYPE_DELEGATED_TOKEN.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("runtimeSessionId")));
         if (TYPE_SESSION.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("runId")));
         if (TYPE_IDEMPOTENCY.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("targetId")));
         return null;

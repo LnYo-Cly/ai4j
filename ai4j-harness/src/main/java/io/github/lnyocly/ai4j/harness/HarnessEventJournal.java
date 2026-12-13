@@ -157,11 +157,11 @@ public final class HarnessEventJournal {
         return fallbackEpochFence.copy();
     }
 
-    HarnessEventRecord addEvent(HarnessState state,
-                                String type,
-                                String entityId,
-                                HarnessActor actor,
-                                Map<String, Object> payload) {
+    public HarnessEventRecord addEvent(HarnessState state,
+                                       String type,
+                                       String entityId,
+                                       HarnessActor actor,
+                                       Map<String, Object> payload) {
         List<HarnessEventRecord> events = state.getEvents();
         long sequence = 1L;
         if (events != null && !events.isEmpty()) {

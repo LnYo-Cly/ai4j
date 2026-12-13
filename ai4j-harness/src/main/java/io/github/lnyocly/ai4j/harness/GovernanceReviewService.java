@@ -66,11 +66,7 @@ public final class GovernanceReviewService {
                         task, submission, currentSub, spec.getExpectedSubmissionVersion(), spec.getSubmissionDigest());
                 ExecutionRecord execution = submission.getExecutionId() == null
                         ? null : state.getExecutions().get(submission.getExecutionId());
-                if (contract.requiresIndependentReview(task, submission)
-                        && VersionedGovernanceSupport.isSelfReview(effectiveActor, submission, execution)) {
-                    throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
-                            "actor is not allowed to self-review their own submission; an independent reviewer is required");
-                }
+                VersionedGovernanceSupport.assertIndependentReviewer(contract, task, submission, execution, effectiveActor);
                 String actualDigest = ensureSubmissionDigest(submission);
                 List<ReviewFinding> findings = normalizeFindings(spec.getFindings());
                 String reviewId = HarnessSupport.valueOrGenerated(spec.getReviewId(), "exrev_");
@@ -111,10 +107,10 @@ public final class GovernanceReviewService {
             throw new HarnessValidationException("content-pinned consent specification is required");
         }
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent() || !effectiveActor.isHumanOrOwner()) {
+        if (!effectiveActor.isHumanOrOwner()) {
             throw new HarnessValidationException(ERROR_CONSENT_AGENT_FORBIDDEN,
                     "protocol violation: only a human or owner principal may sign ContentPinnedConsent, rejected actor "
-                            + effectiveActor.getKind() + ":" + effectiveActor.getId());
+                            + effectiveActor.resolveKind().wireValue() + ":" + effectiveActor.getId());
         }
         final String submissionId = HarnessSupport.requireText(spec.getSubmissionId(), "submission id");
         final String pinnedDigest = HarnessSupport.requireText(spec.getSubmissionDigest(), "submissionDigest");
@@ -131,6 +127,8 @@ public final class GovernanceReviewService {
                         ? null : state.getSubmissions().get(task.getSubmissionId());
                 VersionedGovernanceSupport.assertCurrentSubmission(
                         task, submission, currentSub, spec.getExpectedSubmissionVersion(), pinnedDigest);
+                ExecutionRecord execution = submission.getExecutionId() == null ? null : state.getExecutions().get(submission.getExecutionId());
+                VersionedGovernanceSupport.assertIndependentApprover(contract, task, submission, execution, effectiveActor, "grant consent on");
                 ensureSubmissionDigest(submission);
                 List<FindingDisposition> dispositions = normalizeDispositions(spec.getDispositions());
                 if (spec.isApproved()) {
@@ -219,9 +217,9 @@ public final class GovernanceReviewService {
         }
         final String gateName = HarnessSupport.requireText(spec.getGateName(), "witness gate name");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent()) {
+        if (!effectiveActor.isPrivilegedSupervisor(true) && !effectiveActor.isWorker()) {
             throw new HarnessValidationException(
-                    "an Agent cannot execute an independent Witness gate run; host/system/human witness principal required");
+                    "an Agent or unknown actor cannot execute an independent Witness gate run; host/system/human witness principal required");
         }
 
         WitnessRequest request = WitnessRequest.builder()

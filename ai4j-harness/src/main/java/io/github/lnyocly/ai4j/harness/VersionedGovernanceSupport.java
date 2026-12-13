@@ -36,7 +36,7 @@ public final class VersionedGovernanceSupport {
             "Artifact exists only on the originating machine. Upload to Hub, push branch, or export patch to share.";
 
     private static final String[] ACTOR_PREFIXES = new String[]{
-            "human:", "owner:", "agent:", "worker:", "user:", "system:", "fleet-node:", "fleet-worker:"
+            "human:", "owner:", "agent:", "worker:", "user:", "system:", "unknown:", "fleet-node:", "fleet-worker:"
     };
 
     private static final Pattern WINDOWS_LOCAL_PATH = Pattern.compile("^[A-Za-z]:[\\\\/].*");
@@ -45,8 +45,46 @@ public final class VersionedGovernanceSupport {
     }
 
     /**
+     * Enforces independent review separation and rejects {@code UNKNOWN} / {@code WORKER} actors.
+     */
+    public static void assertIndependentReviewer(HarnessContract contract,
+                                                 TaskRecord task,
+                                                 SubmissionRecord submission,
+                                                 ExecutionRecord execution,
+                                                 HarnessActor reviewer) {
+        if (contract != null && contract.requiresIndependentReview(task, submission)
+                && isSelfReview(reviewer, submission, execution)) {
+            throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                    "actor is not allowed to self-review their own submission; an independent reviewer is required");
+        }
+        if (reviewer == null || reviewer.isUnknown() || reviewer.isWorker()) {
+            throw new HarnessValidationException(
+                    "actor kind " + (reviewer == null ? "null" : reviewer.resolveKind().wireValue())
+                            + " is not allowed to review this submission");
+        }
+    }
+
+    /**
+     * Enforces submitter vs approver/consenter separation when independent review is required.
+     */
+    public static void assertIndependentApprover(HarnessContract contract,
+                                                 TaskRecord task,
+                                                 SubmissionRecord submission,
+                                                 ExecutionRecord execution,
+                                                 HarnessActor approver,
+                                                 String actionLabel) {
+        if (contract != null && contract.requiresIndependentReview(task, submission)
+                && isSelfReview(approver, submission, execution)) {
+            throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                    "actor is not allowed to " + actionLabel
+                            + " their own submission; an independent approver is required");
+        }
+    }
+
+    /**
      * Returns {@code true} when {@code reviewer} matches the submission submitter or
-     * execution owner (covers both {@code agent:*} and {@code human:*}/{@code owner:*}).
+     * execution owner (covers {@code agent:*}, {@code worker:*}, {@code human:*}, {@code owner:*},
+     * and unrecognized/unknown actor kinds).
      */
     public static boolean isSelfReview(HarnessActor reviewer,
                                        SubmissionRecord submission,
@@ -54,14 +92,15 @@ public final class VersionedGovernanceSupport {
         if (reviewer == null || submission == null) {
             return false;
         }
-        String reviewerId = HarnessSupport.trimToNull(reviewer.getId());
+        String reviewerId = canonicalActorId(reviewer);
         if (reviewerId == null) {
             return false;
         }
         String reviewerKey = actorKeyOrId(reviewer);
         if (submission.getSubmitter() != null) {
+            String submitterId = canonicalActorId(submission.getSubmitter());
             if (isSameActorIdentity(reviewerKey, actorKeyOrId(submission.getSubmitter()))
-                    || isSameActorIdentity(reviewerId, submission.getSubmitter().getId())) {
+                    || isSameActorIdentity(reviewerId, submitterId)) {
                 return true;
             }
         }
@@ -96,14 +135,20 @@ public final class VersionedGovernanceSupport {
         if (value == null) {
             return "";
         }
-        String trimmed = value.trim();
-        String lower = trimmed.toLowerCase(Locale.ROOT);
-        for (String prefix : ACTOR_PREFIXES) {
-            if (lower.startsWith(prefix)) {
-                return trimmed.substring(prefix.length()).trim();
+        String current = value.trim();
+        boolean stripped = true;
+        while (stripped && !current.isEmpty()) {
+            stripped = false;
+            String lower = current.toLowerCase(Locale.ROOT);
+            for (String prefix : ACTOR_PREFIXES) {
+                if (lower.startsWith(prefix)) {
+                    current = current.substring(prefix.length()).trim();
+                    stripped = true;
+                    break;
+                }
             }
         }
-        return trimmed;
+        return current;
     }
 
     /**
@@ -412,7 +457,7 @@ public final class VersionedGovernanceSupport {
         return trimmed.length() <= 12 ? trimmed : trimmed.substring(0, 12);
     }
 
-    private static String actorKeyOrId(HarnessActor actor) {
+    private static String canonicalActorId(HarnessActor actor) {
         if (actor == null) {
             return null;
         }
@@ -420,8 +465,26 @@ public final class VersionedGovernanceSupport {
         if (id == null) {
             return null;
         }
-        String kind = HarnessSupport.trimToNull(actor.getKind());
-        return kind == null ? id : kind + ":" + id;
+        String rawKind = HarnessSupport.trimToNull(actor.getKind());
+        if (rawKind != null) {
+            String rawPrefix = rawKind.toLowerCase(Locale.ROOT) + ":";
+            if (id.toLowerCase(Locale.ROOT).startsWith(rawPrefix)) {
+                id = id.substring(rawPrefix.length()).trim();
+            }
+        }
+        String stripped = stripActorPrefix(id);
+        return stripped.isEmpty() ? null : stripped;
+    }
+
+    private static String actorKeyOrId(HarnessActor actor) {
+        if (actor == null) {
+            return null;
+        }
+        String id = canonicalActorId(actor);
+        if (id == null) {
+            return null;
+        }
+        return actor.resolveKind().wireValue() + ":" + id;
     }
 
     @Data

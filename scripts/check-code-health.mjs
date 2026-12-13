@@ -5,8 +5,10 @@
  * Enforces:
  * 1. File-size ceilings for all new files (TS/TSX <= 600 lines, Java main <= 800 lines)
  * 2. Strict Ratchet Baseline for grandfathered large files (can shrink, NEVER grow!)
- * 3. Frontend layering boundaries (`src/lib` & `src/api` cannot import `@/components` or `@/App`)
- * 4. Hygiene rules (no hardcoded developer local paths, no hardcoded API secrets, no console.log spam)
+ * 3. Direct `.getStore()` call ratchet in Java main files (no new callers, existing files never grow!)
+ * 4. Desktop `text-[12px]` density ratchet in `ai4j-desktop/src/` TS/TSX files (never grows!)
+ * 5. Frontend layering boundaries (`src/lib`, `src/api` & `src/a2ui` cannot import `@/components` or `@/App`)
+ * 6. Hygiene rules (no hardcoded developer local paths, no hardcoded API secrets, no console.log spam)
  *
  * Usage:
  *   node scripts/check-code-health.mjs                  # Verify (CI / pre-commit gate)
@@ -32,21 +34,29 @@ const LIMITS = {
   java: 800,
 }
 
-const SKIP_DIRS = new Set([
-  ".git",
+// Directories skipped ONLY at repository root (never skip nested packages like `.../io/.../harness/`)
+const ROOT_SKIP_DIRS = new Set([
   ".harness",
   ".worktrees",
   "harness",
+  "docs-site",
+  "ai4j-flowgram-webapp-demo",
+  "archify",
+])
+
+// Build/dependency/VCS directories skipped at any depth
+const SKIP_DIRS = new Set([
+  ".git",
   "node_modules",
   "target",
   "dist",
   "build",
   "runtime",
   ".docusaurus",
-  "docs-site",
-  "ai4j-flowgram-webapp-demo",
-  "archify",
 ])
+
+const GET_STORE_CALL_RE = /\.getStore\s*\(\s*\)/g
+const DESKTOP_TEXT_12_RE = /text-\[12px\]/g
 
 const SECRET_PATTERNS = [
   { name: "OpenAI/Anthropic-like key", re: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/ },
@@ -60,18 +70,25 @@ const LOCAL_PATH_PATTERNS = [
   { name: "Hardcoded local repo path", re: /[A-Za-z]:\\My_Project\\/ },
 ]
 
-function walkFiles(dir, out = []) {
+function walkFiles(dir, out = [], isRoot = true) {
   if (!fs.existsSync(dir)) return out
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue
+    if (isRoot && entry.isDirectory() && ROOT_SKIP_DIRS.has(entry.name)) continue
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      walkFiles(full, out)
+      walkFiles(full, out, false)
     } else if (entry.isFile()) {
       out.push(full)
     }
   }
   return out
+}
+
+function countMatches(content, regex) {
+  if (!content) return 0
+  const matches = content.match(regex)
+  return matches ? matches.length : 0
 }
 
 function toRel(fullPath) {
@@ -85,7 +102,7 @@ function countLines(content) {
 
 function loadBaseline() {
   if (!fs.existsSync(BASELINE_PATH)) {
-    return { version: 1, limits: LIMITS, files: {} }
+    return { version: 2, limits: LIMITS, files: {}, getStoreCalls: {}, desktopText12Count: 0 }
   }
   return JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8"))
 }
@@ -109,9 +126,13 @@ function emitNotice(file, message) {
 function main() {
   const baseline = loadBaseline()
   const baselineFiles = baseline.files || {}
+  const baselineGetStoreCalls = baseline.getStoreCalls || {}
+  const baselineDesktopText12 = baseline.desktopText12Count
   const violations = []
   const ratchetTips = []
   const currentLargeFiles = {}
+  const currentGetStoreCalls = {}
+  let currentDesktopText12Count = 0
 
   const allFiles = walkFiles(REPO_ROOT)
   let checkedTs = 0
@@ -119,10 +140,15 @@ function main() {
 
   for (const fullPath of allFiles) {
     const rel = toRel(fullPath)
-    const isDesktopTs =
-      (rel.startsWith("ai4j-desktop/src/") || rel.startsWith("ai4j-tui/src/")) &&
+    const isDesktopSrcTs =
+      rel.startsWith("ai4j-desktop/src/") &&
       (rel.endsWith(".ts") || rel.endsWith(".tsx")) &&
       !rel.endsWith(".d.ts")
+    const isDesktopTs =
+      (isDesktopSrcTs ||
+        (rel.startsWith("ai4j-tui/src/") &&
+          (rel.endsWith(".ts") || rel.endsWith(".tsx")) &&
+          !rel.endsWith(".d.ts")))
     const isJavaMain = rel.includes("/src/main/java/") && rel.endsWith(".java")
 
     if (!isDesktopTs && !isJavaMain) continue
@@ -159,6 +185,41 @@ function main() {
         file: rel,
         message: `Now ${lines} lines (under ${limit} limit)! Run \`--update-baseline\` to graduate it off the legacy list.`,
       })
+    }
+
+    // 1b. Direct `.getStore()` call ratchet in Java main files (no new callers, listed files never grow)
+    if (isJavaMain) {
+      const storeCalls = countMatches(content, GET_STORE_CALL_RE)
+      if (storeCalls > 0) {
+        currentGetStoreCalls[rel] = storeCalls
+        const allowedCalls = baselineGetStoreCalls[rel]
+        if (allowedCalls === undefined) {
+          violations.push({
+            file: rel,
+            message: `New/unlisted file calls \`.getStore()\` (${storeCalls}x). Direct store access is banned; route through typed command/query APIs.`,
+          })
+        } else if (storeCalls > allowedCalls) {
+          violations.push({
+            file: rel,
+            message: `Direct \`.getStore()\` calls grew from ${allowedCalls} -> ${storeCalls} (+${storeCalls - allowedCalls}). Ratchet rule forbids adding \`.getStore()\` calls.`,
+          })
+        } else if (storeCalls < allowedCalls) {
+          ratchetTips.push({
+            file: rel,
+            message: `Reduced \`.getStore()\` calls from ${allowedCalls} -> ${storeCalls} (-${allowedCalls - storeCalls})! Run \`--update-baseline\` to lock in the lower ceiling.`,
+          })
+        }
+      } else if (baselineGetStoreCalls[rel] !== undefined) {
+        ratchetTips.push({
+          file: rel,
+          message: `Eliminated all \`.getStore()\` calls! Run \`--update-baseline\` to remove it from the legacy list.`,
+        })
+      }
+    }
+
+    // 1c. Desktop `text-[12px]` density count accumulator
+    if (isDesktopSrcTs) {
+      currentDesktopText12Count += countMatches(content, DESKTOP_TEXT_12_RE)
     }
 
     // 2. Frontend layering boundary guard: src/lib, src/api & src/a2ui must never import UI components or App
@@ -208,36 +269,81 @@ function main() {
     }
   }
 
+  // 1d. Desktop `text-[12px]` total density ratchet check
+  if (typeof baselineDesktopText12 !== "number") {
+    violations.push({
+      file: "scripts/code-health-baseline.json",
+      message: `Missing numeric \`desktopText12Count\` baseline (current count: ${currentDesktopText12Count}).`,
+    })
+  } else if (currentDesktopText12Count > baselineDesktopText12) {
+    violations.push({
+      file: "ai4j-desktop/src/",
+      message: `Total \`text-[12px]\` count grew from ${baselineDesktopText12} -> ${currentDesktopText12Count} (+${currentDesktopText12Count - baselineDesktopText12}). Ratchet rule forbids increasing \`text-[12px]\` density.`,
+    })
+  } else if (baselineDesktopText12 - currentDesktopText12Count >= 10) {
+    ratchetTips.push({
+      file: "ai4j-desktop/src/",
+      message: `Total \`text-[12px]\` count shrank from ${baselineDesktopText12} -> ${currentDesktopText12Count} (-${baselineDesktopText12 - currentDesktopText12Count})! Run \`--update-baseline\` to lock in the lower ceiling.`,
+    })
+  }
+
   if (UPDATE_BASELINE) {
     const nextFiles = {}
     const sortedKeys = Object.keys(currentLargeFiles).sort()
     for (const key of sortedKeys) {
       const cur = currentLargeFiles[key]
       const prev = baselineFiles[key]
-      if (!ALLOW_RAISE && prev !== undefined && cur > prev) {
+      if (!ALLOW_RAISE && (prev === undefined || cur > prev)) {
         console.error(
-          `Refusing to raise baseline for ${key} (${prev} -> ${cur}). Pass --allow-raise only if explicitly justified.`,
+          `Refusing to raise/add file-size baseline for ${key} (${prev ?? "unlisted"} -> ${cur}). Pass --allow-raise only if explicitly justified.`,
         )
         process.exit(1)
       }
       nextFiles[key] = cur
     }
+    const nextGetStoreCalls = {}
+    const sortedStoreKeys = Object.keys(currentGetStoreCalls).sort()
+    for (const key of sortedStoreKeys) {
+      const cur = currentGetStoreCalls[key]
+      const prev = baselineGetStoreCalls[key]
+      if (!ALLOW_RAISE && (prev === undefined || cur > prev)) {
+        console.error(
+          `Refusing to raise/add getStoreCalls baseline for ${key} (${prev ?? "unlisted"} -> ${cur}). Pass --allow-raise only if explicitly justified.`,
+        )
+        process.exit(1)
+      }
+      nextGetStoreCalls[key] = cur
+    }
+    if (
+      !ALLOW_RAISE &&
+      typeof baselineDesktopText12 === "number" &&
+      currentDesktopText12Count > baselineDesktopText12
+    ) {
+      console.error(
+        `Refusing to raise desktopText12Count baseline (${baselineDesktopText12} -> ${currentDesktopText12Count}). Pass --allow-raise only if explicitly justified.`,
+      )
+      process.exit(1)
+    }
     const nextBaseline = {
-      version: 1,
+      version: 2,
       description:
-        "Ratchet baseline for legacy large files. Files may shrink or be removed, NEVER grow. New files must stay <= limits.",
+        "Ratchet baseline for legacy large files, direct .getStore() calls, and Desktop text-[12px] density. Values may shrink or be removed, NEVER grow. New files must stay <= limits and must not call .getStore().",
       limits: LIMITS,
+      desktopText12Count: currentDesktopText12Count,
+      getStoreCalls: nextGetStoreCalls,
       files: nextFiles,
     }
     fs.writeFileSync(BASELINE_PATH, JSON.stringify(nextBaseline, null, 2) + "\n", "utf8")
+    const totalGetStore = Object.values(nextGetStoreCalls).reduce((a, b) => a + b, 0)
     console.log(
-      `[code-health] Updated ${toRel(BASELINE_PATH)} (${sortedKeys.length} tracked legacy files; checked ${checkedTs} TS/TSX + ${checkedJava} Java main files).`,
+      `[code-health] Updated ${toRel(BASELINE_PATH)} (${sortedKeys.length} tracked legacy files, ${totalGetStore} .getStore() calls across ${sortedStoreKeys.length} files, ${currentDesktopText12Count} desktop text-[12px]; checked ${checkedTs} TS/TSX + ${checkedJava} Java main files).`,
     )
     return
   }
 
+  const totalGetStore = Object.values(currentGetStoreCalls).reduce((a, b) => a + b, 0)
   console.log(
-    `[code-health] Checked ${checkedTs} TS/TSX files (limit <= ${LIMITS.ts}) and ${checkedJava} Java main files (limit <= ${LIMITS.java}).`,
+    `[code-health] Checked ${checkedTs} TS/TSX files (limit <= ${LIMITS.ts}), ${checkedJava} Java main files (limit <= ${LIMITS.java}), ${totalGetStore} .getStore() calls (${Object.keys(currentGetStoreCalls).length} files), and ${currentDesktopText12Count} desktop text-[12px].`,
   )
 
   if (ratchetTips.length > 0) {
@@ -255,7 +361,9 @@ function main() {
     process.exit(1)
   }
 
-  console.log(`[code-health] PASS (0 violations, ${Object.keys(baselineFiles).length} ratcheted legacy files locked).`)
+  console.log(
+    `[code-health] PASS (0 violations, ${Object.keys(baselineFiles).length} ratcheted legacy files, ${Object.keys(baselineGetStoreCalls).length} .getStore() files, desktop text-[12px] <= ${baselineDesktopText12}).`,
+  )
 }
 
 main()
