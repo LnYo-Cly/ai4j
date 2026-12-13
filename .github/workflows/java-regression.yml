@@ -29,6 +29,7 @@ jobs:
       has_cross_jdk: ${{ steps.changed.outputs.has_cross_jdk }}
       run_check_size: ${{ steps.changed.outputs.run_check_size }}
       run_starter_compat: ${{ steps.changed.outputs.run_starter_compat }}
+      run_p0_gate: ${{ steps.changed.outputs.run_p0_gate }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -174,10 +175,11 @@ jobs:
 
           run_check_size = full or ("ai4j" in directly_changed)
           run_starter_compat = full or ("ai4j-spring-boot-starter" in affected) or ("ai4j-harness-hub" in affected)
+          run_p0_gate = full or has_java
 
           print(f"Affected modules ({len(ordered_affected)}): {ordered_affected}")
           print(f"Quality shards ({len(quality_include)}): {[s['shard'] for s in quality_include]}")
-          print(f"Cross-JDK matrix legs: {len(cross_jdk_include)}, check-size={run_check_size}, starter-compat={run_starter_compat}")
+          print(f"Cross-JDK matrix legs: {len(cross_jdk_include)}, check-size={run_check_size}, starter-compat={run_starter_compat}, p0-gate={run_p0_gate}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"java={'true' if has_java else 'false'}\n")
@@ -188,6 +190,7 @@ jobs:
               out.write(f"has_cross_jdk={'true' if len(cross_jdk_include) > 0 else 'false'}\n")
               out.write(f"run_check_size={'true' if run_check_size else 'false'}\n")
               out.write(f"run_starter_compat={'true' if run_starter_compat else 'false'}\n")
+              out.write(f"run_p0_gate={'true' if run_p0_gate else 'false'}\n")
           PYEOF
 
   package-smoke:
@@ -397,12 +400,82 @@ jobs:
       - name: Verify ai4j-spring-boot-starter and ai4j-harness-hub on Spring Boot ${{ matrix.profile }}
         run: mvn -B -ntp -pl ai4j-spring-boot-starter,ai4j-harness-hub -P${{ matrix.profile }} "-DskipTests=false" clean test
 
+  p0-security-storage-gate:
+    name: p0-security-storage-gate (JDK 8 + animal-sniffer + spotbugs + P0 suites)
+    runs-on: ubuntu-latest
+    needs: detect-java-changes
+    if: needs.detect-java-changes.outputs.run_p0_gate == 'true'
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 8 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+
+      - name: Build and install upstream dependencies for P0 governance modules
+        run: >
+          mvn -B -ntp -T 1C
+          -pl ai4j-harness,ai4j-harness-hub,ai4j-ambient,ai4j-cli,ai4j-spring-boot-starter -am
+          -DskipTests
+          "-Droot.publish.skip=false"
+          "-Dspotbugs.skip=true"
+          "-Danimal.sniffer.skip=true"
+          "-Djacoco.skip=true"
+          "-Djapicmp.skip=true"
+          "-Dai4j.cli.assembly.skip=true"
+          install
+
+      - name: Enforce Java 8 animal-sniffer & SpotBugs across core governance/runtime modules
+        run: >
+          mvn -B -ntp
+          -pl ai4j-harness,ai4j-harness-hub,ai4j-ambient,ai4j-cli,ai4j-spring-boot-starter
+          -DskipTests=true
+          "-Dai4j.cli.assembly.skip=true"
+          test-compile animal-sniffer:check spotbugs:check
+
+      - name: Run P0 security, storage, audit, peer & docsync negative tests (ai4j-harness)
+        run: >
+          mvn -B -ntp
+          -pl ai4j-harness
+          "-Dtest=HarnessActorFailClosedTest,SqliteHarnessStoreAndMigratorTest,HarnessAuditOfflineVerifierTest,PeerContinuationAndFrozenContractTest,DocSyncAndPublicLedgerTest"
+          "-Dsurefire.failIfNoSpecifiedTests=true"
+          -DskipTests=false
+          test
+
+      - name: Run P0 supply-chain, actor-derivation & duty security negative tests (ai4j-cli)
+        run: >
+          mvn -B -ntp
+          -pl ai4j-cli
+          "-Dtest=PluginSupplyChainGuardTest,DaemonActorDerivationSecurityTest,DaemonDutyRoutesSecurityTest"
+          "-Dsurefire.failIfNoSpecifiedTests=true"
+          "-Dai4j.cli.assembly.skip=true"
+          -DskipTests=false
+          test
+
+      - name: Upload P0 security & storage Surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p0-security-storage-surefire-reports
+          path: |
+            ai4j-harness/target/surefire-reports/**
+            ai4j-cli/target/surefire-reports/**
+          retention-days: 7
+          if-no-files-found: ignore
+
   java-regression:
     name: java-regression
     runs-on: ubuntu-latest
     needs:
       - detect-java-changes
       - package-smoke
+      - p0-security-storage-gate
       - quality-gates
       - module-tests
       - check-size
@@ -416,6 +489,7 @@ jobs:
           echo "affected modules: ${{ needs.detect-java-changes.outputs.affected_csv }}"
           echo "detect-java-changes: ${{ needs.detect-java-changes.result }}"
           echo "package-smoke: ${{ needs.package-smoke.result }}"
+          echo "p0-security-storage-gate: ${{ needs.p0-security-storage-gate.result }}"
           echo "quality-gates: ${{ needs.quality-gates.result }}"
           echo "module-tests: ${{ needs.module-tests.result }}"
           echo "check-size: ${{ needs.check-size.result }}"
@@ -433,6 +507,7 @@ jobs:
 
           for dep in \
             "package-smoke:${{ needs.package-smoke.result }}" \
+            "p0-security-storage-gate:${{ needs.p0-security-storage-gate.result }}" \
             "quality-gates:${{ needs.quality-gates.result }}" \
             "module-tests:${{ needs.module-tests.result }}" \
             "check-size:${{ needs.check-size.result }}" \
