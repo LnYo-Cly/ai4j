@@ -72,12 +72,16 @@ public final class McpTransportSupport {
     }
 
     public static String readResponseBody(HttpURLConnection connection, int statusCode) {
-        InputStream stream = null;
+        final InputStream stream;
         try {
             stream = statusCode >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            if (stream == null) {
-                return null;
-            }
+        } catch (IOException e) {
+            return null;
+        }
+        if (stream == null) {
+            return null;
+        }
+        try {
             ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
             byte[] buffer = new byte[512];
             int read;

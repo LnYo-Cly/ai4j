@@ -25,21 +25,15 @@ public final class ExtensionResourceResolver {
 
     private static String readText(String resourcePath, ClassLoader preferredClassLoader, boolean allowFallback) {
         String normalizedPath = normalizeResourcePath(resourcePath);
-        InputStream stream = allowFallback
+        try (InputStream stream = allowFallback
                 ? open(normalizedPath, preferredClassLoader)
-                : openWith(preferredClassLoader, normalizedPath);
-        if (stream == null) {
-            throw new ExtensionException("extension resource not found: " + normalizedPath);
-        }
-        try {
+                : openWith(preferredClassLoader, normalizedPath)) {
+            if (stream == null) {
+                throw new ExtensionException("extension resource not found: " + normalizedPath);
+            }
             return readUtf8(stream);
         } catch (IOException ex) {
             throw new ExtensionException("failed to read extension resource: " + normalizedPath, ex);
-        } finally {
-            try {
-                stream.close();
-            } catch (IOException ignored) {
-            }
         }
     }
 
@@ -53,17 +47,13 @@ public final class ExtensionResourceResolver {
 
     private static boolean exists(String resourcePath, ClassLoader preferredClassLoader, boolean allowFallback) {
         String normalizedPath = normalizeResourcePath(resourcePath);
-        InputStream stream = allowFallback
+        try (InputStream stream = allowFallback
                 ? open(normalizedPath, preferredClassLoader)
-                : openWith(preferredClassLoader, normalizedPath);
-        if (stream == null) {
-            return false;
-        }
-        try {
-            stream.close();
+                : openWith(preferredClassLoader, normalizedPath)) {
+            return stream != null;
         } catch (IOException ignored) {
+            return true;
         }
-        return true;
     }
 
     public static String normalizeResourcePath(String resourcePath) {

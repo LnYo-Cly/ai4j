@@ -20,9 +20,9 @@ public class A2uiSurfaceSnapshot {
     private String rootId;
     private String title;
     private boolean blocking;
-    private volatile long version = 1L;
+    private long version = 1L;
     private boolean initialized;
-    private volatile A2uiSurfaceLifecycleState state = A2uiSurfaceLifecycleState.ACTIVE;
+    private A2uiSurfaceLifecycleState state = A2uiSurfaceLifecycleState.ACTIVE;
     private final Map<String, A2uiComponent> componentsById = new LinkedHashMap<String, A2uiComponent>();
     private final Map<String, Object> dataModel = new LinkedHashMap<String, Object>();
 

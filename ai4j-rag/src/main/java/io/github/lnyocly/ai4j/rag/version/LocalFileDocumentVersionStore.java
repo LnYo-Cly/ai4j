@@ -252,7 +252,7 @@ public class LocalFileDocumentVersionStore implements DocumentVersionStore {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (IOException | RuntimeException ignored) {
             return new TreeMap<Integer, DocumentVersionSnapshot>();
         }
         return out;
@@ -263,7 +263,10 @@ public class LocalFileDocumentVersionStore implements DocumentVersionStore {
                                        TreeMap<Integer, DocumentVersionSnapshot> versions) {
         Path file = docFile(datasetId, documentId);
         try {
-            Files.createDirectories(file.getParent());
+            Path parent = file.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
             List<DocumentVersionSnapshot> payload = new ArrayList<DocumentVersionSnapshot>(versions.values());
             byte[] bytes = JsonCodec.toJsonBytes(payload);
             LocalFileStoreSupport.atomicWriteBytes(file, bytes);
