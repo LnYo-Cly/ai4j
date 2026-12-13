@@ -75,7 +75,7 @@ public final class HarnessSupport {
 
     public static String actorKey(HarnessActor actor, HarnessActor fallback) {
         HarnessActor effective = normalizeActor(actor, fallback);
-        return effective.getKind() + ":" + effective.getId();
+        return effective.resolveKind().wireValue() + ":" + effective.getId().trim();
     }
 
     public static HarnessActor normalizeActor(HarnessActor actor, HarnessActor fallback) {

@@ -329,8 +329,8 @@ public final class AgendaQueryService {
                                              HarnessActor actor) {
         final String id = HarnessSupport.requireText(escalationId, "escalation id");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent()) {
-            throw new HarnessValidationException("an Agent cannot rule on an Escalation; human/owner supervisor required");
+        if (!effectiveActor.isPrivilegedSupervisor(true)) {
+            throw new HarnessValidationException("an Agent/Worker/unknown actor cannot rule on an Escalation; human/owner supervisor required");
         }
         if (HarnessSupport.trimToNull(answer) == null && HarnessSupport.trimToNull(selectedOption) == null) {
             throw new HarnessValidationException("escalation answer or selectedOption is required");

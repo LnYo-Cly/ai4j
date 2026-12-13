@@ -1,7 +1,7 @@
 package io.github.lnyocly.ai4j.harness;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
@@ -488,11 +488,7 @@ public final class FileHarnessStore implements HarnessEventStore {
         Map<String, Object> envelope = new LinkedHashMap<String, Object>();
         envelope.put("version", state.getVersion());
         envelope.put("state", HarnessJson.toMap(state));
-        try (BufferedWriter writer = Files.newBufferedWriter(journalFile, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)) {
-            writer.write(HarnessJson.toJson(envelope));
-            writer.newLine();
-        }
+        appendLineDurable(journalFile, HarnessJson.toJson(envelope));
     }
 
     private void writeSnapshot(HarnessState state) throws IOException {
@@ -657,25 +653,15 @@ public final class FileHarnessStore implements HarnessEventStore {
 
     private void appendEventLine(HarnessEventRecord event) throws IOException {
         HarnessEventRecord toStore = HarnessEventRecord.builder()
-                .seq(event.getSeq())
-                .eventId(event.getEventId())
-                .harnessId(harnessId)
-                .entityType(event.getEntityType())
-                .entityId(event.getEntityId())
-                .eventType(event.getEventType())
-                .expectedVersion(event.getExpectedVersion())
-                .entityVersion(event.getEntityVersion())
-                .writerEpoch(event.getWriterEpoch())
-                .actor(event.getActor())
+                .seq(event.getSeq()).eventId(event.getEventId()).harnessId(harnessId)
+                .entityType(event.getEntityType()).entityId(event.getEntityId()).eventType(event.getEventType())
+                .expectedVersion(event.getExpectedVersion()).entityVersion(event.getEntityVersion())
+                .writerEpoch(event.getWriterEpoch()).actor(event.getActor())
                 .idempotencyKey(HarnessSupport.trimToNull(event.getIdempotencyKey()))
                 .timestampEpochMs(event.getTimestampEpochMs())
                 .payloadJson(event.getPayloadJson() == null ? "{}" : event.getPayloadJson())
                 .build();
-        try (BufferedWriter writer = Files.newBufferedWriter(eventsFile, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)) {
-            writer.write(HarnessJson.toJson(toStore));
-            writer.newLine();
-        }
+        appendLineDurable(eventsFile, HarnessJson.toJson(toStore));
     }
 
     private Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> readEntitiesMap(
@@ -731,11 +717,16 @@ public final class FileHarnessStore implements HarnessEventStore {
         writeAtomically(writerEpochFile, HarnessJson.toJson(fence).getBytes(StandardCharsets.UTF_8));
     }
 
+    private void appendLineDurable(Path file, String jsonLine) throws IOException {
+        boolean newlyCreated = !Files.exists(file);
+        writeChannelDurable(file, (jsonLine + "\n").getBytes(StandardCharsets.UTF_8), newlyCreated,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE);
+    }
+
     private void writeAtomically(Path target, byte[] bytes) throws IOException {
-        Path fileName = target.getFileName();
-        String baseName = fileName == null ? "state" : fileName.toString();
+        String baseName = target.getFileName() == null ? "state" : target.getFileName().toString();
         Path temporary = directory.resolve(baseName + ".tmp-" + Thread.currentThread().getId());
-        Files.write(temporary, bytes,
+        writeChannelDurable(temporary, bytes, false,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
         try {
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -744,6 +735,28 @@ public final class FileHarnessStore implements HarnessEventStore {
         } finally {
             Files.deleteIfExists(temporary);
         }
+        syncDirectoryBestEffort();
+    }
+
+    private void writeChannelDurable(Path path, byte[] bytes, boolean syncDir, StandardOpenOption... options)
+            throws IOException {
+        try (FileChannel channel = FileChannel.open(path, options)) {
+            for (ByteBuffer buf = ByteBuffer.wrap(bytes); buf.hasRemaining(); ) {
+                channel.write(buf);
+            }
+            channel.force(true);
+        }
+        if (syncDir) {
+            syncDirectoryBestEffort();
+        }
+    }
+
+    private void syncDirectoryBestEffort() {
+        try (FileChannel dirChannel = FileChannel.open(directory, StandardOpenOption.READ)) {
+            dirChannel.force(true);
+        } catch (IOException | UnsupportedOperationException ignored) {
+            // Windows and some virtual filesystems do not support FileChannel.open on directories.
+        }
     }
 
     private void compactJournalIfNeeded() {
@@ -751,13 +764,11 @@ public final class FileHarnessStore implements HarnessEventStore {
             return;
         }
         try {
-            if (!Files.exists(journalFile) || Files.size(journalFile) <= journalCompactionBytes) {
-                return;
+            if (Files.exists(journalFile) && Files.size(journalFile) > journalCompactionBytes) {
+                writeAtomically(journalFile, new byte[0]);
             }
-            writeAtomically(journalFile, new byte[0]);
         } catch (IOException ignored) {
-            // The snapshot is already the committed state. Leaving the old
-            // journal in place is safe and the next update can retry trim.
+            // Snapshot is already committed; leaving the old journal in place is safe.
         }
     }
 
@@ -767,9 +778,7 @@ public final class FileHarnessStore implements HarnessEventStore {
             return operation.run();
         } catch (HarnessStoreException error) {
             throw error;
-        } catch (IOException error) {
-            throw new HarnessStoreException("file Harness store operation failed", error);
-        } catch (RuntimeException error) {
+        } catch (IOException | RuntimeException error) {
             throw new HarnessStoreException("file Harness store operation failed", error);
         }
     }

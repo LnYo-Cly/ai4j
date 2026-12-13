@@ -1485,12 +1485,11 @@ public final class HarnessProjectionEngine {
             putEntity(result, toEntityRecord(hid, HarnessEntityIndex.TYPE_DECISIONS_SETTINGS,
                     DecisionsSettingsRecord.SINGLETON_ENTITY_ID, 1L, mode, settings.getUpdatedAtEpochMs(), settings));
         }
+        HarnessEntityIndex.extractDelegatedTokens(hid, state, result);
         for (Map.Entry<String, AgentSessionSnapshot> entry : state.getSessions().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null) {
-                long updatedAt = entry.getValue().getMetadata() == null
-                        ? 0L : entry.getValue().getMetadata().getUpdatedAtEpochMs();
-                putEntity(result, toEntityRecord(hid, "SESSION", entry.getKey(), 1L,
-                        "ACTIVE", updatedAt, entry.getValue()));
+                long updatedAt = entry.getValue().getMetadata() == null ? 0L : entry.getValue().getMetadata().getUpdatedAtEpochMs();
+                putEntity(result, toEntityRecord(hid, "SESSION", entry.getKey(), 1L, "ACTIVE", updatedAt, entry.getValue()));
             }
         }
         return result;
@@ -1769,17 +1768,12 @@ public final class HarnessProjectionEngine {
                 }
             } else if (HarnessEntityIndex.TYPE_DECISIONS_SETTINGS.equals(type)) {
                 DecisionsSettingsRecord r = HarnessJson.fromJson(json, DecisionsSettingsRecord.class);
-                if (r != null) {
-                    r.ensureDefaults();
-                    state.setDecisionsSettings(r);
-                    return true;
-                }
+                if (r != null) { r.ensureDefaults(); state.setDecisionsSettings(r); return true; }
+            } else if (HarnessEntityIndex.TYPE_DELEGATED_TOKEN.equals(type)) {
+                return HarnessEntityIndex.applyDelegatedToken(state, id, json);
             } else if ("SESSION".equals(type)) {
                 AgentSessionSnapshot r = HarnessJson.fromJson(json, AgentSessionSnapshot.class);
-                if (r != null) {
-                    state.getSessions().put(id, r);
-                    return true;
-                }
+                if (r != null) { state.getSessions().put(id, r); return true; }
             }
         } catch (RuntimeException ignored) {
             return false;
@@ -1879,6 +1873,7 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("rule.")) return "RULE";
         if (lower.startsWith("decisions.provider.")) return HarnessEntityIndex.TYPE_DECISIONS_PROVIDER;
         if (lower.startsWith("decisions.settings.")) return HarnessEntityIndex.TYPE_DECISIONS_SETTINGS;
+        if (lower.startsWith("delegation.token.")) return HarnessEntityIndex.TYPE_DELEGATED_TOKEN;
         if (lower.startsWith("decisions.point.") || "decision_point_evaluated".equals(lower)) return "DECISION_POINT";
         if (lower.startsWith("decisions.gate.")) return "PROPOSAL_GATE";
         if (lower.startsWith("session.lease")) return "SESSION_LEASE";

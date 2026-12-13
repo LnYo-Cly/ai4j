@@ -576,7 +576,7 @@ public final class KnowledgeLedgerService {
             throw new HarnessValidationException("replacement fact specification is required");
         }
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent() && !contract.acceptsAgentFact(newSpec)) {
+        if (!effectiveActor.isPrivilegedSupervisor(true) && !contract.acceptsAgentFact(newSpec)) {
             throw new HarnessValidationException("the Harness contract rejected this Agent fact");
         }
         final String newId = HarnessSupport.valueOrGenerated(newSpec.getFactId(), "fact_");
@@ -981,7 +981,7 @@ public final class KnowledgeLedgerService {
                 .typedPayloadJson(typedJson)
                 .evidenceIds(HarnessSupport.copyList(evidenceIds))
                 .build();
-        if (effectiveActor.isAgent() && !contract.acceptsAgentFact(spec)) {
+        if (!effectiveActor.isPrivilegedSupervisor(true) && !contract.acceptsAgentFact(spec)) {
             throw new HarnessValidationException("the Harness contract rejected this Agent fact");
         }
         final String factId = HarnessSupport.valueOrGenerated(null, "fact_");
@@ -1099,8 +1099,8 @@ public final class KnowledgeLedgerService {
             throw new HarnessValidationException("decision amendment specification is required");
         }
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent()) {
-            throw new HarnessValidationException("an Agent cannot amend an existing decision directly");
+        if (!effectiveActor.isPrivilegedSupervisor(true)) {
+            throw new HarnessValidationException("an Agent/Worker/unknown actor cannot amend an existing decision directly");
         }
         if (store instanceof HarnessIncrementalStore) {
             return ((HarnessIncrementalStore) store).inWriteTransaction(
@@ -1185,8 +1185,8 @@ public final class KnowledgeLedgerService {
                                                HarnessActor actor) {
         final String id = HarnessSupport.requireText(decisionId, "decision id");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent()) {
-            throw new HarnessValidationException("an Agent cannot reckon a decision; non-Agent principal required");
+        if (!effectiveActor.isPrivilegedSupervisor(true)) {
+            throw new HarnessValidationException("an Agent/Worker/unknown actor cannot reckon a decision; human/owner/system principal required");
         }
         if (store instanceof HarnessIncrementalStore) {
             return ((HarnessIncrementalStore) store).inWriteTransaction(
@@ -1660,8 +1660,8 @@ public final class KnowledgeLedgerService {
                                                      HarnessActor actor) {
         final String key = HarnessSupport.requireText(name, "blueprint name");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent()) {
-            throw new HarnessValidationException("an Agent cannot rollback an AgentBlueprint; non-Agent principal required");
+        if (!effectiveActor.isPrivilegedSupervisor(true)) {
+            throw new HarnessValidationException("an Agent/Worker/unknown actor cannot rollback an AgentBlueprint; human/owner/system principal required");
         }
         if (store instanceof HarnessIncrementalStore) {
             return ((HarnessIncrementalStore) store).inWriteTransaction(

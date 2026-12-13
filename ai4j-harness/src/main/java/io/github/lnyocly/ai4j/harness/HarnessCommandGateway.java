@@ -978,9 +978,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             if (TaskStatus.DONE.equals(target)) {
                                 throw new HarnessValidationException("use completeTask for DONE transitions");
                             }
-                            if (TaskStatus.IN_REVIEW.equals(target) && effectiveActor.isAgent()) {
+                            if (TaskStatus.IN_REVIEW.equals(target) && !effectiveActor.isPrivilegedSupervisor(true)) {
                                 throw new HarnessValidationException(
-                                        "an Agent must submit a task for review; it cannot enter review directly");
+                                        "an Agent/Worker/unknown actor must submit a task for review; it cannot enter review directly");
                             }
                             if (TaskStatus.ACTIVE.equals(target)
                                     && !HarnessProjectionEngine.dependenciesSatisfied(ctx, id)) {
@@ -1039,9 +1039,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 if (TaskStatus.DONE.equals(target)) {
                     throw new HarnessValidationException("use completeTask for DONE transitions");
                 }
-                if (TaskStatus.IN_REVIEW.equals(target) && effectiveActor.isAgent()) {
+                if (TaskStatus.IN_REVIEW.equals(target) && !effectiveActor.isPrivilegedSupervisor(true)) {
                     throw new HarnessValidationException(
-                            "an Agent must submit a task for review; it cannot enter review directly");
+                            "an Agent/Worker/unknown actor must submit a task for review; it cannot enter review directly");
                 }
                 if (TaskStatus.ACTIVE.equals(target)
                         && !HarnessProjectionEngine.dependenciesSatisfied(state, id)) {
@@ -1189,7 +1189,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
             throw new HarnessValidationException("fact specification is required");
         }
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent() && !contract.acceptsAgentFact(spec)) {
+        if (!effectiveActor.isPrivilegedSupervisor(true) && !contract.acceptsAgentFact(spec)) {
             throw new HarnessValidationException("the Harness contract rejected this Agent fact");
         }
         final String factId = HarnessSupport.valueOrGenerated(spec.getFactId(), "fact_");
@@ -1448,8 +1448,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
             throw new HarnessValidationException("decision resolution must be ACCEPTED or REJECTED");
         }
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (effectiveActor.isAgent()) {
-            throw new HarnessValidationException("an Agent may propose a decision but cannot resolve it");
+        if (!effectiveActor.isPrivilegedSupervisor(true)) {
+            throw new HarnessValidationException("an Agent/Worker/unknown actor may propose a decision but cannot resolve it");
         }
         if (store instanceof HarnessIncrementalStore) {
             return ((HarnessIncrementalStore) store).inWriteTransaction(
@@ -2151,12 +2151,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                 HarnessSupport.assertSameScope(task.getScopeKey(), execution.getScopeKey(),
                                         "submission and execution scopes must match");
                             }
-                            if (contract.requiresIndependentReview(task, submission)
-                                    && VersionedGovernanceSupport.isSelfReview(effectiveActor, submission, execution)) {
-                                throw new HarnessValidationException(
-                                        VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN,
-                                        "actor is not allowed to self-review their own submission; an independent reviewer is required");
-                            }
+                            VersionedGovernanceSupport.assertIndependentReviewer(contract, task, submission, execution, effectiveActor);
                             if (!contract.mayApprove(effectiveActor, submission)) {
                                 throw new HarnessValidationException("actor is not allowed to review this submission");
                             }
@@ -2226,12 +2221,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     HarnessSupport.assertSameScope(task.getScopeKey(), execution.getScopeKey(),
                             "submission and execution scopes must match");
                 }
-                if (contract.requiresIndependentReview(task, submission)
-                        && VersionedGovernanceSupport.isSelfReview(effectiveActor, submission, execution)) {
-                    throw new HarnessValidationException(
-                            VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN,
-                            "actor is not allowed to self-review their own submission; an independent reviewer is required");
-                }
+                VersionedGovernanceSupport.assertIndependentReviewer(contract, task, submission, execution, effectiveActor);
                 if (!contract.mayApprove(effectiveActor, submission)) {
                     throw new HarnessValidationException("actor is not allowed to review this submission");
                 }
@@ -4721,6 +4711,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
         if (!contract.mayComplete(effectiveActor, submission)) {
             throw new HarnessValidationException("actor is not allowed to complete this task");
         }
+        VersionedGovernanceSupport.assertIndependentApprover(contract, task, submission, execution, effectiveActor, "complete");
         KnowledgeLedgerService.assertReadSetFresh(state, executionId);
         governanceReviewService.validateCompletionGovernance(state, task, submission);
         if (contract.requiresCompletionEvidence(task, submission)) {
