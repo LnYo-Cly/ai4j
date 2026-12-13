@@ -65,7 +65,7 @@ public final class VersionedGovernanceSupport {
     }
 
     /**
-     * Enforces submitter vs approver/consenter separation when independent review is required.
+     * Enforces submitter vs approver/consenter separation when review or consent governance is active.
      */
     public static void assertIndependentApprover(HarnessContract contract,
                                                  TaskRecord task,
@@ -74,11 +74,91 @@ public final class VersionedGovernanceSupport {
                                                  HarnessActor approver,
                                                  String actionLabel) {
         if (contract != null && contract.requiresIndependentReview(task, submission)
+                && (contract.requiresApprovedReview(task, submission)
+                        || contract.requiresContentPinnedConsent(task, submission))
                 && isSelfReview(approver, submission, execution)) {
             throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
                     "actor is not allowed to " + actionLabel
                             + " their own submission; an independent approver is required");
         }
+    }
+
+    /**
+     * Enforces submitter vs consenter separation on {@link ContentPinnedConsentRecord} signing
+     * whenever independent review is enabled and review/consent governance is active.
+     */
+    public static void assertIndependentConsenter(HarnessState state,
+                                                  HarnessContract contract,
+                                                  TaskRecord task,
+                                                  SubmissionRecord submission,
+                                                  ExecutionRecord execution,
+                                                  HarnessActor consenter) {
+        if (contract == null || !contract.requiresIndependentReview(task, submission)
+                || !isSelfReview(consenter, submission, execution)) {
+            return;
+        }
+        String submissionId = submission == null ? null : submission.getSubmissionId();
+        boolean governanceActive = contract.requiresApprovedReview(task, submission)
+                || contract.requiresContentPinnedConsent(task, submission)
+                || GovernanceReviewService.hasExecutionReviews(state, submissionId);
+        if (governanceActive) {
+            throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                    "actor is not allowed to grant consent on their own submission; an independent approver is required");
+        }
+    }
+
+    /**
+     * Enforces submitter vs completer separation during task completion:
+     * <ul>
+     *   <li>Direct / unreviewed workflows (neither approved review nor consent mode active):
+     *       {@code contract.mayComplete} governs actor eligibility without blocking self-completion.</li>
+     *   <li>Strict consent mode ({@code requiresContentPinnedConsent} or any {@link ExecutionReviewRecord}
+     *       / {@link ContentPinnedConsentRecord}): submitter self-completion is strictly forbidden when
+     *       {@code requiresIndependentReview} is enabled.</li>
+     *   <li>Legacy review mode ({@code requiresApprovedReview} without consent mode): a human/owner
+     *       principal may finalize completion once an independent reviewer has already approved the
+     *       submission, while non-human/owner actors and unreviewed/self-reviewed submissions remain blocked.</li>
+     * </ul>
+     */
+    public static void assertIndependentCompleter(HarnessState state,
+                                                  HarnessContract contract,
+                                                  TaskRecord task,
+                                                  SubmissionRecord submission,
+                                                  ExecutionRecord execution,
+                                                  HarnessActor completer) {
+        if (contract == null || !contract.requiresIndependentReview(task, submission)
+                || !isSelfReview(completer, submission, execution)) {
+            return;
+        }
+        String submissionId = submission == null ? null : submission.getSubmissionId();
+        boolean hasExecReview = GovernanceReviewService.hasExecutionReviews(state, submissionId);
+        boolean hasConsents = GovernanceReviewService.hasConsents(state, submissionId);
+        boolean consentMode = contract.requiresContentPinnedConsent(task, submission)
+                || hasExecReview || hasConsents;
+        boolean reviewRequired = contract.requiresApprovedReview(task, submission);
+        if (!reviewRequired && !consentMode) {
+            return;
+        }
+        if (!consentMode && completer != null && completer.isHumanOrOwner()
+                && hasIndependentApprovedLegacyReview(state, submission, execution)) {
+            return;
+        }
+        throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                "actor is not allowed to complete their own submission; an independent approver is required");
+    }
+
+    private static boolean hasIndependentApprovedLegacyReview(HarnessState state,
+                                                              SubmissionRecord submission,
+                                                              ExecutionRecord execution) {
+        if (state == null || submission == null) {
+            return false;
+        }
+        ReviewRecord latestLegacy = GovernanceReviewService.latestLegacyReviewForSubmission(
+                state, submission.getSubmissionId());
+        return latestLegacy != null
+                && ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())
+                && latestLegacy.getReviewer() != null
+                && !isSelfReview(latestLegacy.getReviewer(), submission, execution);
     }
 
     /**

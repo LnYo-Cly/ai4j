@@ -4711,7 +4711,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
         if (!contract.mayComplete(effectiveActor, submission)) {
             throw new HarnessValidationException("actor is not allowed to complete this task");
         }
-        VersionedGovernanceSupport.assertIndependentApprover(contract, task, submission, execution, effectiveActor, "complete");
+        VersionedGovernanceSupport.assertIndependentCompleter(state, contract, task, submission, execution, effectiveActor);
         KnowledgeLedgerService.assertReadSetFresh(state, executionId);
         governanceReviewService.validateCompletionGovernance(state, task, submission);
         if (contract.requiresCompletionEvidence(task, submission)) {

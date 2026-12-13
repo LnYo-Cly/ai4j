@@ -357,6 +357,200 @@ public class HarnessActorFailClosedTest {
         }
     }
 
+    @Test
+    public void humanOwnerCanCompleteAfterIndependentLegacyReviewWhileBlockingSelfReviewAndAgentSelfComplete() {
+        HarnessContract defaultLegacyContract = HarnessContract.builder()
+                .requiresApprovedReview(true)
+                .requiresIndependentReview(true)
+                .requiresContentPinnedConsent(false)
+                .requiresCompletionEvidence(false)
+                .build();
+        HarnessCommandGateway gw = new HarnessCommandGateway(
+                newFileStore("legacy-owner-complete"), defaultLegacyContract, HarnessActor.agent("default-agent"));
+        try {
+            HarnessActor alice = HarnessActor.human("alice@example.internal");
+            HarnessActor bobReviewer = HarnessActor.human("bob-reviewer");
+
+            TaskRecord task = gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("t-legacy-owner").title("Owner completion after independent review").build(), alice);
+            ExecutionRecord exec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("e-legacy-owner").taskId(task.getTaskId()).build(), alice);
+            ExecutionRecord claimed = gw.claimExecution(exec.getExecutionId(), "worker-1", 60_000L);
+            gw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("built")
+                    .build());
+            SubmissionRecord sub = gw.submitTask(task.getTaskId(), exec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("ready").build(), alice);
+
+            // Submitter still cannot self-review or complete before independent review
+            try {
+                gw.reviewSubmission(sub.getSubmissionId(), ReviewVerdict.APPROVED, "self", "nope",
+                        HarnessActor.owner("alice@example.internal"));
+                Assert.fail("self-review must remain forbidden in legacy review mode");
+            } catch (HarnessValidationException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
+            }
+            try {
+                gw.completeTask(task.getTaskId(), sub.getSubmissionId(), alice);
+                Assert.fail("self-completion without independent review must remain forbidden");
+            } catch (HarnessValidationException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
+            }
+
+            // Independent reviewer approves
+            gw.reviewSubmission(sub.getSubmissionId(), ReviewVerdict.APPROVED, "clean", "Approved", bobReviewer);
+
+            // Non-human principals are still rejected fail-closed by mayComplete
+            for (HarnessActor bad : Arrays.asList(
+                    HarnessActor.agent("coder"),
+                    HarnessActor.worker("worker-1"),
+                    HarnessActor.unknown("spoof"))) {
+                assertThrowsValidation(() -> gw.completeTask(task.getTaskId(), sub.getSubmissionId(), bad));
+            }
+
+            // Human owner/submitter can now finalize completion cleanly
+            TaskRecord done = gw.completeTask(task.getTaskId(), sub.getSubmissionId(), alice);
+            Assert.assertEquals(TaskStatus.DONE, done.getStatus());
+        } finally {
+            gw.close();
+        }
+
+        // Even if a custom contract widens mayComplete while requiresApprovedReview=true,
+        // an agent submitter still cannot self-complete after an independent legacy review.
+        HarnessContract permissiveMayComplete = new HarnessContract() {
+            @Override
+            public boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
+                return false;
+            }
+
+            @Override
+            public boolean mayComplete(HarnessActor actor, SubmissionRecord submission) {
+                return actor != null;
+            }
+        };
+        HarnessCommandGateway agentGw = new HarnessCommandGateway(
+                newFileStore("legacy-agent-blocked"), permissiveMayComplete, HarnessActor.agent("coder"));
+        try {
+            HarnessActor coder = HarnessActor.agent("coder");
+            TaskRecord task = agentGw.createTask(HarnessTaskSpec.builder()
+                    .taskId("t-agent-self-block").title("Agent self-complete blocked").build(), coder);
+            ExecutionRecord exec = agentGw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("e-agent-self-block").taskId(task.getTaskId()).agentId("coder").build(), coder);
+            ExecutionRecord claimed = agentGw.claimExecution(exec.getExecutionId(), "worker-2", 60_000L);
+            agentGw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("ok")
+                    .build());
+            SubmissionRecord sub = agentGw.submitTask(task.getTaskId(), exec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("ready").build(), coder);
+            agentGw.reviewSubmission(sub.getSubmissionId(), ReviewVerdict.APPROVED, "ok", "ok",
+                    HarnessActor.human("reviewer-bob"));
+            try {
+                agentGw.completeTask(task.getTaskId(), sub.getSubmissionId(), coder);
+                Assert.fail("agent submitter must not self-complete when review governance is active");
+            } catch (HarnessValidationException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
+            }
+        } finally {
+            agentGw.close();
+        }
+    }
+
+    @Test
+    public void unreviewedDirectWorkflowAllowsZeroSquadAndSoloHumanWhileDefaultContractStaysFailClosed() {
+        // 1. CLI zero-squad standard contract (requiresApprovedReview=false, requiresContentPinnedConsent=false,
+        //    requiresIndependentReview inherited default true, mayComplete explicitly allows direct execution)
+        HarnessContract zeroSquadContract = new HarnessContract() {
+            @Override
+            public boolean requiresApprovedReview(TaskRecord task, SubmissionRecord submission) {
+                return false;
+            }
+
+            @Override
+            public boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
+                return false;
+            }
+
+            @Override
+            public boolean requiresContentPinnedConsent(TaskRecord task, SubmissionRecord submission) {
+                return false;
+            }
+
+            @Override
+            public boolean mayComplete(HarnessActor actor, SubmissionRecord submission) {
+                return actor != null;
+            }
+        };
+        HarnessCommandGateway zeroSquadGw = new HarnessCommandGateway(
+                newFileStore("zero-squad-direct"), zeroSquadContract, HarnessActor.agent("ai4j-agent"));
+        try {
+            HarnessActor primary = HarnessActor.agent("ai4j-agent");
+            TaskRecord task = zeroSquadGw.createTask(HarnessTaskSpec.builder()
+                    .taskId("t-zero-squad").title("Zero-squad direct task").build(), primary);
+            ExecutionRecord exec = zeroSquadGw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("e-zero-squad").taskId(task.getTaskId()).agentId("ai4j-agent").build(), primary);
+            ExecutionRecord claimed = zeroSquadGw.claimExecution(exec.getExecutionId(), "local:ai4j-agent", 60_000L);
+            zeroSquadGw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("done")
+                    .build());
+            SubmissionRecord sub = zeroSquadGw.submitTask(task.getTaskId(), exec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("direct done").build(), primary);
+            TaskRecord done = zeroSquadGw.completeTask(task.getTaskId(), sub.getSubmissionId(), primary);
+            Assert.assertEquals(TaskStatus.DONE, done.getStatus());
+        } finally {
+            zeroSquadGw.close();
+        }
+
+        // 2. Default HarnessContract with review/consent disabled: still fail-closed for agent/worker/unknown,
+        //    while allowing solo human direct completion cleanly.
+        HarnessContract soloHumanContract = HarnessContract.builder()
+                .requiresApprovedReview(false)
+                .requiresContentPinnedConsent(false)
+                .requiresCompletionEvidence(false)
+                .build();
+        HarnessCommandGateway soloGw = new HarnessCommandGateway(
+                newFileStore("solo-human-direct"), soloHumanContract, HarnessActor.agent("ai4j-agent"));
+        try {
+            HarnessActor soloHuman = HarnessActor.human("solo-alice");
+            TaskRecord task = soloGw.createTask(HarnessTaskSpec.builder()
+                    .taskId("t-solo-human").title("Solo human direct task").build(), soloHuman);
+            ExecutionRecord exec = soloGw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("e-solo-human").taskId(task.getTaskId()).build(), soloHuman);
+            ExecutionRecord claimed = soloGw.claimExecution(exec.getExecutionId(), "worker-solo", 60_000L);
+            soloGw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("done")
+                    .build());
+            SubmissionRecord sub = soloGw.submitTask(task.getTaskId(), exec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("solo done").build(), soloHuman);
+
+            for (HarnessActor bad : Arrays.asList(
+                    HarnessActor.agent("ai4j-agent"),
+                    HarnessActor.worker("worker-solo"),
+                    HarnessActor.unknown("spoof"))) {
+                assertThrowsValidation(() -> soloGw.completeTask(task.getTaskId(), sub.getSubmissionId(), bad));
+            }
+            TaskRecord done = soloGw.completeTask(task.getTaskId(), sub.getSubmissionId(), soloHuman);
+            Assert.assertEquals(TaskStatus.DONE, done.getStatus());
+        } finally {
+            soloGw.close();
+        }
+    }
+
     private static void assertThrowsValidation(Runnable action) {
         try {
             action.run();
