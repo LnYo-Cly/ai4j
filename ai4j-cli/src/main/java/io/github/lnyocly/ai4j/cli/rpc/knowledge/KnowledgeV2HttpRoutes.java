@@ -80,15 +80,30 @@ public final class KnowledgeV2HttpRoutes {
 
         // /knowledge/distill/preview
         if ("POST".equals(m) && "/knowledge/distill/preview".equals(path)) {
-            KnowledgeDistillModels.DistillPreviewRequest req = parseDistillPreviewRequest(body);
-            responder.writeJson(200, "OK", knowledgeService.getDistillService().preview(req));
+            try {
+                KnowledgeDistillModels.DistillPreviewRequest req = parseDistillPreviewRequest(body);
+                knowledgeService.getVersionService().enforceAllowed("distill_preview", req.datasetId, null);
+                responder.writeJson(200, "OK", knowledgeService.getDistillService().preview(req));
+            } catch (KnowledgeDocumentVersionService.KnowledgeAccessDeniedException denied) {
+                responder.writeJson(403, "Forbidden", KnowledgeDocumentVersionService.buildForbiddenPayload(denied));
+            }
             return true;
         }
 
         // /knowledge/distill/commit
         if ("POST".equals(m) && "/knowledge/distill/commit".equals(path)) {
-            KnowledgeDistillModels.DistillCommitRequest req = parseDistillCommitRequest(body);
-            responder.writeJson(200, "OK", knowledgeService.getDistillService().commit(req));
+            try {
+                KnowledgeDistillModels.DistillCommitRequest req = parseDistillCommitRequest(body);
+                knowledgeService.getVersionService().enforceAllowed("distill_commit", req.datasetId, null);
+                responder.writeJson(200, "OK", knowledgeService.getDistillService().commit(req));
+            } catch (KnowledgeDistillGovernanceSupport.ConfirmationRequiredException ex) {
+                Map<String, Object> err = new LinkedHashMap<String, Object>();
+                err.put("code", KnowledgeDistillGovernanceSupport.CODE_CONFIRMATION_REQUIRED);
+                err.put("error", ex.getMessage());
+                responder.writeJson(400, "Bad Request", err);
+            } catch (KnowledgeDocumentVersionService.KnowledgeAccessDeniedException denied) {
+                responder.writeJson(403, "Forbidden", KnowledgeDocumentVersionService.buildForbiddenPayload(denied));
+            }
             return true;
         }
 
@@ -343,6 +358,11 @@ public final class KnowledgeV2HttpRoutes {
         req.datasetId = CliJson.getString(body, "datasetId");
         req.sourceSessionId = CliJson.getString(body, "sourceSessionId");
         req.approvedBy = CliJson.getString(body, "approvedBy");
+        req.targetScope = CliJson.getString(body, "targetScope");
+        req.sourceScope = CliJson.getString(body, "sourceScope");
+        if (body.has("confirmed") && !body.get("confirmed").isNull()) {
+            req.confirmed = Boolean.valueOf(body.get("confirmed").asBoolean(false));
+        }
         if (body.has("mergeToWiki") && !body.get("mergeToWiki").isNull()) {
             req.mergeToWiki = body.get("mergeToWiki").asBoolean(false);
         }

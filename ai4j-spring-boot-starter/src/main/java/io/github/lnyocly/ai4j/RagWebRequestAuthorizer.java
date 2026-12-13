@@ -38,4 +38,14 @@ public interface RagWebRequestAuthorizer {
     default boolean canMutate(String operation, String dataset, String resourceId) {
         return true;
     }
+
+    /**
+     * Checks whether the current HTTP caller is authorized to execute a read operation
+     * ({@code "search"}, {@code "ask"}, {@code "list_documents"}, {@code "read_document"},
+     * {@code "read_document_version"}, {@code "distill_preview"}). Defaults to {@code true}
+     * for backward compatibility.
+     */
+    default boolean canRead(String operation, String dataset, String resourceId) {
+        return true;
+    }
 }

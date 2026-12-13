@@ -1,7 +1,11 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import {
+  isKnowledgeAccessDeniedError,
+  stripRevokedDatasetFromSearchResult,
+  type KnowledgeApiClient,
+} from "@/api/knowledgeClient"
 import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { KnowledgeDocCanvas, type DocCanvasTab } from "@/components/knowledge/KnowledgeDocCanvas"
@@ -9,6 +13,7 @@ import { KnowledgeHeaderBar, type RightDrawerMode } from "@/components/knowledge
 import { KnowledgeModalsHost } from "@/components/knowledge/KnowledgeModalsHost"
 import { KnowledgeRightDrawerHost } from "@/components/knowledge/KnowledgeRightDrawerHost"
 import { KnowledgeTreeSidebar } from "@/components/knowledge/KnowledgeTreeSidebar"
+import { KnowledgeVersionCompareDialog } from "@/components/knowledge/KnowledgeVersionCompareDialog"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { uploadKnowledgeFilesBatch, useKnowledgeDelete, useKnowledgeReindex, useKnowledgeSyncManager } from "@/hooks/useKnowledgeSyncManager"
 import { useKnowledgeV3Actions } from "@/hooks/useKnowledgeV3Actions"
@@ -101,6 +106,7 @@ export function KnowledgeView({
   const [connectRemoteOpen, setConnectRemoteOpen] = useState(false)
   const [mcpModalOpen, setMcpModalOpen] = useState(false)
   const [noteDatasetId, setNoteDatasetId] = useState<string | null>(null)
+  const [versionCompareTarget, setVersionCompareTarget] = useState<{ datasetId: string; documentId: string; pinnedVersion: number; passageId?: string | null } | null>(null)
   const hiddenUploadRef = useRef<HTMLInputElement | null>(null)
 
   const activeDataset = useMemo(() => datasets.find((d) => d.id === activeDatasetId) ?? null, [datasets, activeDatasetId])
@@ -174,7 +180,13 @@ export function KnowledgeView({
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        if (/403|401|forbidden|permission|unauthorized|denied/i.test(msg)) setLoadAccessDenied(true)
+        if (isKnowledgeAccessDeniedError(err) || /401|forbidden|permission|unauthorized|denied/i.test(msg)) {
+          kbClient.purgeCachedContent(datasetId)
+          setDocumentsByDataset((prev) => ({ ...prev, [datasetId]: [] }))
+          setActiveDocDetail(null)
+          setSearchResult((prev) => stripRevokedDatasetFromSearchResult(prev, datasetId))
+          setLoadAccessDenied(true)
+        }
         onToastRef.current(msg)
       }
     },
@@ -217,8 +229,15 @@ export function KnowledgeView({
     setDocLoading(true)
     void kbClient
       .getDocumentDetail(activeDatasetId, activeDocumentId)
-      .then((detail) => { if (!cancelled) setActiveDocDetail(detail) })
-      .catch(() => { if (!cancelled) setActiveDocDetail(null) })
+      .then((detail) => { if (!cancelled) { setLoadAccessDenied(false); setActiveDocDetail(detail) } })
+      .catch((err) => {
+        if (cancelled) return
+        setActiveDocDetail(null)
+        if (isKnowledgeAccessDeniedError(err)) {
+          kbClient.purgeCachedContent(activeDatasetId, activeDocumentId)
+          setLoadAccessDenied(true)
+        }
+      })
       .finally(() => { if (!cancelled) setDocLoading(false) })
     return () => { cancelled = true }
   }, [canFetchDocDetail, activeDatasetId, activeDocumentId, kbClient])
@@ -384,6 +403,12 @@ export function KnowledgeView({
       })
       setSearchResult(res)
     } catch (err) {
+      if (isKnowledgeAccessDeniedError(err)) {
+        for (const id of targetIds) kbClient.purgeCachedContent(id)
+        setSearchResult(null)
+        setActiveDocDetail(null)
+        setLoadAccessDenied(true)
+      }
       onToast(err instanceof Error ? err.message : String(err))
     } finally {
       setSearching(false)
@@ -512,6 +537,7 @@ export function KnowledgeView({
             onJumpToWikiSource={v3Actions.handleJumpToWikiSource} onTestStarterQuestion={v3Actions.handleTestStarterQuestion}
             onAskStarterInChat={onAskInChat ? (q) => onAskInChat(activeDatasetId, q) : undefined}
             onRefreshDatasets={onRefreshDatasets} onDirtyChange={setCanvasDirty} onToast={onToast} onZoomImage={onZoomImage}
+            onOpenVersionCompare={(dsId, docId, ver) => setVersionCompareTarget({ datasetId: dsId, documentId: docId, pinnedVersion: ver })}
           />
 
           <KnowledgeRightDrawerHost
@@ -537,6 +563,18 @@ export function KnowledgeView({
         onDiscardUnsaved={() => { const next = pendingDiscardAction; setPendingDiscardAction(null); setCanvasDirty(false); setEvalDirty(false); next?.() }}
         kbV2Client={kbV2Client} mcpModalOpen={mcpModalOpen} onMcpModalOpenChange={setMcpModalOpen} activeSessionId={activeSessionId} onToast={onToast}
       />
+
+      {versionCompareTarget && (
+        <KnowledgeVersionCompareDialog
+          open
+          onOpenChange={(open) => { if (!open) setVersionCompareTarget(null) }}
+          kbClient={kbClient}
+          datasetId={versionCompareTarget.datasetId}
+          documentId={versionCompareTarget.documentId}
+          pinnedVersion={versionCompareTarget.pinnedVersion}
+          passageId={versionCompareTarget.passageId ?? null}
+        />
+      )}
     </div>
   )
 }

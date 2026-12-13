@@ -6,8 +6,14 @@ import {
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
+import type {
+  DistillRedactedItem,
+  DistillTargetScope,
+  KnowledgeV2ApiClient,
+  W11DistillPreviewResponse,
+} from "@/api/knowledgeV2Client"
 import { KnowledgeDistillFooter } from "@/components/knowledge/KnowledgeDistillFooter"
+import { KnowledgeDistillGovernancePanel } from "@/components/knowledge/KnowledgeDistillGovernancePanel"
 import {
   KnowledgeDistillTargetBar,
   type DistillScopeOption,
@@ -37,7 +43,6 @@ import type { DatasetView } from "@/types/knowledge"
 import type {
   DistillCandidateView,
   DistillCommitResponse,
-  DistillPreviewResponse,
 } from "@/types/knowledgeV2"
 
 export function shouldShowDistillEmptyHint(writableDatasetCount: number, candidateCount: number): boolean {
@@ -50,7 +55,7 @@ export interface KnowledgeDistillBodyProps {
   defaultDatasetId?: string | null
   sessionId: string | null
   turns: ChatTurn[]
-  initialPreview?: DistillPreviewResponse | null
+  initialPreview?: W11DistillPreviewResponse | null
   initialError?: string | null
   onCommitted: (res: DistillCommitResponse, datasetName: string) => Promise<void>
   onClose: () => void
@@ -104,6 +109,13 @@ export function KnowledgeDistillBody({
   const [commitBanner, setCommitBanner] = useState<string | null>(null)
   const [committedDone, setCommittedDone] = useState(false)
   const [mergeToWiki, setMergeToWiki] = useState(false)
+  const [redactedItems, setRedactedItems] = useState<DistillRedactedItem[]>(
+    () => initialPreview?.redactedItems ?? [],
+  )
+  const [targetScope, setTargetScope] = useState<DistillTargetScope>(() =>
+    writableDatasets.find((d) => d.id === targetDatasetId)?.scope === "WORKSPACE" ? "PROJECT" : "PERSONAL",
+  )
+  const [explicitConfirmed, setExplicitConfirmed] = useState(false)
 
   useEffect(() => {
     if (!targetDatasetId && writableDatasets.length > 0) {
@@ -153,6 +165,8 @@ export function KnowledgeDistillBody({
         turns: distillTurns,
       })
       setPreviewMeta({ analyzedTurnCount: resp.analyzedTurnCount, datasetName: resp.datasetName })
+      setRedactedItems(resp.redactedItems ?? [])
+      setExplicitConfirmed(false)
       const prepared = prepareDistillCandidatesForApproval(resp.candidates || [])
       setCandidates(prepared)
       setEntitiesDrafts(buildDistillEntitiesDraftMap(prepared))
@@ -176,14 +190,16 @@ export function KnowledgeDistillBody({
     setCommitting(true)
     setErrorMsg(null)
     try {
-      const res = await kbV2Client.commitDistill(
-        buildDistillCommitPayload({
+      const res = await kbV2Client.commitDistill({
+        ...buildDistillCommitPayload({
           datasetId: targetDatasetId,
           sourceSessionId: sessionId,
           candidates: resolvedSelected,
           mergeToWiki,
         }),
-      )
+        targetScope,
+        confirmed: true,
+      })
       setCommitBanner(
         t("knowledgeV2.distill.commitDoneBanner", {
           committed: res.committedCount,
@@ -467,12 +483,25 @@ export function KnowledgeDistillBody({
         )}
       </div>
 
+      {/* W11 Desensitization Preview, Scope Selector, Non-Decision Invariant & Explicit Confirmation */}
+      {candidates.length > 0 && !committedDone && (
+        <KnowledgeDistillGovernancePanel
+          redactedItems={redactedItems}
+          targetScope={targetScope}
+          confirmed={explicitConfirmed}
+          disabled={committing || extracting}
+          onChangeTargetScope={setTargetScope}
+          onChangeConfirmed={setExplicitConfirmed}
+        />
+      )}
+
       {/* Footer Approval Actions + Optional Merge-to-Wiki Toggle */}
       <KnowledgeDistillFooter
         candidateCount={candidates.length}
         selectedCount={selectedCandidates.length}
         invalidSelectedCount={invalidSelectedCount}
         committedDone={committedDone}
+        explicitConfirmed={explicitConfirmed}
         targetDatasetId={targetDatasetId}
         committing={committing}
         extracting={extracting}

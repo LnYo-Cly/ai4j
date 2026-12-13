@@ -92,7 +92,25 @@ public final class KnowledgeHttpRoutes {
 
         if ("POST".equals(m) && "/knowledge/search".equals(path)) {
             KnowledgeDatasetModels.SearchRequest req = parseSearchRequest(body);
-            responder.writeJson(200, "OK", knowledgeService.search(req));
+            try {
+                if (req.datasetIds != null && !req.datasetIds.isEmpty()) {
+                    for (String dsId : req.datasetIds) {
+                        knowledgeService.getVersionService().enforceAllowed("search", dsId, null);
+                    }
+                } else {
+                    knowledgeService.getVersionService().enforceAllowed("search", null, null);
+                    for (KnowledgeDatasetModels.DatasetView ds : knowledgeService.listDatasets(null)) {
+                        if (ds != null && !isBlank(ds.id)) {
+                            knowledgeService.getVersionService().enforceAllowed("search", ds.id, null);
+                        }
+                    }
+                }
+                KnowledgeDatasetModels.SearchResponse searchResp = knowledgeService.search(req);
+                KnowledgeVersionedHttpRoutes.sanitizeSearchResponse(searchResp, knowledgeService.getVersionService());
+                responder.writeJson(200, "OK", searchResp);
+            } catch (KnowledgeDocumentVersionService.KnowledgeAccessDeniedException denied) {
+                responder.writeJson(403, "Forbidden", KnowledgeDocumentVersionService.buildForbiddenPayload(denied));
+            }
             return true;
         }
 
@@ -172,6 +190,11 @@ public final class KnowledgeHttpRoutes {
             return true;
         }
 
+        // W11 versioned citation routes (/knowledge/datasets/{id}/documents/{docId}/versions[/{version}])
+        if (KnowledgeVersionedHttpRoutes.handle(m, path, q, knowledgeService, responder)) {
+            return true;
+        }
+
         // /knowledge/datasets/{id}...
         if (path.startsWith("/knowledge/datasets/")) {
             return handleDatasetSubRoute(m, path.substring("/knowledge/datasets/".length()),
@@ -219,10 +242,19 @@ public final class KnowledgeHttpRoutes {
 
         // /knowledge/datasets/{id}/documents
         if (parts.length == 2 && "documents".equals(parts[1]) && "GET".equals(method)) {
-            Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("datasetId", datasetId);
-            out.put("documents", service.listDocuments(datasetId));
-            responder.writeJson(200, "OK", out);
+            try {
+                KnowledgeDatasetModels.DatasetRecord rec = service.findDatasetRecord(datasetId);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("datasetId", datasetId);
+                if (rec != null) {
+                    out.put("documents", service.getVersionService().enrichDocumentSummaries(rec, service.listDocuments(datasetId)));
+                } else {
+                    out.put("documents", service.listDocuments(datasetId));
+                }
+                responder.writeJson(200, "OK", out);
+            } catch (KnowledgeDocumentVersionService.KnowledgeAccessDeniedException denied) {
+                responder.writeJson(403, "Forbidden", KnowledgeDocumentVersionService.buildForbiddenPayload(denied));
+            }
             return true;
         }
 
@@ -263,11 +295,22 @@ public final class KnowledgeHttpRoutes {
         if (parts.length == 3 && "documents".equals(parts[1])) {
             String docId = urlDecode(parts[2]);
             if ("GET".equals(method)) {
-                Map<String, Object> detail = service.getDocumentDetail(datasetId, docId);
-                if (detail == null) {
-                    responder.writeError(404, "Not Found", "Document not found: " + docId);
-                } else {
-                    responder.writeJson(200, "OK", detail);
+                try {
+                    KnowledgeDatasetModels.DatasetRecord rec = service.findDatasetRecord(datasetId);
+                    if (rec != null) {
+                        service.getVersionService().enforceAllowed("read_document", datasetId, docId);
+                    }
+                    Map<String, Object> detail = service.getDocumentDetail(datasetId, docId);
+                    if (detail == null) {
+                        responder.writeError(404, "Not Found", "Document not found: " + docId);
+                    } else {
+                        if (rec != null) {
+                            service.getVersionService().enrichDocumentDetail(rec, docId, detail);
+                        }
+                        responder.writeJson(200, "OK", detail);
+                    }
+                } catch (KnowledgeDocumentVersionService.KnowledgeAccessDeniedException denied) {
+                    responder.writeJson(403, "Forbidden", KnowledgeDocumentVersionService.buildForbiddenPayload(denied));
                 }
                 return true;
             }

@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.lnyocly.ai4j.rag.distill.KnowledgeDistillDesensitizer;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -108,6 +109,10 @@ public final class KnowledgeDistillModels {
         public boolean usedLlm;
         public String modelUsed;
         public List<DistillCandidateView> candidates = new ArrayList<DistillCandidateView>();
+        public List<KnowledgeDistillDesensitizer.RedactedItem> redactedItems =
+                new ArrayList<KnowledgeDistillDesensitizer.RedactedItem>();
+        public boolean autoActivateDecision = false;
+        public String effectType = KnowledgeDistillDesensitizer.EFFECT_TYPE_REFERENCE_ONLY;
         public long generatedAt;
     }
 
@@ -119,6 +124,9 @@ public final class KnowledgeDistillModels {
         public String datasetId;
         public String sourceSessionId;
         public String approvedBy;
+        public String targetScope;
+        public String sourceScope;
+        public Boolean confirmed;
         public boolean mergeToWiki;
         public List<DistillCandidateView> candidates = new ArrayList<DistillCandidateView>();
     }
@@ -144,6 +152,10 @@ public final class KnowledgeDistillModels {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class DistillCommitResponse {
         public String datasetId;
+        public String targetScope;
+        public boolean autoActivateDecision = false;
+        public boolean decisionCreated = false;
+        public String effectType = KnowledgeDistillDesensitizer.EFFECT_TYPE_REFERENCE_ONLY;
         public int committedCount;
         public int skippedCount;
         public boolean wikiMerged;

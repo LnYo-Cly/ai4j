@@ -276,6 +276,8 @@ public final class KnowledgeDatasetModels {
         public DatasetScope scope;
         public String chunkId;
         public String documentId;
+        public Integer documentVersion;
+        public String indexStatus;
         public String parentChunkId;
         public String sourceName;
         public String sourcePath;

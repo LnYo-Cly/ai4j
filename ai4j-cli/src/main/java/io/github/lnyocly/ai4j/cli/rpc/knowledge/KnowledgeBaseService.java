@@ -53,6 +53,7 @@ public final class KnowledgeBaseService implements Closeable {
     private final KnowledgeDistillService distillService;
     private final KnowledgeWikiService wikiService;
     private final KnowledgeModelDiscoveryService modelDiscoveryService;
+    private final KnowledgeDocumentVersionService versionService;
 
     private volatile LinkedFolderScanner folderScanner = new LinkedFolderScanner();
     private volatile IEmbeddingService embeddingServiceOverride;
@@ -91,6 +92,7 @@ public final class KnowledgeBaseService implements Closeable {
         this.distillService = new KnowledgeDistillService(this);
         this.wikiService = new KnowledgeWikiService(this);
         this.modelDiscoveryService = new KnowledgeModelDiscoveryService(storage.getWorkspacePath(), this.env);
+        this.versionService = new KnowledgeDocumentVersionService(this.storage);
         this.syncCoordinator.startAutoSyncSchedulerIfNeeded(this, this.closed);
     }
 
@@ -100,6 +102,7 @@ public final class KnowledgeBaseService implements Closeable {
     public KnowledgeDistillService getDistillService() { return distillService; }
     public KnowledgeWikiService getWikiService() { return wikiService; }
     public KnowledgeModelDiscoveryService getModelDiscoveryService() { return modelDiscoveryService; }
+    public KnowledgeDocumentVersionService getVersionService() { return versionService; }
     public void setProviderConfigManager(CliProviderConfigManager mgr) { this.modelClientCache.setProviderConfigManager(mgr); this.modelDiscoveryService.setProviderConfigManager(mgr); }
     public void setRagModelsSettingsPersister(Consumer<Map<String, Object>> persister) { this.ragModelsSettingsPersister = persister; }
     public Map<String, Object> applyDiscoveredModels(Map<String, Object> body) { return modelDiscoveryService.apply(body, this, ragModelsSettingsPersister); }
@@ -310,6 +313,7 @@ public final class KnowledgeBaseService implements Closeable {
             storage.getCredentialsStore().removeToken(removed.scope, storage.getRepoHash(), removed.id);
             evalDatasetStore.deleteDatasetArtifacts(removed.scope, removed.id);
             wikiService.getStore().deleteDatasetArtifacts(removed.scope, removed.id);
+            versionService.deleteDataset(removed.scope, removed.id);
             if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
                 KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);
                 for (LocalFileDocumentChunkStore.DocumentSummary docSummary : stores.chunkStore.listDocuments(removed.id)) {
@@ -400,6 +404,9 @@ public final class KnowledgeBaseService implements Closeable {
                     KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
             IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, sb.build(),
                     ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
+            LocalFileDocumentChunkStore.StoredDocument storedUpload = stores.chunkStore.getDocument(rec.id, docId);
+            versionService.recordIngestedDocument(rec.scope, rec.id, docId, ragDoc.getTitle(), safeFile,
+                    storedUpload == null ? rawContent : storedUpload.getNormalizedContent(), result.getChunks(), ragDoc.getMetadata());
 
             synchronized (registry.lock()) {
                 KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
@@ -482,6 +489,7 @@ public final class KnowledgeBaseService implements Closeable {
                     KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
             IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, source,
                     ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
+            versionService.recordIngestedDocument(rec.scope, rec.id, docId, resolvedTitle, fileName, markdownContent, result.getChunks(), meta);
 
             synchronized (registry.lock()) {
                 KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
@@ -536,6 +544,7 @@ public final class KnowledgeBaseService implements Closeable {
             boolean lDel = stores.lexicalStore.deleteByDocument(rec.id, docId);
             boolean cDel = stores.chunkStore.deleteByDocument(rec.id, docId);
             boolean mDel = stores.mediaStore.deleteByDocument(rec.id, docId);
+            versionService.deleteDocument(rec.scope, rec.id, docId);
             synchronized (registry.lock()) {
                 KnowledgeDatasetModels.SourceRecord sr = rec.sources.remove(docId);
                 if (sr != null && !isBlank(sr.storedSourceFile)) {
