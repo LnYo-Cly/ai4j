@@ -182,6 +182,43 @@ public class DaemonActorDerivationSecurityTest {
                 assertEquals(403, http("POST", baseUrl + "/mesh/toggle", scopedToken, null,
                         "{\"enabled\":true}").status);
                 assertEquals(403, http("POST", baseUrl + "/hub/stop", scopedToken, null, "{}").status);
+                // B-01: Unmapped POST /rpc aliases & remaining host-mutation / policy-mutation routes MUST fail closed (403)
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.a2a.server.start\",\"params\":{}}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.a2a.server.stop\",\"params\":{}}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"shutdown\",\"params\":{}}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"files.openInApp\",\"params\":{\"path\":\"README.md\",\"app\":\"finder\"}}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.memory.policy\",\"params\":{\"forbidGlobalMemory\":false}}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.autoclaim.configure\",\"params\":{\"enabled\":true}}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.runtime.circuit.reset\",\"params\":{\"id\":\"rt-1\"}}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/memory/policy", scopedToken, null,
+                        "{\"forbidGlobalMemory\":false,\"allowedProfiles\":[]}").status);
+                assertEquals(403, http("POST", baseUrl + "/fs/mkdir", scopedToken, null,
+                        "{\"parentPath\":\"" + ws.toString().replace("\\", "\\\\") + "\",\"name\":\"rogue-dir\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/doctor/export", scopedToken, null,
+                        "{\"path\":\"" + ws.resolve("diag.json").toString().replace("\\", "\\\\") + "\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/files/open-in-app", scopedToken, null,
+                        "{\"path\":\"README.md\",\"app\":\"finder\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/autoclaim/configure", scopedToken, null,
+                        "{\"enabled\":true}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/autoclaim/trigger", scopedToken, null, "{}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/runtime/circuit/reset", scopedToken, null,
+                        "{\"id\":\"rt-1\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/center/connectivity", scopedToken, null,
+                        "{\"centerId\":\"c1\",\"reachable\":false}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/center/bindings/purge-cache", scopedToken, null,
+                        "{\"centerId\":\"c1\",\"force\":true}").status);
+                assertEquals(403, http("POST", baseUrl + "/knowledge/models/apply", scopedToken, null, "{}").status);
+                assertEquals(403, http("POST", baseUrl + "/memory/import-claude", scopedToken, null, "{\"dryRun\":true}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/channel/test", scopedToken, null, "{\"id\":\"ch-1\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/ambient/tick", scopedToken, null, "{}").status);
+                assertEquals(403, http("POST", baseUrl + "/plugins/plugin-a/asset-ticket", scopedToken, null, "{}").status);
             }
 
             // Agent can still register an escalation (non-sovereign op=register) and read list (op=list)
@@ -201,13 +238,51 @@ public class DaemonActorDerivationSecurityTest {
             String deviceId = CliJson.parseObject(redeemed.body).path("deviceId").asText();
             String deviceToken = CliJson.parseObject(redeemed.body).path("deviceToken").asText();
 
-            // Mobile device cannot mutate OWNER_ONLY daemon config/plugins/approvalMode/mesh/hub
+            // Mobile device cannot mutate OWNER_ONLY daemon config/plugins/approvalMode/mesh/hub or B-01 host-mutation routes/RPC aliases
             assertEquals(403, http("POST", baseUrl + "/remote/config", deviceToken, null, "{\"enabled\":true}").status);
             assertEquals(403, http("POST", baseUrl + "/session/approvalMode", deviceToken, null, "{\"approvalMode\":\"auto\"}").status);
             assertEquals(403, http("POST", baseUrl + "/plugins/install", deviceToken, null, "{\"source\":\"x\"}").status);
             assertEquals(403, http("POST", baseUrl + "/settings", deviceToken, null, "{\"theme\":\"dark\"}").status);
             assertEquals(403, http("POST", baseUrl + "/mesh/toggle", deviceToken, null, "{\"enabled\":true}").status);
             assertEquals(403, http("POST", baseUrl + "/hub/stop", deviceToken, null, "{}").status);
+            assertEquals(403, http("POST", baseUrl + "/rpc", deviceToken, null,
+                    "{\"method\":\"harness.a2a.server.start\",\"params\":{}}").status);
+            assertEquals(403, http("POST", baseUrl + "/rpc", deviceToken, null,
+                    "{\"method\":\"harness.a2a.server.stop\",\"params\":{}}").status);
+            assertEquals(403, http("POST", baseUrl + "/rpc", deviceToken, null,
+                    "{\"method\":\"shutdown\",\"params\":{}}").status);
+            assertEquals(403, http("POST", baseUrl + "/rpc", deviceToken, null,
+                    "{\"method\":\"files.openInApp\",\"params\":{\"path\":\"README.md\",\"app\":\"finder\"}}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/memory/policy", deviceToken, null,
+                    "{\"forbidGlobalMemory\":false}").status);
+            assertEquals(403, http("POST", baseUrl + "/fs/mkdir", deviceToken, null,
+                    "{\"parentPath\":\"" + ws.toString().replace("\\", "\\\\") + "\",\"name\":\"mob-rogue\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/doctor/export", deviceToken, null,
+                    "{\"path\":\"" + ws.resolve("mob-diag.json").toString().replace("\\", "\\\\") + "\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/files/open-in-app", deviceToken, null,
+                    "{\"path\":\"README.md\",\"app\":\"finder\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/autoclaim/configure", deviceToken, null,
+                    "{\"enabled\":true}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/autoclaim/trigger", deviceToken, null, "{}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/runtime/circuit/reset", deviceToken, null,
+                    "{\"id\":\"rt-1\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/center/connectivity", deviceToken, null,
+                    "{\"centerId\":\"c1\",\"reachable\":false}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/center/bindings/purge-cache", deviceToken, null,
+                    "{\"centerId\":\"c1\",\"force\":true}").status);
+            assertEquals(403, http("POST", baseUrl + "/knowledge/models/apply", deviceToken, null, "{}").status);
+            assertEquals(403, http("POST", baseUrl + "/memory/import-claude", deviceToken, null, "{\"dryRun\":true}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/channel/test", deviceToken, null, "{\"id\":\"ch-1\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/harness/ambient/tick", deviceToken, null, "{}").status);
+            assertFalse("Blocked POST /fs/mkdir must not create directory on host", Files.exists(ws.resolve("rogue-dir")));
+            assertFalse("Blocked POST /fs/mkdir (mobile) must not create directory on host", Files.exists(ws.resolve("mob-rogue")));
+            assertFalse("Blocked POST /doctor/export must not create bundle on host", Files.exists(ws.resolve("diag.json")));
+
+            // Owner CAN still update policy & center connectivity
+            assertEquals(200, http("POST", baseUrl + "/harness/memory/policy", ownerToken, null,
+                    "{\"forbidGlobalMemory\":true}").status);
+            assertEquals(200, http("POST", baseUrl + "/harness/center/connectivity", ownerToken, null,
+                    "{\"centerId\":\"c1\",\"reachable\":true}").status);
 
             // Mobile device CAN grant one-shot override and resolve cross-channel escalation, with server-derived actor (ignoring spoofed approvedBy/actorId!)
             HttpRes mobOvr = http("POST", baseUrl + "/harness/schedule/override-once", deviceToken, null,
@@ -477,6 +552,137 @@ public class DaemonActorDerivationSecurityTest {
             assertEquals(403, expiredRes.status);
             assertEquals(DelegatedExecutionTokenService.ERROR_TOKEN_EXPIRED,
                     CliJson.parseObject(expiredRes.body).path("errorCode").asText());
+        } finally {
+            daemon.close();
+        }
+    }
+
+    @Test
+    public void pluginAssetTicketEnforcesStrictPluginScopeReadOnlyAndShortTtlInBearerAndCookieModes() throws Exception {
+        Path ws = tempFolder.newFolder("ws-plugin-ticket").toPath();
+        Path webDir = tempFolder.newFolder("web-dist-plugin-ticket").toPath();
+        Files.write(webDir.resolve("index.html"),
+                "<!doctype html><html><head><title>AI4J</title></head><body></body></html>"
+                        .getBytes(StandardCharsets.UTF_8));
+        Path pluginADir = isolatedHome.resolve(".ai4j").resolve("plugins").resolve("plugin-a");
+        Path pluginBDir = isolatedHome.resolve(".ai4j").resolve("plugins").resolve("plugin-b");
+        Files.createDirectories(pluginADir);
+        Files.createDirectories(pluginBDir);
+        Files.write(pluginADir.resolve("index.html"),
+                ("<!doctype html><html><head><link rel=\"stylesheet\" href=\"./style.css\">"
+                        + "<script src=\"./app.js\"></script></head>"
+                        + "<body><h1>Plugin A</h1><a href=\"https://external.example/docs\">ext</a></body></html>")
+                        .getBytes(StandardCharsets.UTF_8));
+        Files.write(pluginADir.resolve("app.js"), "window.__PLUGIN_A__ = 'ok';".getBytes(StandardCharsets.UTF_8));
+        Files.write(pluginADir.resolve("style.css"), "body { color: #111; }".getBytes(StandardCharsets.UTF_8));
+        Files.write(pluginBDir.resolve("index.html"),
+                "<!doctype html><html><body>plugin-b-private</body></html>".getBytes(StandardCharsets.UTF_8));
+
+        String ownerToken = "owner-plugin-asset-secret-999";
+        final AtomicLong clock = new AtomicLong(1_760_200_000_000L);
+        Ai4jHttpDaemonServer daemon = newDaemon(ws, ownerToken, Collections.<String, String>emptyMap());
+        daemon.setWebRootDir(webDir);
+        daemon.setAuthClock(clock::get);
+        daemon.start();
+        try {
+            String baseUrl = daemon.getUrl();
+            DaemonAuthManager.IssuedScopedCredential agentCred = daemon.issueAgentCredential("bot-p", "sess-p", 60_000L);
+
+            // 1. Unauthenticated ticket issuance -> 401; Agent/Worker -> 403
+            assertEquals(401, http("POST", baseUrl + "/plugins/plugin-a/asset-ticket", null, null, "{}").status);
+            assertEquals(403, http("POST", baseUrl + "/plugins/plugin-a/asset-ticket", agentCred.getToken(), null, "{}").status);
+
+            // 2. GET /plugins/<id>/assets/index.html without auth/ticket -> 401
+            assertEquals(401, http("GET", baseUrl + "/plugins/plugin-a/assets/index.html", null, null, null).status);
+
+            // 3. Long-lived ?token= on /plugins/<id>/assets/* MUST be rejected -> 401
+            assertEquals(401, http("GET", baseUrl + "/plugins/plugin-a/assets/index.html?token="
+                    + URLEncoder.encode(ownerToken, "UTF-8"), null, null, null).status);
+
+            // 4. Owner (Tauri bearer mode) issues short-lived plugin-scoped asset ticket (default 60s TTL)
+            HttpRes issueRes = http("POST", baseUrl + "/plugins/plugin-a/asset-ticket", ownerToken, null, "{}");
+            assertEquals(200, issueRes.status);
+            ObjectNode issueJson = CliJson.parseObject(issueRes.body);
+            String ticketForA = issueJson.path("assetTicket").asText();
+            assertTrue("Ticket must carry ai4j_pat_ prefix: " + ticketForA,
+                    ticketForA.startsWith(DaemonPluginAssetTicketStore.TICKET_PREFIX));
+            assertEquals("plugin-a", issueJson.path("pluginId").asText());
+            assertEquals(60L, issueJson.path("ttlSeconds").asLong());
+
+            // 5. Opaque-origin iframe request (no Authorization, no Cookie, Origin: null) with valid ?assetTicket= -> 200
+            Map<String, String> opaqueHeaders = new LinkedHashMap<String, String>();
+            opaqueHeaders.put("Origin", "null");
+            HttpRes htmlRes = rawHttp(daemon.getPort(), "GET",
+                    "/plugins/plugin-a/assets/index.html?assetTicket=" + URLEncoder.encode(ticketForA, "UTF-8"),
+                    opaqueHeaders, null);
+            assertEquals(200, htmlRes.status);
+            assertTrue(htmlRes.body.contains("Plugin A"));
+            assertTrue("Relative script src must propagate scoped assetTicket for opaque-origin sub-resources",
+                    htmlRes.body.contains("./app.js?assetTicket=" + ticketForA));
+            assertTrue("Relative stylesheet href must propagate scoped assetTicket",
+                    htmlRes.body.contains("./style.css?assetTicket=" + ticketForA));
+            assertTrue("External links must NEVER receive assetTicket",
+                    htmlRes.body.contains("href=\"https://external.example/docs\""));
+
+            // Sub-resource with ?assetTicket= -> 200
+            HttpRes jsRes = rawHttp(daemon.getPort(), "GET",
+                    "/plugins/plugin-a/assets/app.js?assetTicket=" + URLEncoder.encode(ticketForA, "UTF-8"),
+                    opaqueHeaders, null);
+            assertEquals(200, jsRes.status);
+            assertTrue(jsRes.body.contains("window.__PLUGIN_A__"));
+
+            // Sub-resource with same-plugin Referer carrying assetTicket -> 200
+            Map<String, String> refHeaders = new LinkedHashMap<String, String>();
+            refHeaders.put("Referer", baseUrl + "/plugins/plugin-a/assets/index.html?assetTicket=" + ticketForA);
+            HttpRes cssRes = rawHttp(daemon.getPort(), "GET", "/plugins/plugin-a/assets/style.css", refHeaders, null);
+            assertEquals(200, cssRes.status);
+            assertTrue(cssRes.body.contains("color: #111"));
+
+            // 6. Cross-plugin ticket reuse (ticketForA on plugin-b) -> 403 (and Referer cross-plugin -> 401)
+            HttpRes crossRes = http("GET", baseUrl + "/plugins/plugin-b/assets/index.html?assetTicket="
+                    + URLEncoder.encode(ticketForA, "UTF-8"), null, null, null);
+            assertEquals(403, crossRes.status);
+            assertFalse(crossRes.body.contains("plugin-b-private"));
+            HttpRes crossRefRes = rawHttp(daemon.getPort(), "GET", "/plugins/plugin-b/assets/index.html", refHeaders, null);
+            assertEquals(401, crossRefRes.status);
+
+            // 7. Using assetTicket on /rpc, /harness/*, /event, or /api/config MUST be rejected with 401
+            assertEquals(401, http("POST", baseUrl + "/rpc", ticketForA, null, "{\"method\":\"config.get\"}").status);
+            assertEquals(401, http("POST", baseUrl + "/rpc?assetTicket=" + URLEncoder.encode(ticketForA, "UTF-8"),
+                    null, null, "{\"method\":\"config.get\"}").status);
+            Map<String, String> xTok = Collections.singletonMap("X-AI4J-Token", ticketForA);
+            assertEquals(401, http("POST", baseUrl + "/harness/task/create", null, xTok,
+                    "{\"title\":\"Should fail\"}").status);
+            assertEquals(401, http("GET", baseUrl + "/event?ticket=" + URLEncoder.encode(ticketForA, "UTF-8"),
+                    null, null, null).status);
+            assertEquals(401, http("GET", baseUrl + "/event?assetTicket=" + URLEncoder.encode(ticketForA, "UTF-8"),
+                    null, null, null).status);
+            assertEquals(401, http("GET", baseUrl + "/api/config", ticketForA, null, null).status);
+
+            // 8. Web-hosted HttpOnly Cookie mode: mint ticket via same-origin cookie, then load opaque-origin /api/plugins/.../assets/* without cookie -> 200
+            HttpRes ui = http("GET", baseUrl + "/", null, null, null);
+            assertEquals(200, ui.status);
+            String cookiePair = ui.headers.get("set-cookie").split(";")[0].trim();
+            Map<String, String> cookiePostHeaders = new LinkedHashMap<String, String>();
+            cookiePostHeaders.put("Cookie", cookiePair);
+            cookiePostHeaders.put("Sec-Fetch-Site", "same-origin");
+            cookiePostHeaders.put("Origin", "http://127.0.0.1:" + daemon.getPort());
+            HttpRes cookieTicketRes = rawHttp(daemon.getPort(), "POST", "/api/plugins/plugin-a/asset-ticket",
+                    cookiePostHeaders, "{\"ttlSeconds\":10}");
+            assertEquals(200, cookieTicketRes.status);
+            String cookieTicket = CliJson.parseObject(cookieTicketRes.body).path("assetTicket").asText();
+            assertTrue(cookieTicket.startsWith(DaemonPluginAssetTicketStore.TICKET_PREFIX));
+            HttpRes cookieIframeRes = rawHttp(daemon.getPort(), "GET",
+                    "/api/plugins/plugin-a/assets/index.html?assetTicket=" + URLEncoder.encode(cookieTicket, "UTF-8"),
+                    opaqueHeaders, null);
+            assertEquals(200, cookieIframeRes.status);
+            assertTrue(cookieIframeRes.body.contains("Plugin A"));
+
+            // 9. Expired assetTicket -> 401
+            clock.addAndGet(11_000L);
+            HttpRes expiredRes = http("GET", baseUrl + "/plugins/plugin-a/assets/index.html?assetTicket="
+                    + URLEncoder.encode(cookieTicket, "UTF-8"), null, null, null);
+            assertEquals(401, expiredRes.status);
         } finally {
             daemon.close();
         }

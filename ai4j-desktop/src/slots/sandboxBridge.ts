@@ -307,6 +307,36 @@ export function sanitizeSandboxPluginUrl(rawUrl: string, updatedAt?: number): st
   return isRelative ? suffix : `${parsed.origin}${suffix}`
 }
 
+const PLUGIN_ASSET_PATH_RE = /^(?:\/api)?\/plugins\/[^/]+\/assets\//i
+
+function parseSafeSandboxUrl(rawUrl: string, updatedAt?: number): { parsed: URL; isRelative: boolean } | null {
+  const safe = sanitizeSandboxPluginUrl(rawUrl, updatedAt)
+  if (!safe) return null
+  const isRelative = safe.startsWith("/")
+  try { return { parsed: isRelative ? new URL(safe, "http://127.0.0.1") : new URL(safe), isRelative } } catch { return null }
+}
+
+export function isPluginAssetUrl(rawUrl: string): boolean {
+  const info = parseSafeSandboxUrl(rawUrl)
+  return Boolean(info && PLUGIN_ASSET_PATH_RE.test(info.parsed.pathname))
+}
+
+export function hasSandboxAssetTicket(rawUrl: string): boolean {
+  const info = parseSafeSandboxUrl(rawUrl)
+  return Boolean(info && (info.parsed.searchParams.get("assetTicket") || "").trim())
+}
+
+export function appendSandboxAssetTicket(rawUrl: string, assetTicket: string, updatedAt?: number): string | null {
+  const cleaned = (assetTicket || "").trim()
+  if (!cleaned || /[\u0000-\u001F\u007F\s]/.test(cleaned)) return null
+  const info = parseSafeSandboxUrl(rawUrl, updatedAt)
+  if (!info) return null
+  info.parsed.searchParams.set("assetTicket", cleaned)
+  const query = info.parsed.searchParams.toString()
+  const suffix = `${info.parsed.pathname}${query ? `?${query}` : ""}${info.parsed.hash}`
+  return info.isRelative ? suffix : `${info.parsed.origin}${suffix}`
+}
+
 export function collectHostThemePayload(doc?: Document | null): SandboxThemePayload {
   const targetDoc = doc !== undefined ? doc : typeof document !== "undefined" ? document : null
   const root = targetDoc?.documentElement ?? null

@@ -33,6 +33,8 @@ const EMPTY_REMOTE_STATUS: T.RemoteAccessStatus = {
 
 interface ClientSecretSlot { current: string; defaultToken: string }
 const clientSecretVault = new WeakMap<DesktopDaemonClient, ClientSecretSlot>()
+let activeDesktopClient: DesktopDaemonClient | null = null
+export const getActiveDesktopDaemonClient = (): DesktopDaemonClient | null => activeDesktopClient
 
 export class DesktopDaemonClient {
   private baseUrl: string
@@ -49,6 +51,7 @@ export class DesktopDaemonClient {
     this.authMode = initialToken ? "bearer" : (boot.authMode ?? "cookie")
     this.baseUrl = this.defaultBaseUrl
     this.workspace = workspace !== undefined ? workspace : (boot.workspace ?? null)
+    activeDesktopClient = this
   }
 
   private readSecretSlot(): ClientSecretSlot {
@@ -301,6 +304,7 @@ export class DesktopDaemonClient {
   getSettings(): Promise<T.SettingsSnapshot> { return this.get("/settings") }
   updateSettings(namespace: string, patch: Record<string, unknown>): Promise<T.SettingsSnapshot> { return this.post("/settings", { namespace, patch }) }
   resolvePluginAssetUrl(entryUrl: string): string {
+    activeDesktopClient = this
     return entryUrl.startsWith("/api/") ? `${this.baseUrl}${entryUrl.slice(4)}` : entryUrl.startsWith("/") ? `${this.baseUrl}${entryUrl}` : entryUrl
   }
   resolveRawFileUrl(filePath: string, download = false): string {
@@ -504,23 +508,26 @@ export class DesktopDaemonClient {
   joinFleetEdge(input: { nodeId: string; displayName?: string; topology?: string; maxConcurrentExecutions?: number; tags?: string[] }): Promise<{ join: unknown }> { return this.post("/harness/fleet/join", input) }
   unregisterFleetNode(nodeId: string, force = false): Promise<{ unregister: unknown }> { return this.post("/harness/fleet/unregister", { nodeId, force }) }
 
-  // ---- Daemon SSE Stream (Short-Lived Single-Use Ticket) ----
-  async requestSseTicket(signal?: AbortSignal): Promise<string | null> {
+  // ---- Short-Lived Tickets (SSE & Sandboxed Plugin Assets) ----
+  private async postTicket<R>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<R | null> {
     try {
       const credentials = this.fetchCredentials()
-      const res = await fetch(appendWorkspaceQuery(`${this.baseUrl}/events/ticket`, this.workspace), {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify(this.workspace ? { workspace: this.workspace } : {}),
-        ...(credentials ? { credentials } : {}),
-        signal,
+      const res = await fetch(appendWorkspaceQuery(`${this.baseUrl}${path}`, this.workspace), {
+        method: "POST", headers: this.headers(), body: JSON.stringify(body), ...(credentials ? { credentials } : {}), signal,
       })
-      if (!res.ok) return null
-      const parsed = (await res.json().catch(() => null)) as { ticket?: unknown } | null
-      return typeof parsed?.ticket === "string" && parsed.ticket.trim() ? parsed.ticket.trim() : null
-    } catch {
-      return null
-    }
+      return res.ok ? ((await res.json().catch(() => null)) as R | null) : null
+    } catch { return null }
+  }
+  async issuePluginAssetTicket(pluginId: string, ttlSeconds?: number, signal?: AbortSignal): Promise<{ assetTicket: string; expiresAtEpochMs?: number; ttlSeconds?: number } | null> {
+    const pid = (pluginId || "").trim()
+    if (!pid) return null
+    const p = await this.postTicket<{ assetTicket?: unknown; ticket?: unknown; expiresAtEpochMs?: unknown; ttlSeconds?: unknown }>(`/plugins/${enc(pid)}/asset-ticket`, ttlSeconds ? { ttlSeconds } : {}, signal)
+    const tok = typeof p?.assetTicket === "string" && p.assetTicket.trim() ? p.assetTicket.trim() : typeof p?.ticket === "string" && p.ticket.trim() ? p.ticket.trim() : ""
+    return tok ? { assetTicket: tok, expiresAtEpochMs: typeof p?.expiresAtEpochMs === "number" ? p.expiresAtEpochMs : undefined, ttlSeconds: typeof p?.ttlSeconds === "number" ? p.ttlSeconds : undefined } : null
+  }
+  async requestSseTicket(signal?: AbortSignal): Promise<string | null> {
+    const p = await this.postTicket<{ ticket?: unknown }>("/events/ticket", this.workspace ? { workspace: this.workspace } : {}, signal)
+    return typeof p?.ticket === "string" && p.ticket.trim() ? p.ticket.trim() : null
   }
 
   subscribeEvents(

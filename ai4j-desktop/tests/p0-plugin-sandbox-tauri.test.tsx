@@ -12,6 +12,7 @@ import {
   setTauriBridgeForTests,
 } from "@/lib/tauriBridge"
 import {
+  appendSandboxAssetTicket,
   buildThemeSyncMessage,
   collectHostThemePayload,
   handleSandboxBridgeMessage,
@@ -134,6 +135,15 @@ describe("P0 D3: UiSlotRegistry removes same-origin dynamic ESM and isolates ent
     expect(sanitizeSandboxPluginUrl("/api/plugins/p1/assets/index.html?access_token=xyz", 7)).toBe(
       "/api/plugins/p1/assets/index.html?v=7",
     )
+    // Scoped short-lived assetTicket is preserved while long-lived token is stripped
+    expect(
+      sanitizeSandboxPluginUrl("/api/plugins/p1/assets/index.html?token=long-lived&assetTicket=ai4j_pat_ok", 7),
+    ).toBe("/api/plugins/p1/assets/index.html?assetTicket=ai4j_pat_ok&v=7")
+    expect(
+      appendSandboxAssetTicket("http://127.0.0.1:18080/plugins/p1/assets/index.html?token=secret&view=main", "ai4j_pat_abc", 42),
+    ).toBe("http://127.0.0.1:18080/plugins/p1/assets/index.html?view=main&v=42&assetTicket=ai4j_pat_abc")
+    expect(appendSandboxAssetTicket("https://evil.example/plugins/p1/assets/index.html", "ai4j_pat_abc")).toBeNull()
+    expect(appendSandboxAssetTicket("/api/plugins/p1/assets/index.html", "   ")).toBeNull()
 
     const blockedHtml = renderToStaticMarkup(
       <SandboxPluginFrame
