@@ -35,9 +35,11 @@ import { useIcebergWorkbench } from "@/hooks/useIcebergWorkbench"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { useSessionActions } from "@/hooks/useSessionActions"
 import { useRightDockFocusState, useShellChrome } from "@/hooks/useShellChrome"
+import { useWorkbenchPersistence } from "@/hooks/useWorkbenchPersistence"
 import { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution } from "@/lib/workbenchOverview"
+import { buildSyncConflictMessages, hasSessionGoalInteraction, useAppPaneController } from "@/panes/paneNavigation"
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { BackgroundJobItem, DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeCitationItem, KnowledgeFocusTarget } from "@/types/knowledge"
@@ -130,6 +132,7 @@ export default function App() {
   const composerRef = useRef<InlineTokenComposerHandle | null>(null)
   const composerInputRef = useRef("")
   const setComposerTextRef = useRef<(nextText: string, caretPos?: "start" | "end") => void>(NOOP)
+  const clearPersistedDraftRef = useRef<() => void>(NOOP)
   const handleSseEventRef = useRef<(event: string, data: Record<string, unknown>) => void>(NOOP)
   const handleNewSessionRef = useRef<() => void>(NOOP)
   const handleSendRef = useRef<(overrideText?: string) => Promise<void>>(NOOP_ASYNC)
@@ -184,6 +187,7 @@ export default function App() {
     client, t, connected: daemon.connected, session, datasets: knowledge.datasets, composerRef, isNearBottomRef: conv.isNearBottomRef,
     slashActionsRef, ensureDatasetMounted: knowledge.ensureDatasetMounted, maybeRequestNotificationPermission: conv.maybeRequestNotificationPermission,
     showToast, setNavPage, setWorkbenchTab, setRightDockTab, setRightDockOpen, setShowScrollDown: conv.setShowScrollDown,
+    onClearPersistedDraft: useCallback(() => clearPersistedDraftRef.current(), []),
   })
   composerInputRef.current = composer.input
   setComposerTextRef.current = composer.setComposerText
@@ -225,11 +229,14 @@ export default function App() {
     client, t, connected: daemon.connected, activeWorkspacePath: session.activeWorkspacePath, turns: session.turns, deliverables: session.deliverables,
     rightDockTab, maxRightDockWidth: chrome.maxRightDockWidth, setRightDockOpen, setRightDockTab, setRightDockWidth: chrome.rightDockPane.setSize,
     setSelectedDeliverable: session.set.setSelectedDeliverable, showToast,
-    onWorkspaceReset: useCallback(() => {
-      composer.clearComposer()
-      conv.setSideQuestionQuote(null)
-    }, [composer.clearComposer, conv.setSideQuestionQuote]),
+    onWorkspaceReset: useCallback(() => { composer.clearComposer(); conv.setSideQuestionQuote(null) }, [composer.clearComposer, conv.setSideQuestionQuote]),
   })
+  const persistence = useWorkbenchPersistence({
+    workspacePath: session.activeWorkspacePath, sessionId: session.activeSessionId, appBooting: daemon.appBooting,
+    composerInput: composer.input, composerRef, setComposerText: composer.setComposerText, chatScrollRef: conv.chatScrollRef,
+    isNearBottomRef: conv.isNearBottomRef, setShowScrollDown: conv.setShowScrollDown, turnsCount: session.turns.length,
+  })
+  clearPersistedDraftRef.current = persistence.clearPersistedDraft
   const composerDrop = useComposerKnowledgeDrop({
     active: navPage === "workbench" && workbenchTab === "chat", connected: daemon.connected, isLocalTarget: client.getTarget().isLocal,
     kbClient: knowledge.kbClient, datasets: knowledge.datasets, refreshDatasets: knowledge.refreshDatasets, ensureDatasetMounted: knowledge.ensureDatasetMounted,
@@ -241,12 +248,8 @@ export default function App() {
     refreshGlobalInbox: iceberg.refreshGlobalInbox, sendDesktopNotification: conv.sendDesktopNotification, showToast, setRightDockTab, setRightDockOpen,
   })
   onResetAuxStateRef.current = () => {
-    fileTabs.setPreviewFile(null)
-    conv.setActiveMinimapTurnId(null)
-    conv.setExpandedCompactIds({})
-    composer.setAtFiles([])
-    composer.setPastedTexts([])
-    setModal("overview", false)
+    fileTabs.setPreviewFile(null); conv.setActiveMinimapTurnId(null); conv.setExpandedCompactIds({})
+    composer.setAtFiles([]); composer.setPastedTexts([]); setModal("overview", false)
   }
 
   const handleRegenerateTurn = useCallback((prompt: string) => { void handleSendRef.current(prompt) }, [])
@@ -262,15 +265,10 @@ export default function App() {
   const autoRevealRef = useRef({ scope: revealScopeKey, snap: createAutoRevealSnapshot(session.deliverables, session.files) })
   useEffect(() => {
     const nextSnap = createAutoRevealSnapshot(session.deliverables, session.files)
-    if (autoRevealRef.current.scope !== revealScopeKey) {
-      autoRevealRef.current = { scope: revealScopeKey, snap: nextSnap }
-      return
-    }
+    if (autoRevealRef.current.scope !== revealScopeKey) { autoRevealRef.current = { scope: revealScopeKey, snap: nextSnap }; return }
     const hit = detectAutoRevealTarget(autoRevealRef.current.snap, session.deliverables, session.files)
     autoRevealRef.current.snap = nextSnap
-    if (hit && navPage === "workbench" && !rightDockOpen) {
-      openDock(hit.target, hit.deliverable ? () => setSelectedDeliverable(hit.deliverable!) : undefined)
-    }
+    if (hit && navPage === "workbench" && !rightDockOpen) openDock(hit.target, hit.deliverable ? () => setSelectedDeliverable(hit.deliverable!) : undefined)
   }, [revealScopeKey, session.deliverables, session.files, navPage, rightDockOpen, openDock, setSelectedDeliverable])
   const overviewPendingItems = useMemo(() => mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items), [iceberg.localMicroCards, iceberg.globalInbox.items])
   const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => {
@@ -284,7 +282,7 @@ export default function App() {
       gitClient: gitWorktreeClient, daemonClient: client, activeExecutionId: activeExec?.executionId ?? null,
       refreshAll: async () => { await Promise.all([daemon.refreshHarnessOverview(), iceberg.refreshGlobalInbox()]) },
       openControlPlane, inspectTask: (tid) => void iceberg.handleInspectTask({ taskId: tid, workspacePath: conflict.workspacePath ?? session.activeWorkspacePath, source: "local" }), showToast,
-      messages: { branchCreated: (b) => t("overviewPanel.conflictBranchCreated", { branch: b }), branchFallback: t("overviewPanel.conflictBranchFallback"), adoptedRemote: t("overviewPanel.conflictAdoptedRemote"), keptLocal: t("overviewPanel.conflictKeptLocal"), acceptedSyncing: t("overviewPanel.conflictAcceptedSyncing"), fieldsMerged: t("overviewPanel.conflictFieldsMerged"), resolutionFailed: (error) => t("overviewPanel.conflictResolutionFailed", { error }) },
+      messages: buildSyncConflictMessages(t),
     }, options)
   }, [client, daemon, gitWorktreeClient, iceberg, openControlPlane, session.activeWorkspacePath, session.harnessOverview?.executions, showToast, t])
   const poolAlerts = session.harnessOverview?.runtimePool?.activeAlerts ?? []
@@ -309,11 +307,7 @@ export default function App() {
     stats: session.stats, settings: session.settings?.values,
   }), [daemon.connected, effectiveContextLimit, session.approvals, session.busy, session.config?.provider, session.files, session.mode, session.model, session.planMode, session.protocol, session.settings?.values, session.stats, workspaceName])
   const rightDockPluginTabs = useMemo<KeyedSlotEntry[]>(() => Array.from(new Map([...slotRegistry.getKeyedEntries("rightbar.tab"), ...slotRegistry.getKeyedEntries("rightdock.tab")].map((e) => [e.key, e])).values()).sort((a, b) => a.order - b.order), [slotRegistry, slotRevision])
-  const sessionHasGoalInteraction = useMemo(() => goalUi.editing || session.turns.some((turn) => (turn.role === "user" && /^\s*\/goal\b/i.test(turn.text)) || (turn.role === "assistant" && [...(turn.tools || []), ...(turn.timeline || []).filter((i) => i.kind === "tool").map((i) => i.tool)].some((tl) => {
-    const v = (tl.verb || "").toLowerCase()
-    const r = (tl.rawName || "").toLowerCase()
-    return v === "goal" || v === "harnessgoal" || r === "goal_manage" || r === "harness_goal_manage"
-  }))), [goalUi.editing, session.turns])
+  const sessionHasGoalInteraction = useMemo(() => hasSessionGoalInteraction(session.turns, goalUi.editing), [goalUi.editing, session.turns])
 
   const closeMobile = () => { if (isMobile) chrome.setMobileDrawerOpen(false) }
   const afterMobile = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
@@ -329,15 +323,12 @@ export default function App() {
     if (next) setNavPage("workbench")
     return next
   })
-  const handleNavigate = (page: NavPage, tab?: WorkbenchTab) => {
-    setNavPage(page)
-    if (tab) setWorkbenchTab(tab)
-    else if (page === "workbench") setWorkbenchTab("chat")
-    if (page === "harness") void daemon.refreshHarnessOverview()
-    if (page === "inbox") void iceberg.refreshGlobalInbox()
-    if (page === "knowledge") void knowledge.refreshDatasets()
-    closeMobile()
-  }
+  const { paneStore, activePaneKind, splitPaneKind, handleNavigate, handleOpenProjectArchive } = useAppPaneController({
+    t, activeWorkspacePath: session.activeWorkspacePath, turnsCount: session.turns.length, isCompactViewport: isMobile || chrome.isCompactCenter,
+    setNavPage, setWorkbenchTab, setSettingsModalOpen, closePalette: () => setModal("palette", false), closeMobile,
+    onRefreshHarnessOverview: daemon.refreshHarnessOverview, onRefreshGlobalInbox: iceberg.refreshGlobalInbox, onRefreshDatasets: knowledge.refreshDatasets,
+  })
+  const needsYouCount = overviewPendingItems.length + iceberg.syncConflicts.filter((c) => !overviewPendingItems.some((i) => i.id === c.id)).length + session.approvals.length + session.questions.length
 
   const branchPopover = (opts: { bordered?: boolean; compact?: boolean; dense?: boolean; side: "top" | "bottom" }) => (
     <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={session.activeWorkspacePath} fallbackBranch={activeWsObj?.branch || null} fallbackDirtyCount={gitChangedFilesCount} bordered={opts.bordered} compact={opts.compact} dense={opts.dense} side={opts.side} align="start" onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onBranchChanged={() => void daemon.connectDaemon()} onToast={showToast} />
@@ -368,9 +359,11 @@ export default function App() {
       onToggleOpen={() => (isMobile ? chrome.setMobileDrawerOpen(false) : setSidebarOpen((v) => !v))}
       brandSlot={<SlotSingleView registry={slotRegistry} slotId="sidebar.brand" props={sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} fallback={<div className="flex min-w-0 items-center gap-2"><BrandMark /><span className="truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">AI4J Studio</span></div>} />}
       brandMarkOnly={<BrandMark />} navPage={navPage} settingsOpen={settingsModalOpen} workbenchTab={workbenchTab} onSelectNav={handleNavigate}
+      activePaneKind={activePaneKind} splitPaneKind={splitPaneKind} needsYouCount={needsYouCount}
+      onOpenNeedsYou={() => handleNavigate("inbox")} onOpenProjectArchive={handleOpenProjectArchive}
       onOpenCommandPalette={() => {
         closeMobile()
-        setModal("palette", true)
+        setModal("palette", !modals.palette)
       }}
       pluginMainPanels={slotRegistry.getKeyedEntries("main.panel")} enabledPluginCount={enabledPluginCount} knowledgeDirtyCount={knowledge.totalDirtyCount}
       harnessAlertCount={iceberg.globalInbox.totalCount} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath}
@@ -405,7 +398,7 @@ export default function App() {
               <div data-splash-drag-region="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className="absolute inset-x-0 top-0 h-12 select-none" />
               <div className="flex flex-col items-center gap-4">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs"><BrandMark className="h-8 w-8" /></div>
-                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</span><div className="flex items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-text-dim)]" /><span>{t("chat.syncingWorkspace")}</span></div></div>
+                <div className="flex flex-col items-center gap-1.5"><span className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</span><div className="flex items-center gap-2 text-xs text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-text-dim)]" /><span>{t("chat.syncingWorkspace")}</span></div></div>
               </div>
             </div>
           )}
@@ -462,6 +455,7 @@ export default function App() {
             <AppSecondaryViews
               client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
               knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}
+              paneStore={paneStore} isCompactCenter={isMobile || chrome.isCompactCenter}
               effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection} capabilitiesInitialTab={capabilitiesInitialTab}
               onCloseSettings={closeSettingsModal} updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
               setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab} onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
@@ -471,11 +465,11 @@ export default function App() {
               <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   {session.interruptedTurn && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-3 py-2 text-[12px] sm:px-6 dark:border-amber-900/50 dark:bg-amber-500/12">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-3 py-2 text-xs sm:px-6 dark:border-amber-900/50 dark:bg-amber-500/12">
                       <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200"><AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" /><span className="truncate font-medium">{t("chat.interruptedBanner", { stepCount: session.interruptedTurn.stepCount, snippet: session.interruptedTurn.userText.slice(0, 48) })}</span></div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <button type="button" disabled={session.busy} onClick={() => void actions.handleContinueInterruptedTurn()} className="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-amber-700 disabled:opacity-50">{t("chat.interruptedContinue")}</button>
-                        <button type="button" onClick={() => void actions.handleDismissInterruptedTurn()} className="cursor-pointer rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 text-[12px] font-medium text-amber-800 hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50">{t("chat.interruptedDismiss")}</button>
+                        <button type="button" disabled={session.busy} onClick={() => void actions.handleContinueInterruptedTurn()} className="cursor-pointer rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700 disabled:opacity-50">{t("chat.interruptedContinue")}</button>
+                        <button type="button" onClick={() => void actions.handleDismissInterruptedTurn()} className="cursor-pointer rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 font-medium text-amber-800 hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50">{t("chat.interruptedDismiss")}</button>
                       </div>
                     </div>
                   )}
@@ -510,8 +504,8 @@ export default function App() {
                           onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb} onReviewChanges={handleReviewChanges} onOpenInApp={fileTabs.handleOpenInAppCb}
                           resolveRawFileUrl={fileTabs.resolveRawFileUrl} onZoomImage={setLightboxImage} onPreviewDeliverable={handlePreviewDeliverable}
                           a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn} a2uiCallbacks={a2uiTurnCallbacks} knowledgeCitationsByTurn={knowledge.citationsByTurn}
-                          resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
-                          onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
+                          resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
+                          onScrollPositionChange={persistence.handleChatScrollPersist} onStreamMounted={persistence.notifyChatStreamMounted}
                         />
                       </Suspense>
                       <div className="shrink-0 px-2.5 pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3.5">
@@ -585,7 +579,7 @@ export default function App() {
             onToggleSidebar={() => (isMobile ? chrome.setMobileDrawerOpen((v) => !v) : setSidebarOpen((v) => !v))}
             onToggleRightDock={handleToggleRightDock} onOpenPreview={() => openDock("preview", () => setNavPage("workbench"))}
             workspaceName={workspaceName} onOpenFile={(fp) => { setNavPage("workbench"); fileTabs.handleOpenWorkspaceFileCb(fp) }} onOpenFilesPanel={() => openDock("files", () => setNavPage("workbench"))}
-            onOpenCapabilitiesTab={(tab) => { setCapabilitiesInitialTab(tab); setNavPage("plugins") }} onNavigate={handleNavigate} showToast={showToast}
+            onOpenCapabilitiesTab={(tab) => { setCapabilitiesInitialTab(tab); setNavPage("plugins") }} onOpenProjectArchive={handleOpenProjectArchive} onToggleSplitPane={() => paneStore.toggleSplitPane()} onNavigate={handleNavigate} showToast={showToast}
           />
         </div>
       </SlotHocView>

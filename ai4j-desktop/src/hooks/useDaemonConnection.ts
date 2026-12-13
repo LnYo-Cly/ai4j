@@ -10,13 +10,14 @@ import {
   type HostLifecycleMode,
   type QuitImpactSummary,
 } from "@/api/hostLifecycleClient"
-import { splitContextInjections } from "@/components/ai/AgentBlocks"
+import { splitContextInjections } from "@/lib/contextInjections"
 import { applyHarnessOverview, clearTimerRef, fetchAndSyncModelCatalog, hydrateResumedSession, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { EMPTY_STATS } from "@/lib/demoData"
 import { extractSessionPromptHistory, resetPromptHistory } from "@/lib/promptHistory"
+import { mapResumeTurns } from "@/lib/sessionEventGuard"
 import { detectClientDeviceName } from "@/lib/studioGuards"
-import { hydrateTurnsFromTrajectory } from "@/lib/trajectoryHydrator"
+import { extractCompactInfoFromRecord, hydrateTurnsFromTrajectory } from "@/lib/trajectoryHydrator"
 import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { SessionListItem, SessionStats, TrajectoryEntry } from "@/types"
 
@@ -166,9 +167,27 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       if (settingsPayload?.values?.general?.autoOpenRightbar) setRightDockOpen(true)
       const hydrated = applyTrajectoryPayload(trajPayload, stableSession)
       resetPromptHistory(refs.promptHistoryStateRef.current, trajPayload ? extractSessionPromptHistory(hydrated, cleanInjectedText) : undefined)
-      if (!refs.explicitNewSessionRef.current && !init.session?.sessionId && !hydrated.length) {
-        const latestSession = pickMostRecentSession(sessList)
-        if (latestSession) try { await hydrateResumedSession({ client, session: stableSession, sessionId: latestSession.sessionId, isStale, hydrateA2ui: hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText }) } catch { /* fallback */ }
+      if (!refs.explicitNewSessionRef.current && !hydrated.length) {
+        const activeSid = (init.session?.sessionId || "").trim()
+        const resumeSid = activeSid && sessList.some((s) => s.sessionId === activeSid)
+          ? activeSid
+          : (!activeSid ? pickMostRecentSession(sessList)?.sessionId ?? null : null)
+        if (resumeSid) {
+          try {
+            if (activeSid && resumeSid === activeSid) {
+              const resumed = await client.resumeSession(resumeSid)
+              if (isStale()) return
+              const mapped = mapResumeTurns(resumed.turns, extractCompactInfoFromRecord)
+              if (mapped.length > 0) {
+                hydrateA2uiFromResumeTurns(resumed.turns)
+                patchState({ turns: mapped })
+                resetPromptHistory(refs.promptHistoryStateRef.current, extractSessionPromptHistory(mapped, cleanInjectedText))
+              }
+            } else {
+              await hydrateResumedSession({ client, session: stableSession, sessionId: resumeSid, isStale, hydrateA2ui: hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText })
+            }
+          } catch { /* fallback */ }
+        }
       }
       setAppBooting(false)
       void Promise.all([

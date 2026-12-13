@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRe
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
-import { extractSelectedTextInContainer } from "@/components/ai/SelectionQuoteToolbar"
+import { extractSelectedTextInContainer } from "@/lib/selectionText"
 import { useResizablePane } from "@/components/ui/resize-handle"
 import { getCollapsedSidebarWidth, hasOverlayWindowControls } from "@/components/WindowControls"
 import { clearTimerRef, makeId, useLatestRef, useMediaQuery, useWindowListener } from "@/hooks/hookUtils"

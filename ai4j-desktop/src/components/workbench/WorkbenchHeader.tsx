@@ -32,7 +32,7 @@ export interface WorkbenchHeaderProps {
 
 const HIDDEN_PAGES = new Set<string>(["harness", "inbox", "settings", "models", "knowledge"])
 const PAGE_TITLES: Record<string, string> = { memory: "memory.title", plugins: "plugins.title", knowledge: "knowledge.navTitle", settings: "sidebar.settings", models: "sidebar.settings", harness: "iceberg.openControlPlane", inbox: "overviewPanel.pendingTitle" }
-const MENU_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
+const MENU_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
 const iconBtn = (active?: boolean) => cn("relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors", active ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")
 
 export function WorkbenchHeader(p: WorkbenchHeaderProps) {
@@ -80,7 +80,7 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
           {isMobileViewport && <button type="button" data-testid="mobile-sidebar-trigger" onClick={p.onOpenMobileDrawer} aria-label={t("mobile.openMenu")} className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><Menu className="h-4.5 w-4.5" /></button>}
           {isSubView ? (
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-              <button type="button" onClick={() => p.onSelectWorkbenchTab("chat")} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ArrowLeft className="h-3.5 w-3.5" /><span>{t("header.backToChat")}</span></button>
+              <button type="button" onClick={() => p.onSelectWorkbenchTab("chat")} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ArrowLeft className="h-3.5 w-3.5" /><span>{t("header.backToChat")}</span></button>
               <span className="text-[var(--ai4j-border-strong)]">/</span>
               <h1 className="min-w-0 truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{subTitle}</h1>
             </div>
@@ -118,19 +118,19 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {p.daemonReconnect && (
-            <div title={p.daemonReconnect.reason || p.connectError || reconnectText} className="flex max-w-[136px] items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[12px] font-medium text-amber-700 sm:max-w-none sm:gap-1.5 sm:px-2.5 dark:text-amber-300">
+            <div title={p.daemonReconnect.reason || p.connectError || reconnectText} className="flex max-w-[136px] items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 sm:max-w-none sm:gap-1.5 sm:px-2.5 dark:text-amber-300">
               <RefreshCw className="h-3 w-3 shrink-0 animate-spin" /><span className="truncate tabular-nums">{reconnectText}</span>
-              {!isMobileViewport && <button type="button" onClick={p.onReconnectDaemon} className="ml-0.5 shrink-0 cursor-pointer rounded px-1 py-0.5 text-[12px] font-semibold underline-offset-2 hover:underline">{t("header.reconnectNow")}</button>}
+              {!isMobileViewport && <button type="button" onClick={p.onReconnectDaemon} className="ml-0.5 shrink-0 cursor-pointer rounded px-1 py-0.5 font-semibold underline-offset-2 hover:underline">{t("header.reconnectNow")}</button>}
             </div>
           )}
           {navPage === "workbench" && poolAlerts > 0 && !isMobileViewport && (
-            <button type="button" data-testid="workbench-pool-alert" onClick={p.onOpenComputePool} title={p.poolAlertLabel || t("computePool.headerPoolExhaustedTooltip")} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/12 px-2.5 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-300">
+            <button type="button" data-testid="workbench-pool-alert" onClick={p.onOpenComputePool} title={p.poolAlertLabel || t("computePool.headerPoolExhaustedTooltip")} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/12 px-2.5 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-300">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" /><AlertTriangle className="h-3 w-3 shrink-0" /><span className="tabular-nums">{p.poolAlertLabel || t("computePool.headerPoolExhausted", { count: poolAlerts })}</span>
             </button>
           )}
           {navPage === "workbench" && !isNoProject && runningCount > 0 && (
-            <button type="button" data-testid="workbench-ambient-pulse" onClick={() => p.onOpenRightDockTab("worker")} title={t("iceberg.ambientRunning", { count: runningCount })} aria-label={t("iceberg.ambientRunning", { count: runningCount })} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 text-[12px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 sm:px-2 dark:text-emerald-300">
-              <span className="inline-block animate-spin text-[12px] leading-none" aria-hidden="true">◐</span><span className="tabular-nums">{runningCount}</span>
+            <button type="button" data-testid="workbench-ambient-pulse" onClick={() => p.onOpenRightDockTab("worker")} title={t("iceberg.ambientRunning", { count: runningCount })} aria-label={t("iceberg.ambientRunning", { count: runningCount })} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 sm:px-2 dark:text-emerald-300">
+              <span className="inline-block animate-spin leading-none" aria-hidden="true">◐</span><span className="tabular-nums">{runningCount}</span>
             </button>
           )}
           {!isMobileViewport && <UpdateCapsule />}
@@ -138,7 +138,7 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
             <Popover open={actionsMenuOpen} onOpenChange={setActionsMenuOpen}>
               <PopoverTrigger asChild><button type="button" data-testid="header-session-actions" aria-label={t("header.sessionActions")} title={t("header.sessionActions")} className={iconBtn(actionsMenuOpen)}><MoreVertical className="h-4 w-4" /></button></PopoverTrigger>
               <PopoverContent align="end" sideOffset={6} className="w-52 max-w-[calc(100vw-24px)] rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-1 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
-                <button type="button" onClick={() => runMenu(() => p.onSelectWorkbenchTab(workbenchTab === "trajectory" ? "chat" : "trajectory"))} className={cn(MENU_CLS, "justify-between")}><span className="inline-flex items-center gap-2"><GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("header.trajectoryTitle")}</span></span>{p.trajectoryCount > 0 && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{p.trajectoryCount}</span>}</button>
+                <button type="button" onClick={() => runMenu(() => p.onSelectWorkbenchTab(workbenchTab === "trajectory" ? "chat" : "trajectory"))} className={cn(MENU_CLS, "justify-between")}><span className="inline-flex items-center gap-2"><GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("header.trajectoryTitle")}</span></span>{p.trajectoryCount > 0 && <span className="font-mono text-xs tabular-nums text-[var(--ai4j-text-dim)]">{p.trajectoryCount}</span>}</button>
                 {turnsCount > 0 && <button type="button" onClick={() => runMenu(p.onExportMarkdown)} className={MENU_CLS}><Download className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("chat.exportMarkdown")}</span></button>}
                 {p.files.length > 0 && <button type="button" onClick={() => runMenu(p.onUndo)} className={MENU_CLS}><Undo2 className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("header.undoRecent")}</span></button>}
                 {turnsCount > 0 && onOpenDistillKnowledge && <button type="button" data-testid="workbench-distill-kb-btn" title={t("knowledgeV2.actions.distillCardsTip")} onClick={() => runMenu(onOpenDistillKnowledge)} className={MENU_CLS}><BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("knowledgeV2.actions.distillCards")}</span></button>}

@@ -242,11 +242,14 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
     const stamp = e.timestampMs ? new Date(e.timestampMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""
     const fallbackPreview = (e.preview || e.summary || "").trim()
     const rawObj = isRecord(e.rawContent) ? e.rawContent : null
+    const entryRec = e as unknown as Record<string, unknown>
+    const directText = typeof entryRec.text === "string" ? entryRec.text : typeof entryRec.content === "string" ? entryRec.content : ""
+    const kind = String(e.kind || "")
 
-    if (e.kind === "user") {
+    if (kind === "user" || kind === "user_message") {
       flushContexts()
       state.currentAssistant = null
-      const rawText = typeof e.rawContent === "string" ? e.rawContent : joinBlocksByType(e.blocks, "TEXT") || fallbackPreview
+      const rawText = typeof e.rawContent === "string" ? e.rawContent : joinBlocksByType(e.blocks, "TEXT") || directText || fallbackPreview
       const { cleanText, attachments } = hydrateUserTurnInput(rawText, e.blocks)
       if (!cleanText && attachments.length === 0) continue
       state.lastUser = {
@@ -258,7 +261,7 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
         timestamp: stamp,
       }
       turns.push(state.lastUser)
-    } else if (e.kind === "context") {
+    } else if (kind === "context") {
       const ctx = extractContextBlockFromEntry(e)
       if (!ctx) continue
       if (state.currentAssistant) {
@@ -308,13 +311,13 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
           assistant.timeline = appendTimelineMedia(assistant.timeline, mediaItem)
         }
       }
-    } else if (e.kind === "assistant") {
+    } else if (kind === "assistant" || kind === "assistant_message") {
       const assistant = ensureAssistant(e, stamp)
       const hasBlocks = Array.isArray(e.blocks) && e.blocks.length > 0
       const rawOutput = typeof e.rawContent === "string" ? e.rawContent : typeof rawObj?.output === "string" ? rawObj.output : ""
       const thinkingText =
         joinBlocksByType(e.blocks, "REASONING", true) || (typeof rawObj?.thinking === "string" ? rawObj.thinking.trim() : "") || (e.thinkingPreview || "").trim()
-      let content = joinBlocksByType(e.blocks, "TEXT") || rawOutput
+      let content = joinBlocksByType(e.blocks, "TEXT") || rawOutput || directText
       if (!content && !hasBlocks && fallbackPreview && fallbackPreview !== "(仅工具调用)" && fallbackPreview !== thinkingText) content = fallbackPreview
       pushAssistantSection(assistant, "thinking", thinkingText)
       if (content) pushAssistantSection(assistant, "text", stripRawA2uiTags(content))

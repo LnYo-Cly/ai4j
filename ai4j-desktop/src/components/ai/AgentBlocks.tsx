@@ -11,6 +11,7 @@ import { TerminalToolCard } from "@/components/ai/tools/TerminalToolCard"
 import { computeDiffStats, detectLanguage, ExpandedAgentRosterCard, parseJsonSafe, tryParseSubagentRoster, UnifiedDiffView } from "@/components/ai/UnifiedDiffView"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
+import { splitContextInjections, type ParsedContextBlock } from "@/lib/contextInjections"
 import { formatPluginCollapsedSubtitle } from "@/lib/pluginToolParser"
 import { isTodoToolVerb } from "@/lib/todoHelpers"
 import { classifyToolArchetype } from "@/lib/toolParsers"
@@ -18,9 +19,9 @@ import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
 import type { ChatToolCall } from "@/types"
 
-export { UnifiedDiffView }
+export { splitContextInjections, UnifiedDiffView }
+export type { ParsedContextBlock }
 export type ChatProcessMode = "concise" | "standard" | "detailed" | "expanded"
-export interface ParsedContextBlock { source: string; body: string; supersedes: boolean }
 
 const TERMINAL_VERBS = new Set(["bash", "shell", "run_command", "jobstart"])
 const DIFF_VERBS = new Set(["edit", "edit_file", "apply_patch"])
@@ -42,40 +43,23 @@ const firstLine = (text: string, max = 140) => {
 const strProp = (obj: Record<string, unknown> | null, ...keys: string[]) =>
   keys.map((k) => obj?.[k]).find((v): v is string => typeof v === "string" && v.length > 0) || ""
 
-export function splitContextInjections(rawText: string): { contexts: ParsedContextBlock[]; cleanText: string } {
-  if (!rawText || !rawText.includes("<context")) return { contexts: [], cleanText: rawText }
-  const contexts: ParsedContextBlock[] = []
-  const push = (src: unknown, inner: unknown, suffix = "") => {
-    const source = String(src || "context").trim()
-    const body = String(inner || "").trim()
-    if (body) contexts.push({ source, body: `${body}${suffix}`, supersedes: /time|mode|snapshot/i.test(source) })
-    return ""
-  }
-  const cleanText = rawText
-    .replace(/<context(?:\s+source=["']([^"']+)["'])?[^>]*>([\s\S]*?)<\/context>/gi, (_m, s, i) => push(s, i))
-    .replace(/<context(?:\s+source=["']([^"']+)["'])?[^>]*>([\s\S]*)$/i, (_m, s, i) => push(s, i, "…"))
-    .trim()
-  return { contexts, cleanText }
-}
-
 export function ContextInjectionBlock({ block, defaultOpen = false }: { block: ParsedContextBlock; defaultOpen?: boolean }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(defaultOpen)
   const Chevron = open ? ChevronUp : ChevronRight
   return (
     <div className="my-0.5">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="group flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-xs text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
         <Chevron className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         <span className="shrink-0 font-medium text-[var(--ai4j-text-muted)]">{t("agentBlocks.contextInjection")}</span>
-        
-        <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{block.source}</span>
+        <span className="truncate font-mono text-[var(--ai4j-text-dim)]">{block.source}</span>
       </button>
       {open && (
-        <div className="mt-1 mb-2 ml-5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-[12px] leading-relaxed">
-          {block.supersedes && <div className="mb-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.supersedesSnapshot")}</div>}
-          <div className="mb-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{block.source}</div>
-          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{block.body}</pre>
+        <div className="mt-1 mb-2 ml-5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-xs leading-relaxed">
+          {block.supersedes && <div className="mb-1 font-medium text-[var(--ai4j-text-dim)]">{t("agentBlocks.supersedesSnapshot")}</div>}
+          <div className="mb-1 font-mono text-[var(--ai4j-text-dim)]">{block.source}</div>
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[var(--ai4j-text-secondary)]">{block.body}</pre>
         </div>
       )}
     </div>

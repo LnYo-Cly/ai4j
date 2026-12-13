@@ -34,12 +34,12 @@ export interface RightDockChangesTabProps {
   onMarkAllReviewed: (reviewed: boolean) => void
 }
 
-const ROW_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+const ROW_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 const SearchGroup = ({ title, count, children }: { title: string; count: number; children: ReactNode }) =>
   count === 0 ? null : (
     <div>
-      <div className="mb-1 px-1.5 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{title}</div>
+      <div className="mb-1 px-1.5 text-xs font-medium text-[var(--ai4j-text-dim)]">{title}</div>
       <div className="space-y-0.5">{children}</div>
     </div>
   )
@@ -47,8 +47,8 @@ const SearchGroup = ({ title, count, children }: { title: string; count: number;
 const SearchRow = ({ icon, text, query, mono, badge, filePath, onClick }: { icon: ReactNode; text: string; query: string; mono?: boolean; badge?: string; filePath?: string; onClick: () => void }) => (
   <button type="button" data-side-panel-file-path={filePath} onClick={onClick} className={ROW_CLS}>
     {icon}
-    <span className={cn("min-w-0 flex-1 truncate", mono && "font-mono text-[12px]")}><HighlightText text={text} query={query} /></span>
-    {badge && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{badge}</span>}
+    <span className={cn("min-w-0 flex-1 truncate", mono && "font-mono")}><HighlightText text={text} query={query} /></span>
+    {badge && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-muted)]">{badge}</span>}
   </button>
 )
 
@@ -109,7 +109,7 @@ export function RightDockChangesTab({
             }
           }}
           placeholder={t("dock.searchFilesPlaceholder")}
-          className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
         />
         {omniboxSearching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-text-dim)]" /> : omniboxQuery ? (
           <button type="button" onClick={() => onOmniboxQueryChange("")} title={t("common.clearSearch")} aria-label={t("common.clearSearch")} className="cursor-pointer rounded-full p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><X className="h-3 w-3" /></button>
@@ -119,7 +119,7 @@ export function RightDockChangesTab({
       {q ? (
         <div className="space-y-3">
           {looksLikeUrlOrHtml && (
-            <button type="button" onClick={() => onOpenInLivePreview(q)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] px-3 py-2 text-left text-[12px] font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-90">
+            <button type="button" onClick={() => onOpenInLivePreview(q)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] px-3 py-2 text-left text-xs font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-90">
               <Globe className="h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{t("dock.openInPreview", { target: q })}</span>
               <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
@@ -137,35 +137,35 @@ export function RightDockChangesTab({
           <SearchGroup title={t("rightDock.overview.jobsCount", { count: matchedJobs.length })} count={matchedJobs.length}>
             {matchedJobs.map((j) => <SearchRow key={j.jobId} mono text={j.command} query={q} onClick={() => openJob(j)} icon={<Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />} />)}
           </SearchGroup>
-          {noSearchHits && <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-6 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t("rightDock.overview.noSearchResults", { query: q })}</div>}
+          {noSearchHits && <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-6 text-center text-xs text-[var(--ai4j-text-dim)]">{t("rightDock.overview.noSearchResults", { query: q })}</div>}
         </div>
       ) : (
         <>
-          <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
+          <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-xs">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+              <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ai4j-text-primary)]">
                 <FileDiff className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
                 <span className="truncate">{t("dock.modifiedFilesTitle")}</span>
-                <span className="font-mono text-[12px] font-normal tabular-nums text-[var(--ai4j-text-dim)]">{modifiedFiles.length}</span>
+                <span className="font-mono font-normal tabular-nums text-[var(--ai4j-text-dim)]">{modifiedFiles.length}</span>
               </span>
               {modifiedFiles.length > 0 && (
-                <span className="shrink-0 font-mono text-[12px] tabular-nums">
+                <span className="shrink-0 font-mono tabular-nums">
                   <span className="text-emerald-600 dark:text-emerald-400">+{totalAdded}</span>{" "}
                   <span className="text-rose-500">-{totalRemoved}</span>
                 </span>
               )}
             </div>
             {modifiedFiles.length > 0 && (
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-1.5 text-[12px]">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-1.5">
                 <span className="tabular-nums text-[var(--ai4j-text-muted)]">{t("dockModern.reviewedProgress", { reviewed: reviewedCount, total: modifiedFiles.length })}</span>
                 <button type="button" onClick={() => onMarkAllReviewed(!allReviewed)} className="cursor-pointer font-medium text-[var(--ai4j-accent)] hover:underline">{allReviewed ? t("dockWave3.unmarkAllReviewed") : t("dockModern.markAllReviewed")}</button>
               </div>
             )}
             {modifiedFiles.length === 0 ? (
               <div className="flex flex-col items-center px-4 py-8 text-center">
-                <div className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{t("dock.noModifiedFiles")}</div>
-                <p className="mt-1 max-w-[260px] text-[12px] leading-relaxed text-[var(--ai4j-text-dim)]">{t("dock.noModifiedHint")}</p>
-                <button type="button" data-testid="dock-empty-browse-files-btn" onClick={() => onSelectTab("files")} className="mt-3.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+                <div className="font-medium text-[var(--ai4j-text-secondary)]">{t("dock.noModifiedFiles")}</div>
+                <p className="mt-1 max-w-[260px] leading-relaxed text-[var(--ai4j-text-dim)]">{t("dock.noModifiedHint")}</p>
+                <button type="button" data-testid="dock-empty-browse-files-btn" onClick={() => onSelectTab("files")} className="mt-3.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-1.5 font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
                   <FolderOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
                   <span>{t("dockWave3.browseWorkspaceFiles")}</span>
                   <ArrowRight className="h-3 w-3 opacity-70" />
@@ -180,16 +180,16 @@ export function RightDockChangesTab({
                   const dir = parts.join("/")
                   const isReviewed = Boolean(reviewedPaths[norm])
                   return (
-                    <div key={mf.path} className={cn("group flex items-center justify-between gap-2 px-3 py-2 text-[12px] transition-colors hover:bg-[var(--ai4j-alpha-subtle)]", isReviewed && "opacity-60")}>
+                    <div key={mf.path} className={cn("group flex items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]", isReviewed && "opacity-60")}>
                       <button type="button" data-side-panel-file-path={norm} onClick={() => onOpenFile(mf.path, { preferDiff: true })} title={mf.path} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left">
                         <WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />
                         <div className="min-w-0 flex-1">
                           <div className={cn("truncate font-medium text-[var(--ai4j-text-primary)] group-hover:text-[var(--ai4j-accent)]", isReviewed && "line-through")}>{base}</div>
-                          {dir && <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{dir}</div>}
+                          {dir && <div className="truncate font-mono text-[var(--ai4j-text-dim)]">{dir}</div>}
                         </div>
                       </button>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-[12px] tabular-nums">
+                        <span className="font-mono tabular-nums">
                           {mf.added > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{mf.added}</span>}
                           {mf.added > 0 && mf.removed > 0 && " "}
                           {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}
@@ -207,7 +207,7 @@ export function RightDockChangesTab({
             )}
           </div>
           {activeGoal && (
-            <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-text-secondary)]">
+            <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-xs text-[var(--ai4j-text-secondary)]">
               <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
               <span className="min-w-0 flex-1 leading-snug">{activeGoal.title}</span>
             </div>

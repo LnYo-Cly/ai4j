@@ -38,7 +38,7 @@ export interface TaskInspectDrawerPaneProps {
 }
 const ACTIVE_EXEC = new Set(["RUNNING", "LEASED", "CLAIMED", "ACTIVE", "READY"])
 const CARD = "rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3"
-const LABEL = "text-[12px] font-medium text-[var(--ai4j-text-dim)]"
+const LABEL = "text-xs font-medium text-[var(--ai4j-text-dim)]"
 const STATUS_TONE: Record<string, BadgeTone> = { BLOCKED: "rose", IN_REVIEW: "amber", WAITING: "amber", ACTIVE: "blue", DONE: "emerald" }
 const VERDICT_TONE: Record<string, BadgeTone> = { APPROVED: "emerald", REJECTED: "rose" }
 const EMPTY_DRAFT = { steer: "", rejectOpen: false, rejectReason: "", dialog: null as "approve" | "cancel" | null, approveRationale: "", error: null as string | null, notice: null as string | null }
@@ -50,10 +50,10 @@ const formatActor = (a?: HarnessActorInfo | null) => (a ? [a.kind, a.id].filter(
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const BlockerNodeCard = ({ node, depth = 0 }: { node: HarnessBlockerNode; depth?: number }) => (
-  <div className={cn("rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 text-[12px]", depth > 0 && "ml-3 mt-1.5")}>
+  <div className={cn("rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 text-xs", depth > 0 && "ml-3 mt-1.5")}>
     <div className="flex flex-wrap items-center gap-1.5">
-      {node.code && <Badge variant="rose" className="font-mono text-[12px]">{node.code}</Badge>}
-      {node.entityType && <Badge variant="outline" className="font-mono text-[12px]">{node.entityType}:{node.entityId || ""}</Badge>}
+      {node.code && <Badge variant="rose" className="font-mono">{node.code}</Badge>}
+      {node.entityType && <Badge variant="outline" className="font-mono">{node.entityType}:{node.entityId || ""}</Badge>}
       {node.status && <Badge variant="default">{node.status}</Badge>}
     </div>
     {node.message && <div className="mt-1">{node.message}</div>}
@@ -166,7 +166,7 @@ export function TaskInspectDrawerPane({
       <div data-testid="iceberg-task-drawer" className="flex h-full min-h-0 flex-1 flex-col items-center justify-center p-6 text-center">
         <ShieldCheck className="h-6 w-6 text-[var(--ai4j-text-dim)]" />
         <div className="mt-2.5 text-[14px] font-semibold">{t("iceberg.drawerTitle")}</div>
-        <p className="mt-1 max-w-xs text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("iceberg.drawerEmpty")}</p>
+        <p className="mt-1 max-w-xs text-xs leading-relaxed text-[var(--ai4j-text-muted)]">{t("iceberg.drawerEmpty")}</p>
       </div>
     )
   }
@@ -199,17 +199,17 @@ export function TaskInspectDrawerPane({
 
   return (
     <div data-testid="iceberg-task-drawer" className="flex h-full min-h-0 flex-1 flex-col bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      <div className="shrink-0 space-y-2.5 border-b border-[var(--ai4j-border-subtle)] p-3.5">
+      <div className="shrink-0 space-y-2.5 border-b border-[var(--ai4j-border-subtle)] p-3.5 text-xs">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">{t("iceberg.drawerTitle")}</span>
+          <span className="text-[13px] font-semibold text-[var(--ai4j-text-secondary)]">{t("iceberg.drawerTitle")}</span>
           <Button size="icon-sm" variant="ghost" onClick={() => void onRefresh()} aria-label={t("common.refresh")}><RefreshCw className="h-3.5 w-3.5" /></Button>
         </div>
-        {tasks.length > 1 && <select aria-label={t("iceberg.drawerTitle")} value={activeTask.taskId} onChange={(e) => onSelectTaskId(e.target.value)} className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none">{tasks.map((tk) => <option key={tk.taskId} value={tk.taskId}>[{tk.status}] {tk.title}</option>)}</select>}
+        {tasks.length > 1 && <select aria-label={t("iceberg.drawerTitle")} value={activeTask.taskId} onChange={(e) => onSelectTaskId(e.target.value)} className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none">{tasks.map((tk) => <option key={tk.taskId} value={tk.taskId}>[{tk.status}] {tk.title}</option>)}</select>}
         <div className={CARD}>
-          <div className="flex flex-wrap items-center gap-1.5"><Badge variant={STATUS_TONE[(activeTask.status || "").toUpperCase()] ?? "default"}>{activeTask.status}</Badge><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{activeTask.taskId}</span></div>
+          <div className="flex flex-wrap items-center gap-1.5"><Badge variant={STATUS_TONE[(activeTask.status || "").toUpperCase()] ?? "default"}>{activeTask.status}</Badge><span className="font-mono text-[var(--ai4j-text-dim)]">{activeTask.taskId}</span></div>
           <h3 className="mt-1.5 text-[14px] font-semibold leading-snug">{activeTask.title}</h3>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {metaBadges.map((b) => <Badge key={b.key} variant="outline" className="font-mono text-[12px]">{b.icon}{b.text}</Badge>)}
+            {metaBadges.map((b) => <Badge key={b.key} variant="outline" className="font-mono">{b.icon}{b.text}</Badge>)}
             {ctx.reviewVerdict && <Badge variant={VERDICT_TONE[ctx.reviewVerdict] ?? "amber"}>{ctx.reviewVerdict}</Badge>}
             <Badge variant="default">{t("iceberg.evidenceCountLabel")}: {ctx.evidenceCount}</Badge>
             {ctx.blockingFindingsCount > 0 && <Badge variant="rose">{t("iceberg.blockingFindings", { count: ctx.blockingFindingsCount })}</Badge>}
@@ -223,18 +223,18 @@ export function TaskInspectDrawerPane({
                   <Button size="sm" variant="primary" disabled={Boolean(busy)} onClick={() => patchDraft({ approveRationale: "", dialog: "approve" })}><ShieldCheck className="h-3.5 w-3.5" />{t("iceberg.approveAndSign")}</Button>
                   <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => patchDraft({ rejectOpen: !draft.rejectOpen })}><XCircle className="h-3.5 w-3.5" />{t("iceberg.rejectRework")}</Button>
                 </div>
-                {draft.rejectOpen && <div className="flex items-center gap-1.5"><Input value={draft.rejectReason} onChange={(e) => patchDraft({ rejectReason: e.target.value })} placeholder={t("iceberg.rejectPlaceholder")} className="h-8 text-[12px]" /><Button size="sm" variant="destructive" disabled={Boolean(busy) || !draft.rejectReason.trim()} onClick={() => void runControl("reject", () => rejectTaskForRework(client, { taskId: activeTask.taskId, submissionId: ctx.latestSubmission?.submissionId, submissionDigest: ctx.submissionDigest, reason: draft.rejectReason.trim() }).then(() => undefined), { rejectReason: "", rejectOpen: false })}>{t("iceberg.rejectRework")}</Button></div>}
+                {draft.rejectOpen && <div className="flex items-center gap-1.5"><Input value={draft.rejectReason} onChange={(e) => patchDraft({ rejectReason: e.target.value })} placeholder={t("iceberg.rejectPlaceholder")} className="h-8 text-xs" /><Button size="sm" variant="destructive" disabled={Boolean(busy) || !draft.rejectReason.trim()} onClick={() => void runControl("reject", () => rejectTaskForRework(client, { taskId: activeTask.taskId, submissionId: ctx.latestSubmission?.submissionId, submissionDigest: ctx.submissionDigest, reason: draft.rejectReason.trim() }).then(() => undefined), { rejectReason: "", rejectOpen: false })}>{t("iceberg.rejectRework")}</Button></div>}
               </div>
             )}
-            {hasRunningWorker && <div className="flex flex-wrap items-center gap-1.5">{ctx.runningExec && <><Input value={draft.steer} onChange={(e) => patchDraft({ steer: e.target.value })} onKeyDown={onSteerKey} placeholder={t("iceberg.steerPlaceholder")} className="h-8 min-w-[140px] flex-1 text-[12px]" /><Button size="sm" variant="outline" disabled={Boolean(busy) || !draft.steer.trim()} onClick={submitSteer}><Send className="h-3 w-3" />{t("iceberg.steerSend")}</Button></>}<Button size="sm" variant="destructive" disabled={Boolean(busy)} onClick={() => patchDraft({ dialog: "cancel" })}><Square className="h-3 w-3" />{t("iceberg.cancelWorker")}</Button></div>}
+            {hasRunningWorker && <div className="flex flex-wrap items-center gap-1.5">{ctx.runningExec && <><Input value={draft.steer} onChange={(e) => patchDraft({ steer: e.target.value })} onKeyDown={onSteerKey} placeholder={t("iceberg.steerPlaceholder")} className="h-8 min-w-[140px] flex-1 text-xs" /><Button size="sm" variant="outline" disabled={Boolean(busy) || !draft.steer.trim()} onClick={submitSteer}><Send className="h-3 w-3" />{t("iceberg.steerSend")}</Button></>}<Button size="sm" variant="destructive" disabled={Boolean(busy)} onClick={() => patchDraft({ dialog: "cancel" })}><Square className="h-3 w-3" />{t("iceberg.cancelWorker")}</Button></div>}
           </div>
         )}
-        {draft.error && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[12px] text-rose-600 dark:text-rose-300">{draft.error}</div>}
-        {draft.notice && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[12px] text-emerald-700 dark:text-emerald-300">{draft.notice}</div>}
+        {draft.error && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-rose-600 dark:text-rose-300">{draft.error}</div>}
+        {draft.notice && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-emerald-700 dark:text-emerald-300">{draft.notice}</div>}
         <SegmentedControl value={innerTab} onValueChange={setInnerTab} size="xs" fullWidth options={[{ value: "summary", label: t("iceberg.drawerSummary") }, { value: "evidence", label: t("iceberg.drawerEvidence"), count: ctx.evidence.length }, { value: "docs", label: t("iceberg.drawerDocs") }, { value: "explain", label: t("iceberg.drawerExplain") }]} />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-[12px]">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
         {activeTabState?.loading && <div className="mb-2 flex items-center gap-1.5 text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading…</div>}
         {activeTabState?.error && <div className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{activeTabState.error}</div>}
         {innerTab === "summary" && (
@@ -244,7 +244,7 @@ export function TaskInspectDrawerPane({
                 data-testid="task-cross-session-recovery"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-3 py-2"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2 text-[12px] text-[var(--ai4j-text-secondary)]">
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-[var(--ai4j-text-secondary)]">
                   <Archive className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
                   <span className="leading-snug">
                     {t(ctx.recovery.originSessionArchived ? "iceberg.recoveryArchivedBanner" : "iceberg.recoveryCrossSessionBanner")}
@@ -285,7 +285,7 @@ export function TaskInspectDrawerPane({
               <div data-testid="task-recovery-deliverables" className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className={LABEL}>{t("iceberg.recoveryDeliverablesLabel")}</span>
-                  <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{ctx.recovery.deliverables.length}</span>
+                  <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{ctx.recovery.deliverables.length}</span>
                 </div>
                 {ctx.recovery.deliverables.map((deliv) => (
                   <ArtifactDeliverableCard
@@ -303,7 +303,7 @@ export function TaskInspectDrawerPane({
                 <div className="flex items-center gap-1.5 font-medium text-[var(--ai4j-warning)]">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>{t("iceberg.recoveryUnfinishedLabel")}</span>
-                  <span className="font-mono text-[12px] tabular-nums">{ctx.recovery.unfinishedItems.length}</span>
+                  <span className="font-mono tabular-nums">{ctx.recovery.unfinishedItems.length}</span>
                 </div>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[var(--ai4j-text-secondary)]">
                   {ctx.recovery.unfinishedItems.map((item) => <li key={item} className="leading-snug">{item}</li>)}
@@ -315,28 +315,28 @@ export function TaskInspectDrawerPane({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className={LABEL}>{t("iceberg.taskSubmissionLabel")}</span>
-                    {ctx.recovery.latestSubmissionVersion && <Badge variant="outline" className="font-mono text-[12px]">{ctx.recovery.latestSubmissionVersion}</Badge>}
+                    {ctx.recovery.latestSubmissionVersion && <Badge variant="outline" className="font-mono">{ctx.recovery.latestSubmissionVersion}</Badge>}
                   </div>
-                  <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{ctx.latestSubmission.submissionId}</span>
+                  <span className="font-mono text-[var(--ai4j-text-dim)]">{ctx.latestSubmission.submissionId}</span>
                 </div>
                 {ctx.latestSubmission.completionClaim && <p className="font-medium">{ctx.latestSubmission.completionClaim}</p>}
                 {ctx.latestSubmission.verificationNotes && <p className="text-[var(--ai4j-text-muted)]">{ctx.latestSubmission.verificationNotes}</p>}
               </div>
             )}
-            {ctx.reviews.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.reviewVerdictLabel")}</div>{ctx.reviews.map((rev) => <div key={rev.reviewId} className={cn("flex flex-col gap-1.5", CARD)}><div className="flex flex-wrap items-center gap-1.5"><Badge variant={VERDICT_TONE[rev.verdict] ?? "amber"}>{rev.verdict}</Badge><span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{formatActor(rev.reviewer)}</span></div>{(rev.findingsSummary || rev.rationale) && <p className="text-[var(--ai4j-text-secondary)]">{rev.findingsSummary || rev.rationale}</p>}{rev.findings?.map((f, idx) => <div key={f.findingId || idx} className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2 text-[12px]"><div className="flex items-center gap-1.5">{f.blocking && <Badge variant="rose">blocking</Badge>}{f.severity && <Badge variant="outline">{f.severity}</Badge>}{f.location && <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{f.location}</span>}</div>{f.summary && <div className="mt-1">{f.summary}</div>}</div>)}</div>)}</div>}
-            {ctx.consents.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.taskConsentsLabel")}</div>{ctx.consents.map((c) => <div key={c.consentId} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><Badge variant={c.approved ? "emerald" : "rose"}>{c.approved ? "APPROVED" : "REJECTED"}</Badge><span className="font-mono text-[12px]">{formatActor(c.consenter)}</span>{c.submissionDigest && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{c.submissionDigest.slice(0, 12)}</span>}</div>{c.rationale && <div className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{c.rationale}</div>}</div>)}</div>}
+            {ctx.reviews.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.reviewVerdictLabel")}</div>{ctx.reviews.map((rev) => <div key={rev.reviewId} className={cn("flex flex-col gap-1.5", CARD)}><div className="flex flex-wrap items-center gap-1.5"><Badge variant={VERDICT_TONE[rev.verdict] ?? "amber"}>{rev.verdict}</Badge><span className="font-mono text-[var(--ai4j-text-muted)]">{formatActor(rev.reviewer)}</span></div>{(rev.findingsSummary || rev.rationale) && <p className="text-[var(--ai4j-text-secondary)]">{rev.findingsSummary || rev.rationale}</p>}{rev.findings?.map((f, idx) => <div key={f.findingId || idx} className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2"><div className="flex items-center gap-1.5">{f.blocking && <Badge variant="rose">blocking</Badge>}{f.severity && <Badge variant="outline">{f.severity}</Badge>}{f.location && <span className="truncate font-mono text-[var(--ai4j-text-dim)]">{f.location}</span>}</div>{f.summary && <div className="mt-1">{f.summary}</div>}</div>)}</div>)}</div>}
+            {ctx.consents.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.taskConsentsLabel")}</div>{ctx.consents.map((c) => <div key={c.consentId} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><Badge variant={c.approved ? "emerald" : "rose"}>{c.approved ? "APPROVED" : "REJECTED"}</Badge><span className="font-mono">{formatActor(c.consenter)}</span>{c.submissionDigest && <span className="font-mono text-[var(--ai4j-text-dim)]">{c.submissionDigest.slice(0, 12)}</span>}</div>{c.rationale && <div className="mt-1 text-[var(--ai4j-text-muted)]">{c.rationale}</div>}</div>)}</div>}
           </div>
         )}
-        {innerTab === "evidence" && <div className="space-y-2">{ctx.evidence.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>0 {t("iceberg.drawerEvidence")}</div> : ctx.evidence.map((ev) => <div key={ev.evidenceId} className={CARD}><div className="flex flex-wrap items-center justify-between gap-1.5"><Badge variant="outline">{ev.kind || "EVIDENCE"}</Badge>{ev.createdAtEpochMs && <span className="text-[12px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.createdAtEpochMs)}</span>}</div>{ev.summary && <div className="mt-1.5">{ev.summary}</div>}{ev.location && <div className="mt-1 break-all font-mono text-[12px] text-[var(--ai4j-text-muted)]">{ev.location}</div>}</div>)}</div>}
-        {innerTab === "docs" && tabData.docs.data && !tabData.docs.loading && <div className="space-y-2.5">{tabData.docs.data.docs.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>No task docs</div> : <><div className="flex flex-wrap gap-1.5">{tabData.docs.data.docs.map((doc) => <button key={doc.name} type="button" onClick={() => setTabData((s) => ({ ...s, docs: { ...s.docs, docName: doc.name } }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[12px] transition-colors", activeDoc?.name === doc.name ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}><FileText className="h-3 w-3" /><span>{doc.relativePath || doc.name}</span></button>)}</div>{activeDoc && <pre className={cn("max-h-[420px] overflow-auto whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]", CARD)}>{activeDoc.content}</pre>}</>}</div>}
+        {innerTab === "evidence" && <div className="space-y-2">{ctx.evidence.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>0 {t("iceberg.drawerEvidence")}</div> : ctx.evidence.map((ev) => <div key={ev.evidenceId} className={CARD}><div className="flex flex-wrap items-center justify-between gap-1.5"><Badge variant="outline">{ev.kind || "EVIDENCE"}</Badge>{ev.createdAtEpochMs && <span className="text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.createdAtEpochMs)}</span>}</div>{ev.summary && <div className="mt-1.5">{ev.summary}</div>}{ev.location && <div className="mt-1 break-all font-mono text-[var(--ai4j-text-muted)]">{ev.location}</div>}</div>)}</div>}
+        {innerTab === "docs" && tabData.docs.data && !tabData.docs.loading && <div className="space-y-2.5">{tabData.docs.data.docs.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>No task docs</div> : <><div className="flex flex-wrap gap-1.5">{tabData.docs.data.docs.map((doc) => <button key={doc.name} type="button" onClick={() => setTabData((s) => ({ ...s, docs: { ...s.docs, docName: doc.name } }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 transition-colors", activeDoc?.name === doc.name ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}><FileText className="h-3 w-3" /><span>{doc.relativePath || doc.name}</span></button>)}</div>{activeDoc && <pre className={cn("max-h-[420px] overflow-auto whitespace-pre-wrap font-mono leading-relaxed text-[var(--ai4j-text-secondary)]", CARD)}>{activeDoc.content}</pre>}</>}</div>}
         {innerTab === "explain" && tabData.explain.data && !tabData.explain.loading && <div className="space-y-2"><div className="flex items-center gap-2"><Badge variant={tabData.explain.data.blocked ? "rose" : "emerald"}>{tabData.explain.data.blocked ? <AlertTriangle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}{tabData.explain.data.blocked ? "BLOCKED" : "CLEAR"}</Badge>{tabData.explain.data.status && <Badge variant="outline">{tabData.explain.data.status}</Badge>}</div>{tabData.explain.data.summary && <p className="text-[var(--ai4j-text-secondary)]">{tabData.explain.data.summary}</p>}{tabData.explain.data.root && <BlockerNodeCard node={tabData.explain.data.root} />}{(tabData.explain.data.blockers || []).map((b, i) => <BlockerNodeCard key={`${b.entityId || b.code || i}`} node={b} />)}</div>}
       </div>
 
       <ActionDialog open={draft.dialog === "approve"} onClose={() => patchDraft({ dialog: null })} title={t("iceberg.approveConfirmTitle")} desc={t("iceberg.approveConfirmDesc")} cancelLabel={t("common.cancel")} confirmLabel={t("iceberg.approveAndSign")} variant="primary" disabled={busy === "approve" || !ctx.latestSubmission?.submissionId} loading={busy === "approve"} onConfirm={() => void runControl("approve", () => approveAndCompleteTaskAsOwner(client, { taskId: activeTask.taskId, submissionId: ctx.latestSubmission!.submissionId, submissionDigest: ctx.submissionDigest, rationale: draft.approveRationale.trim() || undefined }).then(() => undefined), { dialog: null, approveRationale: "" })}>
-        <div className={cn("mt-3 space-y-1.5 text-[12px]", CARD)}>
+        <div className={cn("mt-3 space-y-1.5 text-xs", CARD)}>
           <div className="font-medium">{activeTask.title}</div>
-          <div className="font-mono text-[12px] text-[var(--ai4j-text-muted)]"><div>actor: human:owner</div>{ctx.latestSubmission?.submissionId && <div>submissionId: {ctx.latestSubmission.submissionId}</div>}{ctx.submissionDigest && <div className="break-all">{t("iceberg.digestLabel")}: {ctx.submissionDigest}</div>}{activeTask.commitSha && <div>{t("iceberg.commitLabel")}: {activeTask.commitSha}</div>}</div>
-          <Input value={draft.approveRationale} onChange={(e) => patchDraft({ approveRationale: e.target.value })} placeholder={t("iceberg.ownerBadge")} className="mt-2 h-8 text-[12px]" />
+          <div className="font-mono text-[var(--ai4j-text-muted)]"><div>actor: human:owner</div>{ctx.latestSubmission?.submissionId && <div>submissionId: {ctx.latestSubmission.submissionId}</div>}{ctx.submissionDigest && <div className="break-all">{t("iceberg.digestLabel")}: {ctx.submissionDigest}</div>}{activeTask.commitSha && <div>{t("iceberg.commitLabel")}: {activeTask.commitSha}</div>}</div>
+          <Input value={draft.approveRationale} onChange={(e) => patchDraft({ approveRationale: e.target.value })} placeholder={t("iceberg.ownerBadge")} className="mt-2 h-8 text-xs" />
         </div>
       </ActionDialog>
       <ActionDialog open={draft.dialog === "cancel"} onClose={() => patchDraft({ dialog: null })} title={t("iceberg.cancelWorkerTitle")} desc={t("iceberg.cancelWorkerDesc")} cancelLabel={t("common.cancel")} confirmLabel={t("iceberg.cancelWorker")} variant="destructive" disabled={busy === "cancel"} onConfirm={() => void runControl("cancel", () => cancelHarnessWorker(client, { executionId: ctx.runningExec?.executionId, activityId: ctx.runningActivity?.id, taskId: activeTask.taskId, reason: "Stopped by human:owner from Task Inspector" }).then(() => undefined), { dialog: null })} />

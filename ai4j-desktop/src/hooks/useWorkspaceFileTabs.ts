@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { extractTurnChangedFiles } from "@/components/ai/TurnChangedFilesCard"
+import { extractTurnChangedFiles } from "@/lib/turnChangedFiles"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import { parseFileRef } from "@/components/ui/file-icon"
 import { toErrMsg, useLatestRef } from "@/hooks/hookUtils"

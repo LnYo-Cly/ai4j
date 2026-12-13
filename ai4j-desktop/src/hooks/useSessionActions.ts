@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { splitContextInjections } from "@/components/ai/AgentBlocks"
+import { splitContextInjections } from "@/lib/contextInjections"
 import { normalizeModeKey } from "@/components/ai/ComposerParts"
 import { fetchAndSyncModelCatalog, hydrateResumedSession, runWithToast, toErrMsg, writeStorage } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"

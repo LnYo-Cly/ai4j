@@ -208,7 +208,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
         ]} />
         <div className="flex items-center gap-2">
           {subMode === "board" && (
-            <button type="button" onClick={() => setHideDoneOnBoard((v) => !v)} className={cn("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors", hideDoneOnBoard ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-surface-2)]")}>
+            <button type="button" onClick={() => setHideDoneOnBoard((v) => !v)} className={cn("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors", hideDoneOnBoard ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-surface-2)]")}>
               <EyeOff className="h-3.5 w-3.5" /><span>{t("harness.work.hideCompleted")}</span>
             </button>
           )}
@@ -233,19 +233,19 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 {(hideDoneOnBoard ? KANBAN_DEFS.filter((c) => c.id !== "done") : KANBAN_DEFS).map((col) => {
                   const colTasks = filteredTasks.filter((item) => col.matches(item.status))
                   return (
-                    <div key={col.id} className="flex min-h-0 flex-col rounded-2xl bg-[var(--ai4j-surface-1)]/85">
-                      <div className="flex shrink-0 items-center justify-between px-3.5 pt-3 pb-2 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+                    <div key={col.id} className="flex min-h-0 flex-col rounded-2xl bg-[var(--ai4j-surface-1)]/85 text-xs">
+                      <div className="flex shrink-0 items-center justify-between px-3.5 pt-3 pb-2 font-semibold text-[var(--ai4j-text-primary)]">
                         <span className="flex items-center gap-2"><span className={cn("h-2 w-2 rounded-full", col.dot)} />{t(col.labelKey)}</span>
-                        <span className="font-mono text-[12px] font-normal tabular-nums text-[var(--ai4j-text-dim)]">{colTasks.length}</span>
+                        <span className="font-mono font-normal tabular-nums text-[var(--ai4j-text-dim)]">{colTasks.length}</span>
                       </div>
                       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 pb-2.5" style={{ scrollbarWidth: "thin" }}>
                         {colTasks.length === 0 ? <EmptyState compact title={t("harness.work.noTasks")} /> : colTasks.map((item) => (
                           <button key={item.taskId} type="button" onClick={() => setSelectedTaskId(item.taskId)} className={cn("w-full cursor-pointer rounded-xl bg-[var(--ai4j-surface-elevated)] p-3 text-left shadow-[var(--ai4j-shadow-sm)] transition-[box-shadow,ring-color] duration-150 hover:shadow-[var(--ai4j-shadow-md)]", selectedTask?.taskId === item.taskId ? "ring-1 ring-[var(--ai4j-accent)]" : "ring-1 ring-black/[0.04] dark:ring-white/[0.06]")}>
-                            <div className="flex items-start gap-1.5 text-[12px] font-medium leading-snug text-[var(--ai4j-text-primary)]">
+                            <div className="flex items-start gap-1.5 text-[13px] font-medium leading-snug text-[var(--ai4j-text-primary)]">
                               {item.pinned && <Pin className="mt-0.5 h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" aria-hidden="true" />}
                               <span className="line-clamp-2">{item.title}</span>
                             </div>
-                            <div className="mt-2 flex items-center justify-between gap-1.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
+                            <div className="mt-2 flex items-center justify-between gap-1.5 font-mono text-[var(--ai4j-text-dim)]">
                               <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-muted)]">{formatVerticalLabel(item.verticalKind)}</span>
                               <span className="truncate" title={item.taskId}>{formatShortId(item.taskId)}</span>
                             </div>
@@ -258,20 +258,20 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
               </div>
             </div>
           ) : (
-            <div className="flex w-[340px] shrink-0 flex-col border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">
+            <div className="flex w-[340px] shrink-0 flex-col border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-xs">
               <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
                 {LIST_FILTERS.map(([id, key]) => (
-                  <button key={id} type="button" onClick={() => setListFilter(id)} className={cn("cursor-pointer rounded-lg px-2 py-1 text-[12px] transition-colors", listFilter === id ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-default)]" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>{t(key)}</button>
+                  <button key={id} type="button" onClick={() => setListFilter(id)} className={cn("cursor-pointer rounded-lg px-2 py-1 transition-colors", listFilter === id ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-default)]" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>{t(key)}</button>
                 ))}
               </div>
               <div className="min-h-0 flex-1 divide-y divide-[var(--ai4j-border-subtle)] overflow-y-auto">
                 {filteredTasks.length === 0 ? <EmptyState compact title={t("harness.work.noMatchingTasks")} /> : filteredTasks.map((item) => {
                   const meta = statusMeta(item.status)
                   return (
-                    <button key={item.taskId} type="button" onClick={() => setSelectedTaskId(item.taskId)} className={cn("flex w-full cursor-pointer items-start justify-between gap-2  px-3.5 py-3 text-left transition-colors", selectedTask?.taskId === item.taskId ? "border-l-blue-500 bg-blue-500/10" : "border-l-transparent hover:bg-[var(--ai4j-surface-elevated)]")}>
+                    <button key={item.taskId} type="button" onClick={() => setSelectedTaskId(item.taskId)} className={cn("flex w-full cursor-pointer items-start justify-between gap-2 px-3.5 py-3 text-left transition-colors", selectedTask?.taskId === item.taskId ? "border-l-blue-500 bg-blue-500/10" : "border-l-transparent hover:bg-[var(--ai4j-surface-elevated)]")}>
                       <div className="min-w-0 flex-1">
-                        <div className="line-clamp-2 text-[12px] font-medium text-[var(--ai4j-text-primary)]">{item.title}</div>
-                        <div className="mt-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]" title={item.taskId}>{formatShortId(item.taskId)}</div>
+                        <div className="line-clamp-2 text-[13px] font-medium text-[var(--ai4j-text-primary)]">{item.title}</div>
+                        <div className="mt-1 font-mono text-[var(--ai4j-text-dim)]" title={item.taskId}>{formatShortId(item.taskId)}</div>
                       </div>
                       <Badge variant={meta.variant}>{meta.label}</Badge>
                     </button>
@@ -304,15 +304,15 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1 border-b border-[var(--ai4j-border-subtle)] px-5">
+              <div className="flex shrink-0 items-center gap-1 border-b border-[var(--ai4j-border-subtle)] px-5 text-xs">
                 {([["overview", t("harness.work.tabOverview"), 0], ["docs", t("harness.work.tabDocs"), visibleDocs.length], ["executions", t("harness.work.tabExecutions"), taskExecutions.length], ["closeout", t("harness.work.tabCloseout"), taskSubmission ? 1 : 0]] as const).map(([id, label, count]) => (
-                  <button key={id} type="button" onClick={() => setDetailTab(id)} className={cn("relative inline-flex cursor-pointer items-center gap-1 px-2.5 py-2.5 text-[12px] transition-colors", detailTab === id ? "font-semibold text-[var(--ai4j-text-primary)] after:absolute after:right-1 after:bottom-0 after:left-1 after:h-0.5 after:rounded-full after:bg-blue-600" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
-                    <span>{label}</span>{count > 0 && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{count}</span>}
+                  <button key={id} type="button" onClick={() => setDetailTab(id)} className={cn("relative inline-flex cursor-pointer items-center gap-1 px-2.5 py-2.5 transition-colors", detailTab === id ? "font-semibold text-[var(--ai4j-text-primary)] after:absolute after:right-1 after:bottom-0 after:left-1 after:h-0.5 after:rounded-full after:bg-blue-600" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+                    <span>{label}</span>{count > 0 && <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{count}</span>}
                   </button>
                 ))}
               </div>
 
-              <div className={cn("min-h-0 flex-1", detailTab === "docs" && subMode === "list" ? "flex overflow-hidden p-0" : "overflow-y-auto px-5 py-4")}>
+              <div className={cn("min-h-0 flex-1 text-xs", detailTab === "docs" && subMode === "list" ? "flex overflow-hidden p-0" : "overflow-y-auto px-5 py-4")}>
                 {detailTab === "overview" && (
                   <div className="space-y-4">
                     <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-4 py-3.5">
@@ -322,47 +322,47 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                           const current = idx === lifecycleStage && selectedTask.status !== "DONE"
                           return (
                             <div key={k} className="flex flex-1 items-center gap-1.5 last:flex-none">
-                              <span className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold", done ? "bg-emerald-500 text-white" : current ? "bg-blue-600 text-white" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]")}>{done ? <Check className="h-3 w-3" /> : idx + 1}</span>
-                              <span className="whitespace-nowrap text-[12px] text-[var(--ai4j-text-secondary)]">{t(`harness.work.${k}`)}</span>
+                              <span className={cn("flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-semibold", done ? "bg-emerald-500 text-white" : current ? "bg-blue-600 text-white" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]")}>{done ? <Check className="h-3 w-3" /> : idx + 1}</span>
+                              <span className="whitespace-nowrap text-[var(--ai4j-text-secondary)]">{t(`harness.work.${k}`)}</span>
                               {idx < 4 && <div className={cn("h-px flex-1", done ? "bg-emerald-400" : "bg-[var(--ai4j-border-default)]")} />}
                             </div>
                           )
                         })}
                       </div>
-                      {selectedTask.goal && <div className="mt-3 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{selectedTask.goal}</div>}
+                      {selectedTask.goal && <div className="mt-3 border-t border-[var(--ai4j-border-subtle)] pt-2.5 leading-relaxed text-[var(--ai4j-text-secondary)]">{selectedTask.goal}</div>}
                     </div>
 
                     {latestAct && (
-                      <div className="rounded-2xl border border-blue-200/75 bg-blue-500/10 px-4 py-3 text-[12px] dark:border-blue-500/20">
+                      <div className="rounded-2xl border border-blue-200/75 bg-blue-500/10 px-4 py-3 dark:border-blue-500/20">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2">
                             {latestAct.status === "running" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" /> : <Activity className="h-3.5 w-3.5 shrink-0 text-blue-500" />}
                             <span className="truncate font-medium text-[var(--ai4j-text-primary)]">{latestAct.label || latestAct.id}</span>
                             <Badge variant={latestAct.status === "running" ? "blue" : latestAct.status === "failed" ? "rose" : "emerald"}>{activityStatusLabel(latestAct.status)}</Badge>
-                            {latestAct.worktreeBranch && <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ai4j-surface-0)]/80 px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]"><GitBranch className="h-2.5 w-2.5 text-emerald-500" />{latestAct.worktreeBranch}</span>}
+                            {latestAct.worktreeBranch && <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ai4j-surface-0)]/80 px-1.5 py-0.5 font-mono text-[var(--ai4j-text-secondary)]"><GitBranch className="h-2.5 w-2.5 text-emerald-500" />{latestAct.worktreeBranch}</span>}
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
                             {latestAct.worktreeBranch && latestAct.status !== "running" && (
-                              <Button size="sm" variant="outline" className="h-6 px-2 text-[12px]" disabled={busyAction === `merge-${selectedTask.taskId}`} onClick={() => handleMergeWorktree(selectedTask.taskId, latestAct.worktreeBranch)}>
+                              <Button size="sm" variant="outline" className="h-6 px-2" disabled={busyAction === `merge-${selectedTask.taskId}`} onClick={() => handleMergeWorktree(selectedTask.taskId, latestAct.worktreeBranch)}>
                                 {busyAction === `merge-${selectedTask.taskId}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3 text-emerald-500" />}<span>{t(busyAction === `merge-${selectedTask.taskId}` ? "harness.work.mergingWorktree" : "harness.work.mergeWorktreeBtn")}</span>
                               </Button>
                             )}
-                            <button type="button" onClick={() => onNavigate("live")} className="shrink-0 cursor-pointer text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline">{t("harness.work.viewLiveFloor")}</button>
+                            <button type="button" onClick={() => onNavigate("live")} className="shrink-0 cursor-pointer font-medium text-[var(--ai4j-accent)] hover:underline">{t("harness.work.viewLiveFloor")}</button>
                           </div>
                         </div>
-                        {latestAct.gitDiffStat && <pre className="mt-2 overflow-x-auto rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2.5 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{latestAct.gitDiffStat}</pre>}
+                        {latestAct.gitDiffStat && <pre className="mt-2 overflow-x-auto rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2.5 py-1.5 font-mono text-[var(--ai4j-text-secondary)]">{latestAct.gitDiffStat}</pre>}
                       </div>
                     )}
 
                     {selectedTask.status !== "DONE" && selectedTask.status !== "CANCELLED" && (
-                      <div className={cn("rounded-2xl border px-4 py-3 text-[12px]", gate.data?.blocked ? "border-amber-200/85 bg-amber-500/10 text-amber-950 dark:border-amber-900/50 dark:text-amber-200" : "border-emerald-200/80 bg-emerald-500/10 text-emerald-900 dark:border-emerald-900/50 dark:text-emerald-200")}>
+                      <div className={cn("rounded-2xl border px-4 py-3", gate.data?.blocked ? "border-amber-200/85 bg-amber-500/10 text-amber-950 dark:border-amber-900/50 dark:text-amber-200" : "border-emerald-200/80 bg-emerald-500/10 text-emerald-900 dark:border-emerald-900/50 dark:text-emerald-200")}>
                         {gate.loading ? (
                           <div className="flex items-center gap-2 text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" /><span>{t("harness.work.checkingGate")}</span></div>
                         ) : gate.data ? (
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-1.5 font-medium">{gate.data.blocked ? <AlertCircle className="h-3.5 w-3.5 text-amber-600" /> : <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}<span>{t(gate.data.blocked ? "harness.work.gateBlocked" : "harness.work.gateClear")}</span></div>
                             {gate.data.summary && <div className="opacity-90">{gate.data.summary}</div>}
-                            {(gate.data.blockers ?? []).map((b, i) => <div key={i} className="rounded-lg bg-[var(--ai4j-surface-0)]/75 px-2.5 py-1.5 text-[12px]"><span className="font-mono font-semibold">{b.code}</span>: {b.message}</div>)}
+                            {(gate.data.blockers ?? []).map((b, i) => <div key={i} className="rounded-lg bg-[var(--ai4j-surface-0)]/75 px-2.5 py-1.5"><span className="font-mono font-semibold">{b.code}</span>: {b.message}</div>)}
                           </div>
                         ) : <span className="text-[var(--ai4j-text-muted)]">{t("harness.work.noBlockers")}</span>}
                       </div>
@@ -373,19 +373,19 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                     ) : visibleDocs.length > 0 && (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-muted)]"><span>{t("harness.work.packageDocs")}</span><span className="font-mono font-normal tabular-nums text-[var(--ai4j-text-dim)]">{visibleDocs.length}</span></span>
-                          <button type="button" onClick={() => setDocReaderOpen(true)} className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline"><Maximize2 className="h-3 w-3" /><span>{t("harness.work.openReader")}</span></button>
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ai4j-text-muted)]"><span>{t("harness.work.packageDocs")}</span><span className="font-mono font-normal tabular-nums text-[var(--ai4j-text-dim)]">{visibleDocs.length}</span></span>
+                          <button type="button" onClick={() => setDocReaderOpen(true)} className="inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--ai4j-accent)] hover:underline"><Maximize2 className="h-3 w-3" /><span>{t("harness.work.openReader")}</span></button>
                         </div>
                         {folderSummaries.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            {folderSummaries.map((f) => <button key={f.name} type="button" onClick={() => setDetailTab("docs")} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 font-mono text-[12px] text-[var(--ai4j-text-secondary)] hover:border-blue-400 hover:text-[var(--ai4j-accent)]"><Folder className="h-3.5 w-3.5 text-amber-500/85" /><span>{f.name}/</span><span className="text-[12px] text-[var(--ai4j-text-dim)]">{f.count}</span></button>)}
+                            {folderSummaries.map((f) => <button key={f.name} type="button" onClick={() => setDetailTab("docs")} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 font-mono text-[var(--ai4j-text-secondary)] hover:border-blue-400 hover:text-[var(--ai4j-accent)]"><Folder className="h-3.5 w-3.5 text-amber-500/85" /><span>{f.name}/</span><span className="text-[var(--ai4j-text-dim)]">{f.count}</span></button>)}
                           </div>
                         )}
                         <div className="space-y-1.5">
                           {visibleDocs.slice(0, 6).map((d) => (
-                            <button key={docKey(d)} type="button" onClick={() => setDocReaderOpen(true)} className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-left text-[12px] text-[var(--ai4j-text-primary)] hover:border-blue-400">
+                            <button key={docKey(d)} type="button" onClick={() => setDocReaderOpen(true)} className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-left text-[var(--ai4j-text-primary)] hover:border-blue-400">
                               <span className="flex min-w-0 items-center gap-2"><FileText className="h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="truncate font-mono">{docKey(d)}</span></span>
-                              <span className="shrink-0 text-[12px] text-[var(--ai4j-text-dim)]">{Math.max(1, Math.round((d.content?.length || 0) / 1024))} KB</span>
+                              <span className="shrink-0 text-[var(--ai4j-text-dim)]">{Math.max(1, Math.round((d.content?.length || 0) / 1024))} KB</span>
                             </button>
                           ))}
                         </div>
@@ -403,15 +403,15 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                     ) : taskExecutions.map((ex) => {
                       const isLive = ex.status === "RUNNING" || ex.status === "READY" || ex.status === "WAITING"
                       return (
-                        <div key={ex.executionId} className="space-y-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3 text-[12px]">
+                        <div key={ex.executionId} className="space-y-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-mono font-medium text-[var(--ai4j-text-primary)]" title={ex.executionId}>{formatShortId(ex.executionId)}</span>
-                            <div className="flex items-center gap-2"><span className="text-[12px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ex.updatedAtEpochMs)}</span><Badge variant={ex.status === "SUCCEEDED" ? "emerald" : isLive ? "blue" : "default"}>{activityStatusLabel(ex.status)}</Badge></div>
+                            <div className="flex items-center gap-2"><span className="text-[var(--ai4j-text-dim)]">{formatRelativeTime(ex.updatedAtEpochMs)}</span><Badge variant={ex.status === "SUCCEEDED" ? "emerald" : isLive ? "blue" : "default"}>{activityStatusLabel(ex.status)}</Badge></div>
                           </div>
-                          {ex.inputSummary && <div className="rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{ex.inputSummary}</div>}
+                          {ex.inputSummary && <div className="rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[var(--ai4j-text-secondary)]">{ex.inputSummary}</div>}
                           {isLive && (
                             <div className="flex gap-1.5 pt-1">
-                              <Input type="text" value={steerDrafts[ex.executionId] ?? ""} onChange={(e) => setSteerDrafts((prev) => ({ ...prev, [ex.executionId]: e.target.value }))} placeholder={t("harness.work.steerPlaceholder")} className="h-7 flex-1 text-[12px]" />
+                              <Input type="text" value={steerDrafts[ex.executionId] ?? ""} onChange={(e) => setSteerDrafts((prev) => ({ ...prev, [ex.executionId]: e.target.value }))} placeholder={t("harness.work.steerPlaceholder")} className="h-7 flex-1 text-xs" />
                               <Button size="sm" variant="outline" disabled={!steerDrafts[ex.executionId]?.trim()} onClick={() => handleSteer(ex.executionId)}><Send className="h-3 w-3" /></Button>
                             </div>
                           )}
@@ -424,7 +424,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 {detailTab === "closeout" && (
                   <div className="space-y-4">
                     {selectedTask.status === "DONE" ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-500/10 px-4 py-3 text-[12px] text-emerald-800 dark:border-emerald-900/50 dark:text-emerald-300">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-emerald-200/80 bg-emerald-500/10 px-4 py-3 text-emerald-800 dark:border-emerald-900/50 dark:text-emerald-300">
                         <div className="flex items-center gap-2"><FileCheck2 className="h-4 w-4 shrink-0" /><span>{t("harness.work.taskCompleted")}</span></div>
                         {findDoc("closeout.md") && <button type="button" onClick={() => setDocReaderOpen(true)} className="shrink-0 cursor-pointer font-medium underline-offset-2 hover:underline">{t("harness.work.viewCloseoutDoc")}</button>}
                       </div>
@@ -437,19 +437,19 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                         </div>
                         {isStrict && (
                           <div className="space-y-2 border-t border-amber-200/70 pt-3">
-                            <Input type="text" value={signoff.review} onChange={(e) => setSignoff((p) => ({ ...p, review: e.target.value }))} placeholder={t("harness.work.reviewNotePlaceholder")} className="text-[12px]" />
-                            <Input type="text" value={signoff.consent} onChange={(e) => setSignoff((p) => ({ ...p, consent: e.target.value }))} placeholder={t("harness.work.consentNotePlaceholder")} className="text-[12px]" />
+                            <Input type="text" value={signoff.review} onChange={(e) => setSignoff((p) => ({ ...p, review: e.target.value }))} placeholder={t("harness.work.reviewNotePlaceholder")} className="text-xs" />
+                            <Input type="text" value={signoff.consent} onChange={(e) => setSignoff((p) => ({ ...p, consent: e.target.value }))} placeholder={t("harness.work.consentNotePlaceholder")} className="text-xs" />
                             <Button size="sm" variant="primary" onClick={() => handleCloseout(true)}>{t("harness.work.signAndComplete")}</Button>
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="space-y-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-[12px] text-[var(--ai4j-text-muted)]">
+                      <div className="space-y-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-[var(--ai4j-text-muted)]">
                         <div>{t("harness.work.noSubmission")}</div>
                         <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.submitTaskForReview", { id: selectedTask.taskId, title: selectedTask.title }))}>{t("harness.work.advanceInChat")}</Button>
                       </div>
                     )}
-                    {certificate && <div className="rounded-xl border border-emerald-200 bg-emerald-500/10 px-3.5 py-2.5 font-mono text-[12px] text-emerald-800 dark:border-emerald-900/60 dark:text-emerald-300">{t("harness.work.deliveryCert")}{certificate.certificateId} {certificate.submissionDigest}</div>}
+                    {certificate && <div className="rounded-xl border border-emerald-200 bg-emerald-500/10 px-3.5 py-2.5 font-mono text-emerald-800 dark:border-emerald-900/60 dark:text-emerald-300">{t("harness.work.deliveryCert")}{certificate.certificateId} {certificate.submissionDigest}</div>}
                   </div>
                 )}
               </div>
@@ -476,13 +476,13 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 bodyClassName="space-y-3"
               >
                 <div className="space-y-1.5">
-                  <div className="flex justify-between font-mono text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("harness.work.completionProgress")}</span><span>{done}/{total}</span></div>
+                  <div className="flex justify-between font-mono text-xs text-[var(--ai4j-text-muted)]"><span>{t("harness.work.completionProgress")}</span><span>{done}/{total}</span></div>
                   <MultiSegmentProgressBar total={total} done={done} inReview={prog?.pendingTasks ?? linked.filter((i) => i.status === "IN_REVIEW").length} active={prog?.executingTasks ?? linked.filter((i) => i.status === "ACTIVE").length} blocked={prog?.blockedTasks ?? linked.filter((i) => i.status === "BLOCKED").length} />
                 </div>
                 {linked.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 border-t border-[var(--ai4j-border-subtle)] pt-2.5">
-                    {linked.slice(0, 8).map((lt) => <button key={lt.taskId} type="button" onClick={() => openTaskIn("board", lt.taskId)} className="inline-flex max-w-[260px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] hover:border-blue-400 hover:text-[var(--ai4j-accent)]"><span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusMeta(lt.status).dot)} /><span className="truncate">{lt.title}</span></button>)}
-                    {linked.length > 8 && <span className="self-center px-1 text-[12px] text-[var(--ai4j-text-dim)]">{t("harness.work.moreTasks", { count: linked.length - 8 })}</span>}
+                  <div className="flex flex-wrap gap-1.5 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-xs">
+                    {linked.slice(0, 8).map((lt) => <button key={lt.taskId} type="button" onClick={() => openTaskIn("board", lt.taskId)} className="inline-flex max-w-[260px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-secondary)] hover:border-blue-400 hover:text-[var(--ai4j-accent)]"><span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusMeta(lt.status).dot)} /><span className="truncate">{lt.title}</span></button>)}
+                    {linked.length > 8 && <span className="self-center px-1 text-[var(--ai4j-text-dim)]">{t("harness.work.moreTasks", { count: linked.length - 8 })}</span>}
                   </div>
                 )}
               </SectionCard>
@@ -495,10 +495,10 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
         <PageShell maxWidth="4xl">
           <SectionCard divide>
             {todos.length === 0 ? <EmptyState compact title={t("harness.overview.noTodos")} /> : todos.map((td) => (
-              <div key={td.todoId} className="flex items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
-                <div className="min-w-0"><div className="font-medium text-[var(--ai4j-text-primary)]">{td.title}</div>{td.notes && <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-dim)]">{td.notes}</div>}</div>
+              <div key={td.todoId} className="flex items-center justify-between gap-3 px-5 py-3.5 text-[13px]">
+                <div className="min-w-0"><div className="font-medium text-[var(--ai4j-text-primary)]">{td.title}</div>{td.notes && <div className="mt-0.5 text-xs text-[var(--ai4j-text-dim)]">{td.notes}</div>}</div>
                 {td.promotedTaskId ? (
-                  <button type="button" onClick={() => openTaskIn("board", td.promotedTaskId || null)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[12px] font-medium text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300">{t("harness.work.convertedBadge")} {formatShortId(td.promotedTaskId)}</button>
+                  <button type="button" onClick={() => openTaskIn("board", td.promotedTaskId || null)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-medium text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300">{t("harness.work.convertedBadge")} {formatShortId(td.promotedTaskId)}</button>
                 ) : (
                   <Button size="sm" variant="outline" disabled={busyAction === `promote-${td.todoId}`} onClick={() => act(`promote-${td.todoId}`, () => client.promoteHarnessTodo(td.todoId), t("harness.overview.convertedToast"))}>{t("harness.overview.convertToTask")}</Button>
                 )}
@@ -510,13 +510,13 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
 
       <CompactModal open={dispatchOpen} onOpenChange={setDispatchOpen} maxWidth="lg" title={t("harness.work.dispatchTitle")} description={t("harness.work.dispatchDesc")} footer={<><Button size="sm" variant="ghost" onClick={() => setDispatchOpen(false)}>{t("common.cancel")}</Button><Button size="sm" variant="primary" disabled={!selectedTask || !dispatchForm.instructions.trim() || busyAction === "direct-dispatch"} onClick={handleDispatchSubmit}><Play className="h-3 w-3" /><span>{t("harness.work.dispatchSubmit")}</span></Button></>}>
         {selectedTask && (
-          <div className="space-y-3 text-[12px]">
-            <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2"><div className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{selectedTask.taskId}</div><div className="mt-0.5 font-medium text-[var(--ai4j-text-primary)]">{selectedTask.title}</div></div>
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2"><div className="font-mono text-[var(--ai4j-text-dim)]">{selectedTask.taskId}</div><div className="mt-0.5 text-[13px] font-medium text-[var(--ai4j-text-primary)]">{selectedTask.title}</div></div>
             <FieldRow horizontal className="px-0 py-1" label={t("harness.work.dispatchRuntime")}><SelectMenu size="sm" value={dispatchForm.runtimeId} onValueChange={(runtimeId) => patchDispatch({ runtimeId })} options={(overview?.runtimes ?? [{ id: "sdk-default", name: "AI4J SDK Built-in Runtime", runtimeType: "ai4j-sdk" }]).map((rt) => ({ value: rt.id, label: rt.name || rt.id, hint: rt.runtimeType }))} className="min-w-[200px]" /></FieldRow>
             <FieldRow horizontal className="px-0 py-1" label={t("harness.work.dispatchWorktree")} description={t("harness.work.dispatchWorktreeDesc")}><Switch checked={dispatchForm.worktree} onCheckedChange={(worktree) => patchDispatch({ worktree })} /></FieldRow>
             <FieldRow horizontal className="px-0 py-1" label={t("harness.work.dispatchAutoReview")}><Switch checked={dispatchForm.autoReview} onCheckedChange={(autoReview) => patchDispatch({ autoReview })} /></FieldRow>
-            <FieldRow label={t("harness.work.dispatchVerifyCmd")}><Input value={dispatchForm.verifyCmd} onChange={(e) => patchDispatch({ verifyCmd: e.target.value })} placeholder={t("harness.work.dispatchVerifyPlaceholder")} className="font-mono text-[12px]" /></FieldRow>
-            <FieldRow label={t("harness.work.dispatchInstructions")}><textarea rows={4} value={dispatchForm.instructions} onChange={(e) => patchDispatch({ instructions: e.target.value })} placeholder={t("harness.work.dispatchInstructionsPlaceholder")} className="w-full resize-none rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15" /></FieldRow>
+            <FieldRow label={t("harness.work.dispatchVerifyCmd")}><Input value={dispatchForm.verifyCmd} onChange={(e) => patchDispatch({ verifyCmd: e.target.value })} placeholder={t("harness.work.dispatchVerifyPlaceholder")} className="font-mono text-xs" /></FieldRow>
+            <FieldRow label={t("harness.work.dispatchInstructions")}><textarea rows={4} value={dispatchForm.instructions} onChange={(e) => patchDispatch({ instructions: e.target.value })} placeholder={t("harness.work.dispatchInstructionsPlaceholder")} className="w-full resize-none rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[13px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/15" /></FieldRow>
           </div>
         )}
       </CompactModal>

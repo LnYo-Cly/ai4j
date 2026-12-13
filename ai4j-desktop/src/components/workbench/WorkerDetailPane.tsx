@@ -1,10 +1,9 @@
 import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
-import { OrchestrationCanvas } from "@/components/ai/OrchestrationCanvas"
 import { Badge } from "@/components/ui/badge"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -13,6 +12,8 @@ import { AgentLoopFoldBlock, mapWorkerStepsToLoopSteps, type AgentLoopStep } fro
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
 import { normalizeWorkerStatus, resolveAgentEntityKind, resolveWorkerExecution, resolveWorkerLockedModel, type NormalizedWorkerStatus } from "@/lib/workerRouting"
 import type { ActiveGoal, AgentActivityItem, AgentsSnapshot, HarnessBlueprint, HarnessOverview, HarnessSquadRun } from "@/types"
+
+const OrchestrationCanvas = lazy(() => import("@/components/ai/OrchestrationCanvas").then((m) => ({ default: m.OrchestrationCanvas })))
 
 export type WorkerPaneViewMode = "detail" | "list" | "canvas" | "channel"
 type StatusFilter = "all" | NormalizedWorkerStatus
@@ -139,39 +140,41 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
         </div>
       )}
       {viewMode === "canvas" ? (
-        <OrchestrationCanvas compact agents={p.agents} blueprints={p.harnessBlueprints ?? []} squadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.activeModel} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onOpenFile={p.onOpenFile} onFollowUpAgent={p.onFollowUpAgent} />
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+          <OrchestrationCanvas compact agents={p.agents} blueprints={p.harnessBlueprints ?? []} squadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.activeModel} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onOpenFile={p.onOpenFile} onFollowUpAgent={p.onFollowUpAgent} />
+        </Suspense>
       ) : viewMode === "channel" ? (
         <AgentChannelTimeline activities={activities} harnessOverview={p.harnessOverview} sentSteers={sentSteers} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onSendDirectSteer={handleChannelDirectSteer} />
       ) : viewMode === "list" ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
           <div className="shrink-0 space-y-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-1">
               {(["all", "running", "completed", "failed"] as const).map((id) => (
-                <button key={id} type="button" onClick={() => setListFilter((f) => ({ ...f, status: id }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 text-[12px] transition-colors", listFilter.status === id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><span>{t(`common.${id}`)}</span><span className="font-mono text-[12px] opacity-75">{counts[id]}</span></button>
+                <button key={id} type="button" onClick={() => setListFilter((f) => ({ ...f, status: id }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 transition-colors", listFilter.status === id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><span>{t(`common.${id}`)}</span><span className="font-mono opacity-75">{counts[id]}</span></button>
               ))}
             </div>
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ai4j-text-dim)]" />
-              <input type="text" value={listFilter.query} onChange={(e) => setListFilter((f) => ({ ...f, query: e.target.value }))} placeholder={t("overviewPanel.workerSearchPlaceholder")} className="h-7 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] pr-6 pl-8 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none" />
+              <input type="text" value={listFilter.query} onChange={(e) => setListFilter((f) => ({ ...f, query: e.target.value }))} placeholder={t("overviewPanel.workerSearchPlaceholder")} className="h-7 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] pr-6 pl-8 text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none" />
               {listFilter.query && <button type="button" onClick={() => setListFilter((f) => ({ ...f, query: "" }))} aria-label={t("common.clearSearch")} className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer rounded p-0.5 text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]"><X className="h-3 w-3" /></button>}
             </div>
           </div>
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3">
-            {filtered.length === 0 ? <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-8 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t(activities.length === 0 ? "overviewPanel.workerSlotEmpty" : "overviewPanel.workerNoMatches")}</div> : filtered.map((act) => {
+            {filtered.length === 0 ? <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-8 text-center text-[var(--ai4j-text-dim)]">{t(activities.length === 0 ? "overviewPanel.workerSlotEmpty" : "overviewPanel.workerNoMatches")}</div> : filtered.map((act) => {
               const lm = resolveWorkerLockedModel(act, p.harnessOverview?.runtimes ?? [], p.activeModel)
               const kind = resolveAgentEntityKind(act)
               return (
                 <button key={act.id} type="button" data-testid={`worker-list-item-${act.id}`} onClick={() => selectWorker(act.id)} className={cn("w-full cursor-pointer rounded-xl border p-2.5 text-left transition-colors", worker?.id === act.id ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]/40" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] hover:border-[var(--ai4j-border-strong)]")}>
-                  <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5">{catIcon(act.category)}<span className="truncate text-[12px] font-medium">{act.label || act.id}</span></span><StatusBadge status={normalizeWorkerStatus(act.status)} /></div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]"><span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)]">{kind.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(kind.labelKey)}</span></span><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
-                  {(act.outputPreview || act.summary) && <p className="mt-1 line-clamp-2 text-[12px] text-[var(--ai4j-text-muted)]">{act.outputPreview || act.summary}</p>}
+                  <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5">{catIcon(act.category)}<span className="truncate text-[13px] font-medium">{act.label || act.id}</span></span><StatusBadge status={normalizeWorkerStatus(act.status)} /></div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[var(--ai4j-text-dim)]"><span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-secondary)]">{kind.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(kind.labelKey)}</span></span><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
+                  {(act.outputPreview || act.summary) && <p className="mt-1 line-clamp-2 text-[var(--ai4j-text-muted)]">{act.outputPreview || act.summary}</p>}
                 </button>
               )
             })}
           </div>
         </div>
       ) : !worker ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-[12px] text-[var(--ai4j-text-dim)]"><Bot className="h-6 w-6 opacity-60" /><span>{t("overviewPanel.workerSlotEmpty")}</span></div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-[var(--ai4j-text-dim)]"><Bot className="h-6 w-6 opacity-60" /><span>{t("overviewPanel.workerSlotEmpty")}</span></div>
       ) : (
         <>
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 py-2">
@@ -181,9 +184,9 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</span>
-                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
+                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
                   {worker.taskId && <span>{worker.taskId}</span>}
                   {worker.durationMs && worker.durationMs > 0 ? <><span>{formatDuration(worker.durationMs)}</span></> : null}
                   {startedAtMs && <><span>{formatRelativeTime(startedAtMs)}</span></>}
@@ -192,32 +195,32 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
             </div>
             <StatusBadge status={status} spin className="shrink-0" />
           </div>
-          <div data-testid="worker-transcript" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-3.5">
-            {worker.summary && <div className="ml-auto max-w-[92%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 text-[12px] leading-relaxed text-[var(--ai4j-text-primary)]"><div className="mb-0.5 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerTaskPrompt")}</div><div className="whitespace-pre-wrap break-words">{worker.summary}</div></div>}
+          <div data-testid="worker-transcript" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-xs sm:px-3.5">
+            {worker.summary && <div className="ml-auto max-w-[92%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 leading-relaxed text-[var(--ai4j-text-primary)]"><div className="mb-0.5 font-medium text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerTaskPrompt")}</div><div className="whitespace-pre-wrap break-words">{worker.summary}</div></div>}
             <AgentLoopFoldBlock steps={loopSteps} running={isRunning} liveTitle={isRunning && loopSteps.length === 0 ? t("overviewPanel.workerWaitingOutput") : undefined} elapsedSec={elapsedSec} totalDurationMs={worker.durationMs} onOpenFile={p.onOpenFile} />
-            {workerSteers.map((st) => <div key={st.id} data-testid="worker-steer-sent-item" className="ml-auto flex max-w-[92%] items-start gap-1.5 rounded-2xl border border-blue-500/25 bg-blue-500/10 px-3 py-1.5 text-[12px] text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{st.text}</span><span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{st.timestamp}</span></div>)}
-            {outputText ? <div data-testid="worker-output-prose" className="min-w-0 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]"><MarkdownRenderer content={outputText} streaming={isRunning} onOpenFile={p.onOpenFile} /></div> : !isRunning && loopSteps.length === 0 && !worker.error ? <div className="py-4 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerNoOutput")}</div> : null}
+            {workerSteers.map((st) => <div key={st.id} data-testid="worker-steer-sent-item" className="ml-auto flex max-w-[92%] items-start gap-1.5 rounded-2xl border border-blue-500/25 bg-blue-500/10 px-3 py-1.5 text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{st.text}</span><span className="shrink-0 font-mono text-[var(--ai4j-text-dim)]">{st.timestamp}</span></div>)}
+            {outputText ? <div data-testid="worker-output-prose" className="min-w-0 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]"><MarkdownRenderer content={outputText} streaming={isRunning} onOpenFile={p.onOpenFile} /></div> : !isRunning && loopSteps.length === 0 && !worker.error ? <div className="py-4 text-center text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerNoOutput")}</div> : null}
             {worker.changedFiles && worker.changedFiles.length > 0 && (
               <div className="space-y-1.5 pt-1">
-                <div className="flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]"><FileDiff className="h-3 w-3" /><span>{t("overviewPanel.workerChangedFiles")}</span></div>
-                <div className="flex flex-wrap gap-1.5">{worker.changedFiles.map((fp) => <button key={fp} type="button" onClick={() => p.onOpenFile?.(fp, { preferDiff: true })} className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-1 font-mono text-[12px] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-text-primary)]"><WorkspaceFileIcon fileName={fp} className="h-3.5 w-3.5 shrink-0" /><span className="max-w-[200px] truncate">{fp}</span></button>)}</div>
+                <div className="flex items-center gap-1 font-medium text-[var(--ai4j-text-dim)]"><FileDiff className="h-3 w-3" /><span>{t("overviewPanel.workerChangedFiles")}</span></div>
+                <div className="flex flex-wrap gap-1.5">{worker.changedFiles.map((fp) => <button key={fp} type="button" onClick={() => p.onOpenFile?.(fp, { preferDiff: true })} className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-1 font-mono text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-text-primary)]"><WorkspaceFileIcon fileName={fp} className="h-3.5 w-3.5 shrink-0" /><span className="max-w-[200px] truncate">{fp}</span></button>)}</div>
               </div>
             )}
-            {(worker.error || steer.error) && <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{steer.error || worker.error}</span></div>}
+            {(worker.error || steer.error) && <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[var(--ai4j-danger)]"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{steer.error || worker.error}</span></div>}
           </div>
           <div className="shrink-0 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5">
-            <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 transition-all focus-within:border-[var(--ai4j-accent)] focus-within:ring-2 focus-within:ring-[var(--ai4j-accent-soft)] sm:px-3">
+            <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 transition-colors focus-within:border-[var(--ai4j-accent)] focus-within:ring-2 focus-within:ring-[var(--ai4j-accent-soft)] sm:px-3">
               <InlineTokenComposer ref={composerRef} minRows={1} disabled={!canSteer || steer.busy} placeholder={t(canSteer ? "overviewPanel.workerSteerPlaceholder" : "overviewPanel.workerSteerReadonlyPlaceholder")} onOpenFile={p.onOpenFile} onSnapshotChange={(snap: InlineComposerSnapshot) => setSteer((prev) => ({ ...prev, draft: snap.inlineText }))} onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault()
                   void handleSendSteer()
                 }
               }} className="text-[14px]" />
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1">{!isRunning && p.onFollowUpAgent && <button type="button" onClick={() => p.onFollowUpAgent?.(worker.label || worker.id)} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]"><MessageSquare className="h-3 w-3 shrink-0" /><span className="truncate">{t("overviewPanel.workerFollowUpMain")}</span></button>}</div>
+              <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                <div className="flex min-w-0 items-center gap-1">{!isRunning && p.onFollowUpAgent && <button type="button" onClick={() => p.onFollowUpAgent?.(worker.label || worker.id)} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]"><MessageSquare className="h-3 w-3 shrink-0" /><span className="truncate">{t("overviewPanel.workerFollowUpMain")}</span></button>}</div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <button type="button" disabled aria-disabled="true" data-testid="worker-locked-model" title={t("overviewPanel.workerModelLockedHint")} aria-label={`${t("overviewPanel.workerModelLocked")}: ${lockedModel.label}`} className="inline-flex h-7 max-w-[156px] cursor-not-allowed items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[12px] font-medium text-[var(--ai4j-text-muted)] opacity-85 sm:max-w-[200px] sm:px-2.5"><Lock className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="truncate font-mono">{lockedModel.label}</span></button>
-                  <button type="button" data-testid="worker-steer-send-btn" disabled={!canSteer || !steer.draft.trim() || steer.busy} onClick={() => void handleSendSteer()} title={t("overviewPanel.workerSteerSend")} aria-label={t("overviewPanel.workerSteerSend")} className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] transition-all hover:bg-[var(--ai4j-accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-dim)]">{steer.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}</button>
+                  <button type="button" disabled aria-disabled="true" data-testid="worker-locked-model" title={t("overviewPanel.workerModelLockedHint")} aria-label={`${t("overviewPanel.workerModelLocked")}: ${lockedModel.label}`} className="inline-flex h-7 max-w-[156px] cursor-not-allowed items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 font-medium text-[var(--ai4j-text-muted)] opacity-85 sm:max-w-[200px] sm:px-2.5"><Lock className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="truncate font-mono">{lockedModel.label}</span></button>
+                  <button type="button" data-testid="worker-steer-send-btn" disabled={!canSteer || !steer.draft.trim() || steer.busy} onClick={() => void handleSendSteer()} title={t("overviewPanel.workerSteerSend")} aria-label={t("overviewPanel.workerSteerSend")} className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] transition-colors hover:bg-[var(--ai4j-accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-dim)]">{steer.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}</button>
                 </div>
               </div>
             </div>

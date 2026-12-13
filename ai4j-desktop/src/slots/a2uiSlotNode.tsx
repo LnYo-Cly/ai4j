@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import type { A2uiEnvelope } from "@/a2ui/types"
-import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
 import { applyA2uiEnvelope, createEmptyA2uiStore, updateSurfaceDataPath } from "@/lib/a2uiStore"
+
+const A2uiSurfaceRenderer = lazy(() =>
+  import("@/components/a2ui/A2uiSurfaceRenderer").then((m) => ({ default: m.A2uiSurfaceRenderer })),
+)
 
 export interface A2uiSlotNodeProps {
   envelope: A2uiEnvelope
@@ -20,14 +23,16 @@ export function A2uiSlotNode({ envelope, onAction }: A2uiSlotNodeProps) {
   if (!surface) return null
 
   return (
-    <A2uiSurfaceRenderer
-      surface={surface}
-      compact
-      onUpdatePath={(sid, ptr, val) => setStore((prev) => updateSurfaceDataPath(prev, sid, ptr, val))}
-      onAction={(sid, name, _compId, ctx) => {
-        const s = store.surfaces[sid]
-        if (s && onAction) onAction(name, s.dataModel, ctx)
-      }}
-    />
+    <Suspense fallback={null}>
+      <A2uiSurfaceRenderer
+        surface={surface}
+        compact
+        onUpdatePath={(sid, ptr, val) => setStore((prev) => updateSurfaceDataPath(prev, sid, ptr, val))}
+        onAction={(sid, name, _compId, ctx) => {
+          const s = store.surfaces[sid]
+          if (s && onAction) onAction(name, s.dataModel, ctx)
+        }}
+      />
+    </Suspense>
   )
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { splitContextInjections } from "@/components/ai/AgentBlocks"
+import { splitContextInjections } from "@/lib/contextInjections"
 import type { MinimapCompactBoundary, MinimapTurnPair } from "@/components/ai/ConversationMinimap"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { modeDisplay } from "@/components/workbench/studioMeta"
@@ -10,6 +10,7 @@ import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
 import { mergeTurnWithStreamingOverlay, type StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { stripMarkdownPreview } from "@/lib/trajectoryHydrator"
 import { formatTokens } from "@/lib/utils"
+import { getDefaultWorkbenchPersistenceStore } from "@/lib/workbenchPersistence"
 import type { AgentMode, ChatToolCall, ChatTurn, NavPage, QuotedSnippet, RightDockTab, SideQuestionTurn, WorkbenchTab } from "@/types"
 
 const DEFAULT_VISIBLE_TURNS = 12
@@ -147,10 +148,12 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
     setVisibleTurnsWindow(DEFAULT_VISIBLE_TURNS)
     setLoadingOlderHistory(false)
     prevScrollHeightRef.current = null
-    isNearBottomRef.current = true
-    setShowScrollDown(false)
+    const savedScroll = getDefaultWorkbenchPersistenceStore().getScrollState(p.activeWorkspacePath, p.activeSessionId)
+    const shouldRestoreReadingPos = Boolean(savedScroll && !savedScroll.pinnedAtBottom && savedScroll.scrollTop > 0)
+    isNearBottomRef.current = !shouldRestoreReadingPos
+    setShowScrollDown(shouldRestoreReadingPos)
     clearTimerRef(loadingOlderTimerRef)
-  }, [p.activeSessionId])
+  }, [p.activeSessionId, p.activeWorkspacePath])
   useLayoutEffect(() => {
     const [prevHeight, el] = [prevScrollHeightRef.current, chatScrollRef.current]
     if (prevHeight !== null && el) {

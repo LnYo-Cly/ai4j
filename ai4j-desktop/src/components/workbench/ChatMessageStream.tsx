@@ -1,8 +1,7 @@
 import { ArrowDown, RefreshCw, Terminal } from "lucide-react"
-import React, { useEffect, useMemo, useRef, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
-import { splitContextInjections } from "@/components/ai/AgentBlocks"
 import { ConversationMinimap, type MinimapCompactBoundary, type MinimapTurnPair } from "@/components/ai/ConversationMinimap"
 import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
@@ -10,6 +9,8 @@ import { Shimmer } from "@/components/ai/Shimmer"
 import { ActiveTurnStatusBar } from "@/components/workbench/ActiveTurnStatusBar"
 import { ChatTurnItem, type ChatTurnSharedProps } from "@/components/workbench/ChatTurnItem"
 import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
+import { computeVirtualTurnWindow, VIRTUALIZATION_TURN_THRESHOLD } from "@/lib/chatVirtualization"
+import { splitContextInjections } from "@/lib/contextInjections"
 import { filterDeliverablesForSession, selectUnattachedDeliverables } from "@/lib/deliverableScope"
 import { cn } from "@/lib/utils"
 import type { ChatTurn, ContextInjectionItem, DeliverableItem, SentMessageSnapshot } from "@/types"
@@ -45,6 +46,8 @@ export interface ChatMessageStreamProps extends ChatTurnSharedProps {
   onJumpToTurn: (turnId: string, pairIndex: number, anchorId?: string) => void
   onQuoteSelection: (text: string) => void
   onOpenSideQuestion: (text: string) => void
+  onScrollPositionChange?: (metrics: { scrollTop: number; scrollHeight: number; clientHeight: number }) => void
+  onStreamMounted?: () => void
   a2uiInlineSurfacesByTurn?: Record<string, A2uiSurfaceState[]>
   knowledgeCitationsByTurn?: Record<string, KnowledgeCitationItem[]>
 }
@@ -53,13 +56,33 @@ const EMPTY_CTX: ContextInjectionItem[] = []
 const EMPTY_DELIV: DeliverableItem[] = []
 
 export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMessageStreamProps) {
-  const { turns, busy, turnRetry } = p
+  const { turns, busy, turnRetry, onScrollPositionChange, onStreamMounted } = p
   const { t } = useTranslation()
   const [scrollEdge, setScrollEdge] = useState({ top: false, bottom: false })
+  const [virtualViewport, setVirtualViewport] = useState({ scrollTop: 0, viewportHeight: 0 })
+  const measuredHeightsRef = useRef<Map<string, number>>(new Map())
+  const virtualRafRef = useRef<number | null>(null)
   const { contentRef, snapToBottomIfPinned, pinToBottom, scrollHandlers } = useSmartScrollPinning({
     scrollRef: p.chatScrollRef, isPinnedRef: p.isNearBottomRef, reattachThresholdPx: 24, detachThresholdPx: 80,
     onPinnedChange: (pinned) => p.onShowScrollDownChange(!pinned),
   })
+
+  useEffect(() => {
+    onStreamMounted?.()
+  }, [onStreamMounted])
+
+  useEffect(() => () => {
+    if (virtualRafRef.current !== null) {
+      window.cancelAnimationFrame(virtualRafRef.current)
+      virtualRafRef.current = null
+    }
+  }, [])
+
+  const measureTurnNode = useCallback((turnId: string, node: HTMLDivElement | null) => {
+    if (!node) return
+    const h = node.offsetHeight
+    if (h > 20) measuredHeightsRef.current.set(turnId, h)
+  }, [])
 
   const scrollRafRef = useRef<number | null>(null)
   useEffect(() => {
@@ -107,6 +130,21 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
   const unattachedDelivs = useMemo(() => selectUnattachedDeliverables(sessionDelivs, turns, p.activeSessionId), [sessionDelivs, turns, p.activeSessionId])
   const offset = Math.max(0, turns.length - p.visibleTurnsWindow)
   const visibleTurns = offset > 0 ? turns.slice(offset) : turns
+  const virtualWindow = useMemo(
+    () =>
+      computeVirtualTurnWindow({
+        turns: visibleTurns,
+        measuredHeights: measuredHeightsRef.current,
+        scrollTop: virtualViewport.scrollTop,
+        viewportHeight: virtualViewport.viewportHeight,
+        pinnedAtBottom: p.isNearBottomRef.current,
+        threshold: VIRTUALIZATION_TURN_THRESHOLD,
+      }),
+    [visibleTurns, virtualViewport.scrollTop, virtualViewport.viewportHeight, p.showScrollDown, p.isNearBottomRef],
+  )
+  const renderedTurns = virtualWindow.virtualized
+    ? visibleTurns.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : visibleTurns
 
   const assistantMeta = useMemo(() => {
     const map = new Map<string, { prompt: string; snapshot: SentMessageSnapshot | null; ctx: ContextInjectionItem[] }>()
@@ -132,6 +170,17 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
     const top = el.scrollTop > 12
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight > 12
     setScrollEdge((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+    onScrollPositionChange?.({ scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight })
+    if (visibleTurns.length > VIRTUALIZATION_TURN_THRESHOLD && virtualRafRef.current === null) {
+      virtualRafRef.current = window.requestAnimationFrame(() => {
+        virtualRafRef.current = null
+        const scroller = p.chatScrollRef.current
+        if (!scroller) return
+        const nextTop = Math.round(scroller.scrollTop)
+        const nextH = Math.round(scroller.clientHeight)
+        setVirtualViewport((prev) => (Math.abs(prev.scrollTop - nextTop) < 36 && prev.viewportHeight === nextH ? prev : { scrollTop: nextTop, viewportHeight: nextH }))
+      })
+    }
     p.onScheduleMinimapSync()
     if (el.scrollTop <= 80 && turns.length > p.visibleTurnsWindow && !p.loadingOlderHistory) p.onLoadOlderHistory(el.scrollHeight)
   }
@@ -140,15 +189,17 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="hidden md:block"><ConversationMinimap turnPairs={p.minimapTurnPairs} activeTurnId={p.activeMinimapTurnId} compactBoundaries={p.minimapCompactBoundaries} onJumpToTurn={p.onJumpToTurn} /></div>
       <SelectionQuoteToolbar containerRef={p.chatScrollRef} onQuote={p.onQuoteSelection} onSideQuestion={p.onOpenSideQuestion} />
-      <div ref={p.chatScrollRef} onWheel={scrollHandlers.onWheel} onTouchStart={scrollHandlers.onTouchStart} onTouchMove={scrollHandlers.onTouchMove} onTouchEnd={scrollHandlers.onTouchEnd} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6", scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined)}>
+      <div ref={p.chatScrollRef} data-testid="chat-message-scroll" data-virtualized={virtualWindow.virtualized ? "true" : "false"} onWheel={scrollHandlers.onWheel} onTouchStart={scrollHandlers.onTouchStart} onTouchMove={scrollHandlers.onTouchMove} onTouchEnd={scrollHandlers.onTouchEnd} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6", scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined)}>
         <div ref={contentRef} style={{ maxWidth: `${p.readingMaxWidthPx}px` }} className="mx-auto min-w-0">
-          {p.loadingOlderHistory && <div className="flex items-center justify-center gap-2 py-2 text-[12px] text-[var(--ai4j-text-dim)]"><RefreshCw className="h-3.5 w-3.5 animate-spin" /><span>{t("chatModern.loadingOlderHistory")}</span></div>}
-          {visibleTurns.map((turn, vIdx) => {
+          {p.loadingOlderHistory && <div className="flex items-center justify-center gap-2 py-2 text-xs text-[var(--ai4j-text-dim)]"><RefreshCw className="h-3.5 w-3.5 animate-spin" /><span>{t("chatModern.loadingOlderHistory")}</span></div>}
+          {virtualWindow.virtualized && virtualWindow.topSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="top" style={{ height: `${virtualWindow.topSpacerPx}px` }} />}
+          {renderedTurns.map((turn, rIdx) => {
+            const vIdx = virtualWindow.startIndex + rIdx
             const prev = vIdx > 0 ? visibleTurns[vIdx - 1] : null
             const spacing = vIdx === 0 ? "" : prev?.role === "user" && turn.role === "assistant" ? "mt-4" : turn.role === "compact" ? "mt-8" : "mt-10"
             const rawId = turn.id.endsWith("-a") ? turn.id.slice(0, -2) : turn.id.startsWith("a-") ? turn.id.slice(2) : turn.id
             const meta = turn.role === "assistant" ? assistantMeta.get(turn.id) : undefined
-            return (
+            const itemNode = (
               <ChatTurnItem
                 key={turn.id}
                 streamingStore={p.streamingStore}
@@ -196,26 +247,28 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
                 knowledgeCitations={turn.role === "assistant" ? p.knowledgeCitationsByTurn?.[turn.id] || p.knowledgeCitationsByTurn?.[rawId] : undefined}
               />
             )
+            return virtualWindow.virtualized ? <div key={turn.id} ref={(el) => measureTurnNode(turn.id, el)}>{itemNode}</div> : itemNode
           })}
+          {virtualWindow.virtualized && virtualWindow.bottomSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="bottom" style={{ height: `${virtualWindow.bottomSpacerPx}px` }} />}
           {unattachedDelivs.length > 0 && <div className="mt-3 flex flex-wrap gap-2.5 pt-1">{unattachedDelivs.slice(0, 6).map((d) => <ArtifactDeliverableCard key={d.id} deliverable={d} resolveRawFileUrl={p.resolveRawFileUrl} onPreview={p.onPreviewDeliverable} />)}</div>}
           {turnRetry && (
-            <div className="ai4j-reveal-up mt-3 flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
+            <div className="ai4j-reveal-up mt-3 flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/12 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
               <div className="min-w-0 flex-1">
                 <span className="font-medium">{t("chatModern.reconnectingTitle", { attempt: turnRetry.attempt, max: Math.max(turnRetry.attempt, turnRetry.maxRetries) })}</span>
-                {turnRetry.delayMs > 0 && <span className="ml-1.5 font-mono text-[12px] opacity-80">{t("chatModern.reconnectingWait", { sec: (turnRetry.delayMs / 1000).toFixed(1) })}</span>}
-                {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[12px]">{t("chatModern.reconnectingResetPartial")}</span>}
-                {turnRetry.reason && <div className="mt-0.5 truncate text-[12px] opacity-75">{turnRetry.reason}</div>}
+                {turnRetry.delayMs > 0 && <span className="ml-1.5 font-mono opacity-80">{t("chatModern.reconnectingWait", { sec: (turnRetry.delayMs / 1000).toFixed(1) })}</span>}
+                {turnRetry.resetPartial && <span className="ml-1.5 rounded bg-amber-500/20 px-1.5 py-0.5">{t("chatModern.reconnectingResetPartial")}</span>}
+                {turnRetry.reason && <div className="mt-0.5 truncate opacity-75">{turnRetry.reason}</div>}
               </div>
-              <span className="hidden shrink-0 text-[12px] opacity-75 sm:inline">{t("chatModern.escTwiceAbort")}</span>
+              <span className="hidden shrink-0 opacity-75 sm:inline">{t("chatModern.escTwiceAbort")}</span>
             </div>
           )}
           {busy && !hasStreamingAssistantTurn && !turnRetry && <ActiveTurnStatusBar turns={turns} streamingStore={p.streamingStore} busy={busy} busyElapsedSec={p.busyElapsedSec} hasRetry={false} />}
           {p.compacting && (
-            <div className="flex items-center gap-2 py-1 text-[12px] text-[var(--ai4j-text-muted)]">
+            <div className="flex items-center gap-2 py-1 text-xs text-[var(--ai4j-text-muted)]">
               <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="font-mono font-medium text-[var(--ai4j-text-secondary)]">compact</span>
               <Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
-              {p.compactElapsedSec > 0 && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{p.compactElapsedSec}s</span>}
+              {p.compactElapsedSec > 0 && <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{p.compactElapsedSec}s</span>}
             </div>
           )}
           <div ref={p.chatBottomRef} />

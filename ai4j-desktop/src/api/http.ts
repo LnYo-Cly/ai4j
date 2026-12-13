@@ -24,9 +24,22 @@ export function buildQuery(params?: QueryParams): string {
   return qs ? `?${qs}` : ""
 }
 
+function isCrossOriginUrl(rawUrl?: string): boolean {
+  if (!rawUrl || rawUrl.startsWith("/") || typeof window === "undefined" || !window.location?.origin) return false
+  try {
+    return new URL(rawUrl, window.location.href).origin !== window.location.origin
+  } catch {
+    return false
+  }
+}
+
 export function readWindowBootstrap(): WindowBootstrap {
   const raw = typeof window !== "undefined" ? (window as unknown as { __AI4J_BOOTSTRAP__?: WindowBootstrap }).__AI4J_BOOTSTRAP__ : undefined
-  return raw && typeof raw === "object" ? raw : {}
+  if (!raw || typeof raw !== "object") return {}
+  if (!raw.authMode && isCrossOriginUrl(raw.baseUrl)) {
+    return { ...raw, authMode: "none" }
+  }
+  return raw
 }
 export function readStoredDeviceToken(): string {
   if (typeof window === "undefined") return ""

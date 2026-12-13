@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Archive, ArchiveRestore, BookOpen, Check, ChevronDown, ChevronRight, Cloud, Copy, Edit3,
+  AlertTriangle, Archive, ArchiveRestore, BellDot, BookOpen, Check, ChevronDown, ChevronRight, Cloud, Copy, Edit3,
   Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
   PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, SlidersHorizontal, Trash2, Upload, X,
 } from "lucide-react"
@@ -27,6 +27,7 @@ import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle
 import { cn } from "@/lib/utils"
 import { matchesWorkspacePath } from "@/lib/workbenchOverview"
 import { computeSessionRoutingMap } from "@/lib/workerRouting"
+import type { PaneKind } from "@/panes/paneTypes"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { AgentsSnapshot, HarnessOverview, NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
 import type { IcebergInboxItem, IcebergWorkspaceInboxSummary } from "@/types/iceberg"
@@ -34,6 +35,8 @@ import type { IcebergInboxItem, IcebergWorkspaceInboxSummary } from "@/types/ice
 export interface LeftSidebarProps {
   open: boolean; width?: number; dragging?: boolean; onToggleOpen: () => void; brandSlot: React.ReactNode; brandMarkOnly: React.ReactNode
   navPage: NavPage; settingsOpen?: boolean; workbenchTab?: WorkbenchTab; onSelectNav: (page: NavPage, tab?: WorkbenchTab) => void
+  activePaneKind?: PaneKind | null; splitPaneKind?: PaneKind | null; needsYouCount?: number
+  onOpenNeedsYou?: () => void; onOpenProjectArchive?: () => void
   pluginMainPanels: KeyedSlotEntry[]; enabledPluginCount?: number; harnessAlertCount?: number; knowledgeDirtyCount?: number
   workspaceName: string; workspacePath?: string | null; switchingWorkspacePath?: string | null
   workspaces: SessionSnapshot[]; sessions: SessionListItem[]; sessionsLoading?: boolean
@@ -56,14 +59,14 @@ type ArchiveFilter = "active" | "all" | "archived"
 const NAV_ACTIVE = "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
 const NAV_IDLE = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
 const TB_BTN = "rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
-const LINK_BTN = "w-full rounded-lg px-2.5 py-1 text-left text-[12px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+const LINK_BTN = "w-full rounded-lg px-2.5 py-1 text-left text-xs text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const navRowCls = (open: boolean, active: boolean) => cn("relative flex items-center overflow-hidden rounded-lg text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer", open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center", active ? NAV_ACTIVE : NAV_IDLE)
-const CLOUD_META = { Icon: Cloud, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[12px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "center.remoteCenterBadge" }
+const CLOUD_META = { Icon: Cloud, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-xs font-medium text-[var(--ai4j-text-muted)]", labelKey: "center.remoteCenterBadge" }
 const SOURCE_META: Record<string, { Icon: typeof Server; iconCls: string; tagCls: string; labelKey?: string; literal?: string }> = {
-  ssh: { Icon: Server, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] font-mono text-[12px] font-medium text-[var(--ai4j-text-muted)]", literal: "SSH" },
-  github: { Icon: GitBranch, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[12px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagGit" },
+  ssh: { Icon: Server, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] font-mono text-xs font-medium text-[var(--ai4j-text-muted)]", literal: "SSH" },
+  github: { Icon: GitBranch, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-xs font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagGit" },
   cloud: { ...CLOUD_META, labelKey: "sidebar.tagCloud" },
-  upload: { Icon: Upload, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[12px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagUpload" },
+  upload: { Icon: Upload, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-xs font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagUpload" },
   center: CLOUD_META, remote: CLOUD_META,
 }
 
@@ -91,6 +94,7 @@ function buildThreaded(list: SessionListItem[]) {
 
 export function LeftSidebar({
   open, width = 252, dragging = false, onToggleOpen, brandSlot, brandMarkOnly, navPage, settingsOpen = false, onSelectNav,
+  activePaneKind = null, splitPaneKind = null, needsYouCount, onOpenNeedsYou, onOpenProjectArchive,
   pluginMainPanels, enabledPluginCount = 0, knowledgeDirtyCount = 0, workspaceName, workspacePath,
   switchingWorkspacePath = null, workspaces, sessions, sessionsLoading = false, activeSessionId,
   activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
@@ -187,14 +191,14 @@ export function LeftSidebar({
       <DropdownMenuItem variant={variant} onSelect={onSelect}><Icon className={cn("h-3.5 w-3.5", cls)} /><span>{t(key)}</span></DropdownMenuItem>
     )
     return (
-      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
+      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
         <SessionStructureIcon isForked={depth > 0 || Boolean(s.parentSessionId)} pinned={s.pinned} archived={s.archived} />
         {isRenaming ? (
           <input type="text" autoFocus value={ui.rename!.draft} onChange={(e) => patchUi({ rename: { id: s.sessionId, draft: e.target.value } })} {...renameIme.compositionProps} onBlur={() => void submitRename()} onKeyDown={(e) => {
             if (renameIme.shouldIgnoreKeyDown(e)) return
             if (e.key === "Enter") void submitRename()
             if (e.key === "Escape") patchUi({ rename: null })
-          }} className="min-w-0 flex-1 rounded bg-[var(--ai4j-surface-0)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-primary)] ring-1 ring-[var(--ai4j-accent)] focus:outline-none" />
+          }} className="min-w-0 flex-1 rounded bg-[var(--ai4j-surface-0)] px-1.5 py-0.5 text-[13px] text-[var(--ai4j-text-primary)] ring-1 ring-[var(--ai4j-accent)] focus:outline-none" />
         ) : (
           <>
             <button type="button" title={`${title}${s.model ? ` ${s.model}` : ""}`} onClick={() => {
@@ -235,10 +239,13 @@ export function LeftSidebar({
     openSearch()
     if (!open) onToggleOpen()
   }
+  const resolvedNeedsYouCount = needsYouCount ?? (pendingDecisions.length + activePendingApprovalCount + activePendingQuestionCount)
+  const isPaneOpen = (kind: PaneKind) => activePaneKind === kind || splitPaneKind === kind
   const topNavItems = [
-    { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: formatSearchShortcut(isMac), dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
-    { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge", shortcut: undefined, dot: knowledgeDirtyCount > 0, title: undefined, onClick: () => onSelectNav("knowledge") },
-    { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins", shortcut: undefined, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
+    { key: "needs-you", testId: "nav-needs-you", label: t("panes.needsYou"), Icon: BellDot, active: navPage === "inbox" || isPaneOpen("needs-you"), shortcut: undefined, badgeCount: resolvedNeedsYouCount, dot: false, title: undefined as string | undefined, onClick: () => (onOpenNeedsYou ? onOpenNeedsYou() : onSelectNav("inbox")) },
+    { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: formatSearchShortcut(isMac), badgeCount: 0, dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
+    { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge" || isPaneOpen("knowledge"), shortcut: undefined, badgeCount: 0, dot: knowledgeDirtyCount > 0, title: undefined, onClick: () => onSelectNav("knowledge") },
+    { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins" || isPaneOpen("sandbox-plugin"), shortcut: undefined, badgeCount: 0, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
   ]
 
   return (
@@ -264,18 +271,20 @@ export function LeftSidebar({
         <Tip content={t("sidebar.newSession")} shortcut={newShortcut} side="right" disabled={open}>
           <button type="button" aria-label={t("sidebar.newSession")} onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg bg-[var(--ai4j-alpha-soft)] text-[14px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-medium)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
             <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />{open && <span>{t("sidebar.newSession")}</span>}</span>
-            {open && <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
+            {open && <span className="font-mono text-xs text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
           </button>
         </Tip>
       </div>
       {!open && <div className="mx-auto my-1 h-px w-6 bg-[var(--ai4j-border-subtle)]" />}
 
       <nav className={cn("shrink-0", open ? "space-y-0.5 px-2.5 pb-2" : "flex flex-1 flex-col items-center gap-1 px-2 pt-1")}>
-        {topNavItems.map(({ key, testId, label, Icon, active, shortcut, dot, title, onClick }) => (
+        {topNavItems.map(({ key, testId, label, Icon, active, shortcut, badgeCount, dot, title, onClick }) => (
           <Tip key={key} content={label} shortcut={shortcut} side="right" disabled={open}>
             <button type="button" data-testid={testId} aria-label={shortcut ? `${label} (${shortcut})` : label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
               <Icon className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
               {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>}
+              {open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums text-amber-700 dark:text-amber-300">{badgeCount}</span>}
+              {!open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500" />}
               {open && shortcut && <Kbd size="xs">{shortcut}</Kbd>}
               {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500", !open && "absolute top-1.5 right-1.5")} />}
             </button>
@@ -292,13 +301,14 @@ export function LeftSidebar({
             {ui.searchOpen ? (
               <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] px-2">
                 <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-muted)]" />
-                <input ref={searchInputRef} type="text" value={ui.searchQuery} onChange={(e) => patchUi({ searchQuery: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") closeSearch() }} placeholder={t("sidebar.searchPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
+                <input ref={searchInputRef} type="text" value={ui.searchQuery} onChange={(e) => patchUi({ searchQuery: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") closeSearch() }} placeholder={t("sidebar.searchPlaceholder")} className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
                 <button type="button" onClick={closeSearch} aria-label={t("common.clearSearch")} className="text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3 w-3" /></button>
               </div>
             ) : (
               <>
-                <span className="px-1 text-[12px] font-medium whitespace-nowrap text-[var(--ai4j-text-muted)]">{t("sidebar.workspaces")}</span>
+                <span className="px-1 text-xs font-medium whitespace-nowrap text-[var(--ai4j-text-muted)]">{t("sidebar.workspaces")}</span>
                 <div className="flex items-center gap-0.5">
+                  {onOpenProjectArchive && <Tip content={t("panes.projectArchive")}><button type="button" data-testid="nav-project-archive" aria-label={t("panes.projectArchive")} onClick={onOpenProjectArchive} className={cn(TB_BTN, isPaneOpen("archive") && "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]")}><Archive className="h-3.5 w-3.5" /></button></Tip>}
                   <Tip content={t("sidebar.searchSessions")}><button type="button" aria-label={t("sidebar.searchSessions")} onClick={openSearch} className={TB_BTN}><Search className="h-3.5 w-3.5" /></button></Tip>
                   <DropdownMenu>
                     <Tip content={t("sidebar.archiveFilter")}><DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.archiveFilter")} className={cn("rounded-md p-1 transition-colors cursor-pointer", ui.archiveFilter !== "active" ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><SlidersHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger></Tip>
@@ -329,7 +339,7 @@ export function LeftSidebar({
               const rowTitle = [binding?.centerName || binding?.centerId, w.sourceUrl || w.workspace || displayName].filter(Boolean).join(" · ")
               return (
                 <div key={scopeKey} data-project-scope-key={scopeKey} data-workspace-remote={remoteBound ? "true" : "false"}>
-                  <div className={cn("group flex min-h-8 items-center gap-1 rounded-lg px-1.5 py-1 text-[12px] transition-colors", active ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+                  <div className={cn("group flex min-h-8 items-center gap-1 rounded-lg px-1.5 py-1 text-[13px] transition-colors", active ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
                     <button type="button" disabled={Boolean(switchingWorkspacePath)} title={rowTitle} onClick={() => {
                       if (active) setUi((p) => ({ ...p, wsExpanded: !p.wsExpanded }))
                       else if (w.workspace) {
@@ -340,17 +350,17 @@ export function LeftSidebar({
                       {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
                       <WsIcon className={cn("h-3.5 w-3.5 shrink-0", remoteBound || meta ? "text-[var(--ai4j-text-muted)]" : expanded ? "text-[var(--ai4j-text-secondary)]" : "text-[var(--ai4j-text-dim)]")} />
                       <span className="truncate">{displayName}</span>
-                      {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-[12px] text-[var(--ai4j-text-dim)]">{qualifier}</span>}
+                      {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-xs text-[var(--ai4j-text-dim)]">{qualifier}</span>}
                       <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
-                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent-text)]">{t("centerW08.sidebar.remoteBadge")}</span>}
-                      {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
+                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">{t("centerW08.sidebar.remoteBadge")}</span>}
+                      {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>
                     <WorkspaceRowActions workspace={w} displayName={displayName} active={active} onNewSession={onNewSession} onEditWorkspace={onEditWorkspace} onRequestRemove={(target) => patchUi({ confirm: { kind: "removeWorkspace", ...target } })} />
                   </div>
                   {expanded && (
                     <div className="mt-0.5 mb-1 space-y-0.5 pl-2.5">
-                      {filteredSessions.length === 0 ? <div className="px-2.5 py-3 text-center text-[12px] text-[var(--ai4j-text-dim)]">{sessionsLoading ? t("sidebar.loadingSessions") : ui.searchQuery.trim() ? t("sidebar.noMatchingSessions") : ui.archiveFilter === "archived" ? t("sidebar.noArchivedSessions") : t("sidebar.noHistorySessions")}</div> : (
+                      {filteredSessions.length === 0 ? <div className="px-2.5 py-3 text-center text-xs text-[var(--ai4j-text-dim)]">{sessionsLoading ? t("sidebar.loadingSessions") : ui.searchQuery.trim() ? t("sidebar.noMatchingSessions") : ui.archiveFilter === "archived" ? t("sidebar.noArchivedSessions") : t("sidebar.noHistorySessions")}</div> : (
                         <>
                           {pinned.map((row) => renderSessionRow(row.session, row.depth))}
                           {pinned.length > 0 && visibleRegular.length > 0 && <div className="mx-2 my-1 h-px bg-[var(--ai4j-border-subtle)]" />}
@@ -369,7 +379,7 @@ export function LeftSidebar({
       )}
 
       <div className={cn("flex shrink-0 flex-col", open ? "gap-1 px-2.5 py-2.5" : "items-center gap-1 px-2 py-2")}>
-        {open && !connected && <div data-testid="sidebar-daemon-disconnected" className="flex items-center gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[12px] font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonReconnecting")}</span></div>}
+        {open && !connected && <div data-testid="sidebar-daemon-disconnected" className="flex items-center gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonReconnecting")}</span></div>}
         <Tip content={!connected ? t("sidebar.daemonReconnecting") : t("iceberg.navSettings")} side="right" disabled={open}>
           <button type="button" data-testid="nav-utility-settings" aria-label={t("iceberg.navSettings")} onClick={() => onSelectNav("settings")} className={navRowCls(open, settingsOpen || navPage === "settings")}>
             <Settings className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
@@ -385,7 +395,7 @@ export function LeftSidebar({
             <div className="mb-1.5 flex items-center gap-2.5"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]">{isRemoveWs ? <Folder className="h-4.5 w-4.5" /> : <Trash2 className="h-4.5 w-4.5" />}</div><DialogTitle>{t(isRemoveWs ? "sidebar.confirmRemoveWorkspace" : "sidebar.confirmDeleteSession")}</DialogTitle></div>
             <DialogDescription>{t(isRemoveWs ? "sidebar.removeWorkspaceDesc" : "sidebar.deleteSessionDesc")}</DialogDescription>
           </DialogHeader>
-          {ui.confirm && <div className="mt-3 space-y-0.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2"><div className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{ui.confirm.kind === "removeWorkspace" ? ui.confirm.name : ui.confirm.title}</div>{ui.confirm.kind === "removeWorkspace" && <div className="truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">{ui.confirm.path}</div>}</div>}
+          {ui.confirm && <div className="mt-3 space-y-0.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-xs"><div className="truncate font-medium text-[var(--ai4j-text-primary)]">{ui.confirm.kind === "removeWorkspace" ? ui.confirm.name : ui.confirm.title}</div>{ui.confirm.kind === "removeWorkspace" && <div className="truncate font-mono text-[var(--ai4j-text-muted)]">{ui.confirm.path}</div>}</div>}
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" disabled={ui.confirmBusy} onClick={() => patchUi({ confirm: null })}>{t("common.cancel")}</Button>
             <Button type="button" variant="destructive" size="sm" disabled={ui.confirmBusy} onClick={() => void handleConfirm()}>{ui.confirmBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<span>{t(isRemoveWs ? "common.confirmRemove" : "sidebar.confirmDeleteSession")}</span></Button>

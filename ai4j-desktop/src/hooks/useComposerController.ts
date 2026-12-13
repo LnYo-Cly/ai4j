@@ -36,7 +36,7 @@ export interface UseComposerControllerParams {
   maybeRequestNotificationPermission: () => void, showToast: (msg: string) => void
   setNavPage: Dispatch<SetStateAction<NavPage>>, setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   setRightDockTab: Dispatch<SetStateAction<RightDockTab>>, setRightDockOpen: Dispatch<SetStateAction<boolean>>
-  setShowScrollDown: Dispatch<SetStateAction<boolean>>
+  setShowScrollDown: Dispatch<SetStateAction<boolean>>, onClearPersistedDraft?: () => void
 }
 
 const NAV_SLASH_MAP: Record<string, NavPage> = {
@@ -131,7 +131,7 @@ export function useComposerController(p: UseComposerControllerParams) {
   const [queuedTrayExpanded, setQueuedTrayExpanded] = useState(true)
   const optSeqRef = useRef(0)
 
-  const setComposerText = useCallback((nextText: string, caretPos: "start" | "end" = "end") => {
+  const setComposerText = useCallback((nextText: string, caretPos: "start" | "end" | "none" = "end") => {
     setInput(nextText)
     setTextBeforeCaret(caretPos === "end" ? nextText : "")
     setInlineTokens([])
@@ -353,6 +353,7 @@ export function useComposerController(p: UseComposerControllerParams) {
     p.maybeRequestNotificationPermission()
     if (rawUserText) recordPromptHistory(refs.promptHistoryStateRef.current, rawUserText)
     if (isFromComposer && !skills.length && !quotes.length && !files.length && !pasted.length && !attList.length && text.startsWith("/") && (await executeSlashCommand(text))) {
+      p.onClearPersistedDraft?.()
       return void clearComposer()
     }
 
@@ -370,6 +371,7 @@ export function useComposerController(p: UseComposerControllerParams) {
     p.setShowScrollDown(false)
     if (session.busy && !connected) return
     if (isFromComposer) {
+      p.onClearPersistedDraft?.()
       clearComposer()
       setAttachments([])
     }

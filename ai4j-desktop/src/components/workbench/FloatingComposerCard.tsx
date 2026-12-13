@@ -145,7 +145,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
 
   return (
     <div ref={composerDrop.composerContainerRef} data-testid="floating-composer-card" data-slot-rev={p.slotRevision} {...composerDrop.htmlDropProps} className={cn("ai4j-composer-shell relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 focus-within:border-[var(--ai4j-accent)] sm:px-3.5 sm:pt-3 sm:pb-2.5", composerDrop.isDragOverComposer ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] ring-4 ring-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] hover:border-[var(--ai4j-border-strong)]")}>
-      {composerDrop.isDragOverComposer && <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-[12px] font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">{t("composer.dropFilesHint")}</div>}
+      {composerDrop.isDragOverComposer && <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-xs font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">{t("composer.dropFilesHint")}</div>}
       {composer.slashQuery !== null && <SlashCommandPopup query={composer.slashQuery} items={composer.filteredSlashCmds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.filteredSlashCmds.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickSlashCommand} />}
       {composer.atToken !== null && <FileMentionPopup token={composer.atToken} files={composer.atFiles} mcpResources={composer.atMcpResources} loading={composer.atLoading} activeIndex={Math.min(composer.popupIndex, Math.max(0, atPopupLen - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickMentionedFile} />}
       {composer.hashMatch !== null && composer.hashDatasets.length > 0 && <KnowledgeMentionPopup query={composer.hashMatch.query} datasets={composer.hashDatasets} mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.hashDatasets.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickKnowledgeDataset} />}
@@ -166,7 +166,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
       />
 
       <InlineTokenComposer
-        ref={composerRef} minRows={p.isEmptyLanding ? 2 : 1} onPaste={composer.handleComposerPaste} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
+        ref={composerRef} initialValue={composer.input} minRows={p.isEmptyLanding ? 2 : 1} onPaste={composer.handleComposerPaste} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
         onSendQuoteToSideQuestion={(q) => conv.handleOpenSideQuestion(q.text)} onKeyDown={handleKeyDown}
         onSnapshotChange={(snap: InlineComposerSnapshot) => {
           if (!navHistRef.current) historyRef.current.index = -1
@@ -193,32 +193,32 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
             </>
           )}
           {session.planMode && (
-            <button type="button" onClick={() => void actions.handleTogglePlanMode(false)} title={t("composer.planActiveTooltip")} className="group inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-[12px] font-medium text-[var(--ai4j-accent)] hover:opacity-90">
+            <button type="button" onClick={() => void actions.handleTogglePlanMode(false)} title={t("composer.planActiveTooltip")} className="group inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-xs font-medium text-[var(--ai4j-accent)] hover:opacity-90">
               <Compass className="h-3 w-3 group-hover:hidden" /><X className="hidden h-3 w-3 group-hover:inline" /><span>{t("composer.planActiveChip")}</span>
             </button>
           )}
           {(goal.active || goal.editing) && (
             <Popover open={goal.editing ? true : undefined} onOpenChange={(o) => { if (!o && goal.editing) goal.onCancelEdit() }}>
               <PopoverTrigger asChild>
-                <button type="button" data-testid="session-goal-pill" className={cn("inline-flex h-6 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[12px] font-medium transition-colors sm:max-w-[180px]", goal.active?.status === "paused" ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]")}>
+                <button type="button" data-testid="session-goal-pill" className={cn("inline-flex h-6 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors sm:max-w-[180px]", goal.active?.status === "paused" ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]")}>
                   <Target className="h-3 w-3 shrink-0" /><span className="truncate">{goal.active?.title || t("taskGoalTray.setGoalBtn")}</span>
-                  {goal.active?.maxGoalRounds ? <span className="shrink-0 font-mono text-[12px] opacity-75">R{goal.active.roundsStarted ?? 0}/{goal.active.maxGoalRounds}</span> : null}
+                  {goal.active?.maxGoalRounds ? <span className="shrink-0 font-mono opacity-75">R{goal.active.roundsStarted ?? 0}/{goal.active.maxGoalRounds}</span> : null}
                 </button>
               </PopoverTrigger>
-              <PopoverContent side="top" align="start" sideOffset={8} className="w-80 max-w-[calc(100vw-24px)] rounded-2xl p-3 text-[12px]">
+              <PopoverContent side="top" align="start" sideOffset={8} className="w-80 max-w-[calc(100vw-24px)] rounded-2xl p-3 text-xs">
                 {goal.editing ? (
                   <div className="space-y-2">
                     <input type="text" autoFocus value={goal.draft} onChange={(e) => goal.onChangeDraft(e.target.value)} {...goalIme.compositionProps} onKeyDown={(e) => {
                       if (goalIme.shouldIgnoreKeyDown(e)) return
                       if (e.key === "Enter") void actions.handleSaveGoal()
                       if (e.key === "Escape") goal.onCancelEdit()
-                    }} placeholder={t("taskGoalTray.goalPlaceholder")} className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none" />
+                    }} placeholder={t("taskGoalTray.goalPlaceholder")} className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-[var(--ai4j-text-primary)] focus:outline-none" />
                     <div className="flex justify-end gap-1.5"><Button size="sm" variant="ghost" onClick={goal.onCancelEdit}>{t("common.cancel")}</Button><Button size="sm" variant="primary" onClick={() => void actions.handleSaveGoal()}>{t("common.save")}</Button></div>
                   </div>
                 ) : goal.active ? (
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0"><div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t(GOAL_STATUS[goal.active.status] ?? "taskGoalTray.goalActive")}</div><div className="mt-0.5 break-words text-[12px] font-medium text-[var(--ai4j-text-primary)]">{goal.active.title}</div></div>
+                      <div className="min-w-0"><div className="font-medium text-[var(--ai4j-text-muted)]">{t(GOAL_STATUS[goal.active.status] ?? "taskGoalTray.goalActive")}</div><div className="mt-0.5 break-words font-medium text-[var(--ai4j-text-primary)]">{goal.active.title}</div></div>
                       <div className="flex shrink-0 items-center gap-0.5">
                         <button type="button" onClick={() => goal.onStartEdit(goal.active!.title)} title={t("taskGoalTray.editGoalTip")} aria-label={t("taskGoalTray.editGoalTip")} className={GOAL_BTN}><Edit3 className="h-3.5 w-3.5" /></button>
                         <button type="button" onClick={() => void actions.handleToggleGoalPause()} title={t(goal.active.status === "paused" ? "taskGoalTray.resumeGoalTip" : "taskGoalTray.pauseGoalTip")} aria-label={t(goal.active.status === "paused" ? "taskGoalTray.resumeGoalTip" : "taskGoalTray.pauseGoalTip")} className={GOAL_BTN}>{goal.active.status === "paused" ? <PlayCircle className="h-3.5 w-3.5" /> : <PauseCircle className="h-3.5 w-3.5" />}</button>
@@ -226,8 +226,8 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
                       </div>
                     </div>
                     <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] pt-2">
-                      <button type="button" onClick={toggleGoalAutoContinue} title={t("taskGoalTray.autoContinueTip")} className={cn("cursor-pointer rounded-full px-2 py-0.5 text-[12px] font-medium", goal.active.autoContinue ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]")}>{t(goal.active.autoContinue ? "taskGoalTray.autoContinueOn" : "taskGoalTray.autoContinueOff")}</button>
-                      {goal.active.maxGoalRounds && <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">R{goal.active.roundsStarted ?? 0}/{goal.active.maxGoalRounds}</span>}
+                      <button type="button" onClick={toggleGoalAutoContinue} title={t("taskGoalTray.autoContinueTip")} className={cn("cursor-pointer rounded-full px-2 py-0.5 font-medium", goal.active.autoContinue ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]")}>{t(goal.active.autoContinue ? "taskGoalTray.autoContinueOn" : "taskGoalTray.autoContinueOff")}</button>
+                      {goal.active.maxGoalRounds && <span className="font-mono text-[var(--ai4j-text-dim)]">R{goal.active.roundsStarted ?? 0}/{goal.active.maxGoalRounds}</span>}
                     </div>
                   </div>
                 ) : null}

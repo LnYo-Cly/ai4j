@@ -1,5 +1,5 @@
 import {
-  BarChart3, Bot, Brain, Check, Clock, Cpu, Database, Download, FileCode, Folder, FolderOpen, FolderX,
+  Archive, BarChart3, Bot, Brain, Check, Clock, Columns2, Cpu, Database, Download, FileCode, Folder, FolderOpen, FolderX,
   GitBranch, Globe, Inbox, KeyRound, Keyboard, Languages, MessageSquare, Minimize2, Moon, PanelLeft,
   PanelRight, Plus, Puzzle, Search, Settings, ShieldCheck, Sun, Undo2,
 } from "lucide-react"
@@ -28,6 +28,7 @@ export interface CommandPaletteModalProps {
   onOpenDistillKnowledge?: () => void; onOpenSecretVault?: () => void
   onToggleTheme: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
   onOpenPreview: () => void; onOpenShortcuts: () => void; onNavigate: (page: NavPage, tab?: WorkbenchTab) => void
+  onOpenProjectArchive?: () => void; onToggleSplitPane?: () => void
   onChangeMode?: (mode: AgentMode) => void; onResumeSession: (sessionId: string) => void
 }
 
@@ -52,7 +53,7 @@ export function CommandPaletteModal({
   client, onOpenFile, onOpenFilesPanel, onOpenCapabilitiesTab,
   onNewSession, onCompact, onUndo, onExportMarkdown, onOpenDistillKnowledge, onOpenSecretVault,
   onToggleTheme, onToggleSidebar, onToggleRightDock, onOpenPreview, onOpenShortcuts,
-  onNavigate, onResumeSession,
+  onNavigate, onOpenProjectArchive, onToggleSplitPane, onResumeSession,
 }: CommandPaletteModalProps) {
   const { t } = useTranslation()
   const [query, setQuery] = useState("")
@@ -126,9 +127,11 @@ export function CommandPaletteModal({
       mk("quick:theme", "quick", "paletteWave3.themeTitle", onToggleTheme, theme === "light" ? ic(Moon) : ic(Sun), theme === "light" ? "paletteWave3.themeToDark" : "paletteWave3.themeToLight", "theme dark light appearance"),
       mk("quick:sidebar", "quick", "paletteWave3.sidebarTitle", onToggleSidebar, ic(PanelLeft), sidebarOpen ? "paletteWave3.sidebarCollapse" : "paletteWave3.sidebarExpand", "sidebar left panel"),
       mk("quick:dock", "quick", "paletteWave3.dockTitle", onToggleRightDock, ic(PanelRight), "paletteWave3.dockSub", "right dock side panel files changes preview jobs", formatPlatformShortcut(isMac, ["MOD", "B"])),
+      ...(onToggleSplitPane ? [mk("quick:split-pane", "quick", "panes.toggleSplitPalette", onToggleSplitPane, ic(Columns2), "panes.toggleSplitPaletteSub", "split pane columns side by side", undefined, undefined, activeWsDisplay)] : []),
       mk("quick:preview", "quick", "paletteWave3.previewTitle", onOpenPreview, ic(Globe), "paletteWave3.previewSub", "preview live web html iframe localhost report", "/preview", undefined, activeWsDisplay),
       mk("quick:shortcuts", "quick", "paletteWave3.shortcutsTitle", onOpenShortcuts, ic(Keyboard), "paletteWave3.shortcutsSub", "shortcuts keys help", formatPlatformShortcut(isMac, ["MOD", "/"])),
-      { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: getSynonymsForItem("nav:inbox"), scopeLabel: globalScopeLabel, icon: ic(Inbox), run: () => onNavigate("inbox") },
+      { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: `${getSynonymsForItem("nav:inbox")} needs you`, scopeLabel: globalScopeLabel, icon: ic(Inbox), run: () => onNavigate("inbox") },
+      ...(onOpenProjectArchive ? [mk("nav:archive", "nav", "panes.projectArchive", onOpenProjectArchive, ic(Archive), "panes.projectArchiveSub", "archive ledger decisions rules facts graph deliverables", undefined, undefined, activeWsDisplay)] : []),
       mk("nav:automation", "nav", "paletteWave3.navAutomation", () => openCapabilities("automation"), ic(Clock), "paletteWave3.navAutomationSub"),
       mk("nav:identities", "nav", "paletteWave3.navIdentities", () => openCapabilities("identities"), ic(Bot), "paletteWave3.navIdentitiesSub"),
       mk("nav:models", "nav", "paletteWave3.navModels", () => onNavigate("models"), ic(Cpu), "paletteWave3.navModelsSub"),
@@ -185,7 +188,7 @@ export function CommandPaletteModal({
       })
     }
     return items
-  }, [activeModel, activeSessionId, activeWorkspacePath, activeWsDisplay, currentTag, defaultWsLabel, globalScopeLabel, isMac, matchedFiles, models, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenCapabilitiesTab, onOpenDistillKnowledge, onOpenFile, onOpenFilesPanel, onOpenPreview, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
+  }, [activeModel, activeSessionId, activeWorkspacePath, activeWsDisplay, currentTag, defaultWsLabel, globalScopeLabel, isMac, matchedFiles, models, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenCapabilitiesTab, onOpenDistillKnowledge, onOpenFile, onOpenFilesPanel, onOpenPreview, onOpenProjectArchive, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleSplitPane, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
 
   const grouped = useMemo(() => {
     const scopedItems = scope === "all"
