@@ -3,20 +3,14 @@ name: harness-hub-e2e
 on:
   workflow_dispatch:
   schedule:
-    # Nightly 03:30 UTC (11:30 Asia/Shanghai) full 4-layer real Hub + PostgreSQL 17 E2E
+    # Nightly 03:30 UTC (11:30 Asia/Shanghai) full PG 15 FORCE RLS + 4-layer real Hub E2E
     - cron: '30 3 * * *'
   push:
     branches: [dev, main]
-    paths:
-      - 'ai4j-harness-hub/**'
-      - 'ai4j-plugin-redis/**'
-      - 'deploy/harness-hub/**'
-      - 'e2e/da/**'
-      - 'scripts/run-da-e2e.mjs'
-      - '.github/workflows/harness-hub-e2e.yml'
   pull_request:
     branches: [dev, main]
     paths:
+      - 'ai4j-harness/**'
       - 'ai4j-harness-hub/**'
       - 'ai4j-plugin-redis/**'
       - 'deploy/harness-hub/**'
@@ -28,16 +22,169 @@ permissions:
   contents: read
 
 concurrency:
-  group: harness-hub-e2e-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: harness-hub-e2e-${{ github.event.pull_request.number || (github.event_name == 'schedule' && 'nightly-schedule') || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'schedule' }}
 
 jobs:
+  detect-hub-changes:
+    name: detect-hub-changes
+    runs-on: ubuntu-latest
+    outputs:
+      pg15_rls: ${{ steps.changed.outputs.pg15_rls }}
+      hub_e2e: ${{ steps.changed.outputs.hub_e2e }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect PostgreSQL 15 FORCE RLS & Hub E2E surfaces
+        id: changed
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ github.event_name }}" == "schedule" ]]; then
+            echo "pg15_rls=true" >> "$GITHUB_OUTPUT"
+            echo "hub_e2e=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+            if [[ "$BASE" =~ ^0+$ ]]; then
+              BASE="$(git rev-list --max-parents=0 "$HEAD")"
+            fi
+          fi
+
+          CHANGED_FILES="$(git diff --name-only "$BASE" "$HEAD")"
+          printf 'Changed files:\n%s\n' "$CHANGED_FILES"
+
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]] || \
+             printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-harness/|ai4j-harness-hub/|\.github/workflows/harness-hub-e2e\.yml)'; then
+            echo "pg15_rls=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pg15_rls=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-harness-hub/|ai4j-plugin-redis/|deploy/harness-hub/|e2e/da/|scripts/run-da-e2e\.mjs|\.github/workflows/harness-hub-e2e\.yml)'; then
+            echo "hub_e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hub_e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  pg15-force-rls-integration:
+    name: pg15-force-rls-integration (JDK 8 + PG 15 FORCE RLS + SQLite->PG)
+    runs-on: ubuntu-latest
+    needs: detect-hub-changes
+    if: needs.detect-hub-changes.outputs.pg15_rls == 'true'
+    timeout-minutes: 20
+    env:
+      AI4J_TEST_PG_URL: jdbc:postgresql://127.0.0.1:5432/ai4j_harness_rls
+      AI4J_TEST_PG_USER: postgres
+      AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: ai4j_harness_rls
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ai4j_ci_pg_ephemeral_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d ai4j_harness_rls"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 8 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: maven
+
+      - name: Build and install upstream dependencies for harness & hub
+        run: >
+          mvn -B -ntp -T 1C
+          -pl ai4j-harness,ai4j-harness-hub -am
+          -DskipTests
+          "-Droot.publish.skip=false"
+          "-Dspotbugs.skip=true"
+          "-Danimal.sniffer.skip=true"
+          "-Djacoco.skip=true"
+          "-Djapicmp.skip=true"
+          "-Dai4j.cli.assembly.skip=true"
+          install
+
+      - name: Run live PostgreSQL 15 FORCE RLS watermark & archive integration suite
+        run: >
+          mvn -B -ntp
+          -pl ai4j-harness
+          "-Dtest=PostgreSqlWatermarkArchiveRlsIntegrationTest"
+          "-Dsurefire.failIfNoSpecifiedTests=true"
+          -DskipTests=false
+          test
+
+      - name: Run live PostgreSQL 15 FORCE RLS SQLite->PG migrator integration suite
+        run: >
+          mvn -B -ntp
+          -pl ai4j-harness-hub
+          "-Dtest=SqliteToPostgresMigratorTest"
+          "-Dsurefire.failIfNoSpecifiedTests=true"
+          -DskipTests=false
+          test
+
+      - name: Assert zero skipped live PostgreSQL 15 FORCE RLS tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYEOF'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = [
+              Path("ai4j-harness/target/surefire-reports/TEST-io.github.lnyocly.ai4j.harness.PostgreSqlWatermarkArchiveRlsIntegrationTest.xml"),
+              Path("ai4j-harness-hub/target/surefire-reports/TEST-io.github.lnyocly.ai4j.harness.hub.SqliteToPostgresMigratorTest.xml"),
+          ]
+          for rpt in reports:
+              if not rpt.is_file():
+                  raise SystemExit(f"Missing expected Surefire report: {rpt}")
+              root = ET.parse(rpt).getroot()
+              tests = int(root.attrib.get("tests", "0"))
+              skipped = int(root.attrib.get("skipped", "0"))
+              failures = int(root.attrib.get("failures", "0"))
+              errors = int(root.attrib.get("errors", "0"))
+              print(f"{rpt.name}: tests={tests}, skipped={skipped}, failures={failures}, errors={errors}")
+              if tests <= 0 or skipped > 0 or failures > 0 or errors > 0:
+                  raise SystemExit(f"Live PG 15 FORCE RLS suite did not run cleanly without skips: {rpt}")
+          PYEOF
+
+      - name: Upload PostgreSQL 15 FORCE RLS Surefire reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg15-force-rls-surefire-reports
+          path: |
+            ai4j-harness/target/surefire-reports/**
+            ai4j-harness-hub/target/surefire-reports/**
+          retention-days: 7
+          if-no-files-found: ignore
+
   hub-pg-da-e2e:
     name: hub-pg-da-e2e (JDK 21 -Psb3 + PG 17 FORCE RLS + da M1/M2)
     runs-on: ubuntu-latest
+    needs: detect-hub-changes
+    if: needs.detect-hub-changes.outputs.hub_e2e == 'true'
     timeout-minutes: 25
     env:
-      DA_VERSION: v0.2.8
+      DA_VERSION: v0.3.10
       AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
     services:
       postgres:
@@ -168,9 +315,11 @@ jobs:
   hub-ha-redis-sse-e2e:
     name: hub-ha-redis-sse-e2e (JDK 21 -Psb3 + PG 17 + Redis 7 + da HA)
     runs-on: ubuntu-latest
+    needs: detect-hub-changes
+    if: needs.detect-hub-changes.outputs.hub_e2e == 'true'
     timeout-minutes: 25
     env:
-      DA_VERSION: v0.2.8
+      DA_VERSION: v0.3.10
       AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
     services:
       postgres:

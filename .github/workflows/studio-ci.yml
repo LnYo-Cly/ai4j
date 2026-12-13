@@ -2,6 +2,9 @@ name: studio-ci
 
 on:
   workflow_dispatch:
+  schedule:
+    # Nightly 03:15 UTC (11:15 Asia/Shanghai) heavy Studio perf (--strict-reload) + T29 stories E2E gate
+    - cron: '15 3 * * *'
   push:
     branches: [dev, main]
   pull_request:
@@ -10,11 +13,11 @@ on:
 permissions:
   contents: read
 
-# Keep main runs alive so automated release triggers always observe a finished green run;
+# Keep main and nightly schedule runs alive so automated release triggers and nightly gates finish cleanly;
 # PR pushes still cancel superseded runs to save CI minutes.
 concurrency:
-  group: studio-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: studio-ci-${{ github.event.pull_request.number || (github.event_name == 'schedule' && 'nightly-schedule') || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'schedule' }}
 
 jobs:
   detect-changes:
@@ -26,6 +29,7 @@ jobs:
       da_e2e: ${{ steps.changed.outputs.da_e2e }}
       tauri: ${{ steps.changed.outputs.tauri }}
       tui: ${{ steps.changed.outputs.tui }}
+      heavy: ${{ steps.changed.outputs.heavy }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,12 +40,15 @@ jobs:
         id: changed
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "guard=true" >> "$GITHUB_OUTPUT"
+          # Always run fast anti-bloat code-health ratchet (monolith ceilings + .getStore() + text-[12px])
+          echo "guard=true" >> "$GITHUB_OUTPUT"
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" || "${{ github.event_name }}" == "schedule" ]]; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
             echo "da_e2e=true" >> "$GITHUB_OUTPUT"
             echo "tauri=true" >> "$GITHUB_OUTPUT"
             echo "tui=true" >> "$GITHUB_OUTPUT"
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -59,13 +66,7 @@ jobs:
           CHANGED_FILES="$(git diff --name-only "$BASE" "$HEAD")"
           printf 'Changed files:\n%s\n' "$CHANGED_FILES"
 
-          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/src/|ai4j-tui/src/|scripts/check-code-health\.mjs|scripts/code-health-baseline\.json|\.github/workflows/studio-ci\.yml|.*/src/main/java/)'; then
-            echo "guard=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "guard=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/|\.github/workflows/studio-ci\.yml)'; then
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/|scripts/perf/|scripts/e2e/t29-stories/|\.github/workflows/studio-ci\.yml)'; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"
@@ -87,6 +88,12 @@ jobs:
             echo "tui=true" >> "$GITHUB_OUTPUT"
           else
             echo "tui=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "heavy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "heavy=false" >> "$GITHUB_OUTPUT"
           fi
 
   code-health-guard:
@@ -117,6 +124,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
@@ -130,19 +142,89 @@ jobs:
 
       - name: Install ai4j-desktop dependencies
         working-directory: ai4j-desktop
-        run: bun install
+        run: bun install --frozen-lockfile
+
+      - name: Run code-health guard
+        working-directory: ai4j-desktop
+        run: npm run guard
 
       - name: TypeScript typecheck
         working-directory: ai4j-desktop
-        run: bun run typecheck
+        run: npm run typecheck
 
       - name: Run desktop unit & regression tests
         working-directory: ai4j-desktop
         run: bun test tests/
 
+      - name: Run A2UI golden wire contract tests
+        working-directory: ai4j-desktop
+        run: npm run test:a2ui
+
       - name: Production Vite build
         working-directory: ai4j-desktop
-        run: bun run build
+        run: npm run build
+
+      - name: Enforce First-Paint Bundle Budget (dist/assets/index-*.js <= 680 kB raw / <= 210 kB gzip)
+        working-directory: ai4j-desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const zlib = require('node:zlib');
+
+          const MAX_RAW_KB = 680;
+          const MAX_GZIP_KB = 210;
+          const assetsDir = path.resolve('dist/assets');
+          if (!fs.existsSync(assetsDir)) {
+            console.error(`Missing dist/assets directory: ${assetsDir}`);
+            process.exit(1);
+          }
+          const entries = fs.readdirSync(assetsDir)
+            .filter((name) => /^index-.*\.js$/.test(name))
+            .sort();
+          if (entries.length === 0) {
+            console.error('No main entry chunk matching dist/assets/index-*.js found.');
+            process.exit(1);
+          }
+
+          let failed = false;
+          const rows = [];
+          for (const file of entries) {
+            const buf = fs.readFileSync(path.join(assetsDir, file));
+            const rawBytes = buf.length;
+            const gzipBytes = zlib.gzipSync(buf, { level: 9 }).length;
+            const rawKb = rawBytes / 1000;
+            const gzipKb = gzipBytes / 1000;
+            const rawOk = rawKb <= MAX_RAW_KB;
+            const gzipOk = gzipKb <= MAX_GZIP_KB;
+            const status = rawOk && gzipOk ? 'PASS' : 'FAIL';
+            console.log(`[bundle-budget] ${status} ${file}: raw=${rawKb.toFixed(2)} kB (limit ${MAX_RAW_KB} kB), gzip=${gzipKb.toFixed(2)} kB (limit ${MAX_GZIP_KB} kB)`);
+            rows.push(`| \`${file}\` | ${rawKb.toFixed(2)} kB / ${MAX_RAW_KB} kB | ${gzipKb.toFixed(2)} kB / ${MAX_GZIP_KB} kB | ${status} |`);
+            if (!rawOk || !gzipOk) {
+              failed = true;
+            }
+          }
+
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          if (summaryPath) {
+            const summary = [
+              '### AI4J Studio Desktop First-Paint Bundle Budget',
+              '',
+              '| Entry Chunk | Raw Size / Limit | Gzip Size / Limit | Status |',
+              '|---|---|---|---|',
+              ...rows,
+              '',
+            ].join('\n');
+            fs.appendFileSync(summaryPath, summary, 'utf8');
+          }
+
+          if (failed) {
+            console.error(`First-paint bundle budget exceeded (limits: raw <= ${MAX_RAW_KB} kB, gzip <= ${MAX_GZIP_KB} kB).`);
+            process.exit(1);
+          }
+          EOF
 
       - name: Publish bundle summary
         working-directory: ai4j-desktop
@@ -164,7 +246,7 @@ jobs:
     if: needs.detect-changes.outputs.da_e2e == 'true'
     timeout-minutes: 10
     env:
-      DA_VERSION: v0.2.2
+      DA_VERSION: v0.3.10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -273,15 +355,25 @@ jobs:
 
       - name: Install ai4j-tui dependencies
         working-directory: ai4j-tui
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: TypeScript typecheck
         working-directory: ai4j-tui
         run: bun run typecheck
 
-      - name: Run ai4j-tui deterministic unit tests
+      - name: Run ai4j-tui deterministic unit test suite
         working-directory: ai4j-tui
-        run: bun test src/App.test.tsx src/uxUpgrades.test.tsx
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Discover all deterministic unit/render test files while excluding live fat-JAR E2E (src/client/daemonClient.test.ts)
+          mapfile -t TUI_TESTS < <(find src -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) ! -path 'src/client/daemonClient.test.ts' | sort)
+          if [[ "${#TUI_TESTS[@]}" -eq 0 ]]; then
+            echo "No deterministic ai4j-tui test files discovered under src/" >&2
+            exit 1
+          fi
+          echo "Running ${#TUI_TESTS[@]} deterministic ai4j-tui test files (excluding live fat-JAR src/client/daemonClient.test.ts)"
+          bun test "${TUI_TESTS[@]}"
 
   tauri-rust-check:
     name: tauri-rust-check
@@ -328,3 +420,244 @@ jobs:
       - name: Run cargo clippy on Tauri shell
         working-directory: ai4j-desktop/src-tauri
         run: cargo clippy --all-targets -- -W clippy::all
+
+      - name: Run Rust Tauri unit tests
+        working-directory: ai4j-desktop/src-tauri
+        run: cargo test --lib --bins
+
+  studio-t30-perf-strict-reload:
+    name: studio-t30-perf-strict-reload (main / nightly heavy gate)
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.heavy == 'true'
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-desktop-${{ runner.os }}-${{ hashFiles('ai4j-desktop/package.json', 'ai4j-desktop/bun.lock*') }}
+          restore-keys: |
+            bun-desktop-${{ runner.os }}-
+
+      - name: Ensure headless Chrome/Chromium is available
+        shell: bash
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [[ -z "$CHROME_BIN" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
+            CHROME_BIN="$(command -v chromium-browser || command -v chromium)"
+          fi
+          echo "Using headless browser: $CHROME_BIN"
+          echo "DA_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Install ai4j-desktop dependencies & build production bundle
+        working-directory: ai4j-desktop
+        run: |
+          bun install --frozen-lockfile
+          npm run build
+
+      - name: Run T30 quantitative perf, memory, SSE & strict hard-reload regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT_PATH="${{ runner.temp }}/t30-perf-report.json"
+          node scripts/perf/run-t30-studio-perf-regression.mjs \
+            --strict-reload \
+            --out "$REPORT_PATH"
+          node - "$REPORT_PATH" <<'EOF'
+          const fs = require('node:fs');
+          const reportPath = process.argv[2];
+          const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+          const rr = report.metrics && report.metrics.reloadRestoration ? report.metrics.reloadRestoration : {};
+          const ok =
+            report.passed === true &&
+            report.strictReloadEnforced === true &&
+            rr.draftPersistenceGap === false &&
+            rr.scrollPersistenceGap === false;
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          if (summaryPath) {
+            fs.appendFileSync(
+              summaryPath,
+              [
+                '### T30 Studio Perf & Strict-Reload Heavy Gate',
+                '',
+                '| Metric | Observed | Threshold |',
+                '|---|---|---|',
+                `| Typing latency P95 | ${report.metrics?.typingLatencyMs?.p95} ms | <= 100 ms |`,
+                `| Post-GC heap growth | ${report.metrics?.heapBytes?.deltaPct}% | <= +25% |`,
+                `| Active SSE after reconnects/reload | ${report.metrics?.sse?.finalActiveSubscriptions} | === 1 |`,
+                `| Cross-project leaked events | ${report.metrics?.sse?.crossProjectLeakedEvents} | === 0 |`,
+                `| draftPersistenceGap | \`${rr.draftPersistenceGap}\` | \`false\` |`,
+                `| scrollPersistenceGap | \`${rr.scrollPersistenceGap}\` | \`false\` |`,
+                '',
+              ].join('\n'),
+              'utf8',
+            );
+          }
+          if (!ok) {
+            console.error(
+              `[T30] Strict-reload assertion failed: passed=${report.passed}, strictReloadEnforced=${report.strictReloadEnforced}, draftPersistenceGap=${rr.draftPersistenceGap}, scrollPersistenceGap=${rr.scrollPersistenceGap}`,
+            );
+            process.exit(1);
+          }
+          EOF
+
+      - name: Upload T30 perf regression report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-t30-perf-report
+          path: ${{ runner.temp }}/t30-perf-report.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  studio-t29-stories-e2e:
+    name: studio-t29-stories-e2e (main / nightly heavy gate)
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.heavy == 'true'
+    timeout-minutes: 15
+    env:
+      DA_VERSION: v0.3.10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-desktop-${{ runner.os }}-${{ hashFiles('ai4j-desktop/package.json', 'ai4j-desktop/bun.lock*') }}
+          restore-keys: |
+            bun-desktop-${{ runner.os }}-
+
+      - name: Cache verified da CLI binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/da
+          key: da-cli-${{ runner.os }}-${{ env.DA_VERSION }}-x86_64-unknown-linux-musl
+
+      - name: Install & verify da CLI binary
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          if [[ ! -x "$HOME/.local/bin/da" ]]; then
+            ASSET="da-${DA_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+            BASE_URL="https://github.com/LnYo-Cly/do-anything/releases/download/${DA_VERSION}"
+            TMP_DL="$(mktemp -d)"
+            trap 'rm -rf "$TMP_DL"' EXIT
+            curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DL}/${ASSET}"
+            curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP_DL}/SHA256SUMS"
+            (cd "$TMP_DL" && sha256sum -c --ignore-missing SHA256SUMS)
+            tar -xzf "${TMP_DL}/${ASSET}" -C "$TMP_DL"
+            DA_FOUND="$(find "$TMP_DL" -type f -name da | head -n 1)"
+            if [[ -z "$DA_FOUND" ]]; then
+              echo "Failed to locate da binary in ${ASSET}" >&2
+              exit 1
+            fi
+            install -m 0755 "$DA_FOUND" "$HOME/.local/bin/da"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/da" --version
+          "$HOME/.local/bin/da" update --check || true
+
+      - name: Ensure headless Chrome/Chromium is available
+        shell: bash
+        run: |
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [[ -z "$CHROME_BIN" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
+            CHROME_BIN="$(command -v chromium-browser || command -v chromium)"
+          fi
+          echo "Using headless browser: $CHROME_BIN"
+          echo "DA_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Install ai4j-desktop dependencies & build production bundle
+        working-directory: ai4j-desktop
+        run: |
+          bun install --frozen-lockfile
+          npm run build
+
+      - name: Lint T29 story YAML cases
+        shell: bash
+        run: da lint scripts/e2e/t29-stories
+
+      - name: Run T29 browser E2E stories against ephemeral mock Harness server
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE_DIR="${{ runner.temp }}/t29-stories-evidence"
+          mkdir -p "$EVIDENCE_DIR"
+          SERVER_LOG="${EVIDENCE_DIR}/t29-mock-server.log"
+
+          AI4J_T29_HOST=127.0.0.1 AI4J_T29_PORT=0 \
+            node scripts/e2e/t29-stories/t29-mock-harness-server.mjs >"$SERVER_LOG" 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            if kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          T29_URL=""
+          for _ in $(seq 1 60); do
+            if grep -q '"type":"ready"' "$SERVER_LOG" 2>/dev/null; then
+              T29_URL="$(node -e 'const fs=require("node:fs"); for (const raw of fs.readFileSync(process.argv[1],"utf8").split("\n")) { const line=raw.trim(); if (!line.startsWith("{")) continue; const msg=JSON.parse(line); if (msg.type==="ready" && msg.url) { console.log(msg.url); break; } }' "$SERVER_LOG")"
+              break
+            fi
+            sleep 0.25
+          done
+
+          if [[ -z "$T29_URL" ]]; then
+            echo "Timed out waiting for T29 mock Harness server ready banner:" >&2
+            cat "$SERVER_LOG" >&2 || true
+            exit 1
+          fi
+          echo "T29 mock Harness server ready at $T29_URL"
+
+          set +e
+          da run scripts/e2e/t29-stories \
+            --var "base=${T29_URL}" \
+            --output json \
+            --record "$EVIDENCE_DIR" \
+            --trace-steps
+          EXIT_CODE=$?
+          set -e
+
+          if [[ "$EXIT_CODE" -ne 0 ]]; then
+            da report "$EVIDENCE_DIR" -o "${EVIDENCE_DIR}/report.html" || true
+            exit "$EXIT_CODE"
+          fi
+
+      - name: Upload T29 E2E evidence & HTML report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-t29-stories-e2e-failures
+          path: ${{ runner.temp }}/t29-stories-evidence
+          retention-days: 7
+          if-no-files-found: ignore

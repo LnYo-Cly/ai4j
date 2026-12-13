@@ -243,6 +243,271 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, [])
   }
 
+  // Wave 3-B native HA read/status routes (zero unexpected 404s in Studio Desktop E2E)
+  if (centerSubPath === "/projections/tasks") {
+    const scopeFilter = url.searchParams.get("scope")
+    const filtered = state.tasks
+      .filter((t) => !scopeFilter || t.scopeKey === scopeFilter)
+      .map((t) => ({
+        taskId: t.taskId,
+        workId: t.workId,
+        scopeKey: t.scopeKey,
+        title: t.title,
+        goal: t.title,
+        status: t.status,
+        presetId: "governed-work",
+        frozenContractPinned: true,
+        activeExecutionId: null,
+        activeExecutionStatus: null,
+        activeWorkerId: null,
+        latestSubmissionId: null,
+        latestSubmissionDigest: null,
+        reviewApproved: t.status === "DONE",
+        consentSatisfied: t.status === "DONE",
+        blocked: false,
+        blockedSummary: null,
+        evidenceCount: 0,
+        openEscalationCount: 0,
+        pendingGateCount: 0,
+        pendingWitnessGates: [],
+        capabilities: [],
+        version: t.version,
+        createdAtEpochMs: state.now,
+        updatedAtEpochMs: t.updatedAtEpochMs,
+      }))
+    return sendJson(res, { ok: true, tasks: filtered, count: filtered.length })
+  }
+  if (centerSubPath === "/projections/works") {
+    const scopeFilter = url.searchParams.get("scope")
+    const filtered = state.works
+      .filter((w) => !scopeFilter || w.scopeKey === scopeFilter)
+      .map((w) => {
+        const workTasks = state.tasks.filter((t) => t.workId === w.workId)
+        const completed = workTasks.filter((t) => t.status === "DONE").length
+        return {
+          workId: w.workId,
+          scopeKey: w.scopeKey,
+          title: w.title,
+          goal: w.title,
+          status: w.status,
+          version: w.version,
+          totalTasks: workTasks.length,
+          completedTasks: completed,
+          runningTasks: workTasks.length - completed,
+          blockedTasks: 0,
+          failedTasks: 0,
+          openEscalations: 0,
+          progressRatio: workTasks.length === 0 ? 0 : completed / workTasks.length,
+          taskIds: workTasks.map((t) => t.taskId),
+          blockerSummaries: [],
+          capabilities: [],
+          createdAtEpochMs: w.createdAtEpochMs,
+          updatedAtEpochMs: w.updatedAtEpochMs,
+        }
+      })
+    return sendJson(res, { ok: true, works: filtered, count: filtered.length })
+  }
+  if (centerSubPath === "/projections/workers") {
+    return sendJson(res, { ok: true, workers: [], count: 0 })
+  }
+  if (centerSubPath === "/projections/fleet") {
+    const now = Date.now()
+    return sendJson(res, {
+      ok: true,
+      fleet: {
+        scopeKey: url.searchParams.get("scope") || "proj/orders",
+        totalNodes: 0,
+        activeNodes: 0,
+        pendingApprovalNodes: 0,
+        drainingNodes: 0,
+        revokedNodes: 0,
+        totalRuntimeInstances: 1,
+        readyRuntimeInstances: 1,
+        busyRuntimeInstances: 0,
+        totalCapacitySlots: 2,
+        usedCapacitySlots: 0,
+        projectedAtEpochMs: now,
+        workers: [],
+      },
+    })
+  }
+  if (centerSubPath === "/projections/evidence") {
+    return sendJson(res, { ok: true, evidence: [], count: 0 })
+  }
+  if (centerSubPath && centerSubPath.startsWith("/projections/")) {
+    return sendJson(res, { ok: true, items: [], count: 0 })
+  }
+  if (centerSubPath === "/attention") {
+    const now = Date.now()
+    const openEsc = Array.from(state.storyC.escalations.values()).filter((e) => e.status === "OPEN").length
+    return sendJson(res, {
+      ok: true,
+      summary: {
+        scopeKey: url.searchParams.get("scope") || "proj/orders",
+        totalNeedsYouCount: openEsc,
+        openEscalationCount: openEsc,
+        openHumanWaitCount: 0,
+        pendingConsentCount: 0,
+        pendingReviewCount: 0,
+        pendingHandoffCount: 0,
+        blockedTaskCount: 0,
+        oldestOpenWaitAgeMs: 0,
+        answeredEscalationCount: Array.from(state.storyC.escalations.values()).filter((e) => e.status === "ANSWERED").length,
+        averageResponseLatencyMs: 0,
+        p95ResponseLatencyMs: 0,
+        computedAtEpochMs: now,
+        topUrgentItems: [],
+      },
+      needsYou: [],
+    })
+  }
+  if (centerSubPath === "/dossier") {
+    const now = Date.now()
+    return sendJson(res, {
+      ok: true,
+      slots: [],
+      sources: {
+        scopeKey: url.searchParams.get("scope") || "proj/orders",
+        sinceWatermark: 0,
+        nextWatermark: now,
+        totalMatching: 0,
+        hasMore: false,
+        items: [],
+      },
+    })
+  }
+  if (centerSubPath === "/capabilities") {
+    return sendJson(res, {
+      ok: true,
+      taskId: url.searchParams.get("taskId") || state.tasks[0].taskId,
+      capabilities: [],
+    })
+  }
+  if (centerSubPath === "/explain") {
+    const ref = url.searchParams.get("ref") || state.tasks[0].taskId
+    return sendJson(res, {
+      ok: true,
+      ref,
+      explanation: {
+        entityRef: ref,
+        entityType: "TASK",
+        entityId: ref,
+        status: "ACTIVE",
+        blocked: false,
+        summary: "No active blockers.",
+        explainedAtEpochMs: Date.now(),
+        root: { code: "CLEAR", entityType: "TASK", entityId: ref, status: "ACTIVE", message: "No active blockers.", children: [] },
+        blockers: [],
+      },
+    })
+  }
+  if (centerSubPath === "/duty/status") {
+    const todayDateKey = new Date().toISOString().slice(0, 10)
+    return sendJson(res, {
+      ok: true,
+      globalPaused: false,
+      globalPauseReason: null,
+      globalPausedBy: null,
+      globalPausedAtEpochMs: 0,
+      quietNow: false,
+      todayDateKey,
+      openCircuitsCount: 0,
+      policy: {
+        globalMaxRunsPerDay: 100,
+        globalMaxTokensPerDay: 2_000_000,
+        globalMaxCostUsdPerDay: 25.0,
+        defaultScheduleMaxRunsPerDay: 24,
+        defaultScheduleMaxTokensPerDay: 500_000,
+        defaultScheduleMaxCostUsdPerDay: 5.0,
+        maxConsecutiveFailures: 3,
+        zoneId: "UTC",
+        globalPaused: false,
+        quietHours: { enabled: false, startHour: 23, endHour: 7, zoneId: "UTC", bypassForCritical: true },
+      },
+      globalUsageToday: { dateKey: todayDateKey, runs: 0, tokens: 0, costUsd: 0, lastRecordedAtEpochMs: 0 },
+      schedules: [],
+      needsYouCount: 0,
+      needsYouItems: [],
+      recentBriefings: [],
+    })
+  }
+  if (centerSubPath === "/storage/status") {
+    return sendJson(res, {
+      ok: true,
+      mode: "sqlite",
+      dialect: "SQLITE",
+      workspaceId: "ws-t29-orders",
+      harnessId: "default",
+      sqlite: true,
+      databasePath: ".ai4j/workspaces/ws-t29-orders/harness.db",
+      exists: true,
+      databaseSizeBytes: 65536,
+      walSizeBytes: 4096,
+      shmExists: true,
+      journalMode: "wal",
+      autoVacuumMode: 2,
+      migratedFromLegacyFile: false,
+      migratedOnThisOpen: false,
+      maintenanceRunCount: 0,
+      lastMaintenanceAtEpochMs: 0,
+    })
+  }
+  if (centerSubPath === "/delegations") {
+    return sendJson(res, { ok: true, count: 0, delegations: [] })
+  }
+  if (centerSubPath === "/docsync/status") {
+    return sendJson(res, {
+      ok: true,
+      enabled: true,
+      docsDir: ".ai4j/docsync",
+      pausedByGitLock: false,
+      report: {
+        scopeKey: url.searchParams.get("scope") || "proj/orders",
+        gitLocked: false,
+        cleanCount: state.tasks.length,
+        localModifiedCount: 0,
+        centerModifiedCount: 0,
+        conflictCount: 0,
+        frontmatterViolationCount: 0,
+        missingLocalCount: 0,
+        entries: [],
+      },
+    })
+  }
+  if (centerSubPath === "/docsync/conflicts") {
+    return sendJson(res, { ok: true, conflicts: [], count: 0 })
+  }
+  if (centerSubPath === "/peer/packets") {
+    return sendJson(res, { ok: true, packets: [], count: 0 })
+  }
+  if (centerSubPath === "/audit/certificates") {
+    return sendJson(res, { ok: true, certificates: [], count: 0 })
+  }
+  if (centerSubPath === "/runtime-instances") {
+    const now = Date.now()
+    const instances = [
+      {
+        instanceId: "rt-t29-local-sdk",
+        scopeKey: url.searchParams.get("scope") || "proj/orders",
+        nodeId: "local-owner",
+        displayName: "Local SDK Default",
+        runtimeKind: "sdk",
+        model: "gpt-5",
+        status: "READY",
+        maxConcurrentExecutions: 2,
+        activeExecutions: 0,
+        lastHeartbeatEpochMs: now,
+        createdAtEpochMs: state.now,
+        updatedAtEpochMs: now,
+        version: 1,
+        tags: ["local", "default"],
+        allowedAgents: [],
+        metadata: {},
+      },
+    ]
+    return sendJson(res, { ok: true, instances, count: instances.length })
+  }
+
   // ---------------- T29 STORY A: Order Slow Query ----------------
   if (p === "/api/t29/story-a/task" && req.method === "POST") {
     if (!requireBearer(req, res)) return
