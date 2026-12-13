@@ -1,3 +1,4 @@
+import { getTauriInvoke, hasTauriInvoke } from "../lib/tauriBridge"
 import type { DesktopDaemonClient } from "./client"
 import { enc, HttpStatusError } from "./http"
 
@@ -171,16 +172,8 @@ export interface MigrateScheduleResponse {
   schedule: ScheduleGovernanceItem
 }
 
-type TauriInvokeFn = <R>(cmd: string, args?: Record<string, unknown>) => Promise<R>
-
-function getTauriInvoke(): TauriInvokeFn | null {
-  if (typeof window === "undefined") return null
-  const fn = (window as unknown as { __TAURI__?: { core?: { invoke?: TauriInvokeFn } } }).__TAURI__?.core?.invoke
-  return typeof fn === "function" ? fn : null
-}
-
 export function hasTauriIpc(): boolean {
-  return getTauriInvoke() !== null
+  return hasTauriInvoke()
 }
 
 export async function invokeGetDaemonInfoWithToken(): Promise<TauriDaemonHandshakeInfo | null> {

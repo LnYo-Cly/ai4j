@@ -1,8 +1,10 @@
 import type { BrowserLocationLike } from "@/api/centerClient"
 import type { AuthMethodsDiscoveryResponse, PublicHarnessBoardResponse } from "@/api/centerTypes"
+import { isTauriRuntime as isTauriBridgeRuntime, type TauriBridgeAdapter } from "@/lib/tauriBridge"
 
 export interface RuntimeWindowLike {
-  __TAURI__?: { core?: { invoke?: unknown } }
+  tauriBridge?: TauriBridgeAdapter | null
+  isTauri?: boolean
   __AI4J_BOOTSTRAP__?: Record<string, unknown>
   location?: BrowserLocationLike & { search?: string }
 }
@@ -17,7 +19,7 @@ const resolveWin = (win?: RuntimeWindowLike | null): RuntimeWindowLike | null =>
   win !== undefined ? win : typeof window !== "undefined" ? (window as unknown as RuntimeWindowLike) : null
 
 export const isTauriRuntime = (win?: RuntimeWindowLike | null): boolean =>
-  typeof resolveWin(win)?.__TAURI__?.core?.invoke === "function"
+  win !== undefined ? isTauriBridgeRuntime(win) : isTauriBridgeRuntime()
 
 export function hasLocalCliBootstrap(win?: RuntimeWindowLike | null): boolean {
   const boot = resolveWin(win)?.__AI4J_BOOTSTRAP__

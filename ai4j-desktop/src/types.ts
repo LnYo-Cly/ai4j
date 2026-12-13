@@ -113,9 +113,18 @@ export interface SettingsSnapshot {
   revision: number; values: Record<string, Record<string, unknown>>; sections: SettingsSectionDescriptor[]
 }
 
+export interface GuiPluginManifest {
+  capabilities?: string[]
+  permissions?: string[]
+  slot?: string
+  title?: string
+  order?: number
+}
+
 export interface GuiPluginBundle {
   pluginId: string; name: string; entryPath?: string; entryUrl?: string
   guiSlots?: Array<Record<string, unknown>>; updatedAt?: number
+  capabilities?: string[]; permissions?: string[]; manifest?: GuiPluginManifest
 }
 
 export interface FileTreeEntry { name: string; path: string; isDir: boolean; size: number; rootPath?: string }

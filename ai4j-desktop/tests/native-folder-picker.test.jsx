@@ -9,10 +9,8 @@ import {
 
 function makeTauriWindow(invokeImpl) {
   return {
-    __TAURI__: {
-      core: {
-        invoke: invokeImpl,
-      },
+    tauriBridge: {
+      invoke: invokeImpl,
     },
   }
 }

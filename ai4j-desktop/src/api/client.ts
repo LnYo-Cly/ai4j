@@ -1,5 +1,6 @@
 import type * as T from "../types"
 import type { SurfaceOverlapAdvisory, SurfaceOverlapReport } from "../types/surfaceOverlap"
+import { getTauriInvoke } from "../lib/tauriBridge"
 import type { StartInboundA2aRequest } from "./a2aClient"
 import {
   DEVICE_TOKEN_STORAGE_KEY, buildQuery, drainSseBuffer, enc, extractErrorMessage,
@@ -48,10 +49,8 @@ export class DesktopDaemonClient {
 
   async ensureTauriDaemonReady(timeoutMs = 20000): Promise<string | null> {
     if (typeof window === "undefined") return null
-    const invoke = (
-      window as unknown as { __TAURI__?: { core?: { invoke?: <R>(cmd: string, args?: Record<string, unknown>) => Promise<R> } } }
-    ).__TAURI__?.core?.invoke
-    if (typeof invoke !== "function") return null
+    const invoke = getTauriInvoke()
+    if (!invoke) return null
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       try {
@@ -247,8 +246,7 @@ export class DesktopDaemonClient {
   getSettings(): Promise<T.SettingsSnapshot> { return this.get("/settings") }
   updateSettings(namespace: string, patch: Record<string, unknown>): Promise<T.SettingsSnapshot> { return this.post("/settings", { namespace, patch }) }
   resolvePluginAssetUrl(entryUrl: string): string {
-    const clean = entryUrl.startsWith("/api/") ? `${this.baseUrl}${entryUrl.slice(4)}` : entryUrl.startsWith("/") ? `${this.baseUrl}${entryUrl}` : entryUrl
-    return this.token ? `${clean}${clean.includes("?") ? "&" : "?"}token=${enc(this.token)}` : clean
+    return entryUrl.startsWith("/api/") ? `${this.baseUrl}${entryUrl.slice(4)}` : entryUrl.startsWith("/") ? `${this.baseUrl}${entryUrl}` : entryUrl
   }
   resolveRawFileUrl(filePath: string, download = false): string {
     return `${this.baseUrl}/files/raw${buildQuery({ path: filePath, workspace: this.workspace || undefined, token: this.token || undefined, download: download ? "1" : undefined })}`

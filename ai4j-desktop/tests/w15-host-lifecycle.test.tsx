@@ -21,6 +21,7 @@ import { useAppSessionState } from "@/hooks/useAppSessionState"
 import { useDaemonConnection } from "@/hooks/useDaemonConnection"
 import i18n from "@/i18n"
 import { HOST_LIFECYCLE_EN, HOST_LIFECYCLE_ZH } from "@/i18n/hostLifecycleLocales"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "@/lib/tauriBridge"
 import { UiSlotRegistry } from "@/slots/UiSlotRegistry"
 
 function createHookRunner<T>(useHook: () => T) {
@@ -368,35 +369,34 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
       clearTimeout: globalThis.clearTimeout,
       location: { href: "http://127.0.0.1:18080/" },
       history: { state: null, replaceState: () => {} },
-      __TAURI__: {
-        core: {
-          invoke: async (cmd: string) => {
-            if (cmd === "discover_standalone_daemon_lock") {
-              return {
-                found: true,
-                alive: true,
-                healthy: true,
-                stalePidCleaned: false,
-                upgradeRequired: false,
-                lock: {
-                  url: "http://127.0.0.1:18080",
-                  port: 18080,
-                  pid: 4242,
-                  mode: "standalone_local_service",
-                  tokenPath: "~/.ai4j/daemon.token",
-                  startedAt: 1_760_000_000_000,
-                  version: "0.1.1",
-                },
-                authToken: "a".repeat(64),
-                tokenPath: "~/.ai4j/daemon.token",
-                lockPath: "~/.ai4j/daemon.lock.json",
-              }
-            }
-            return null
-          },
-        },
-      },
     }
+    setTauriBridgeForTests({
+      isTauri: () => true,
+      invoke: async (cmd: string) => {
+        if (cmd === "discover_standalone_daemon_lock") {
+          return {
+            found: true,
+            alive: true,
+            healthy: true,
+            stalePidCleaned: false,
+            upgradeRequired: false,
+            lock: {
+              url: "http://127.0.0.1:18080",
+              port: 18080,
+              pid: 4242,
+              mode: "standalone_local_service",
+              tokenPath: "~/.ai4j/daemon.token",
+              startedAt: 1_760_000_000_000,
+              version: "0.1.1",
+            },
+            authToken: "a".repeat(64),
+            tokenPath: "~/.ai4j/daemon.token",
+            lockPath: "~/.ai4j/daemon.lock.json",
+          } as never
+        }
+        return null as never
+      },
+    })
 
     try {
       const slotRegistry = new UiSlotRegistry()
@@ -427,6 +427,7 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
       expect(runner.current.connected).toBe(true)
       runner.unmount()
     } finally {
+      resetTauriBridgeForTests()
       ;(globalThis as unknown as { window?: unknown }).window = prevWindow
     }
   })
@@ -468,22 +469,21 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
       clearTimeout: globalThis.clearTimeout,
       location: { href: "http://127.0.0.1:18080/" },
       history: { state: null, replaceState: () => {} },
-      __TAURI__: {
-        core: {
-          invoke: async (cmd: string) => {
-            if (cmd === "discover_standalone_daemon_lock") {
-              return {
-                found: true, alive: true, healthy: true, stalePidCleaned: false, upgradeRequired: false,
-                lock: { url: "http://127.0.0.1:18080", port: 18080, pid: 4242, mode: "standalone_local_service", tokenPath: "~/.ai4j/daemon.token", startedAt: 1, version: "0.1.1" },
-                authToken: "local-lock-token-should-not-overwrite",
-                tokenPath: "~/.ai4j/daemon.token", lockPath: "~/.ai4j/daemon.lock.json",
-              }
-            }
-            return null
-          },
-        },
-      },
     }
+    setTauriBridgeForTests({
+      isTauri: () => true,
+      invoke: async (cmd: string) => {
+        if (cmd === "discover_standalone_daemon_lock") {
+          return {
+            found: true, alive: true, healthy: true, stalePidCleaned: false, upgradeRequired: false,
+            lock: { url: "http://127.0.0.1:18080", port: 18080, pid: 4242, mode: "standalone_local_service", tokenPath: "~/.ai4j/daemon.token", startedAt: 1, version: "0.1.1" },
+            authToken: "local-lock-token-should-not-overwrite",
+            tokenPath: "~/.ai4j/daemon.token", lockPath: "~/.ai4j/daemon.lock.json",
+          } as never
+        }
+        return null as never
+      },
+    })
 
     try {
       // 1. Remote target (isLocal: false) must NEVER be overwritten to 127.0.0.1
@@ -540,6 +540,7 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
       expect(localTargets).toEqual([])
       runner2.unmount()
     } finally {
+      resetTauriBridgeForTests()
       ;(globalThis as unknown as { window?: unknown }).window = prevWindow
     }
   })
@@ -571,24 +572,22 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
     const invoked: string[] = []
     const synced: Array<{ url: string | null; token?: string }> = []
     const prevWindow = (globalThis as unknown as { window?: unknown }).window
-    ;(globalThis as unknown as { window?: unknown }).window = {
-      __TAURI__: {
-        core: {
-          invoke: async (cmd: string) => {
-            invoked.push(cmd)
-            if (cmd === "discover_standalone_daemon_lock") {
-              return {
-                found: true, alive: true, healthy: true, stalePidCleaned: false, upgradeRequired: false,
-                lock: { url: "http://127.0.0.1:18080", port: 18080, pid: 100, mode: "standalone_local_service", tokenPath: "~/.ai4j/daemon.token", startedAt: 1, version: "0.1.1" },
-                authToken: "refreshed-tok-64",
-                tokenPath: "~/.ai4j/daemon.token", lockPath: "~/.ai4j/daemon.lock.json",
-              }
-            }
-            return null
-          },
-        },
+    ;(globalThis as unknown as { window?: unknown }).window = {}
+    setTauriBridgeForTests({
+      isTauri: () => true,
+      invoke: async (cmd: string) => {
+        invoked.push(cmd)
+        if (cmd === "discover_standalone_daemon_lock") {
+          return {
+            found: true, alive: true, healthy: true, stalePidCleaned: false, upgradeRequired: false,
+            lock: { url: "http://127.0.0.1:18080", port: 18080, pid: 100, mode: "standalone_local_service", tokenPath: "~/.ai4j/daemon.token", startedAt: 1, version: "0.1.1" },
+            authToken: "refreshed-tok-64",
+            tokenPath: "~/.ai4j/daemon.token", lockPath: "~/.ai4j/daemon.lock.json",
+          } as never
+        }
+        return null as never
       },
-    }
+    })
     try {
       const mode = await syncLocalDaemonTokenHandshake({
         getTarget: () => ({ baseUrl: "http://127.0.0.1:18080", isLocal: true }),
@@ -601,6 +600,7 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
       expect(invoked).toContain("hide_main_window_to_tray")
       expect(invoked).toContain("confirm_full_quit")
     } finally {
+      resetTauriBridgeForTests()
       ;(globalThis as unknown as { window?: unknown }).window = prevWindow
     }
   })

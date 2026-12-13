@@ -173,15 +173,13 @@ test("PC-2 (GUI-P0-2): Tauri v2 drag-drop bridge, /knowledge/paths/inspect, loca
   const registered = new Map<string, (ev: TauriEventEnvelope<unknown>) => void>()
   const unlistened: string[] = []
   const mockTauriWin = {
-    __TAURI__: {
-      event: {
-        listen: async (eventName: string, handler: (ev: TauriEventEnvelope<unknown>) => void) => {
-          registered.set(eventName, handler)
-          return () => {
-            unlistened.push(eventName)
-            registered.delete(eventName)
-          }
-        },
+    tauriBridge: {
+      listen: async (eventName: string, handler: (ev: TauriEventEnvelope<unknown>) => void) => {
+        registered.set(eventName, handler)
+        return () => {
+          unlistened.push(eventName)
+          registered.delete(eventName)
+        }
       },
     },
   }

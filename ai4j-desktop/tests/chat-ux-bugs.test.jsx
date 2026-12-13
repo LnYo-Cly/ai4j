@@ -125,13 +125,11 @@ test("Bug 2: parseFileRef, isLikelyFileHref, and MarkdownRenderer preserve sandb
 test("Bug 2: openExternalUrl and downloadFileUrl invoke Tauri commands and fall back cleanly", async () => {
   const calls = []
   const tauriWin = {
-    __TAURI__: {
-      core: {
-        invoke: async (cmd, args) => {
-          calls.push({ cmd, args })
-          if (cmd === "save_download_url") return "/Users/demo/Downloads/河南天气过程总结.docx"
-          return undefined
-        },
+    tauriBridge: {
+      invoke: async (cmd, args) => {
+        calls.push({ cmd, args })
+        if (cmd === "save_download_url") return "/Users/demo/Downloads/河南天气过程总结.docx"
+        return undefined
       },
     },
   }
@@ -155,10 +153,8 @@ test("Bug 2: openExternalUrl and downloadFileUrl invoke Tauri commands and fall 
   )
 
   const cancelWin = {
-    __TAURI__: {
-      core: {
-        invoke: async () => null,
-      },
+    tauriBridge: {
+      invoke: async () => null,
     },
   }
   expect(await downloadFileUrl(rawUrl, "河南天气过程总结.docx", cancelWin)).toBe("cancelled")
@@ -383,14 +379,12 @@ test("Bug 2 review fixes: download-intent link detection & HTTP failure handling
   // HTTP 404 from Tauri save_download_url must return "failed" instead of opening the broken loopback URL in browser
   let openedUrl = null
   const tauriHttpErrWin = {
-    __TAURI__: {
-      core: {
-        invoke: async (cmd) => {
-          if (cmd === "save_download_url") {
-            throw new Error("Download request failed with HTTP 404")
-          }
-          throw new Error(`unexpected cmd: ${cmd}`)
-        },
+    tauriBridge: {
+      invoke: async (cmd) => {
+        if (cmd === "save_download_url") {
+          throw new Error("Download request failed with HTTP 404")
+        }
+        throw new Error(`unexpected cmd: ${cmd}`)
       },
     },
     open: (u) => {

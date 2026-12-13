@@ -3,6 +3,9 @@ import { Component, type ErrorInfo, type ReactNode } from "react"
 import type { A2uiEnvelope } from "@/a2ui/types"
 import { cn } from "@/lib/utils"
 import { A2uiSlotNode } from "@/slots/a2uiSlotNode"
+import { resolveAllowedCapabilities, sanitizeSandboxPluginUrl } from "@/slots/sandboxBridge"
+import { sandboxIframeLru } from "@/slots/sandboxLru"
+import { SandboxPluginFrame } from "@/slots/SandboxPluginFrame"
 import type { GuiPluginBundle, SessionSnapshot, SessionStats } from "@/types"
 
 export type DeclarativeSlotNode =
@@ -12,6 +15,16 @@ export type DeclarativeSlotNode =
   | { kind: "markdown"; content: string }
   | { kind: "list"; heading?: string; items: Array<{ title: string; subtitle?: string; badge?: string }> }
   | { kind: "a2ui"; envelope: A2uiEnvelope }
+  | {
+      kind: "sandbox"
+      pluginId: string
+      slotId: string
+      frameKey?: string
+      title: string
+      entryUrl: string
+      updatedAt?: number
+      capabilities?: string[]
+    }
 
 export interface SlotRenderProps {
   session?: SessionSnapshot | null
@@ -118,6 +131,9 @@ export class UiSlotRegistry {
     for (const map of this.keyed.values()) {
       for (const [key, entry] of map) if (entry.ownerId === ownerId) map.delete(key)
     }
+    if (ownerId.startsWith("plugin:")) {
+      sandboxIframeLru.removeByPlugin(ownerId.slice(7))
+    }
     this.notify()
   }
 
@@ -150,17 +166,51 @@ export class UiSlotRegistry {
     }
     for (const bundle of bundles) {
       const ownerId = `plugin:${bundle.pluginId}`
-      const versionKey = `${bundle.entryUrl ?? ""}:${bundle.updatedAt ?? 0}:${JSON.stringify(bundle.guiSlots ?? [])}`
+      const allowedCapabilities = resolveAllowedCapabilities(bundle)
+      const versionKey = `${bundle.entryUrl ?? ""}:${bundle.updatedAt ?? 0}:${JSON.stringify(bundle.guiSlots ?? [])}:${allowedCapabilities.join(",")}`
       if (this.loadedBundleVersions.get(ownerId) === versionKey) continue
       this.disposeOwner(ownerId)
       const scopedSlots = this.createScopedApi(ownerId)
 
+      let hasExplicitSandboxSlot = false
       for (const raw of Array.isArray(bundle.guiSlots) ? bundle.guiSlots : []) {
         const slotName = String(raw.slot ?? "")
         if (!slotName) continue
         const id = String(raw.id ?? `${bundle.pluginId}-slot`)
         const title = String(raw.title ?? bundle.name)
         const order = typeof raw.order === "number" ? raw.order : 100
+        const rawKind = typeof raw.kind === "string" ? raw.kind.toLowerCase() : ""
+        const rawEntryUrl = typeof raw.entryUrl === "string" ? raw.entryUrl : ""
+        if (rawKind === "a2ui" && raw.envelope && typeof raw.envelope === "object") {
+          const envelope = raw.envelope as A2uiEnvelope
+          if (KEYED_SLOTS.has(slotName)) {
+            scopedSlots.registerKeyed(slotName, id, { title, order, render: () => ({ kind: "a2ui", envelope }) })
+          } else {
+            scopedSlots.registerList(slotName, { id, title, order, render: () => ({ kind: "a2ui", envelope }) })
+          }
+          continue
+        }
+        if ((rawKind === "sandbox" || rawEntryUrl) && KEYED_SLOTS.has(slotName)) {
+          const targetUrl = sanitizeSandboxPluginUrl(resolveUrl(rawEntryUrl || bundle.entryUrl || ""), bundle.updatedAt)
+          if (targetUrl) {
+            hasExplicitSandboxSlot = true
+            scopedSlots.registerKeyed(slotName, id, {
+              title,
+              order,
+              render: () => ({
+                kind: "sandbox",
+                pluginId: bundle.pluginId,
+                slotId: `${slotName}:${id}`,
+                frameKey: `${bundle.pluginId}:${slotName}:${id}`,
+                title,
+                entryUrl: targetUrl,
+                updatedAt: bundle.updatedAt,
+                capabilities: allowedCapabilities,
+              }),
+            })
+            continue
+          }
+        }
         const content = String(raw.content ?? raw.text ?? "")
         if (KEYED_SLOTS.has(slotName)) {
           scopedSlots.registerKeyed(slotName, id, { title, order, render: () => ({ kind: "markdown", content }) })
@@ -168,16 +218,35 @@ export class UiSlotRegistry {
           scopedSlots.registerList(slotName, { id, title, order, render: () => ({ kind: "pill", text: content || title }) })
         }
       }
-      if (bundle.entryUrl) {
-        try {
-          const base = resolveUrl(bundle.entryUrl)
-          const cacheBusted = `${base}${base.includes("?") ? "&" : "?"}v=${bundle.updatedAt ?? Date.now()}`
-          type PluginMod = { default?: (ctx: { pluginId: string; slots: PluginSlotApi }) => void; register?: (ctx: { pluginId: string; slots: PluginSlotApi }) => void }
-          const mod = (await import(/* @vite-ignore */ cacheBusted)) as PluginMod
-          const registerFn = mod.default ?? mod.register
-          if (typeof registerFn === "function") registerFn({ pluginId: bundle.pluginId, slots: scopedSlots })
-        } catch (err) {
-          console.warn(`[ai4j-desktop] Failed to load GUI plugin bundle '${bundle.pluginId}':`, err)
+
+      // Third-party entryUrl bundles are NEVER executed as same-origin ESM in the host window.
+      // They are strictly isolated inside a credential-free sandbox iframe pane.
+      if (bundle.entryUrl && !hasExplicitSandboxSlot) {
+        const resolved = resolveUrl(bundle.entryUrl)
+        const safeUrl = sanitizeSandboxPluginUrl(resolved, bundle.updatedAt)
+        if (safeUrl) {
+          const manifestSlot = typeof bundle.manifest?.slot === "string" && KEYED_SLOTS.has(bundle.manifest.slot)
+            ? bundle.manifest.slot
+            : "rightdock.tab"
+          const slotKey = `sandbox-${bundle.pluginId}`
+          const title = bundle.manifest?.title || bundle.name || bundle.pluginId
+          const order = typeof bundle.manifest?.order === "number" ? bundle.manifest.order : 100
+          scopedSlots.registerKeyed(manifestSlot, slotKey, {
+            title,
+            order,
+            render: () => ({
+              kind: "sandbox",
+              pluginId: bundle.pluginId,
+              slotId: `${manifestSlot}:${slotKey}`,
+              frameKey: `${bundle.pluginId}:${manifestSlot}:${slotKey}`,
+              title,
+              entryUrl: safeUrl,
+              updatedAt: bundle.updatedAt,
+              capabilities: allowedCapabilities,
+            }),
+          })
+        } else {
+          console.warn(`[ai4j-desktop] Blocked unsafe GUI plugin entryUrl for '${bundle.pluginId}'`)
         }
       }
       this.loadedBundleVersions.set(ownerId, versionKey)
@@ -188,7 +257,11 @@ export class UiSlotRegistry {
 export const isDeclarativeSlotNode = (val: unknown): val is DeclarativeSlotNode =>
   typeof val === "object" && val !== null && "kind" in val && typeof (val as { kind: unknown }).kind === "string"
 
-export function renderSlotOutput(raw: ReactNode | DeclarativeSlotNode | null | undefined): ReactNode {
+export function renderSlotOutput(
+  raw: ReactNode | DeclarativeSlotNode | null | undefined,
+  slotProps?: SlotRenderProps,
+  onDisablePlugin?: (pluginId: string) => void,
+): ReactNode {
   if (raw == null) return null
   if (!isDeclarativeSlotNode(raw)) return raw as ReactNode
   if (raw.kind === "pill") {
@@ -198,6 +271,21 @@ export function renderSlotOutput(raw: ReactNode | DeclarativeSlotNode | null | u
   if (raw.kind === "text") return <span className="text-xs text-zinc-600 dark:text-zinc-300">{raw.text}</span>
   if (raw.kind === "markdown") return <div className="whitespace-pre-wrap p-3 text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">{raw.content}</div>
   if (raw.kind === "a2ui") return raw.envelope ? <A2uiSlotNode envelope={raw.envelope} /> : null
+  if (raw.kind === "sandbox") {
+    return (
+      <SandboxPluginFrame
+        pluginId={raw.pluginId}
+        slotId={raw.slotId}
+        frameKey={raw.frameKey}
+        title={raw.title}
+        entryUrl={raw.entryUrl}
+        updatedAt={raw.updatedAt}
+        allowedCapabilities={raw.capabilities}
+        session={slotProps?.session}
+        onDisablePlugin={onDisablePlugin}
+      />
+    )
+  }
   if (raw.kind === "cards") {
     return (
       <div className="space-y-3 p-3">
@@ -287,14 +375,16 @@ export class SlotErrorBoundary extends Component<SlotBoundaryProps, { hasError: 
 }
 
 type CommonSlotProps = { slotId: string; props: SlotRenderProps; compact?: boolean; fallback?: ReactNode; onDisablePlugin?: (pluginId: string) => void }
-const SlotRenderInvoker = ({ render, props }: { render: SlotRenderer; props: SlotRenderProps }) => <>{renderSlotOutput(render(props))}</>
+const SlotRenderInvoker = ({ render, props, onDisablePlugin }: { render: SlotRenderer; props: SlotRenderProps; onDisablePlugin?: (pluginId: string) => void }) => (
+  <>{renderSlotOutput(render(props), props, onDisablePlugin)}</>
+)
 const HocWrapperInvoker = ({ entry, props, children }: { entry: HocSlotEntry; props: SlotRenderProps; children: ReactNode }) => <>{entry.wrap(children, props)}</>
 
 function BoundSlot({ entry, slotId, props, compact = false, fallback, onDisablePlugin }: CommonSlotProps & { entry: { ownerId: string; render: SlotRenderer } | null | undefined }) {
   if (!entry) return <>{fallback ?? null}</>
   return (
     <SlotErrorBoundary slotId={slotId} ownerId={entry.ownerId} compact={compact} fallback={fallback} onDisablePlugin={onDisablePlugin}>
-      <SlotRenderInvoker render={entry.render} props={props} />
+      <SlotRenderInvoker render={entry.render} props={props} onDisablePlugin={onDisablePlugin} />
     </SlotErrorBoundary>
   )
 }

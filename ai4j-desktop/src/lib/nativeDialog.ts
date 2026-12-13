@@ -1,19 +1,17 @@
 import i18n from "@/i18n"
+import {
+  getTauriInvoke as getTauriBridgeInvoke,
+  isTauriRuntime as isTauriBridgeRuntime,
+  type TauriInvokeFn,
+} from "@/lib/tauriBridge"
 
-export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
-interface TauriInvokeGlobal { __TAURI__?: { core?: { invoke?: TauriInvokeFn } } }
-
-function resolveWindow(win?: unknown): TauriInvokeGlobal | undefined {
-  if (win !== undefined) return win && typeof win === "object" ? (win as TauriInvokeGlobal) : undefined
-  return typeof window === "undefined" ? undefined : (window as unknown as TauriInvokeGlobal)
-}
+export type { TauriInvokeFn }
 
 export function getTauriInvoke(win?: unknown): TauriInvokeFn | null {
-  const invoke = resolveWindow(win)?.__TAURI__?.core?.invoke
-  return typeof invoke === "function" ? invoke : null
+  return getTauriBridgeInvoke(win)
 }
 
-export const isTauriRuntime = (win?: unknown): boolean => getTauriInvoke(win) !== null
+export const isTauriRuntime = (win?: unknown): boolean => isTauriBridgeRuntime(win) && getTauriInvoke(win) !== null
 
 export const canUseNativeFolderPicker = (options: { isLocalTarget: boolean; win?: unknown }): boolean =>
   Boolean(options.isLocalTarget) && isTauriRuntime(options.win)
