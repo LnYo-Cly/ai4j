@@ -1,0 +1,137 @@
+name: "T29 Story B: Next-Day Handoff LOCAL_ONLY warning, stale EPOCH_FENCED rejection, and artifact approval"
+project: ai4j-studio
+suite: t29-stories
+layer: e2e
+tags:
+  - t29
+  - story-b
+  - handoff
+  - epoch-fenced
+
+vars:
+  base: "http://127.0.0.1:18080"
+
+steps:
+  # 0. Acquire session token dynamically from /api/harness/auth/login
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.accessToken
+        exists: true
+    save:
+      token: $.body.accessToken
+
+  # 1. Zhang San records LOCAL_ONLY patch before going offline
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-b/local-patch
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.availabilityScope
+        equals: "LOCAL_ONLY"
+
+  # 2. Owner reassigns to Zhao Liu with handoff summary & LOCAL_ONLY warning
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-b/reassign
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.reassignedTo
+        equals: "zhaoliu"
+      - path: $.body.currentEpoch
+        equals: 2
+      - path: $.body.localOnlyWarning
+        equals: true
+
+  # 3. Zhao Liu attempting to read Zhang San's LOCAL_ONLY patch receives 409 ARTIFACT_LOCAL_ONLY
+  - http.request:
+      method: GET
+      url: ${base}/api/t29/story-b/artifact/local-patch/content
+      headers:
+        Authorization: "Bearer ${token}"
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "ARTIFACT_LOCAL_ONLY"
+
+  # 4. Zhang San reconnects and old execution submission is strictly rejected with 409 EPOCH_FENCED
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-b/stale-submit
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        leaseEpoch: 1
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "EPOCH_FENCED"
+      - path: $.body.localWorkPreserved
+        equals: true
+
+  # 5. Zhang San shares patch as CENTER_PUBLISHED artifact; Zhao Liu verifies & independent reviewer approves
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-b/share-patch
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        patchText: "diff --git a/RefundRetry.java b/RefundRetry.java\n+backoffMs = 500;\n"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.availabilityScope
+        equals: "CENTER_PUBLISHED"
+      - path: $.body.sha256
+        exists: true
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-b/verify-and-approve
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.verdict
+        equals: "APPROVED"
+      - path: $.body.status
+        equals: "DONE"
+
+  # 6. Verify Studio Hub Control Plane reflects Story B task
+  - browser.open:
+      url: "${base}/?mode=hub"
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 15000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-task-task-t29-b
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-task-task-t29-b
+    expect:
+      - path: $.text
+        contains: "Story B"

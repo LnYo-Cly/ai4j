@@ -179,3 +179,65 @@ AI4J_HARNESS_PUBLIC_BOARD_MAX_ITEMS=100
 ```
 
 Only sanitized work/task progress summaries (`id`, `workId`, `title`, `status`, `priority`, `updatedAtEpochMs`) are returned; PII, credentials, PeerInbox messages, escalations, and fleet node secrets are never exposed.
+
+## 8. Disaster Recovery Backup, Isolated Empty-DB Restore Drill & Rollback (`T28`)
+
+`ai4j-harness-hub` ships both programmatic disaster recovery (`HarnessDisasterRecoveryService` + `HarnessBackupManifest`) and env-var-driven operational scripts under `deploy/harness-hub/scripts/` with zero hardcoded credentials.
+
+### 8.1 Create a Versioned PostgreSQL + `HarnessBlobStore` Backup
+
+```bash
+export PGHOST=pg.internal
+export PGPORT=5432
+export PGUSER=ai4j_hub
+export PGPASSWORD="<your-pg-password>"
+export PGDATABASE=ai4j_harness
+export AI4J_HARNESS_BLOB_DIR=/var/lib/ai4j/harness-hub/blobs
+export AI4J_BACKUP_DIR=/var/backups/ai4j-harness-hub
+
+bash deploy/harness-hub/scripts/backup-pg-and-blobs.sh
+```
+
+Windows PowerShell equivalent:
+
+```powershell
+$env:PGHOST = "pg.internal"
+$env:PGUSER = "ai4j_hub"
+$env:PGPASSWORD = "<your-pg-password>"
+$env:PGDATABASE = "ai4j_harness"
+$env:AI4J_HARNESS_BLOB_DIR = "D:\ai4j-hub\blobs"
+$env:AI4J_BACKUP_DIR = "D:\ai4j-hub-backups"
+
+pwsh -File deploy/harness-hub/scripts/backup-pg-and-blobs.ps1
+```
+
+Each bundle writes `harness-ledger.pgdump` (`pg_dump --format=custom`), the `HarnessBlobStore` archive, per-blob `blobs.sha256`, and `backup-manifest.json` (`ai4j-harness-backup/v1`) recording `previousAuthorityEpoch` and SHA-256 digests.
+
+### 8.2 Execute an Isolated Empty-DB Restore Drill
+
+Never restore over a live production database before validating the bundle against an isolated empty PostgreSQL database and empty blob directory:
+
+```bash
+export AI4J_BACKUP_BUNDLE_DIR=/var/backups/ai4j-harness-hub/pgbkp_20261213T000000Z
+export AI4J_DRILL_PGDATABASE=ai4j_harness_dr_drill
+export AI4J_DRILL_BLOB_DIR=/tmp/ai4j-dr-drill-blobs
+export AI4J_TENANT_ID=default
+
+bash deploy/harness-hub/scripts/restore-isolated-drill.sh
+# Windows: pwsh -File deploy/harness-hub/scripts/restore-isolated-drill.ps1
+```
+
+The isolated drill enforces:
+1. Target PostgreSQL database and target blob directory are strictly empty before restore.
+2. Every restored blob passes SHA-256 verification (`BLOB_INTEGRITY_MISMATCH` fails closed).
+3. `restoreAuthorityEpoch` is atomically incremented (`previousAuthorityEpoch + 1`) and all pre-restore active leases (`EXPIRED`) and pre-restore edge nodes (`REVOKED` with `STALE_AUTHORITY_AFTER_RESTORE`) are fenced so stale pre-restore writers are rejected with `EPOCH_FENCED` / `STALE_AUTHORITY_AFTER_RESTORE`.
+4. Historical submissions, decisions, and artifacts are verified readable verbatim before re-enrolling post-restore authorized nodes.
+
+### 8.3 Pilot Rollback Procedure
+
+If a Hub upgrade or cutover must be rolled back:
+1. Scale down active Hub replicas (`docker compose stop` or `kubectl scale deploy/ai4j-harness-hub --replicas=0`) so no new ledger writes land during switchback.
+2. Restore the pre-upgrade backup bundle into an isolated database using `restore-isolated-drill.{sh,ps1}` (or `HarnessDisasterRecoveryService.restoreIntoEmptyTarget`), confirming `restoreAuthorityEpoch` incremented and all blob SHA-256 checks passed.
+3. Point Hub datasource/blob configuration at the verified restored target, deploy the prior pinned image tag / Fat JAR (`SHA256SUMS`-verified), and verify `/actuator/health/readiness` returns `UP`.
+4. Re-enroll authorized edge nodes against the new `restoreAuthorityEpoch` (stale pre-rollback edge credentials remain fenced and cannot corrupt restored history).
+

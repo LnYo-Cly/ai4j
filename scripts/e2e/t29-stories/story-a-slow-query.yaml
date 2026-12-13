@@ -1,0 +1,219 @@
+name: "T29 Story A: Order Slow Query governed task, A2A read-only expert, v1->v2 review, and distillation"
+project: ai4j-studio
+suite: t29-stories
+layer: e2e
+tags:
+  - t29
+  - story-a
+  - a2a
+  - governance
+  - distillation
+
+vars:
+  base: "http://127.0.0.1:18080"
+
+steps:
+  # 0. Acquire session token dynamically from /api/harness/auth/login (no hardcoded secrets)
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.accessToken
+        exists: true
+    save:
+      token: $.body.accessToken
+
+  # 1. Zhang San creates governed task without requiring a Squad
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/task
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        title: "Fix order history slow query P99 > 2.4s"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.squadRequired
+        equals: false
+      - path: $.body.status
+        equals: "ACTIVE"
+
+  # 2. Frozen sanitized payload A2A expert invocation (read-only, non-monetary quota counted)
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/a2a/invoke
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        payload: "EXPLAIN SELECT id, status FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20;"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.readOnlyVerified
+        equals: true
+      - path: $.body.dbWritesPerformed
+        equals: 0
+      - path: $.body.usedCallsToday
+        equals: 1
+      - path: $.body.monetaryFieldsPresent
+        equals: false
+
+  # 3. Submit v1, reject self-review, independent reviewer Wang Wu requests changes
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/submit-v1
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.submissionVersion
+        equals: 1
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/review-changes
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        reviewer: "zhangsan"
+    expect:
+      - path: $.status
+        equals: 403
+      - path: $.body.errorCode
+        equals: "SELF_REVIEW_FORBIDDEN"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/review-changes
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        reviewer: "wangwu"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.verdict
+        equals: "CHANGES_REQUESTED"
+
+  # 4. Submit v2 -> v1 consent invalidated -> Wang Wu approves v2 -> Owner completes
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/submit-v2
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.submissionVersion
+        equals: 2
+      - path: $.body.supersedesSubmissionId
+        equals: "sub-a-v1"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/consent
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        submissionId: "sub-a-v1"
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "STALE_SUBMISSION_VERSION"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/review-approve-v2
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.verdict
+        equals: "APPROVED"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/consent
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        submissionId: "sub-a-v2"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.approved
+        equals: true
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/complete
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "DONE"
+
+  # 5. Knowledge distillation preview -> commit (zero private chat leak)
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/distill-preview
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.dryRun
+        equals: true
+      - path: $.body.privateChatLeakCount
+        equals: 0
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-a/distill-commit
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.source
+        equals: "distillation:watermark"
+      - path: $.body.privateChatLeakCount
+        equals: 0
+
+  # 6. Verify real compiled Studio Desktop Hub Control Plane displays Story A task
+  - browser.open:
+      url: "${base}/?mode=hub"
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 15000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-work-work-t29-orders
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-task-task-t29-a
+    expect:
+      - path: $.text
+        contains: "Story A"

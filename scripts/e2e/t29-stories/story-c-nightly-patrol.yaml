@@ -1,0 +1,146 @@
+name: "T29 Story C: Nightly Patrol read-only DETECT, deduped escalation, Channel A/B invalidation, and all-hosts-offline"
+project: ai4j-studio
+suite: t29-stories
+layer: e2e
+tags:
+  - t29
+  - story-c
+  - patrol
+  - escalation
+
+vars:
+  base: "http://127.0.0.1:18080"
+
+steps:
+  # 0. Acquire session token dynamically from /api/harness/auth/login
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.accessToken
+        exists: true
+    save:
+      token: $.body.accessToken
+
+  # 1. Nightly read-only patrol runs while desktop is offline and emits 1 pending escalation
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-c/patrol-run
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        tickKey: "2026-12-13T02:00Z"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.scheduleMode
+        equals: "DETECT"
+      - path: $.body.desktopOnline
+        equals: false
+      - path: $.body.nodeOnline
+        equals: true
+      - path: $.body.pendingEscalationCount
+        equals: 1
+
+  # 2. Duplicate trigger for same tick deduplicates cleanly to 1 pending escalation
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-c/patrol-run
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        tickKey: "2026-12-13T02:00Z"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.deduplicated
+        equals: true
+      - path: $.body.pendingEscalationCount
+        equals: 1
+
+  # 3. Approved once on Channel A invalidates Channel B
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-c/approve-channel
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        channel: "feishu-channel-a"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "ANSWERED"
+      - path: $.body.answeredChannel
+        equals: "feishu-channel-a"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-c/approve-channel
+      headers:
+        Authorization: "Bearer ${token}"
+      json:
+        channel: "dingtalk-channel-b"
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "ESCALATION_ALREADY_ANSWERED"
+
+  # 4. Next nightly run reverts strictly to read-only DETECT mode
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-c/next-run
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.scheduleMode
+        equals: "DETECT"
+      - path: $.body.readOnlyEnforced
+        equals: true
+
+  # 5. All hosts offline records MISSED run with zero blind duplicate external writes
+  - http.request:
+      method: POST
+      url: ${base}/api/t29/story-c/offline-run
+      headers:
+        Authorization: "Bearer ${token}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "MISSED"
+      - path: $.body.reason
+        equals: "ALL_HOSTS_OFFLINE"
+      - path: $.body.externalWrites
+        equals: 0
+
+  # 6. Verify Studio Hub Control Plane reflects Story C patrol task
+  - browser.open:
+      url: "${base}/?mode=hub"
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 15000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-task-task-t29-c
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-task-task-t29-c
+    expect:
+      - path: $.text
+        contains: "Story C"
