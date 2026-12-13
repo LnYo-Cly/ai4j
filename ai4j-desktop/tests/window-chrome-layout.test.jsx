@@ -13,6 +13,7 @@ import {
 import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 
 const noop = () => {}
 const asyncNoop = async () => {}
@@ -25,17 +26,9 @@ function withRuntimeEnv({ tauri = false, platform = "", userAgent = "", innerWid
     innerWidth,
     addEventListener: noop,
     removeEventListener: noop,
-    ...(tauri
-      ? {
-          __TAURI__: {
-            core: {
-              invoke: async () => false,
-            },
-          },
-        }
-      : {}),
   }
 
+  setTauriBridgeForTests(tauri ? { isTauri: () => true, invoke: async () => false } : null)
   Object.defineProperty(globalThis, "window", { value: nextWindow, configurable: true, writable: true })
   Object.defineProperty(globalThis, "navigator", {
     value: { platform, userAgent },
@@ -46,6 +39,7 @@ function withRuntimeEnv({ tauri = false, platform = "", userAgent = "", innerWid
   try {
     return fn()
   } finally {
+    resetTauriBridgeForTests()
     if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
     else delete globalThis.window
     if (prevNavigator) Object.defineProperty(globalThis, "navigator", prevNavigator)

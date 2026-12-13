@@ -1,16 +1,17 @@
 import type { InspectedLocalPathItem } from "../types/knowledge"
+import {
+  getTauriEventListen as getTauriBridgeEventListen,
+  type TauriEventEnvelope,
+  type TauriEventListenFn,
+  type TauriUnlistenFn,
+} from "./tauriBridge"
 
 export type TauriDragDropEventName = "tauri://drag-enter" | "tauri://drag-over" | "tauri://drag-drop" | "tauri://drag-leave"
-export type TauriUnlistenFn = () => void
-export type TauriEventListenFn = <T = unknown>(
-  event: string,
-  handler: (event: TauriEventEnvelope<T>) => void,
-) => Promise<TauriUnlistenFn> | TauriUnlistenFn
+export type { TauriEventEnvelope, TauriEventListenFn, TauriUnlistenFn }
 export type LocalAttachmentBlockType = "IMAGE" | "AUDIO" | "VIDEO" | "DOCUMENT"
 
 export interface TauriDragPosition { x: number; y: number }
 export interface TauriDragDropPayload { paths?: string[]; position?: TauriDragPosition }
-export interface TauriEventEnvelope<T = unknown> { event?: string; id?: number; payload?: T }
 export interface TauriDragDropHandlers {
   onDragEnter?: (payload: { paths: string[]; position?: TauriDragPosition }) => void
   onDragOver?: (payload: { position?: TauriDragPosition }) => void
@@ -23,16 +24,8 @@ export interface ClassifiedLocalPaths {
   unsupported: InspectedLocalPathItem[]
 }
 
-interface TauriEventGlobal { __TAURI__?: { event?: { listen?: TauriEventListenFn } } }
-
-function resolveWindow(win?: unknown): TauriEventGlobal | undefined {
-  if (win !== undefined) return win && typeof win === "object" ? (win as TauriEventGlobal) : undefined
-  return typeof window === "undefined" ? undefined : (window as unknown as TauriEventGlobal)
-}
-
 export function getTauriEventListen(win?: unknown): TauriEventListenFn | null {
-  const listen = resolveWindow(win)?.__TAURI__?.event?.listen
-  return typeof listen === "function" ? listen : null
+  return getTauriBridgeEventListen(win)
 }
 
 export const canUseTauriNativeDragDrop = (options: { isLocalTarget: boolean; win?: unknown }): boolean =>

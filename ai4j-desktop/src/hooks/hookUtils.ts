@@ -3,14 +3,11 @@ import type { DesktopDaemonClient } from "@/api/client"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { extractSessionPromptHistory, resetPromptHistory } from "@/lib/promptHistory"
 import { mapResumeTurns, mergeHydratedAndLiveTurns } from "@/lib/sessionEventGuard"
+import { getTauriInvoke as getTauriBridgeInvoke, type TauriInvokeFn } from "@/lib/tauriBridge"
 import { extractCompactInfoFromRecord, findModelDescriptor, hydrateTurnsFromTrajectory } from "@/lib/trajectoryHydrator"
 import type { HarnessOverview, ModelDescriptor } from "@/types"
 
-type TauriInvoke = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
-export const getTauriInvoke = (): TauriInvoke | undefined => {
-  const fn = typeof window === "undefined" ? undefined : (window as unknown as { __TAURI__?: { core?: { invoke?: TauriInvoke } } }).__TAURI__?.core?.invoke
-  return typeof fn === "function" ? fn : undefined
-}
+export const getTauriInvoke = (): TauriInvokeFn | undefined => getTauriBridgeInvoke() ?? undefined
 export const toErrMsg = (err: unknown, fallback?: string): string => (err instanceof Error ? err.message : (fallback ?? String(err)))
 export const isAbortError = (err: unknown, signal?: AbortSignal): boolean =>
   Boolean(signal?.aborted) || (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError")

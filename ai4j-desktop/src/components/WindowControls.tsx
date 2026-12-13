@@ -2,17 +2,14 @@ import { Minus, Square, X } from "lucide-react"
 import type React from "react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { getTauriInvoke, hasTauriInvoke } from "@/lib/tauriBridge"
 import { cn } from "@/lib/utils"
-
-type TauriInvoke = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
-const getTauriInvoke = (): TauriInvoke | undefined =>
-  typeof window === "undefined" ? undefined : (window as unknown as { __TAURI__?: { core?: { invoke?: TauriInvoke } } }).__TAURI__?.core?.invoke
 
 export const COLLAPSED_SIDEBAR_WIDTH = 56
 export const MAC_COLLAPSED_SIDEBAR_WIDTH = 80
 export const WINDOW_CONTROLS_WIDTH = 138
 
-export const isTauriDesktop = (): boolean => typeof getTauriInvoke() === "function"
+export const isTauriDesktop = (): boolean => hasTauriInvoke()
 export const isMacPlatform = (): boolean => typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
 export const isMacTauriDesktop = (): boolean => isTauriDesktop() && isMacPlatform()
 export const hasOverlayWindowControls = (): boolean => isTauriDesktop() && !isMacPlatform()

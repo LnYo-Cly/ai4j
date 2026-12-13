@@ -12,8 +12,14 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-is-maximized",
-    "shell:default",
-    "dialog:default",
-    "updater:default"
+    "shell:allow-open",
+    "shell:deny-execute",
+    "shell:deny-spawn",
+    "shell:deny-kill",
+    "shell:deny-stdin-write",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "updater:allow-check",
+    "updater:allow-download-and-install"
   ]
 }

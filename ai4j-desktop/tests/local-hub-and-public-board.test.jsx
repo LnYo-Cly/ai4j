@@ -283,7 +283,7 @@ test("PublicHarnessBoardView and WebHostedHubShell render public board and smoot
 test("webHostedHub detects same-origin Hub vs Tauri vs local ai4j-cli serve cleanly", async () => {
   expect(
     isSameOriginWebHostedCandidate({
-      __TAURI__: { core: { invoke: () => {} } },
+      tauriBridge: { invoke: async () => undefined },
       location: { origin: "http://127.0.0.1:8080", protocol: "http:" },
     }),
   ).toBe(false)

@@ -4,17 +4,13 @@ import { useTranslation } from "react-i18next"
 import { SETTINGS_BTN_CLS, SETTINGS_CARD_CLS, SettingsAlert, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { consumeTrayUpdateCheck, useAppUpdate, useTrayCheckUpdateListener } from "@/hooks/useAppUpdate"
 import { openExternalUrl } from "@/lib/externalLinks"
+import { getTauriInvoke } from "@/lib/tauriBridge"
 import { aggregateReleaseNotes, type UpdateCheckResult } from "@/lib/updateNotes"
 import { cn } from "@/lib/utils"
 
 export { useTrayCheckUpdateListener }
 export type { UpdateCheckResult }
 
-interface TauriGlobal {
-  core?: { invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T> }
-}
-
-const getTauri = () => (typeof window === "undefined" ? undefined : (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__)
 const RELEASES_URL = "https://github.com/LnYo-Cly/ai4j/releases"
 
 export function AboutUpdatesPanel({ autoCheckToken = 0, onToast }: { autoCheckToken?: number; onToast?: (message: string) => void }) {
@@ -41,8 +37,8 @@ export function AboutUpdatesPanel({ autoCheckToken = 0, onToast }: { autoCheckTo
   )
 
   const runTauri = async (cmd: string, onOk: (val: unknown) => void, withRestart = false) => {
-    const invoke = getTauri()?.core?.invoke
-    if (typeof invoke !== "function") return
+    const invoke = getTauriInvoke()
+    if (!invoke) return
     if (withRestart) setRestarting(true)
     try { onOk(await invoke(cmd)) } catch (err) { onToast?.(toErrMsg(err)) } finally { if (withRestart) setRestarting(false) }
   }

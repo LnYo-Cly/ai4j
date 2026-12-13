@@ -11,6 +11,7 @@ import {
   isMacTauriDesktop,
   MAC_COLLAPSED_SIDEBAR_WIDTH,
 } from "../src/components/WindowControls"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 
 const noop = () => {}
 const asyncNoop = async () => {}
@@ -19,18 +20,9 @@ function withRuntimeEnv({ tauri = false, platform = "", userAgent = "" }, fn) {
   const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
   const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
 
-  const nextWindow = tauri
-    ? {
-        __TAURI__: {
-          core: {
-            invoke: async () => undefined,
-          },
-        },
-      }
-    : {}
-
+  setTauriBridgeForTests(tauri ? { isTauri: () => true, invoke: async () => undefined } : null)
   Object.defineProperty(globalThis, "window", {
-    value: nextWindow,
+    value: {},
     configurable: true,
     writable: true,
   })
@@ -43,6 +35,7 @@ function withRuntimeEnv({ tauri = false, platform = "", userAgent = "" }, fn) {
   try {
     return fn()
   } finally {
+    resetTauriBridgeForTests()
     if (prevWindow) {
       Object.defineProperty(globalThis, "window", prevWindow)
     } else {

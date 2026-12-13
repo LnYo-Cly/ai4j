@@ -13,6 +13,7 @@ import {
   resetAppUpdateStoreForTests,
   setAppUpdateStateForTests,
 } from "../src/hooks/useAppUpdate"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 import {
   aggregateReleaseNotes,
   extractLocalizedReleaseBody,
@@ -20,6 +21,7 @@ import {
 } from "../src/lib/updateNotes"
 
 afterEach(() => {
+  resetTauriBridgeForTests()
   resetAppUpdateStoreForTests()
 })
 
@@ -201,32 +203,24 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
 
     // 3. Verify checkAppUpdateNow({ openModalIfUpdate: true }) invokes Tauri check_app_update
     //    and opens the update modal when a newer release exists.
-    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
     let invokedCmd = null
-    Object.defineProperty(globalThis, "window", {
-      value: {
-        __TAURI__: {
-          core: {
-            invoke: async (cmd) => {
-              invokedCmd = cmd
-              return {
-                currentVersion: "0.1.1",
-                latestVersion: "0.2.0",
-                hasUpdate: true,
-                releaseName: "AI4J Studio studio-v0.2.0",
-                releaseNotes: "### New Features\n- Added update capsule",
-                releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.0",
-                downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.2.0/AI4J.Studio_0.2.0_x64-setup.exe",
-                source: "github-releases",
-                canAutoInstall: true,
-                releases: [],
-              }
-            },
-          },
-        },
+    setTauriBridgeForTests({
+      isTauri: () => true,
+      invoke: async (cmd) => {
+        invokedCmd = cmd
+        return {
+          currentVersion: "0.1.1",
+          latestVersion: "0.2.0",
+          hasUpdate: true,
+          releaseName: "AI4J Studio studio-v0.2.0",
+          releaseNotes: "### New Features\n- Added update capsule",
+          releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.0",
+          downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.2.0/AI4J.Studio_0.2.0_x64-setup.exe",
+          source: "github-releases",
+          canAutoInstall: true,
+          releases: [],
+        }
       },
-      configurable: true,
-      writable: true,
     })
     try {
       const res = await checkAppUpdateNow({ silent: false, openModalIfUpdate: true })
@@ -235,47 +229,38 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
       const capsuleHtml = renderToStaticMarkup(<UpdateCapsule />)
       expect(capsuleHtml).toContain('data-update-capsule="true"')
     } finally {
-      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
-      else delete globalThis.window
+      resetTauriBridgeForTests()
     }
   })
 
   test("cancelAvailableUpdate aborts stuck download, ignores stale settlement, allows retry, and protects installing stage", async () => {
-    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
     const invoked = []
     let resolveFirstDownload = null
     let downloadCallCount = 0
 
-    Object.defineProperty(globalThis, "window", {
-      value: {
-        __TAURI__: {
-          core: {
-            invoke: async (cmd, args) => {
-              invoked.push({ cmd, args })
-              if (cmd === "download_and_install_update") {
-                downloadCallCount += 1
-                if (downloadCallCount === 1) {
-                  return new Promise((resolve) => {
-                    resolveFirstDownload = resolve
-                  })
-                }
-                return {
-                  action: "opened_package",
-                  filePath: "/tmp/AI4J.Studio_0.8.45.dmg",
-                  sha256: "abc",
-                  verified: true,
-                }
-              }
-              if (cmd === "cancel_update_download") {
-                return true
-              }
-              return undefined
-            },
-          },
-        },
+    setTauriBridgeForTests({
+      isTauri: () => true,
+      invoke: async (cmd, args) => {
+        invoked.push({ cmd, args })
+        if (cmd === "download_and_install_update") {
+          downloadCallCount += 1
+          if (downloadCallCount === 1) {
+            return new Promise((resolve) => {
+              resolveFirstDownload = resolve
+            })
+          }
+          return {
+            action: "opened_package",
+            filePath: "/tmp/AI4J.Studio_0.8.45.dmg",
+            sha256: "abc",
+            verified: true,
+          }
+        }
+        if (cmd === "cancel_update_download") {
+          return true
+        }
+        return undefined
       },
-      configurable: true,
-      writable: true,
     })
 
     try {
@@ -336,8 +321,7 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
       const cancelDuringInstall = await cancelAvailableUpdate()
       expect(cancelDuringInstall).toBe(false)
     } finally {
-      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
-      else delete globalThis.window
+      resetTauriBridgeForTests()
     }
   })
 
