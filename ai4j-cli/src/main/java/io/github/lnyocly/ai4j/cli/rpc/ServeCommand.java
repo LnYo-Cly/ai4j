@@ -36,6 +36,7 @@ public class ServeCommand {
         boolean noSession = false;
         boolean verbose = false;
         boolean noAuth = false;
+        boolean standaloneService = false;
         boolean noDaemonFile = false;
         boolean cors = true;
         boolean openBrowser = false;
@@ -70,6 +71,10 @@ public class ServeCommand {
                     }
                     if ("no-auth".equals(option)) {
                         noAuth = value == null || Boolean.parseBoolean(value);
+                        continue;
+                    }
+                    if ("standalone-service".equals(option)) {
+                        standaloneService = value == null || Boolean.parseBoolean(value);
                         continue;
                     }
                     if ("no-daemon-file".equals(option)) {
@@ -108,9 +113,25 @@ public class ServeCommand {
 
             String host = firstNonBlank(values.get("host"), envValue("AI4J_SERVE_HOST"), "127.0.0.1");
             int port = parsePort(firstNonBlank(values.get("port"), envValue("AI4J_SERVE_PORT"), "0"));
-            String token = noAuth
-                    ? null
-                    : firstNonBlank(values.get("token"), envValue("AI4J_SERVE_TOKEN"), Ai4jHttpDaemonServer.generateToken());
+            String tokenFileRaw = firstNonBlank(values.get("token-file"), envValue("AI4J_TOKEN_FILE"));
+            Path tokenFile = tokenFileRaw != null
+                    ? Paths.get(tokenFileRaw).toAbsolutePath().normalize()
+                    : (standaloneService ? StandaloneDaemonAuthSupport.defaultTokenFilePath() : null);
+            String token = StandaloneDaemonAuthSupport.resolveDaemonToken(
+                    standaloneService,
+                    noAuth,
+                    values.get("token"),
+                    envValue("AI4J_SERVE_TOKEN"),
+                    tokenFile
+            );
+            String lockFileRaw = firstNonBlank(values.get("lock-file"), envValue("AI4J_LOCK_FILE"));
+            final Path lockFile = lockFileRaw != null
+                    ? Paths.get(lockFileRaw).toAbsolutePath().normalize()
+                    : (standaloneService ? StandaloneDaemonAuthSupport.defaultLockFilePath() : null);
+            final String lifecycleMode = standaloneService
+                    ? StandaloneDaemonAuthSupport.MODE_STANDALONE_LOCAL_SERVICE
+                    : StandaloneDaemonAuthSupport.MODE_DESKTOP_MANAGED;
+            final String appVersion = firstNonBlank(envValue("AI4J_APP_VERSION"), propertyValue("ai4j.version"), "0.1.1");
             String workspaceRaw = firstNonBlank(
                     values.get("workspace"),
                     envValue("AI4J_WORKSPACE"),
@@ -162,6 +183,10 @@ public class ServeCommand {
             Runtime.getRuntime().addShutdownHook(shutdownHook);
             try {
                 server.start();
+                if (lockFile != null) {
+                    StandaloneDaemonAuthSupport.writeDaemonLockFileAtomic(
+                            lockFile, server.getUrl(), server.getPort(), lifecycleMode, tokenFile, appVersion);
+                }
                 String fleetCenter = firstNonBlank(values.get("fleet-center"), envValue("AI4J_FLEET_CENTER"));
                 if (fleetCenter != null) {
                     String fleetToken = firstNonBlank(values.get("fleet-token"), envValue("AI4J_FLEET_TOKEN"));
@@ -200,6 +225,9 @@ public class ServeCommand {
                     Runtime.getRuntime().removeShutdownHook(shutdownHook);
                 } catch (IllegalStateException ignored) {
                 }
+                if (lockFile != null) {
+                    StandaloneDaemonAuthSupport.deleteOwnLockFile(lockFile, server.getPort());
+                }
                 server.close();
             }
         } catch (IllegalArgumentException ex) {
@@ -218,6 +246,7 @@ public class ServeCommand {
         writeLine(err, "");
         writeLine(err, "Usage:");
         writeLine(err, "  ai4j-cli serve [--host 127.0.0.1] [--port 0] [--workspace <dir>] [--token <token>] [--no-auth]");
+        writeLine(err, "                 [--standalone-service] [--token-file <path>] [--lock-file <path>]");
         writeLine(err, "                 [--warmup-exit] [--no-daemon-file] [--no-session]");
         writeLine(err, "                 [--fleet-center <url>] [--fleet-token <token>] [--fleet-node-id <id>] [--fleet-tags a,b]");
         writeLine(err, "                 [--fleet-poll-ms 3000] [--fleet-worktree=true|false]");

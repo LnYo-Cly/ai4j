@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 mod proxy_config;
+mod standalone_service;
 mod updater;
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
@@ -49,6 +50,11 @@ pub struct DaemonInfo {
     pub bundled_jre: bool,
     pub java_major_version: Option<u32>,
     pub last_error: Option<String>,
+    pub auth_token: Option<String>,
+    pub lifecycle_mode: standalone_service::HostLifecycleMode,
+    pub detached: bool,
+    pub token_path: Option<String>,
+    pub lock_path: Option<String>,
 }
 
 struct DaemonInner {
@@ -58,6 +64,11 @@ struct DaemonInner {
     bundled_jre: bool,
     java_major_version: Option<u32>,
     last_error: Option<String>,
+    auth_token: Option<String>,
+    lifecycle_mode: standalone_service::HostLifecycleMode,
+    detached: bool,
+    token_path: Option<String>,
+    lock_path: Option<String>,
 }
 
 impl Default for DaemonInner {
@@ -69,6 +80,11 @@ impl Default for DaemonInner {
             bundled_jre: false,
             java_major_version: None,
             last_error: None,
+            auth_token: None,
+            lifecycle_mode: standalone_service::HostLifecycleMode::DesktopManaged,
+            detached: false,
+            token_path: None,
+            lock_path: None,
         }
     }
 }
@@ -79,15 +95,103 @@ pub struct DaemonProcessState {
 
 impl DaemonProcessState {
     pub fn new() -> Self {
+        let initial_mode = standalone_service::default_ai4j_dir()
+            .map(|dir| standalone_service::load_lifecycle_mode(&dir))
+            .unwrap_or_default();
+        let mut inner = DaemonInner::default();
+        inner.lifecycle_mode = initial_mode;
         Self {
-            inner: Mutex::new(DaemonInner::default()),
+            inner: Mutex::new(inner),
         }
     }
 
-    pub fn start(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
-        self.stop();
+    pub fn lifecycle_mode(&self) -> standalone_service::HostLifecycleMode {
+        self.inner
+            .lock()
+            .map(|g| g.lifecycle_mode)
+            .unwrap_or_default()
+    }
 
-        let port = pick_daemon_port()?;
+    pub fn set_lifecycle_mode(
+        &self,
+        mode: standalone_service::HostLifecycleMode,
+    ) -> Result<(), String> {
+        let ai4j_dir = standalone_service::default_ai4j_dir()?;
+        standalone_service::save_lifecycle_mode(&ai4j_dir, mode)?;
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.lifecycle_mode = mode;
+            if mode == standalone_service::HostLifecycleMode::StandaloneLocalService {
+                guard.detached = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn start(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
+        let ai4j_dir = standalone_service::default_ai4j_dir()?;
+        let mode = standalone_service::load_lifecycle_mode(&ai4j_dir);
+        let token_path = standalone_service::token_file_path(&ai4j_dir);
+        let lock_path = standalone_service::lock_file_path(&ai4j_dir);
+        let persistent_token = standalone_service::ensure_persistent_token(&token_path)?;
+        let app_version = app.package_info().version.to_string();
+
+        if mode == standalone_service::HostLifecycleMode::StandaloneLocalService {
+            let discovered = standalone_service::discover_lock_with_probes(
+                &ai4j_dir,
+                &app_version,
+                standalone_service::is_pid_alive,
+                probe_health_endpoint,
+            );
+            if discovered.found && discovered.alive && discovered.healthy {
+                if let Some(lock) = discovered.lock.clone() {
+                    let active_token = discovered
+                        .auth_token
+                        .clone()
+                        .unwrap_or_else(|| persistent_token.clone());
+                    if discovered.upgrade_required {
+                        let _ = standalone_service::request_graceful_shutdown_for_upgrade(
+                            lock.port,
+                            &active_token,
+                        );
+                        std::thread::sleep(Duration::from_millis(600));
+                    } else {
+                        if let Ok(mut guard) = self.inner.lock() {
+                            guard.child = None;
+                            guard.port = lock.port;
+                            guard.ready = true;
+                            guard.last_error = None;
+                            guard.auth_token = Some(active_token.clone());
+                            guard.lifecycle_mode = mode;
+                            guard.detached = true;
+                            guard.token_path = Some(lock.token_path.clone());
+                            guard.lock_path = Some(discovered.lock_path.clone());
+                        }
+                        return Ok(DaemonInfo {
+                            url: lock.url,
+                            port: lock.port,
+                            running: true,
+                            ready: true,
+                            bundled_jre: false,
+                            java_major_version: None,
+                            last_error: None,
+                            auth_token: Some(active_token),
+                            lifecycle_mode: mode,
+                            detached: true,
+                            token_path: Some(lock.token_path),
+                            lock_path: Some(discovered.lock_path),
+                        });
+                    }
+                }
+            }
+        } else {
+            self.stop_managed_child();
+        }
+
+        let port = if mode == standalone_service::HostLifecycleMode::StandaloneLocalService {
+            pick_standalone_port()?
+        } else {
+            pick_daemon_port()?
+        };
         let (java_path_raw, bundled_jre) = resolve_java_binary(app)
             .ok_or_else(|| "Unable to locate bundled JRE or system Java executable".to_string())?;
         let jar_path_raw = resolve_cli_jar(app)
@@ -95,44 +199,44 @@ impl DaemonProcessState {
         let java_path = normalize_windows_path(java_path_raw);
         let jar_path = normalize_windows_path(jar_path_raw);
         let java_major_version = detect_java_major_version(&java_path);
+        let workspace_dir = resolve_default_workspace().map(normalize_windows_path);
 
         let mut cmd = Command::new(&java_path);
         apply_optimal_jvm_flags(&mut cmd, java_major_version, &jar_path);
-        cmd.arg("-jar")
-            .arg(&jar_path)
-            .arg("serve")
-            .arg("--host")
-            .arg("127.0.0.1")
-            .arg("--port")
-            .arg(port.to_string());
-
-        if let Some(workspace_dir) = resolve_default_workspace() {
-            let normalized_ws = normalize_windows_path(workspace_dir);
-            cmd.arg("--workspace").arg(&normalized_ws);
-            cmd.current_dir(&normalized_ws);
+        // SECURITY MANDATE (T25): Never pass `--no-auth`. Always pass `--token-file` and `--lock-file`.
+        let launch_args = standalone_service::build_daemon_launch_args(
+            mode,
+            &jar_path,
+            "127.0.0.1",
+            port,
+            workspace_dir.as_deref(),
+            &token_path,
+            &lock_path,
+        );
+        for arg in &launch_args {
+            cmd.arg(arg);
         }
-
+        if let Some(ws) = workspace_dir.as_deref() {
+            cmd.current_dir(ws);
+        }
         if let Some(rg_path_raw) = resolve_ripgrep_binary(app) {
             let rg_path = normalize_windows_path(rg_path_raw);
             cmd.env("AI4J_RG_PATH", &rg_path);
         }
-
-        // Bind strictly to 127.0.0.1; allow passwordless local desktop access unless a token is explicitly configured.
-        if env::var("AI4J_SERVE_TOKEN")
-            .map(|v| v.trim().is_empty())
-            .unwrap_or(true)
-        {
-            cmd.arg("--no-auth");
-        }
+        cmd.env("AI4J_APP_VERSION", &app_version);
 
         let (stdout_cfg, stderr_cfg) = open_sidecar_log_stdio();
         cmd.stdin(Stdio::null())
             .stdout(stdout_cfg)
             .stderr(stderr_cfg);
 
-        #[cfg(target_os = "windows")]
-        {
-            cmd.creation_flags(CREATE_NO_WINDOW);
+        if mode == standalone_service::HostLifecycleMode::StandaloneLocalService {
+            standalone_service::configure_detached_command(&mut cmd);
+        } else {
+            #[cfg(target_os = "windows")]
+            {
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
         }
 
         let child = cmd.spawn().map_err(|err| {
@@ -147,22 +251,49 @@ impl DaemonProcessState {
             }
             msg
         })?;
+        let spawned_pid = child.id();
+        let is_detached = mode == standalone_service::HostLifecycleMode::StandaloneLocalService;
+
+        let lock_record = standalone_service::DaemonLockFile {
+            url: format!("http://127.0.0.1:{}", port),
+            port,
+            pid: spawned_pid,
+            mode,
+            token_path: token_path.to_string_lossy().to_string(),
+            started_at: standalone_service::now_epoch_millis(),
+            version: app_version,
+        };
+        let _ = standalone_service::write_lock_file_atomic(&lock_path, &lock_record);
 
         {
             let mut guard = self
                 .inner
                 .lock()
                 .map_err(|_| "Daemon state lock poisoned".to_string())?;
-            guard.child = Some(child);
+            guard.child = if is_detached { None } else { Some(child) };
             guard.port = port;
             guard.ready = false;
             guard.bundled_jre = bundled_jre;
             guard.java_major_version = java_major_version;
             guard.last_error = None;
+            guard.auth_token = Some(persistent_token.clone());
+            guard.lifecycle_mode = mode;
+            guard.detached = is_detached;
+            guard.token_path = Some(token_path.to_string_lossy().to_string());
+            guard.lock_path = Some(lock_path.to_string_lossy().to_string());
         }
 
-        let healthy = self.wait_for_health(port, HEALTH_POLL_TIMEOUT);
-        let running = healthy || self.is_child_alive();
+        let healthy = if is_detached {
+            wait_for_detached_health(spawned_pid, port, HEALTH_POLL_TIMEOUT)
+        } else {
+            self.wait_for_health(port, HEALTH_POLL_TIMEOUT)
+        };
+        let running = healthy
+            || if is_detached {
+                standalone_service::is_pid_alive(spawned_pid)
+            } else {
+                self.is_child_alive()
+            };
         if let Ok(mut guard) = self.inner.lock() {
             guard.ready = healthy;
             if !healthy {
@@ -186,15 +317,34 @@ impl DaemonProcessState {
             } else {
                 Some("Health check timed out".to_string())
             },
+            auth_token: Some(persistent_token),
+            lifecycle_mode: mode,
+            detached: is_detached,
+            token_path: Some(token_path.to_string_lossy().to_string()),
+            lock_path: Some(lock_path.to_string_lossy().to_string()),
         })
     }
 
     pub fn restart(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
-        self.stop();
+        if self.lifecycle_mode() == standalone_service::HostLifecycleMode::StandaloneLocalService {
+            if let Ok(guard) = self.inner.lock() {
+                if guard.port > 0 {
+                    if let Some(tok) = guard.auth_token.as_deref() {
+                        let _ = standalone_service::request_graceful_shutdown_for_upgrade(
+                            guard.port, tok,
+                        );
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(400));
+        } else {
+            self.stop_managed_child();
+        }
         self.start(app)
     }
 
-    pub fn stop(&self) {
+    /// Terminate only a desktop-managed child process.
+    pub fn stop_managed_child(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.ready = false;
             if let Some(mut child) = guard.child.take() {
@@ -202,6 +352,26 @@ impl DaemonProcessState {
                 let _ = child.wait();
             }
         }
+    }
+
+    /// Invoked when the desktop application exits.
+    /// NEVER kills a detached `standalone_local_service` daemon.
+    pub fn stop_for_desktop_exit(&self) {
+        let should_stop = self
+            .inner
+            .lock()
+            .map(|g| {
+                g.lifecycle_mode == standalone_service::HostLifecycleMode::DesktopManaged
+                    && !g.detached
+            })
+            .unwrap_or(false);
+        if should_stop {
+            self.stop_managed_child();
+        }
+    }
+
+    pub fn stop(&self) {
+        self.stop_for_desktop_exit();
     }
 
     pub fn info(&self) -> DaemonInfo {
@@ -216,26 +386,35 @@ impl DaemonProcessState {
                     bundled_jre: false,
                     java_major_version: None,
                     last_error: Some("Daemon state lock poisoned".to_string()),
+                    auth_token: None,
+                    lifecycle_mode: standalone_service::HostLifecycleMode::DesktopManaged,
+                    detached: false,
+                    token_path: None,
+                    lock_path: None,
                 };
             }
         };
 
-        let running = match guard.child.as_mut() {
-            Some(child) => match child.try_wait() {
-                Ok(None) => true,
-                Ok(Some(_)) => {
-                    guard.child = None;
+        let running = if guard.detached {
+            guard.port > 0 && probe_health_endpoint(guard.port)
+        } else {
+            match guard.child.as_mut() {
+                Some(child) => match child.try_wait() {
+                    Ok(None) => true,
+                    Ok(Some(_)) => {
+                        guard.child = None;
+                        guard.ready = false;
+                        false
+                    }
+                    Err(_) => {
+                        guard.ready = false;
+                        false
+                    }
+                },
+                None => {
                     guard.ready = false;
                     false
                 }
-                Err(_) => {
-                    guard.ready = false;
-                    false
-                }
-            },
-            None => {
-                guard.ready = false;
-                false
             }
         };
 
@@ -249,10 +428,15 @@ impl DaemonProcessState {
             url,
             port: guard.port,
             running,
-            ready: running && guard.ready,
+            ready: running && (guard.ready || guard.detached),
             bundled_jre: guard.bundled_jre,
             java_major_version: guard.java_major_version,
             last_error: guard.last_error.clone(),
+            auth_token: guard.auth_token.clone(),
+            lifecycle_mode: guard.lifecycle_mode,
+            detached: guard.detached,
+            token_path: guard.token_path.clone(),
+            lock_path: guard.lock_path.clone(),
         }
     }
 
@@ -278,6 +462,38 @@ impl DaemonProcessState {
         }
         false
     }
+}
+
+fn wait_for_detached_health(pid: u32, port: u16, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if !standalone_service::is_pid_alive(pid) {
+            return false;
+        }
+        if probe_health_endpoint(port) {
+            return true;
+        }
+        std::thread::sleep(HEALTH_POLL_INTERVAL);
+    }
+    false
+}
+
+fn pick_standalone_port() -> Result<u16, String> {
+    if let Ok(raw) = env::var("AI4J_DAEMON_PORT") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let parsed = trimmed
+                .parse::<u16>()
+                .map_err(|_| format!("Invalid AI4J_DAEMON_PORT value: {}", trimmed))?;
+            if parsed > 0 {
+                return Ok(parsed);
+            }
+        }
+    }
+    if TcpListener::bind(("127.0.0.1", standalone_service::DEFAULT_STANDALONE_PORT)).is_ok() {
+        return Ok(standalone_service::DEFAULT_STANDALONE_PORT);
+    }
+    pick_daemon_port()
 }
 
 impl Default for DaemonProcessState {
@@ -759,6 +975,144 @@ fn restart_daemon(
     state.restart(&app)
 }
 
+fn build_service_descriptor_spec(
+    app: &AppHandle,
+    ai4j_dir: &Path,
+) -> standalone_service::ServiceDescriptorSpec {
+    let java_path = resolve_java_binary(app)
+        .map(|(p, _)| normalize_windows_path(p).to_string_lossy().to_string())
+        .unwrap_or_else(|| java_executable_name().to_string());
+    let jar_path = resolve_cli_jar(app)
+        .map(|p| normalize_windows_path(p).to_string_lossy().to_string())
+        .unwrap_or_else(|| {
+            ai4j_dir
+                .join("runtime")
+                .join("ai4j-cli.jar")
+                .to_string_lossy()
+                .to_string()
+        });
+    let workspace_dir = resolve_default_workspace()
+        .map(|p| normalize_windows_path(p).to_string_lossy().to_string());
+    standalone_service::ServiceDescriptorSpec {
+        java_path,
+        jar_path,
+        workspace_dir,
+        host: "127.0.0.1".to_string(),
+        port: standalone_service::DEFAULT_STANDALONE_PORT,
+        token_path: standalone_service::token_file_path(ai4j_dir)
+            .to_string_lossy()
+            .to_string(),
+        lock_path: standalone_service::lock_file_path(ai4j_dir)
+            .to_string_lossy()
+            .to_string(),
+        log_path: ai4j_dir
+            .join("standalone-daemon.log")
+            .to_string_lossy()
+            .to_string(),
+    }
+}
+
+#[tauri::command]
+fn get_host_lifecycle_mode(
+    app: AppHandle,
+    state: State<'_, DaemonProcessState>,
+) -> Result<standalone_service::HostLifecycleConfig, String> {
+    let ai4j_dir = standalone_service::default_ai4j_dir()?;
+    let mode = state.lifecycle_mode();
+    let platform = standalone_service::current_platform_name().to_string();
+    let spec = build_service_descriptor_spec(&app, &ai4j_dir);
+    let preview = standalone_service::build_service_descriptor(
+        &platform,
+        &ai4j_dir.join("service"),
+        &spec,
+    )?;
+    Ok(standalone_service::HostLifecycleConfig {
+        mode,
+        platform,
+        token_path: spec.token_path,
+        lock_path: spec.lock_path,
+        supported_modes: vec![
+            standalone_service::HostLifecycleMode::DesktopManaged
+                .as_str()
+                .to_string(),
+            standalone_service::HostLifecycleMode::StandaloneLocalService
+                .as_str()
+                .to_string(),
+        ],
+        never_passes_no_auth: true,
+        descriptor_preview: preview,
+    })
+}
+
+#[tauri::command]
+fn set_host_lifecycle_mode(
+    app: AppHandle,
+    state: State<'_, DaemonProcessState>,
+    mode: String,
+) -> Result<standalone_service::HostLifecycleConfig, String> {
+    let parsed = standalone_service::HostLifecycleMode::parse(&mode)?;
+    state.set_lifecycle_mode(parsed)?;
+    get_host_lifecycle_mode(app, state)
+}
+
+#[tauri::command]
+fn get_quit_impact_summary(
+    state: State<'_, DaemonProcessState>,
+) -> standalone_service::QuitImpactSummary {
+    let info = state.info();
+    let (active_run_count, impacted_schedules) = if info.running && info.port > 0 {
+        standalone_service::query_daemon_quit_impact(info.port, info.auth_token.as_deref())
+            .unwrap_or((0, Vec::new()))
+    } else {
+        (0, Vec::new())
+    };
+    standalone_service::build_quit_impact_summary(
+        info.lifecycle_mode,
+        info.running,
+        active_run_count,
+        impacted_schedules,
+    )
+}
+
+#[tauri::command]
+fn install_standalone_service_descriptor(
+    app: AppHandle,
+    platform: Option<String>,
+    install_dir: Option<String>,
+) -> Result<standalone_service::InstalledServiceDescriptor, String> {
+    let ai4j_dir = standalone_service::default_ai4j_dir()?;
+    let token_path = standalone_service::token_file_path(&ai4j_dir);
+    let _ = standalone_service::ensure_persistent_token(&token_path)?;
+    let target_platform = platform
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| standalone_service::current_platform_name().to_string());
+    let target_dir = install_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ai4j_dir.join("service"));
+    let spec = build_service_descriptor_spec(&app, &ai4j_dir);
+    standalone_service::write_service_descriptor(&target_platform, &target_dir, &spec)
+}
+
+#[tauri::command]
+fn discover_standalone_daemon_lock(
+    app: AppHandle,
+) -> Result<standalone_service::StandaloneLockDiscovery, String> {
+    let ai4j_dir = standalone_service::default_ai4j_dir()?;
+    let app_version = app.package_info().version.to_string();
+    Ok(standalone_service::discover_lock_with_probes(
+        &ai4j_dir,
+        &app_version,
+        standalone_service::is_pid_alive,
+        probe_health_endpoint,
+    ))
+}
+
 #[tauri::command]
 fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
@@ -976,7 +1330,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "quit" => {
                 mark_quitting();
                 if let Some(state) = app.try_state::<DaemonProcessState>() {
-                    state.stop();
+                    state.stop_for_desktop_exit();
                 }
                 app.exit(0);
             }
@@ -1014,6 +1368,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_daemon_info,
             restart_daemon,
+            get_host_lifecycle_mode,
+            set_host_lifecycle_mode,
+            get_quit_impact_summary,
+            install_standalone_service_descriptor,
+            discover_standalone_daemon_lock,
             window_minimize,
             window_toggle_maximize,
             window_is_maximized,
@@ -1066,7 +1425,7 @@ pub fn run() {
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<DaemonProcessState>() {
-                state.stop();
+                state.stop_for_desktop_exit();
             }
         }
         _ => {}
@@ -1142,5 +1501,21 @@ mod tests {
         assert!((clamp_zoom_factor(2.5) - 1.5).abs() < 1e-9);
         assert!((clamp_zoom_factor(f64::NAN) - 1.0).abs() < 1e-9);
         assert!((clamp_zoom_factor(f64::INFINITY) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stop_for_desktop_exit_preserves_detached_standalone_service() {
+        let state = DaemonProcessState::new();
+        {
+            let mut guard = state.inner.lock().expect("lock");
+            guard.lifecycle_mode = standalone_service::HostLifecycleMode::StandaloneLocalService;
+            guard.detached = true;
+            guard.port = 18080;
+            guard.ready = true;
+        }
+        state.stop_for_desktop_exit();
+        let guard = state.inner.lock().expect("lock");
+        assert!(guard.ready, "detached standalone service must not be stopped on desktop exit");
+        assert!(guard.detached);
     }
 }

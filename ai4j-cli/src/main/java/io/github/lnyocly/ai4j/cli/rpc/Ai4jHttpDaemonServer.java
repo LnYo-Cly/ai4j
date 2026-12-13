@@ -102,7 +102,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private volatile GitHubPreviewService gitHubPreviewService;
     private volatile HarnessMeshRoutes meshRoutes;
     private volatile HarnessHubRoutes hubRoutes;
-    private volatile HarnessCenterBindingRoutes centerBindingRoutes;
+    private volatile HarnessCenterBindingRoutes centerBindingRoutes; private volatile HarnessHostLifecycleRoutes hostLifecycleRoutes;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final PromptIdempotencyTracker promptIdempotency = new PromptIdempotencyTracker();
@@ -218,7 +218,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.meshRoutes = new HarnessMeshRoutes(this.env);
-        this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome);
+        this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.hostLifecycleRoutes = HarnessHostLifecycleRoutes.createDefault(this.daemonInfoFile, ai4jHome);
         this.hubRoutes = new HarnessHubRoutes(this.env, this.defaultWorkspace, new HarnessHubProcessManager.LocalEdgeRegistrar() {
             @Override
             public boolean registerLocalEdge(String hubUrl, String nodeId, List<String> tags) {
@@ -232,7 +232,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
     void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
     void setHubRoutes(HarnessHubRoutes routes) { if (routes != null) { this.hubRoutes = routes; } }
-    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } }
+    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { this.hostLifecycleRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
     public ChannelLongConnectionManager getChannelLongConnectionManager() { return channelLongConnectionManager; }
@@ -457,6 +457,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 return;
             }
             if (req.path.startsWith("/harness/center/")) { HarnessCenterBindingRoutes.Response cbr = centerBindingRoutes.handleHttp(req.method, req.path, req.query, parseJsonBody(req.body), Paths.get(req.headers.getOrDefault("x-ai4j-workspace", defaultWorkspace.toString()))); writeJsonResponse(rawOut, cbr.status, cbr.statusText, cbr.payload, requestOrigin); return; }
+            if (req.path.startsWith("/harness/host/") || "/harness/schedules".equals(req.path) || req.path.startsWith("/harness/schedules/")) { HarnessHostLifecycleRoutes.Response hlr = hostLifecycleRoutes.handleHttp(req.method, req.path, req.query, parseJsonBody(req.body)); writeJsonResponse(rawOut, hlr.status, hlr.statusText, hlr.payload, requestOrigin); return; }
             if ("GET".equalsIgnoreCase(req.method) && "/remote/status".equals(req.path)) {
                 writeJsonResponse(rawOut, 200, "OK",
                         mobileRemoteAccessService.getStatus(host, boundPort), requestOrigin);
@@ -1564,21 +1565,21 @@ public class Ai4jHttpDaemonServer implements Closeable {
         String authHeader = req.headers.get("authorization");
         if (authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
             String bearer = authHeader.substring(7).trim();
-            if (authToken.equals(bearer) || mobileRemoteAccessService.validateDeviceToken(bearer, remoteAddr)) {
+            if (StandaloneDaemonAuthSupport.constantTimeEquals(authToken, bearer) || mobileRemoteAccessService.validateDeviceToken(bearer, remoteAddr)) {
                 return true;
             }
         }
         String headerToken = req.headers.get(HEADER_TOKEN);
         if (headerToken != null) {
             String trimmed = headerToken.trim();
-            if (authToken.equals(trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr)) {
+            if (StandaloneDaemonAuthSupport.constantTimeEquals(authToken, trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr)) {
                 return true;
             }
         }
         String queryToken = req.query.get("token");
         if (queryToken != null) {
             String trimmed = queryToken.trim();
-            return authToken.equals(trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr);
+            return StandaloneDaemonAuthSupport.constantTimeEquals(authToken, trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr);
         }
         return false;
     }
