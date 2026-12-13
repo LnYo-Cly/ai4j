@@ -28,6 +28,7 @@ import io.github.lnyocly.ai4j.harness.TaskStatus;
 import io.github.lnyocly.ai4j.harness.WitnessRequest;
 import io.github.lnyocly.ai4j.harness.WitnessResult;
 import io.github.lnyocly.ai4j.harness.WitnessRunner;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -99,9 +100,35 @@ public class PeerContinuationAndFrozenContractTest {
         ExecutionRecord exec = gateway.createExecution(HarnessExecutionSpec.builder()
                 .taskId(task.getTaskId())
                 .scopeKey("peer-scope")
+                .agentId(peerA.getId())
                 .build(), peerA);
         exec = gateway.claimExecution(exec.getExecutionId(), "worker-alpha", 60_000L);
         long initialFencing = exec.getFencingToken();
+
+        // 0. Non-steward peer MUST be rejected on both checkpoint() and handoff() before initial checkpoint (F-01)
+        try {
+            peerService.checkpoint(PeerContinuationService.CheckpointRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(0L)
+                    .wipCommitSha("0000000")
+                    .summary("Unauthorized peer checkpoint")
+                    .build(), peerB);
+            Assert.fail("Non-steward peer must be rejected on checkpoint()");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
+        try {
+            peerService.handoff(PeerContinuationService.HandoffRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(0L)
+                    .toActor(peerB)
+                    .wipCommitSha("0000000")
+                    .summary("Unauthorized peer handoff attempt")
+                    .build(), peerB);
+            Assert.fail("Non-steward peer must be rejected on handoff()");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
 
         // 1. Checkpoint at epoch 0 -> 1
         ContinuationPacketRecord cp = peerService.checkpoint(PeerContinuationService.CheckpointRequest.builder()
@@ -117,6 +144,31 @@ public class PeerContinuationAndFrozenContractTest {
         Assert.assertEquals(1L, cp.getStewardshipEpoch());
         Assert.assertEquals(ContinuationPacketRecord.Status.CHECKPOINTED, cp.getStatus());
         Assert.assertEquals("2222222", cp.getWipCommitSha());
+
+        // 1b. Non-steward peer MUST be rejected after stewardship is established on peerA (F-01)
+        try {
+            peerService.checkpoint(PeerContinuationService.CheckpointRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(1L)
+                    .wipCommitSha("2222223")
+                    .summary("Unauthorized checkpoint after epoch 1")
+                    .build(), peerB);
+            Assert.fail("Non-steward peer must be rejected on checkpoint()");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
+        try {
+            peerService.handoff(PeerContinuationService.HandoffRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(1L)
+                    .toActor(peerB)
+                    .wipCommitSha("2222223")
+                    .summary("Unauthorized handoff after epoch 1")
+                    .build(), peerB);
+            Assert.fail("Non-steward peer must be rejected on handoff()");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
 
         // 2. Stale expectedStewardshipEpoch MUST be fenced
         try {
@@ -186,6 +238,31 @@ public class PeerContinuationAndFrozenContractTest {
             Assert.assertEquals(PeerContinuationService.ERROR_PACKET_NOT_PENDING, expected.getErrorCode());
         }
 
+        // 5b. Zombie peerA (no longer steward after peerB accepted) MUST be rejected on checkpoint() & handoff() (F-01)
+        try {
+            peerService.checkpoint(PeerContinuationService.CheckpointRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(3L)
+                    .wipCommitSha("4444444")
+                    .summary("Zombie peerA checkpoint")
+                    .build(), peerA);
+            Assert.fail("Zombie peerA must be rejected on checkpoint() once peerB holds stewardship");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
+        try {
+            peerService.handoff(PeerContinuationService.HandoffRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(3L)
+                    .toActor(peerA)
+                    .wipCommitSha("4444444")
+                    .summary("Zombie peerA self-handoff bypass attempt")
+                    .build(), peerA);
+            Assert.fail("Zombie peerA must be rejected on handoff() to prevent bypassing forceTakeover()");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
+
         // 6. forceTakeover rejects agents and unconfirmed humans
         try {
             peerService.forceTakeover(PeerContinuationService.ForceTakeoverRequest.builder()
@@ -226,6 +303,55 @@ public class PeerContinuationAndFrozenContractTest {
         Assert.assertEquals("worker-recovery", takenOver.getWorkerId());
         Assert.assertEquals(human.getId(), takenOver.getConfirmedByHuman().getId());
         Assert.assertTrue(takenOver.getFencingToken() > accepted.getFencingToken());
+
+        // 8. After forceTakeover -> peerA is steward again; zombie peerB is rejected while peerA can checkpoint
+        try {
+            peerService.handoff(PeerContinuationService.HandoffRequest.builder()
+                    .executionId(exec.getExecutionId())
+                    .expectedStewardshipEpoch(4L)
+                    .wipCommitSha("5555555")
+                    .summary("Zombie peerB handoff after forceTakeover")
+                    .build(), peerB);
+            Assert.fail("Former steward peerB must be rejected after human forceTakeover");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
+        ContinuationPacketRecord recoveredCp = peerService.checkpoint(PeerContinuationService.CheckpointRequest.builder()
+                .executionId(exec.getExecutionId())
+                .expectedStewardshipEpoch(4L)
+                .wipCommitSha("5555556")
+                .summary("New steward peerA checkpoint after recovery")
+                .build(), peerA);
+        Assert.assertEquals(4L, recoveredCp.getStewardshipEpoch());
+        Assert.assertEquals(peerA.getId(), recoveredCp.getStewardActor().getId());
+
+        // 9. Unclaimed execution (no steward/worker/agent yet): agent rejected, explicit human owner allowed
+        TaskRecord unclaimedTask = gateway.createTask(HarnessTaskSpec.builder()
+                .scopeKey("peer-scope")
+                .title("Unclaimed task for steward check")
+                .build(), human);
+        ExecutionRecord unclaimedExec = gateway.createExecution(HarnessExecutionSpec.builder()
+                .taskId(unclaimedTask.getTaskId())
+                .scopeKey("peer-scope")
+                .build(), human);
+        try {
+            peerService.handoff(PeerContinuationService.HandoffRequest.builder()
+                    .executionId(unclaimedExec.getExecutionId())
+                    .expectedStewardshipEpoch(0L)
+                    .wipCommitSha("6666666")
+                    .summary("Unassigned agent handoff attempt")
+                    .build(), peerB);
+            Assert.fail("Unassigned agent must not hand off an unclaimed execution");
+        } catch (HarnessAuthorizationException expected) {
+            Assert.assertEquals(PeerContinuationService.ERROR_STEWARD_OWNERSHIP_REQUIRED, expected.getErrorCode());
+        }
+        ContinuationPacketRecord humanInit = peerService.checkpoint(PeerContinuationService.CheckpointRequest.builder()
+                .executionId(unclaimedExec.getExecutionId())
+                .expectedStewardshipEpoch(0L)
+                .wipCommitSha("6666667")
+                .summary("Human owner initializes continuation")
+                .build(), human);
+        Assert.assertEquals(human.getId(), humanInit.getStewardActor().getId());
     }
 
     private void runFrozenContractAndMigrationFlow(HarnessStore store) {

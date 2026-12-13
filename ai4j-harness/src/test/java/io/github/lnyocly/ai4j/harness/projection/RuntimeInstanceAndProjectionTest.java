@@ -1,8 +1,10 @@
 package io.github.lnyocly.ai4j.harness.projection;
 
 import io.github.lnyocly.ai4j.harness.BlockerExplanation;
+import io.github.lnyocly.ai4j.harness.ContentPinnedConsentSpec;
 import io.github.lnyocly.ai4j.harness.EscalationRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
 import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
@@ -17,9 +19,14 @@ import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
 import io.github.lnyocly.ai4j.harness.MutationReceipt;
+import io.github.lnyocly.ai4j.harness.ReviewVerdict;
 import io.github.lnyocly.ai4j.harness.SqliteHarnessStoreFactory;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
+import io.github.lnyocly.ai4j.harness.WitnessRequest;
+import io.github.lnyocly.ai4j.harness.WitnessResult;
+import io.github.lnyocly.ai4j.harness.WitnessRunSpec;
+import io.github.lnyocly.ai4j.harness.WitnessRunner;
 import io.github.lnyocly.ai4j.harness.WorkRecord;
 import io.github.lnyocly.ai4j.harness.runtime.HostingCredentialRef;
 import io.github.lnyocly.ai4j.harness.runtime.RuntimeInstanceRecord;
@@ -198,7 +205,13 @@ public class RuntimeInstanceAndProjectionTest {
         Assert.assertEquals("HUMAN_ACTOR_REQUIRED", caps.get(CapabilityEvaluator.ACTION_CONSENT).getReasonCode());
 
         Assert.assertFalse(caps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
-        Assert.assertEquals("OPEN_ESCALATIONS", caps.get(CapabilityEvaluator.ACTION_COMPLETE).getReasonCode());
+        Assert.assertEquals("COMPLETION_ACTOR_FORBIDDEN", caps.get(CapabilityEvaluator.ACTION_COMPLETE).getReasonCode());
+
+        // Authorized human viewing the same task with open escalation sees OPEN_ESCALATIONS
+        TaskViewModel taskViewForHumanBlocked = projectionService.projectTask(task1.getTaskId(), human, true, false);
+        Map<String, CapabilityAvailability> humanBlockedCaps = indexCapabilities(taskViewForHumanBlocked.getCapabilities());
+        Assert.assertFalse(humanBlockedCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+        Assert.assertEquals("OPEN_ESCALATIONS", humanBlockedCaps.get(CapabilityEvaluator.ACTION_COMPLETE).getReasonCode());
 
         Assert.assertFalse(caps.get(CapabilityEvaluator.ACTION_SYNC).isAvailable());
         Assert.assertEquals("GIT_INDEX_LOCKED", caps.get(CapabilityEvaluator.ACTION_SYNC).getReasonCode());
@@ -311,6 +324,74 @@ public class RuntimeInstanceAndProjectionTest {
                 "TASK", "t_1", 2L, 1L, "k1", "ok");
         Assert.assertTrue(legacy.effectiveFacets().isDurable());
         Assert.assertEquals(7L, legacy.effectiveFacets().getRevision());
+
+        // 6. F-06: When ALL completion prerequisites are satisfied, Agent/Worker/Unknown MUST see complete unavailable,
+        //    while authorized Human/Owner sees complete available=true!
+        gateway.answerEscalation(esc1.getEscalationId(), "Enable strict mode", "yes", "Decided", human);
+        gateway.witnessRerun(WitnessRunSpec.builder()
+                .gateName("ci-check")
+                .taskId(task1.getTaskId())
+                .executionId(exec1.getExecutionId())
+                .submissionId(sub1.getSubmissionId())
+                .command("mvn test")
+                .build(), new WitnessRunner() {
+            @Override
+            public WitnessResult run(WitnessRequest request) {
+                return WitnessResult.builder()
+                        .exitCode(0)
+                        .passed(true)
+                        .output("OK")
+                        .summary("ci-check passed")
+                        .build();
+            }
+        }, human);
+        HarnessActor reviewer = HarnessActor.agent("agent-reviewer");
+        gateway.submitExecutionReview(ExecutionReviewSpec.builder()
+                .submissionId(sub1.getSubmissionId())
+                .submissionDigest(sub1.getSubmissionDigest())
+                .verdict(ReviewVerdict.APPROVED)
+                .rationale("Reviewed cleanly")
+                .build(), reviewer);
+        gateway.reviewConsent(ContentPinnedConsentSpec.builder()
+                .submissionId(sub1.getSubmissionId())
+                .submissionDigest(sub1.getSubmissionDigest())
+                .approved(true)
+                .rationale("Approved by human lead")
+                .build(), human);
+
+        Map<String, CapabilityAvailability> readyAgentCaps = indexCapabilities(
+                projectionService.projectTask(task1.getTaskId(), agent, false, false).getCapabilities());
+        Assert.assertFalse("Agent must NOT see complete as available",
+                readyAgentCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+        Assert.assertEquals("COMPLETION_ACTOR_FORBIDDEN",
+                readyAgentCaps.get(CapabilityEvaluator.ACTION_COMPLETE).getReasonCode());
+
+        Map<String, CapabilityAvailability> readyWorkerCaps = indexCapabilities(
+                projectionService.projectTask(task1.getTaskId(), HarnessActor.worker("worker-1"), false, false)
+                        .getCapabilities());
+        Assert.assertFalse("Worker must NOT see complete as available",
+                readyWorkerCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+        Assert.assertEquals("COMPLETION_ACTOR_FORBIDDEN",
+                readyWorkerCaps.get(CapabilityEvaluator.ACTION_COMPLETE).getReasonCode());
+
+        Map<String, CapabilityAvailability> readyUnknownCaps = indexCapabilities(
+                projectionService.projectTask(task1.getTaskId(), HarnessActor.unknown("spoofed"), false, false)
+                        .getCapabilities());
+        Assert.assertFalse("Unknown actor kind must fail closed on complete capability",
+                readyUnknownCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+        Assert.assertEquals("COMPLETION_ACTOR_FORBIDDEN",
+                readyUnknownCaps.get(CapabilityEvaluator.ACTION_COMPLETE).getReasonCode());
+
+        Map<String, CapabilityAvailability> readyHumanCaps = indexCapabilities(
+                projectionService.projectTask(task1.getTaskId(), human, false, false).getCapabilities());
+        Assert.assertTrue("Authorized human must see complete available=true when prerequisites are met",
+                readyHumanCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+
+        Map<String, CapabilityAvailability> readyOwnerCaps = indexCapabilities(
+                projectionService.projectTask(task1.getTaskId(), HarnessActor.owner("owner-1"), false, false)
+                        .getCapabilities());
+        Assert.assertTrue("Authorized owner must see complete available=true when prerequisites are met",
+                readyOwnerCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
     }
 
     private static Map<String, CapabilityAvailability> indexCapabilities(List<CapabilityAvailability> list) {

@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness.docsync;
 
+import io.github.lnyocly.ai4j.harness.DecisionClaim;
 import io.github.lnyocly.ai4j.harness.DecisionRecord;
 import io.github.lnyocly.ai4j.harness.DecisionStatus;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
@@ -11,6 +12,7 @@ import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
 import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
 import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
@@ -24,7 +26,9 @@ import io.github.lnyocly.ai4j.harness.RuleKind;
 import io.github.lnyocly.ai4j.harness.SqliteHarnessStoreFactory;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
+import io.github.lnyocly.ai4j.harness.TaskStatus;
 import io.github.lnyocly.ai4j.harness.WorkRecord;
+import io.github.lnyocly.ai4j.harness.WorkStatus;
 import io.github.lnyocly.ai4j.harness.audit.DeliveryCertificateRecord;
 import io.github.lnyocly.ai4j.harness.audit.HarnessAuditExporter;
 import io.github.lnyocly.ai4j.harness.runtime.HostingCredentialRef;
@@ -40,8 +44,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Verifies bidirectional Markdown {@link DocSyncService} (frontmatter protection vs
@@ -255,6 +262,73 @@ public class DocSyncAndPublicLedgerTest {
         Assert.assertEquals(DocSyncRecord.Status.CLEAN, overwritten.getResultingStatus());
         Assert.assertEquals("Local wins prose override.", gateway.getWork(work.getWorkId()).getGoal());
 
+        // F-03: Center-side frontmatter-only change (e.g. Task status/title update) MUST be detected as CENTER_MODIFIED (NOT CLEAN) and refresh frontmatter
+        TaskRecord fmTask = gateway.createTask(HarnessTaskSpec.builder()
+                .scopeKey("doc-scope")
+                .workId(work.getWorkId())
+                .title("Initial task title")
+                .goal("Initial task prose body")
+                .build(), human);
+        docSync.docMaterialize(docsRoot, "doc-scope", human);
+        Path fmTaskFile = docsRoot.resolve("tasks/" + PublicLedgerSanitizer.prefixedFileStem("task_", fmTask.getTaskId()) + ".md");
+        Assert.assertTrue(Files.isRegularFile(fmTaskFile));
+        Assert.assertTrue(readUtf8(fmTaskFile).contains("status: PLANNED"));
+
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            TaskRecord cur = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, fmTask.getTaskId(), TaskRecord.class);
+            TaskRecord updated = cur.toBuilder()
+                    .status(TaskStatus.IN_REVIEW)
+                    .title("Center updated task title")
+                    .version(cur.getVersion() + 1L)
+                    .build();
+            ctx.updateEntityOptimistic(
+                    HarnessEntityIndex.fromTask(ctx.getTenantId(), ctx.getHarnessId(), updated),
+                    cur.getVersion());
+            return null;
+        });
+
+        DocSyncModels.DocStatusReport fmStatus = docSync.docStatus(docsRoot, "doc-scope");
+        Assert.assertTrue("Center frontmatter change must increment centerModifiedCount",
+                fmStatus.getCenterModifiedCount() >= 1);
+        DocSyncModels.DocStatusEntry fmEntry = findStatusEntry(fmStatus, fmTask.getTaskId());
+        Assert.assertNotNull(fmEntry);
+        Assert.assertEquals("Center status/title change must report CENTER_MODIFIED, not CLEAN",
+                DocSyncRecord.Status.CENTER_MODIFIED, fmEntry.getStatus());
+
+        DocSyncModels.DocSyncResult fmPullRes = docSync.docSyncSubmit(docsRoot, "doc-scope", human);
+        Assert.assertTrue(fmPullRes.isClean());
+        Assert.assertEquals(1, fmPullRes.getPulledToLocalCount());
+        String refreshedTaskMd = readUtf8(fmTaskFile);
+        Assert.assertTrue("Refreshed frontmatter must show IN_REVIEW", refreshedTaskMd.contains("status: IN_REVIEW"));
+        Assert.assertTrue("Refreshed frontmatter must show updated title",
+                refreshedTaskMd.contains("title: Center updated task title"));
+        Assert.assertTrue("Authored prose must be preserved", refreshedTaskMd.contains("Initial task prose body"));
+        Assert.assertEquals(DocSyncRecord.Status.CLEAN,
+                findStatusEntry(docSync.docStatus(docsRoot, "doc-scope"), fmTask.getTaskId()).getStatus());
+
+        // F-03 disjoint Refresh-Region Policy: center updates frontmatter ONLY while local edits prose ONLY -> clean push + frontmatter refresh without clobbering prose
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            TaskRecord cur = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, fmTask.getTaskId(), TaskRecord.class);
+            TaskRecord updated = cur.toBuilder()
+                    .title("Center title while local edited prose")
+                    .version(cur.getVersion() + 1L)
+                    .build();
+            ctx.updateEntityOptimistic(
+                    HarnessEntityIndex.fromTask(ctx.getTenantId(), ctx.getHarnessId(), updated),
+                    cur.getVersion());
+            return null;
+        });
+        writeUtf8(fmTaskFile, refreshedTaskMd.replace("Initial task prose body", "Local authored prose preserved cleanly"));
+        DocSyncModels.DocSyncResult disjointRes = docSync.docSyncSubmit(docsRoot, "doc-scope", human);
+        Assert.assertTrue("Disjoint center frontmatter + local prose edits must not conflict", disjointRes.isClean());
+        Assert.assertEquals(1, disjointRes.getPushedToCenterCount());
+        String mergedTaskMd = readUtf8(fmTaskFile);
+        Assert.assertTrue(mergedTaskMd.contains("title: Center title while local edited prose"));
+        Assert.assertTrue(mergedTaskMd.contains("Local authored prose preserved cleanly"));
+        TaskRecord centerTaskAfterMerge = gateway.getTask(fmTask.getTaskId());
+        Assert.assertEquals("Center title while local edited prose", centerTaskAfterMerge.getTitle());
+        Assert.assertEquals("Local authored prose preserved cleanly", centerTaskAfterMerge.getPlan());
+
         // ---- 2. .git/index.lock pause & resume (Guardrail #6) ----
         Path gitDir = docsRoot.resolve(".git");
         Files.createDirectories(gitDir);
@@ -342,9 +416,101 @@ public class DocSyncAndPublicLedgerTest {
             Assert.assertEquals(0, secondImport.getImportedCount());
             Assert.assertEquals(0, secondImport.getUpdatedCount());
             Assert.assertEquals(5, secondImport.getUnchangedCount());
+
+            // F-02: Importing an UPDATED public Work, Decision, and Fact MUST preserve non-public local fields (taskIds, claims, evidenceIds, metadata)!
+            freshGw.incrementalStore().inWriteTransaction(ctx -> {
+                WorkRecord localWork = ctx.getEntityAs(HarnessEntityIndex.TYPE_WORK, work.getWorkId(), WorkRecord.class);
+                Map<String, Object> localWorkMeta = new LinkedHashMap<String, Object>();
+                localWorkMeta.put("localOwnerTeam", "platform-core");
+                WorkRecord enrichedWork = localWork.toBuilder()
+                        .taskIds(Arrays.asList("task_local_1", "task_local_2"))
+                        .metadata(localWorkMeta)
+                        .build();
+                ctx.upsertEntity(HarnessEntityIndex.fromWork(ctx.getTenantId(), ctx.getHarnessId(), enrichedWork));
+
+                DecisionRecord localDec = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_DECISION, decision.getDecisionId(), DecisionRecord.class);
+                DecisionClaim localClaim = DecisionClaim.builder()
+                        .claimId("claim_local_1")
+                        .statement("Per-ID files avoid merge conflicts")
+                        .falsifiableBy("Concurrent PR merge benchmark")
+                        .verificationMetric("0 merge conflicts")
+                        .build();
+                DecisionRecord enrichedDec = localDec.toBuilder()
+                        .taskId("task_local_1")
+                        .rejected(Collections.singletonList("Single monolithic ledger file"))
+                        .claims(Collections.singletonList(localClaim))
+                        .factIds(Collections.singletonList("fact_local_ref"))
+                        .evidenceIds(Arrays.asList("ev_local_1", "ev_local_2"))
+                        .build();
+                ctx.upsertEntity(HarnessEntityIndex.fromDecision(ctx.getTenantId(), ctx.getHarnessId(), enrichedDec));
+
+                FactRecord localFact = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_FACT, fact.getFactId(), FactRecord.class);
+                FactRecord enrichedFact = localFact.toBuilder()
+                        .taskId("task_local_1")
+                        .evidenceIds(Collections.singletonList("ev_fact_local_1"))
+                        .build();
+                ctx.upsertEntity(HarnessEntityIndex.fromFact(ctx.getTenantId(), ctx.getHarnessId(), enrichedFact));
+                return null;
+            });
+
+            Path pubWorkFile = publicDir.resolve("works/work_oss/summary.md");
+            writeUtf8(pubWorkFile, readUtf8(pubWorkFile)
+                    .replace("title: Open Source Release", "title: Open Source Release v2")
+                    .replace("Local wins prose override.", "Updated public roadmap goal v2."));
+            Path pubDecFile = publicDir.resolve("decisions/dec_arch_01.md");
+            writeUtf8(pubDecFile, readUtf8(pubDecFile)
+                    .replace("Updated prose rationale edited freely in IDE.", "Updated public rationale v2."));
+            Path pubFactFile = publicDir.resolve("facts/fact_env_01.md");
+            writeUtf8(pubFactFile, readUtf8(pubFactFile) + "\nAdditional public observation.\n");
+
+            PublicLedgerSyncService.PublicImportResult updatedImport =
+                    freshImportSync.importIntoStore(publicDir, human);
+            Assert.assertEquals(0, updatedImport.getImportedCount());
+            Assert.assertEquals(3, updatedImport.getUpdatedCount());
+            Assert.assertEquals(2, updatedImport.getUnchangedCount());
+
+            WorkRecord mergedWork = freshGw.getWork(work.getWorkId());
+            Assert.assertEquals("Open Source Release v2", mergedWork.getTitle());
+            Assert.assertEquals("Updated public roadmap goal v2.", mergedWork.getGoal());
+            Assert.assertEquals("Local WorkRecord.taskIds must be preserved on UPDATED import",
+                    Arrays.asList("task_local_1", "task_local_2"), mergedWork.getTaskIds());
+            Assert.assertEquals("platform-core", mergedWork.getMetadata().get("localOwnerTeam"));
+
+            DecisionRecord mergedDec = loadDecision(freshGw, decision.getDecisionId());
+            Assert.assertEquals("Updated public rationale v2.", mergedDec.getRationale());
+            Assert.assertEquals("task_local_1", mergedDec.getTaskId());
+            Assert.assertEquals("Local DecisionRecord.claims must be preserved on UPDATED import",
+                    1, mergedDec.getClaims().size());
+            Assert.assertEquals("claim_local_1", mergedDec.getClaims().get(0).getClaimId());
+            Assert.assertEquals("Local DecisionRecord.evidenceIds must be preserved on UPDATED import",
+                    Arrays.asList("ev_local_1", "ev_local_2"), mergedDec.getEvidenceIds());
+            Assert.assertEquals(Collections.singletonList("fact_local_ref"), mergedDec.getFactIds());
+            Assert.assertEquals(Collections.singletonList("Single monolithic ledger file"), mergedDec.getRejected());
+
+            FactRecord mergedFact = freshGw.incrementalStore()
+                    .getEntity(HarnessEntityIndex.TYPE_FACT, fact.getFactId())
+                    .decode(FactRecord.class);
+            Assert.assertTrue(mergedFact.getStatement().contains("Additional public observation."));
+            Assert.assertEquals("task_local_1", mergedFact.getTaskId());
+            Assert.assertEquals("Local FactRecord.evidenceIds must be preserved on UPDATED import",
+                    Collections.singletonList("ev_fact_local_1"), mergedFact.getEvidenceIds());
         } finally {
             freshSqlite.close();
         }
+    }
+
+    private static DocSyncModels.DocStatusEntry findStatusEntry(DocSyncModels.DocStatusReport report, String entityId) {
+        if (report == null || report.getEntries() == null) {
+            return null;
+        }
+        for (DocSyncModels.DocStatusEntry entry : report.getEntries()) {
+            if (entityId.equals(entry.getEntityId())) {
+                return entry;
+            }
+        }
+        return null;
     }
 
     private static DecisionRecord loadDecision(HarnessCommandGateway gateway, String decisionId) {

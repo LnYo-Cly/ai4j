@@ -27,6 +27,8 @@ import java.util.List;
  */
 public final class HarnessOfflineAuditVerifier {
 
+    public static final String ERROR_EMPTY_SLICE = "EMPTY_AUDIT_SLICE";
+
     public HarnessOfflineAuditVerifier() {
     }
 
@@ -89,7 +91,18 @@ public final class HarnessOfflineAuditVerifier {
                 }
             }
 
-            // 2. Raw-byte entriesDigest verification (detects any 1-byte tamper)
+            // 2. Raw-byte entriesDigest verification (detects any 1-byte tamper) and non-empty manifest guard
+            if (manifest.getEntryCount() <= 0) {
+                failures.add(ERROR_EMPTY_SLICE + ": slice[" + s + "] manifest entryCount must be > 0 (got "
+                        + manifest.getEntryCount() + ")");
+            }
+            if (manifest.getLastSeq() < manifest.getFirstSeq()) {
+                failures.add("slice[" + s + "] manifest lastSeq " + manifest.getLastSeq()
+                        + " precedes firstSeq " + manifest.getFirstSeq());
+            }
+            if (isBlank(manifest.getLastChainHash())) {
+                failures.add("slice[" + s + "] manifest missing lastChainHash");
+            }
             String computedEntriesDigest = HarnessDigests.sha256Hex(rawEntries);
             if (!safeEquals(computedEntriesDigest, manifest.getEntriesDigest())) {
                 failures.add("slice[" + s + "] entriesDigest mismatch: expected "
@@ -121,6 +134,9 @@ public final class HarnessOfflineAuditVerifier {
                 }
             }
 
+            if (entries.isEmpty()) {
+                failures.add(ERROR_EMPTY_SLICE + ": slice[" + s + "] entries JSONL contains zero audit records");
+            }
             if (entries.size() != manifest.getEntryCount()) {
                 failures.add("slice[" + s + "] entryCount mismatch: manifest="
                         + manifest.getEntryCount() + " actual=" + entries.size());
@@ -167,6 +183,9 @@ public final class HarnessOfflineAuditVerifier {
                 if (!safeEquals(last.getChainHash(), manifest.getLastChainHash())) {
                     failures.add("slice[" + s + "] lastChainHash mismatch");
                 }
+            } else if (!safeEquals(manifest.getFirstPrevChainHash(), manifest.getLastChainHash())) {
+                failures.add("slice[" + s + "] forged lastChainHash on empty slice: expected "
+                        + manifest.getFirstPrevChainHash() + " got " + manifest.getLastChainHash());
             }
 
             // 4. Manifest rootHash verification

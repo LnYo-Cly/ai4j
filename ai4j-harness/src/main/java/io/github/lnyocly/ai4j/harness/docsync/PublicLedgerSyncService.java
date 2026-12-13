@@ -326,13 +326,30 @@ public class PublicLedgerSyncService {
             HarnessEntityRecord existing = ctx.getEntity(HarnessEntityIndex.TYPE_DECISION, id);
             if (existing != null) {
                 DecisionRecord cur = existing.decode(DecisionRecord.class);
-                if (cur != null && safe(cur.getQuestion()).equals(safe(incoming.getQuestion()))
-                        && safe(cur.getChosenOption()).equals(safe(incoming.getChosenOption()))
-                        && safe(cur.getRationale()).equals(safe(incoming.getRationale()))
-                        && cur.getStatus() == incoming.getStatus()) {
-                    return new ImportOutcome(ImportStatus.UNCHANGED, "DECISION:" + id);
+                if (cur != null) {
+                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                            && safe(cur.getQuestion()).equals(safe(incoming.getQuestion()))
+                            && safe(cur.getChosenOption()).equals(safe(incoming.getChosenOption()))
+                            && safe(cur.getRationale()).equals(safe(incoming.getRationale()))
+                            && cur.getStatus() == incoming.getStatus()) {
+                        return new ImportOutcome(ImportStatus.UNCHANGED, "DECISION:" + id);
+                    }
+                    DecisionRecord merged = cur.copy();
+                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setQuestion(incoming.getQuestion());
+                    merged.setChosenOption(incoming.getChosenOption());
+                    merged.setStatus(incoming.getStatus());
+                    merged.setRationale(incoming.getRationale());
+                    if (merged.getCreatedAtEpochMs() <= 0L) {
+                        merged.setCreatedAtEpochMs(incoming.getCreatedAtEpochMs());
+                    }
+                    merged.setAmendedBy(HarnessSupport.copyActor(actor));
+                    merged.setAmendedAtEpochMs(HarnessSupport.now());
+                    merged.setVersion(Math.max(cur.getVersion() + 1L, incoming.getVersion()));
+                    ctx.upsertEntity(HarnessEntityIndex.fromDecision(tenant, harnessId, merged));
+                    return new ImportOutcome(ImportStatus.UPDATED, "DECISION:" + id);
                 }
-                incoming.setVersion(Math.max(cur == null ? 1L : cur.getVersion() + 1L, incoming.getVersion()));
+                incoming.setVersion(Math.max(1L, incoming.getVersion()));
                 ctx.upsertEntity(HarnessEntityIndex.fromDecision(tenant, harnessId, incoming));
                 return new ImportOutcome(ImportStatus.UPDATED, "DECISION:" + id);
             }
@@ -358,10 +375,27 @@ public class PublicLedgerSyncService {
             HarnessEntityRecord existing = ctx.getEntity(HarnessEntityIndex.TYPE_RULE, id);
             if (existing != null) {
                 HarnessRule cur = existing.decode(HarnessRule.class);
-                if (cur != null && safe(cur.getPayload()).equals(safe(incoming.getPayload()))
-                        && cur.isEnabled() == incoming.isEnabled()
-                        && cur.getKind() == incoming.getKind()) {
-                    return new ImportOutcome(ImportStatus.UNCHANGED, "RULE:" + id);
+                if (cur != null) {
+                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                            && safe(cur.getDecisionId()).equals(safe(incoming.getDecisionId()))
+                            && safe(cur.getPreset()).equals(safe(incoming.getPreset()))
+                            && safe(cur.getPayload()).equals(safe(incoming.getPayload()))
+                            && cur.isEnabled() == incoming.isEnabled()
+                            && cur.getKind() == incoming.getKind()) {
+                        return new ImportOutcome(ImportStatus.UNCHANGED, "RULE:" + id);
+                    }
+                    HarnessRule merged = cur.copy();
+                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setDecisionId(incoming.getDecisionId());
+                    merged.setKind(incoming.getKind());
+                    merged.setPreset(incoming.getPreset());
+                    merged.setEnabled(incoming.isEnabled());
+                    merged.setPayload(incoming.getPayload());
+                    if (merged.getPromotedAtEpochMs() <= 0L) {
+                        merged.setPromotedAtEpochMs(incoming.getPromotedAtEpochMs());
+                    }
+                    ctx.upsertEntity(HarnessEntityIndex.fromRule(tenant, harnessId, merged));
+                    return new ImportOutcome(ImportStatus.UPDATED, "RULE:" + id);
                 }
                 ctx.upsertEntity(HarnessEntityIndex.fromRule(tenant, harnessId, incoming));
                 return new ImportOutcome(ImportStatus.UPDATED, "RULE:" + id);
@@ -387,12 +421,28 @@ public class PublicLedgerSyncService {
             HarnessEntityRecord existing = ctx.getEntity(HarnessEntityIndex.TYPE_FACT, id);
             if (existing != null) {
                 FactRecord cur = existing.decode(FactRecord.class);
-                if (cur != null && safe(cur.getStatement()).equals(safe(incoming.getStatement()))
-                        && cur.isValid() == incoming.isValid()
-                        && safe(cur.getSource()).equals(safe(incoming.getSource()))) {
-                    return new ImportOutcome(ImportStatus.UNCHANGED, "FACT:" + id);
+                if (cur != null) {
+                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                            && safe(cur.getStatement()).equals(safe(incoming.getStatement()))
+                            && cur.isValid() == incoming.isValid()
+                            && safe(cur.getSource()).equals(safe(incoming.getSource()))
+                            && safe(cur.getConfidence()).equals(safe(incoming.getConfidence()))) {
+                        return new ImportOutcome(ImportStatus.UNCHANGED, "FACT:" + id);
+                    }
+                    FactRecord merged = cur.copy();
+                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setSource(incoming.getSource());
+                    merged.setConfidence(incoming.getConfidence());
+                    merged.setValid(incoming.isValid());
+                    merged.setStatement(incoming.getStatement());
+                    if (merged.getCreatedAtEpochMs() <= 0L) {
+                        merged.setCreatedAtEpochMs(incoming.getCreatedAtEpochMs());
+                    }
+                    merged.setVersion(Math.max(cur.getVersion() + 1L, incoming.getVersion()));
+                    ctx.upsertEntity(HarnessEntityIndex.fromFact(tenant, harnessId, merged));
+                    return new ImportOutcome(ImportStatus.UPDATED, "FACT:" + id);
                 }
-                incoming.setVersion(Math.max(cur == null ? 1L : cur.getVersion() + 1L, incoming.getVersion()));
+                incoming.setVersion(Math.max(1L, incoming.getVersion()));
                 ctx.upsertEntity(HarnessEntityIndex.fromFact(tenant, harnessId, incoming));
                 return new ImportOutcome(ImportStatus.UPDATED, "FACT:" + id);
             }
@@ -419,12 +469,27 @@ public class PublicLedgerSyncService {
             HarnessEntityRecord existing = ctx.getEntity(HarnessEntityIndex.TYPE_WORK, id);
             if (existing != null) {
                 WorkRecord cur = existing.decode(WorkRecord.class);
-                if (cur != null && safe(cur.getTitle()).equals(safe(incoming.getTitle()))
-                        && safe(cur.getGoal()).equals(safe(incoming.getGoal()))
-                        && cur.getStatus() == incoming.getStatus()) {
-                    return new ImportOutcome(ImportStatus.UNCHANGED, "WORK:" + id);
+                if (cur != null) {
+                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                            && safe(cur.getTitle()).equals(safe(incoming.getTitle()))
+                            && safe(cur.getGoal()).equals(safe(incoming.getGoal()))
+                            && cur.getStatus() == incoming.getStatus()) {
+                        return new ImportOutcome(ImportStatus.UNCHANGED, "WORK:" + id);
+                    }
+                    WorkRecord merged = cur.copy();
+                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setTitle(incoming.getTitle());
+                    merged.setStatus(incoming.getStatus());
+                    merged.setGoal(incoming.getGoal());
+                    if (merged.getCreatedAtEpochMs() <= 0L) {
+                        merged.setCreatedAtEpochMs(incoming.getCreatedAtEpochMs());
+                    }
+                    merged.setUpdatedAtEpochMs(Math.max(now, incoming.getUpdatedAtEpochMs()));
+                    merged.setVersion(Math.max(cur.getVersion() + 1L, incoming.getVersion()));
+                    ctx.upsertEntity(HarnessEntityIndex.fromWork(tenant, harnessId, merged));
+                    return new ImportOutcome(ImportStatus.UPDATED, "WORK:" + id);
                 }
-                incoming.setVersion(Math.max(cur == null ? 1L : cur.getVersion() + 1L, incoming.getVersion()));
+                incoming.setVersion(Math.max(1L, incoming.getVersion()));
                 ctx.upsertEntity(HarnessEntityIndex.fromWork(tenant, harnessId, incoming));
                 return new ImportOutcome(ImportStatus.UPDATED, "WORK:" + id);
             }
