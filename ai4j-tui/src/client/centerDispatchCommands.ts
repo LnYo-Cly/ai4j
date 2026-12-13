@@ -3,20 +3,20 @@
  * `/packages`, `/dispatch`, `/dispatch-review`, `/recover`, and `/peers`.
  */
 
-import type { TuiCenterM2Client } from "./centerM2Client.js"
+import type { TuiCenterM2Client } from "./centerDispatchClient.js"
 import {
   type CenterM2SlashCommand,
   isCenterM2SlashCommand,
   parseCenterM2SlashCommand,
   tokenizeSlashArgs,
-} from "./centerM2Parser.js"
+} from "./centerDispatchParser.js"
 import {
   type TuiAgentBlueprintRecord,
   type TuiDispatchCandidateMatch,
   type TuiPeerMessageRecord,
   type TuiSquadPackageRecord,
   formatTuiM2Error,
-} from "./centerM2Types.js"
+} from "./centerDispatchTypes.js"
 import { TuiCenterApiError } from "./centerTypes.js"
 
 export {

@@ -3,7 +3,7 @@
  * `/packages`, `/dispatch`, `/dispatch-review`, `/recover`, and `/peers`.
  */
 
-import type { TuiPackageKind, TuiRecoverMode } from "./centerM2Types.js"
+import type { TuiPackageKind, TuiRecoverMode } from "./centerDispatchTypes.js"
 
 export type CenterM2SlashCommand =
   | { kind: "packages"; action: "all" | "agents" | "squads"; scope?: string }

@@ -8,12 +8,12 @@
  */
 
 import type { TuiCenterExecution, TuiCenterSseFrame } from "./centerClient.js"
-import type { TuiCenterM2Client } from "./centerM2Client.js"
+import type { TuiCenterM2Client } from "./centerDispatchClient.js"
 import type {
   TuiAgentBlueprintRecord,
   TuiPeerMessageRecord,
   TuiSquadPackageRecord,
-} from "./centerM2Types.js"
+} from "./centerDispatchTypes.js"
 
 export interface CenterM2LiveState {
   agentPackages: TuiAgentBlueprintRecord[]

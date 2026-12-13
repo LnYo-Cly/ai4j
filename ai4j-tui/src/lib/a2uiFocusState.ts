@@ -6,7 +6,7 @@ import {
   resolveDynamicValue,
   resolvePointer,
 } from "./a2uiStore.js"
-import { isComponentVisible } from "./a2uiWave2.js"
+import { isComponentVisible } from "./a2uiDataHelpers.js"
 
 export interface A2uiFocusState {
   surfaceId: string

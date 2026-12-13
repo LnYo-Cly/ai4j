@@ -14,7 +14,7 @@ import {
   resolvePointer,
   resolveSurfaceEffectiveRootId,
 } from "../lib/a2uiStore.js"
-import { isComponentDisabled, isComponentVisible } from "../lib/a2uiWave2.js"
+import { isComponentDisabled, isComponentVisible } from "../lib/a2uiDataHelpers.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import {
   TuiA2uiCollapsedBar,

@@ -25,14 +25,14 @@ import {
   formatFactsLookup,
   formatReadSetLookup,
 } from "./centerCommands.js"
-import { TuiCenterM2Client } from "./centerM2Client.js"
-import { executeCenterM2SlashCommand, isCenterM2SlashCommand } from "./centerM2Commands.js"
+import { TuiCenterM2Client } from "./centerDispatchClient.js"
+import { executeCenterM2SlashCommand, isCenterM2SlashCommand } from "./centerDispatchCommands.js"
 export {
   type CenterM2LiveState,
   type CenterM2SsePatchResult,
   applyCenterM2SseEvent,
   syncCenterM2SseIncrementally,
-} from "./centerM2Sse.js"
+} from "./centerDispatchSse.js"
 import {
   type TuiCenterProfile,
   sanitizeTuiCenterProfile,

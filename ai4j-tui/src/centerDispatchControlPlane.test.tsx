@@ -2,8 +2,8 @@ import { testRender } from "@opentui/solid"
 import { describe, expect, test } from "bun:test"
 import { TuiCenterClient, TuiCenterApiError } from "./client/centerClient.js"
 import { parseCenterSlashCommand } from "./client/centerCommands.js"
-import { TuiCenterM2Client } from "./client/centerM2Client.js"
-import { isTuiM2ConflictError } from "./client/centerM2Types.js"
+import { TuiCenterM2Client } from "./client/centerDispatchClient.js"
+import { isTuiM2ConflictError } from "./client/centerDispatchTypes.js"
 import {
   applyCenterM2SseEvent,
   executeCenterSlashCommand,

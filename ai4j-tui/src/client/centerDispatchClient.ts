@@ -37,7 +37,7 @@ import type {
   TuiSquadPackageInstallResponse,
   TuiSquadPackageListResponse,
   TuiSquadPackageManifest,
-} from "./centerM2Types.js"
+} from "./centerDispatchTypes.js"
 import { parseTuiCenterApiError } from "./centerTypes.js"
 
 export interface TuiCenterM2ClientOptions {

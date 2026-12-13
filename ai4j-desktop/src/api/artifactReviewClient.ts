@@ -5,7 +5,7 @@ import {
   generateIdempotencyKey,
   resolveCenterBaseUrl,
 } from "./centerClient"
-import type { HarnessCenterM2Client } from "./centerM2Client"
+import type { HarnessCenterM2Client } from "./centerDispatchClient"
 import { enc } from "./http"
 
 export type ArtifactAvailabilityScope = "CENTER_PUBLISHED" | "REPO_REF" | "LOCAL_ONLY"

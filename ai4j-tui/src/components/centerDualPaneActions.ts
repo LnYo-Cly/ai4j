@@ -13,8 +13,8 @@ import type {
   TuiCenterTask,
   TuiFleetNode,
 } from "../client/centerClient.js"
-import type { TuiCenterM2Client } from "../client/centerM2Client.js"
-import type { TuiPeerMessageRecord } from "../client/centerM2Types.js"
+import type { TuiCenterM2Client } from "../client/centerDispatchClient.js"
+import type { TuiPeerMessageRecord } from "../client/centerDispatchTypes.js"
 import type { TuiCenterProfile } from "../client/centerProfileStore.js"
 import type { DispatchRowItem } from "./CenterDispatchPane.js"
 import type { CenterDualPaneKeyEffect, CenterDualPaneState } from "./centerDualPaneState.js"

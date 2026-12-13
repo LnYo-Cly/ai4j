@@ -26,7 +26,7 @@ import {
   renderUnicodeBar,
   renderUnicodeSparkline,
   resolveDiffPatch,
-} from "./lib/a2uiWave2.js"
+} from "./lib/a2uiDataHelpers.js"
 import { getThemeByName } from "./theme/themes.js"
 
 const GOLDEN_PATH = resolve(import.meta.dir, "../../ai4j-a2ui/src/test/resources/a2ui-golden-v1.json")

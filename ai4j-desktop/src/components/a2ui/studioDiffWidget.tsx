@@ -5,7 +5,7 @@ import type { A2uiRenderContext } from "@/components/a2ui/basicCatalog"
 import { PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { Button } from "@/components/ui/button"
 import { resolveCallDirective, resolveDynamicValue } from "@/lib/a2uiStore"
-import { countUnifiedDiffStats, resolveDiffPatch } from "@/lib/a2uiWave2"
+import { countUnifiedDiffStats, resolveDiffPatch } from "@/lib/a2uiDataHelpers"
 import { cn } from "@/lib/utils"
 
 function asString(val: unknown, fallback = ""): string {

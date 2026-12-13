@@ -1,5 +1,5 @@
 import { expandLocalePairs } from "../pairs"
-import { wave3AppEn, wave3AppZh } from "./viewsWave3App"
+import { wave3AppEn, wave3AppZh } from "./viewsAdeApp"
 
 const wave3Base = expandLocalePairs({
   dockWave3: {

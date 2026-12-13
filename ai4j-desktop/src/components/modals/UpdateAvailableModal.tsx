@@ -3,7 +3,7 @@ import { Fragment, useMemo } from "react"
 import { useTranslation } from "react-i18next"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAppUpdate } from "@/hooks/useAppUpdate"
-import { wave3UiEn, wave3UiZh } from "@/i18n/locales/viewsWave3Ui"
+import { wave3UiEn, wave3UiZh } from "@/i18n/locales/viewsAdeUi"
 import { type AggregatedChangelog, aggregateReleaseNotes, type ChangelogItem, formatBytes } from "@/lib/updateNotes"
 
 const isWindowsPlatform = () => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent)

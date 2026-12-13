@@ -8,7 +8,7 @@ import type {
 } from "../client/a2uiTypes.js"
 import type { ChatTurn, ChatTurnSegment } from "../data/demoSession.js"
 import { resolveCallDirective, resolveDynamicValue } from "./a2uiStore.js"
-import { isComponentDisabled, isComponentVisible } from "./a2uiWave2.js"
+import { isComponentDisabled, isComponentVisible } from "./a2uiDataHelpers.js"
 
 export interface NormalizedChoiceOption {
   value: string

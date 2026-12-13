@@ -2,7 +2,7 @@ import { ArrowLeft, Radio, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
-import { HarnessCenterM2Client } from "@/api/centerM2Client"
+import { HarnessCenterM2Client } from "@/api/centerDispatchClient"
 import {
   CenterApiError,
   type AuthMethodsDiscoveryResponse, type CenterAgendaItem, type CenterAuthPrincipal,

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import type { A2uiComponent } from "@/a2ui/types"
 import type { A2uiRenderContext } from "@/components/a2ui/basicCatalog"
-import { type A2uiChartModel, normalizeChartModel } from "@/lib/a2uiWave2"
+import { type A2uiChartModel, normalizeChartModel } from "@/lib/a2uiDataHelpers"
 
 const SERIES_COLOR_VARS = [
   "var(--ai4j-accent)",
