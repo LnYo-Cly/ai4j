@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
@@ -93,6 +94,148 @@ final class DaemonDutyRoutes {
         return ambient == null ? null : ambient.getDutyCircuitBreaker();
     }
 
+    static void bindDutyIfUnbound(HarnessHostLifecycleRoutes routes, TuiBridgeService ws) {
+        if (routes == null || ws == null) {
+            return;
+        }
+        if (routes.getGovernance().getDutyCircuitBreaker() == null) {
+            routes.bindDutyCircuitBreaker(dutyServiceOf(ws));
+        }
+    }
+
+    static boolean isHostLifecycleOrSchedulePath(String path) {
+        return path != null && (path.startsWith("/harness/host/")
+                || "/harness/schedules".equals(path)
+                || path.startsWith("/harness/schedules/"));
+    }
+
+    static HarnessHostLifecycleRoutes.Response handleHostLifecycleHttp(
+            HarnessHostLifecycleRoutes routes,
+            DaemonAuthContext authCtx,
+            String method,
+            String path,
+            Map<String, String> query,
+            ObjectNode body,
+            TuiBridgeService service,
+            LongSupplier authClock) {
+        DaemonDelegationRoutes.enforceRouteAuthorization(
+                authCtx,
+                method,
+                path,
+                body,
+                authCtx != null && authCtx.isAgentOrWorker() && service != null ? service.getHarnessControlPlane() : null,
+                authClock);
+        return routes.handleHttp(method, path, query, body, dutyServiceOf(service));
+    }
+
+    @FunctionalInterface
+    interface ScheduleExecutionCallback {
+        ScheduleRunRecord execute(String scheduleId, String tickKey, boolean manual, Instant effectiveNow, boolean[] executed);
+    }
+
+    static ScheduleRecord findScheduleById(HarnessControlPlaneService controlPlane, String scheduleId) {
+        if (controlPlane == null || scheduleId == null) {
+            return null;
+        }
+        for (ScheduleRecord s : controlPlane.listSchedulesInScope()) {
+            if (s != null && scheduleId.equals(s.getScheduleId())) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    static Map<String, Object> triggerManualScheduleWithDuty(
+            DutyCircuitBreakerService duty,
+            HarnessControlPlaneService controlPlane,
+            Path workspacePath,
+            ObjectNode params,
+            Instant now,
+            ScheduleExecutionCallback executor,
+            Runnable onChanged) {
+        String scheduleId = params == null ? null : trimToNull(CliJson.getString(params, "scheduleId"));
+        if (scheduleId == null) {
+            throw new IllegalArgumentException("scheduleId is required.");
+        }
+        if (executor == null) {
+            throw new IllegalArgumentException("Schedule executor is required.");
+        }
+        Instant effectiveNow = now == null ? Instant.now() : now;
+        String tickKey = params == null ? null : trimToNull(CliJson.getString(params, "tickKey"));
+        if (tickKey == null) {
+            tickKey = "manual-" + effectiveNow.toEpochMilli() + "-" + UUID.randomUUID().toString().substring(0, 6);
+        }
+        ScheduleRecord sched = findScheduleById(controlPlane, scheduleId);
+        String scheduleName = sched != null && trimToNull(sched.getName()) != null ? sched.getName().trim() : scheduleId;
+        if (duty != null) {
+            SchedulePermissionGuard permGuard = workspacePath == null
+                    ? null : ScheduleAutomationAndChannelSupport.forWorkspace(workspacePath).getPermissionGuard();
+            duty.assertAllowedOrThrow(scheduleId, scheduleName, effectiveNow, permGuard);
+        }
+        boolean[] executed = new boolean[]{false};
+        ScheduleRunRecord run;
+        try {
+            run = executor.execute(scheduleId, tickKey, true, effectiveNow, executed);
+        } catch (RuntimeException ex) {
+            if (executed[0]) {
+                recordScheduleOutcome(duty, scheduleId, scheduleName, null, ex, effectiveNow);
+            }
+            throw ex;
+        }
+        if (executed[0]) {
+            recordScheduleOutcome(duty, scheduleId, scheduleName, run, null, effectiveNow);
+        }
+        if (onChanged != null) {
+            onChanged.run();
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("run", run);
+        return out;
+    }
+
+    static boolean runDueScheduleWithDuty(
+            DutyCircuitBreakerService duty,
+            ScheduleRecord sched,
+            String tickKey,
+            Instant effectiveNow,
+            Path workspacePath,
+            ScheduleExecutionCallback executor,
+            List<String> notes) {
+        if (sched == null || executor == null) {
+            return false;
+        }
+        DutyCircuitBreakerService.DutyEvaluationResult dutyEval =
+                evaluateScheduleBeforeRun(duty, sched, effectiveNow, workspacePath);
+        if (dutyEval != null && !dutyEval.isAllowed()) {
+            if (notes != null) {
+                notes.add("Schedule " + sched.getName() + " blocked (" + dutyEval.getCode() + "): " + dutyEval.getReason());
+            }
+            return false;
+        }
+        boolean[] executed = new boolean[]{false};
+        try {
+            ScheduleRunRecord run = executor.execute(sched.getScheduleId(), tickKey, false, effectiveNow, executed);
+            if (executed[0]) {
+                recordScheduleOutcome(duty, sched, run, null, effectiveNow);
+            }
+            if (run != null) {
+                if (notes != null) {
+                    notes.add("Schedule " + sched.getName() + ": " + run.getStatus());
+                }
+                return true;
+            }
+            return false;
+        } catch (RuntimeException ex) {
+            if (executed[0]) {
+                recordScheduleOutcome(duty, sched, null, ex, effectiveNow);
+            }
+            if (notes != null) {
+                notes.add("Schedule " + sched.getName() + " skipped/failed: " + ex.getMessage());
+            }
+            return false;
+        }
+    }
+
     static void recordScheduleOutcome(DutyCircuitBreakerService duty,
                                       ScheduleRecord sched,
                                       ScheduleRunRecord run,
@@ -151,6 +294,18 @@ final class DaemonDutyRoutes {
             notes.add("SQLite idle checkpointAndVacuum completed");
         }
         return result;
+    }
+
+    static Response tryHandleHttp(String method,
+                                  String path,
+                                  ObjectNode body,
+                                  DaemonAuthContext authCtx,
+                                  TuiBridgeService service,
+                                  LongSupplier clockEpochMs) {
+        if (!isDutyOrStoragePath(path)) {
+            return null;
+        }
+        return handleHttp(method, path, body, authCtx, service, clockEpochMs);
     }
 
     static Response handleHttp(String method,

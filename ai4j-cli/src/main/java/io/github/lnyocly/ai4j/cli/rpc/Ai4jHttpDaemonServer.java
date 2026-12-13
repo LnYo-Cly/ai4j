@@ -240,7 +240,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
     void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
     void setHubRoutes(HarnessHubRoutes routes) { if (routes != null) { this.hubRoutes = routes; } }
-    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } HarnessHostLifecycleRoutes getHostLifecycleRoutes() { return hostLifecycleRoutes; } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { if (routes.getGovernance().getDutyCircuitBreaker() == null) { TuiBridgeService ws = workspaces.get(canonicalWorkspaceKey(defaultWorkspace)); if (ws != null) { routes.bindDutyCircuitBreaker(DaemonDutyRoutes.dutyServiceOf(ws)); } } this.hostLifecycleRoutes = routes; } }
+    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } HarnessHostLifecycleRoutes getHostLifecycleRoutes() { return hostLifecycleRoutes; } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { DaemonDutyRoutes.bindDutyIfUnbound(routes, workspaces.get(canonicalWorkspaceKey(defaultWorkspace))); this.hostLifecycleRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
     public DaemonAuthManager getAuthManager() { return authManager; }
@@ -503,11 +503,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                     writeJsonResponse(rawOut, cbr.status, cbr.statusText, cbr.payload, requestOrigin);
                     return;
                 }
-                if (req.path.startsWith("/harness/host/") || "/harness/schedules".equals(req.path) || req.path.startsWith("/harness/schedules/")) {
-                    ObjectNode hlBody = parseJsonBody(req.body);
-                    TuiBridgeService hlService = getOrCreateWorkspaceService(preWsParam);
-                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, hlBody, authCtx.isAgentOrWorker() ? hlService.getHarnessControlPlane() : null, authClock);
-                    HarnessHostLifecycleRoutes.Response hlr = hostLifecycleRoutes.handleHttp(req.method, req.path, req.query, hlBody, DaemonDutyRoutes.dutyServiceOf(hlService));
+                if (DaemonDutyRoutes.isHostLifecycleOrSchedulePath(req.path)) {
+                    HarnessHostLifecycleRoutes.Response hlr = DaemonDutyRoutes.handleHostLifecycleHttp(hostLifecycleRoutes, authCtx, req.method, req.path, req.query, parseJsonBody(req.body), getOrCreateWorkspaceService(preWsParam), authClock);
                     writeJsonResponse(rawOut, hlr.status, hlr.statusText, hlr.payload, requestOrigin);
                     return;
                 }
@@ -1169,11 +1166,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, delResp.status, delResp.statusText, delResp.payload, origin);
             return;
         }
-        if (DaemonDutyRoutes.isDutyOrStoragePath(path)) {
-            DaemonDutyRoutes.Response dr = DaemonDutyRoutes.handleHttp(method, path, body, authCtx, service, authClock);
-            writeJsonResponse(out, dr.status, dr.statusText, dr.payload, origin);
-            return;
-        }
+        DaemonDutyRoutes.Response dr = DaemonDutyRoutes.tryHandleHttp(method, path, body, authCtx, service, authClock);
+        if (dr != null) { writeJsonResponse(out, dr.status, dr.statusText, dr.payload, origin); return; }
         DaemonNativeHaRoutes.Response nhr = DaemonNativeHaRoutes.tryHandleHttp(method, path, req.query, body, authCtx, service.getHarnessControlPlane(), authClock);
         if (nhr != null) { writeJsonResponse(out, nhr.status, nhr.statusText, nhr.payload, origin); return; }
         if (path.startsWith("/harness/decisions/")) {
