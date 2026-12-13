@@ -1,4 +1,5 @@
 import { Database, KeyRound, Loader2, Moon, PauseCircle, PlayCircle, RefreshCw, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react"
+import type { TFunction } from "i18next"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -12,15 +13,27 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { cn, formatRelativeTime } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 
 export interface DutyGovernancePaneProps {
   client?: DesktopDaemonClient
   haClient?: NativeHaClient
+  hideTitle?: boolean
   initialDuty?: DutyStatusSnapshot | null
   initialDelegations?: DelegatedExecutionTokenRecord[]
   initialStorage?: StorageStatusSnapshot | null
   onToast?: (msg: string) => void
+}
+
+export function formatDelegationExpiry(expiresAtEpochMs: number | undefined, t: TFunction, nowMs = Date.now()): string {
+  if (!expiresAtEpochMs || expiresAtEpochMs <= 0) return "—"
+  const diffMs = expiresAtEpochMs - nowMs
+  if (diffMs <= 0) return t("ade.dutyExpired")
+  const diffMin = Math.max(1, Math.round(diffMs / 60_000))
+  if (diffMin < 60) return t("ade.dutyExpiresInMinutes", { count: diffMin })
+  const diffHours = Math.round(diffMin / 60)
+  if (diffHours < 24) return t("ade.dutyExpiresInHours", { count: diffHours })
+  return t("ade.dutyExpiresInDays", { count: Math.round(diffHours / 24) })
 }
 
 function formatBytes(bytes?: number): string {
@@ -40,6 +53,7 @@ function formatTokens(n?: number): string {
 export function DutyGovernancePane({
   client,
   haClient: injectedHaClient,
+  hideTitle = false,
   initialDuty = null,
   initialDelegations,
   initialStorage = null,
@@ -160,19 +174,21 @@ export function DutyGovernancePane({
 
   return (
     <div data-testid="duty-governance-pane" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {isPaused ? (
-            <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--ai4j-danger)]" />
-          ) : (
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--ai4j-success)]" />
-          )}
-          <h2 className="truncate text-[14px] font-semibold">{t("ade.dutyTitle")}</h2>
-        </div>
-        <Button size="icon-sm" variant="ghost" disabled={!ha || busy !== null} onClick={() => void refresh()} aria-label={t("common.refresh")}>
-          <RefreshCw className={cn("h-3.5 w-3.5", busy === "refresh" && "animate-spin")} />
-        </Button>
-      </header>
+      {!hideTitle && (
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            {isPaused ? (
+              <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--ai4j-danger)]" />
+            ) : (
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--ai4j-success)]" />
+            )}
+            <h2 className="truncate text-[14px] font-semibold">{t("ade.dutyTitle")}</h2>
+          </div>
+          <Button size="icon-sm" variant="ghost" disabled={!ha || busy !== null} onClick={() => void refresh()} aria-label={t("common.refresh")}>
+            <RefreshCw className={cn("h-3.5 w-3.5", busy === "refresh" && "animate-spin")} />
+          </Button>
+        </header>
+      )}
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-xs">
         {error && (
@@ -208,7 +224,7 @@ export function DutyGovernancePane({
               value={pauseReason}
               onChange={(e) => setPauseReason(e.target.value)}
               placeholder={t("ade.dutyPauseReasonPlaceholder")}
-              className="h-8 w-44 text-xs"
+              className="h-8 w-40 text-xs"
             />
             <Button
               size="sm"
@@ -226,31 +242,36 @@ export function DutyGovernancePane({
               )}
               <span>{t(isPaused ? "ade.dutyKillSwitchResume" : "ade.dutyKillSwitchPause")}</span>
             </Button>
+            {hideTitle && (
+              <Button size="icon-sm" variant="ghost" disabled={!ha || busy !== null} onClick={() => void refresh()} aria-label={t("common.refresh")}>
+                <RefreshCw className={cn("h-3.5 w-3.5", busy === "refresh" && "animate-spin")} />
+              </Button>
+            )}
           </div>
         </section>
 
-        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-            <div className="text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricRuns")}</div>
-            <div data-testid="duty-runs-metric" className="mt-1 font-mono text-[16px] font-semibold tabular-nums">
+        <section className="grid [grid-template-columns:repeat(auto-fit,minmax(148px,1fr))] gap-2.5">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
+            <div className="truncate text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricRuns")}</div>
+            <div data-testid="duty-runs-metric" className="mt-1 truncate font-mono text-[14px] font-semibold tabular-nums">
               {usage?.runs ?? 0}/{policy?.globalMaxRunsPerDay ?? 0}
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-            <div className="text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricTokens")}</div>
-            <div className="mt-1 font-mono text-[16px] font-semibold tabular-nums">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
+            <div className="truncate text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricTokens")}</div>
+            <div className="mt-1 truncate font-mono text-[14px] font-semibold tabular-nums">
               {formatTokens(usage?.tokens)}/{formatTokens(policy?.globalMaxTokensPerDay)}
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-            <div className="text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricCost")}</div>
-            <div className="mt-1 font-mono text-[16px] font-semibold tabular-nums">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
+            <div className="truncate text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricCost")}</div>
+            <div className="mt-1 truncate font-mono text-[14px] font-semibold tabular-nums">
               ${(usage?.costUsd ?? 0).toFixed(2)}/${(policy?.globalMaxCostUsdPerDay ?? 0).toFixed(2)}
             </div>
           </div>
-          <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-            <div className="text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricCircuits")}</div>
-            <div className={cn("mt-1 font-mono text-[16px] font-semibold tabular-nums", (duty?.openCircuitsCount ?? 0) > 0 && "text-[var(--ai4j-danger)]")}>
+          <div className="min-w-0 overflow-hidden rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
+            <div className="truncate text-[var(--ai4j-text-muted)]">{t("ade.dutyMetricCircuits")}</div>
+            <div className={cn("mt-1 truncate font-mono text-[14px] font-semibold tabular-nums", (duty?.openCircuitsCount ?? 0) > 0 && "text-[var(--ai4j-danger)]")}>
               {duty?.openCircuitsCount ?? 0}
             </div>
           </div>
@@ -266,23 +287,29 @@ export function DutyGovernancePane({
             <Badge variant={duty?.quietNow ? "amber" : "outline"}>{t(duty?.quietNow ? "ade.dutyQuietNow" : "ade.dutyQuietIdle")}</Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Input
-              type="number"
-              min={0}
-              aria-label={t("ade.dutyMetricRuns")}
-              value={capDraft.runs}
-              onChange={(e) => setCapDraft((d) => ({ ...d, runs: e.target.value }))}
-              className="h-7 w-20 font-mono text-xs tabular-nums"
-            />
-            <Input
-              type="number"
-              min={0}
-              step="0.5"
-              aria-label={t("ade.dutyMetricCost")}
-              value={capDraft.cost}
-              onChange={(e) => setCapDraft((d) => ({ ...d, cost: e.target.value }))}
-              className="h-7 w-20 font-mono text-xs tabular-nums"
-            />
+            <label className="inline-flex items-center gap-1.5 text-[var(--ai4j-text-muted)]">
+              <span className="whitespace-nowrap">{t("ade.dutyCapRunsUnit")}</span>
+              <Input
+                type="number"
+                min={0}
+                aria-label={t("ade.dutyMetricRuns")}
+                value={capDraft.runs}
+                onChange={(e) => setCapDraft((d) => ({ ...d, runs: e.target.value }))}
+                className="h-7 w-18 font-mono text-xs tabular-nums"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[var(--ai4j-text-muted)]">
+              <span className="whitespace-nowrap">{t("ade.dutyCapCostUnit")}</span>
+              <Input
+                type="number"
+                min={0}
+                step="0.5"
+                aria-label={t("ade.dutyMetricCost")}
+                value={capDraft.cost}
+                onChange={(e) => setCapDraft((d) => ({ ...d, cost: e.target.value }))}
+                className="h-7 w-18 font-mono text-xs tabular-nums"
+              />
+            </label>
             <Button size="sm" variant="outline" data-testid="duty-save-policy-btn" disabled={!ha || busy !== null} onClick={handleSavePolicy}>
               {t("ade.dutySavePolicy")}
             </Button>
@@ -305,7 +332,12 @@ export function DutyGovernancePane({
                         <Badge variant={open ? "rose" : "emerald"}>{row.circuitStatus}</Badge>
                       </div>
                       <div className="mt-0.5 font-mono tabular-nums text-[var(--ai4j-text-dim)]">
-                        runs {row.runsToday}/{row.maxRunsPerDay} · fails {row.consecutiveFailures}/{row.maxConsecutiveFailures}
+                        {t("ade.dutyScheduleStats", {
+                          runs: row.runsToday,
+                          maxRuns: row.maxRunsPerDay,
+                          fails: row.consecutiveFailures,
+                          maxFails: row.maxConsecutiveFailures,
+                        })}
                       </div>
                     </div>
                     {open && (
@@ -340,17 +372,17 @@ export function DutyGovernancePane({
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[var(--ai4j-border-subtle)] text-[var(--ai4j-text-muted)]">
-                    <th className="py-2 pr-3 font-medium">{t("ade.dutyColToken")}</th>
-                    <th className="py-2 pr-3 font-medium">{t("ade.dutyColScope")}</th>
-                    <th className="py-2 pr-3 font-medium">{t("ade.dutyColActions")}</th>
-                    <th className="py-2 pr-3 font-medium">{t("ade.dutyColExpiry")}</th>
+                    <th className="py-2 pr-3 font-medium whitespace-nowrap">{t("ade.dutyColToken")}</th>
+                    <th className="py-2 pr-3 font-medium whitespace-nowrap">{t("ade.dutyColScope")}</th>
+                    <th className="py-2 pr-3 font-medium whitespace-nowrap">{t("ade.dutyColActions")}</th>
+                    <th className="py-2 pr-3 font-medium whitespace-nowrap">{t("ade.dutyColExpiry")}</th>
                     <th className="py-2 text-right font-medium" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--ai4j-border-subtle)]">
                   {delegations.map((tok) => (
                     <tr key={tok.tokenId} data-testid={`delegation-row-${tok.tokenId}`}>
-                      <td className="py-2 pr-3 font-mono tabular-nums">{tok.tokenId}</td>
+                      <td className="py-2 pr-3 font-mono tabular-nums whitespace-nowrap">{tok.tokenId}</td>
                       <td className="py-2 pr-3 font-mono text-[var(--ai4j-text-secondary)]">
                         {tok.runtimeSessionId || tok.scopeKey || "—"}
                       </td>
@@ -363,8 +395,8 @@ export function DutyGovernancePane({
                           ))}
                         </div>
                       </td>
-                      <td className="py-2 pr-3 font-mono tabular-nums text-[var(--ai4j-text-muted)]">
-                        {tok.expiresAtEpochMs ? formatRelativeTime(tok.expiresAtEpochMs) : "—"}
+                      <td data-testid={`delegation-expiry-${tok.tokenId}`} className="py-2 pr-3 font-mono tabular-nums whitespace-nowrap text-[var(--ai4j-text-muted)]">
+                        {formatDelegationExpiry(tok.expiresAtEpochMs, t)}
                       </td>
                       <td className="py-2 text-right">
                         <Button

@@ -2,6 +2,7 @@ import { ArrowUp, Compass, Edit3, PauseCircle, PlayCircle, Square, Target, Trash
 import { useMemo, useRef, useState, type MutableRefObject } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
+import { HttpStatusError } from "@/api/http"
 import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, PermissionDropdownButton, SlashCommandPopup } from "@/components/ai/ComposerParts"
 import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
@@ -13,6 +14,7 @@ import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
 import {
   ExecutionModeToggle,
   GovernedContractConfirmBar,
+  resolveGovernedSubmitAction,
   type ComposerExecutionMode,
   type PendingFrozenContract,
 } from "@/components/workbench/ExecutionModeBar"
@@ -93,29 +95,46 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
 
   const handleSubmitOrStage = () => {
     const snapText = (composerRef.current?.getSnapshot().inlineText ?? composer.input).trim()
-    if (executionMode === "governed" && snapText && !pendingContract) {
-      setPendingContract({
-        title: snapText.split(/\r?\n/)[0].slice(0, 72),
-        goal: snapText,
-        scopeLabel: session.rawWorkspaceName || "workspace",
-      })
+    const next = resolveGovernedSubmitAction(
+      executionMode,
+      pendingContract,
+      snapText,
+      session.rawWorkspaceName || "workspace",
+    )
+    if (next.action === "stage") {
+      setPendingContract(next.contract)
+      return
+    }
+    if (next.action === "confirm") {
+      void handleConfirmContract(next.contract)
       return
     }
     void composer.handleSend()
   }
 
-  const handleConfirmContract = async () => {
-    if (!pendingContract || contractStarting) return
+  const handleConfirmContract = async (contractOverride?: PendingFrozenContract) => {
+    const active = contractOverride ?? pendingContract
+    if (!active || contractStarting) return
     setContractStarting(true)
     try {
-      await client.createHarnessTask({
-        title: pendingContract.title,
-        goal: pendingContract.goal,
-        autoStart: true,
-        primarySessionId: session.activeSessionId ?? undefined,
-      }).catch(() => null)
+      let created = false
+      try {
+        await client.createHarnessTask({
+          title: active.title,
+          goal: active.goal,
+          autoStart: true,
+          primarySessionId: session.activeSessionId ?? undefined,
+        })
+        created = true
+      } catch (err) {
+        const missingRoute = err instanceof HttpStatusError && (err.status === 404 || err.status === 405 || err.status === 501)
+        if (!missingRoute) {
+          showToast(err instanceof Error ? err.message : String(err))
+          return
+        }
+      }
       setPendingContract(null)
-      showToast(t("ade.contractStartedToast"))
+      if (created) showToast(t("ade.contractStartedToast"))
       await composer.handleSend()
     } finally {
       setContractStarting(false)

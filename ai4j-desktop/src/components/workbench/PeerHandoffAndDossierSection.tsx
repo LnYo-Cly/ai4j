@@ -19,6 +19,8 @@ export interface PeerHandoffAndDossierSectionProps {
   scope?: string
   initialPackets?: ContinuationPacketRecord[]
   initialDossierSlots?: DossierSlotRecord[]
+  initialTakeoverTarget?: ContinuationPacketRecord | null
+  initialTakeoverError?: string | null
   onToast?: (msg: string) => void
   onChanged?: () => void
 }
@@ -35,6 +37,8 @@ export function PeerHandoffAndDossierSection({
   scope,
   initialPackets,
   initialDossierSlots,
+  initialTakeoverTarget = null,
+  initialTakeoverError = null,
   onToast,
   onChanged,
 }: PeerHandoffAndDossierSectionProps) {
@@ -45,9 +49,10 @@ export function PeerHandoffAndDossierSection({
   const [dossierSlots, setDossierSlots] = useState<DossierSlotRecord[]>(initialDossierSlots ?? [])
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [takeoverTarget, setTakeoverTarget] = useState<ContinuationPacketRecord | null>(null)
+  const [takeoverTarget, setTakeoverTarget] = useState<ContinuationPacketRecord | null>(initialTakeoverTarget)
   const [takeoverReason, setTakeoverReason] = useState("")
   const [takeoverConfirmed, setTakeoverConfirmed] = useState(false)
+  const [takeoverError, setTakeoverError] = useState<string | null>(initialTakeoverError)
 
   const refresh = useCallback(async () => {
     if (!ha) return
@@ -101,7 +106,7 @@ export function PeerHandoffAndDossierSection({
     if (!ha || !takeoverTarget || !takeoverConfirmed || !takeoverReason.trim() || busyId) return
     const target = takeoverTarget
     setBusyId(target.packetId)
-    setError(null)
+    setTakeoverError(null)
     try {
       const res = await ha.forceTakeoverPeer({
         packetId: target.packetId,
@@ -114,10 +119,11 @@ export function PeerHandoffAndDossierSection({
       setTakeoverTarget(null)
       setTakeoverReason("")
       setTakeoverConfirmed(false)
+      setTakeoverError(null)
       onToast?.(t("ade.peerTakeoverDoneToast"))
       onChanged?.()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setTakeoverError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyId(null)
     }
@@ -207,6 +213,7 @@ export function PeerHandoffAndDossierSection({
                             setTakeoverTarget(pkt)
                             setTakeoverReason("")
                             setTakeoverConfirmed(false)
+                            setTakeoverError(null)
                           }}
                         >
                           <ShieldAlert className="h-3 w-3" />
@@ -247,7 +254,15 @@ export function PeerHandoffAndDossierSection({
         </section>
       )}
 
-      <Dialog open={takeoverTarget !== null} onOpenChange={(open) => { if (!open) setTakeoverTarget(null) }}>
+      <Dialog
+        open={takeoverTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setTakeoverTarget(null)
+            setTakeoverError(null)
+          }
+        }}
+      >
         <DialogContent data-testid="peer-takeover-dialog" className="max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-[15px]">
@@ -259,6 +274,15 @@ export function PeerHandoffAndDossierSection({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-1">
+            {takeoverError && (
+              <div
+                role="alert"
+                data-testid="peer-takeover-error"
+                className="rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-xs text-[var(--ai4j-danger)]"
+              >
+                {takeoverError}
+              </div>
+            )}
             <Input
               data-testid="peer-takeover-reason-input"
               value={takeoverReason}

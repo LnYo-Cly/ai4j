@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import { HttpStatusError, type HttpTransport } from "../src/api/http"
 import { createNativeHaClient } from "../src/api/nativeHaClient"
-import { ExecutionModeToggle, GovernedContractConfirmBar } from "../src/components/workbench/ExecutionModeBar"
+import { ExecutionModeToggle, GovernedContractConfirmBar, resolveGovernedSubmitAction } from "../src/components/workbench/ExecutionModeBar"
 import { PeerHandoffAndDossierSection } from "../src/components/workbench/PeerHandoffAndDossierSection"
 import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
 import i18n from "../src/i18n"
@@ -15,7 +15,7 @@ import { buildOfflineDeliverableHtml, sanitizeOfflineFileName } from "../src/lib
 import { ArchiveCausalGraph } from "../src/panes/ArchiveCausalGraph"
 import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
 import { DocSyncConflictPane } from "../src/panes/DocSyncConflictPane"
-import { DutyGovernancePane } from "../src/panes/DutyGovernancePane"
+import { DutyGovernancePane, formatDelegationExpiry } from "../src/panes/DutyGovernancePane"
 import { FleetTopologyPane } from "../src/panes/FleetTopologyPane"
 import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
 
@@ -349,6 +349,24 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(markup).toContain("harness.conflict.resolve")
     expect(markup).toContain("SQLITE · WAL")
     expect(markup).toContain("512.0 KB")
+    expect(markup).toContain("in 1h")
+    expect(markup).toContain("runs/d")
+    expect(markup).toContain("$/d")
+    expect(markup).toContain("Runs 4/10 · Fails 3/3")
+    expect(markup).not.toContain("sm:grid-cols-4")
+
+    // Future delegation expiry helper (B-01) formats future & expired timestamps accurately in both zh-CN and en
+    const now = 1_700_000_000_000
+    await i18n.changeLanguage("zh-CN")
+    const tZh = i18n.t.bind(i18n)
+    expect(formatDelegationExpiry(now + 25 * 60_000, tZh, now)).toBe("25 分钟后")
+    expect(formatDelegationExpiry(now + 2 * 3_600_000, tZh, now)).toBe("2 小时后")
+    expect(formatDelegationExpiry(now + 3 * 86_400_000, tZh, now)).toBe("3 天后")
+    expect(formatDelegationExpiry(now - 5_000, tZh, now)).toBe("已过期")
+    await i18n.changeLanguage("en")
+    const tEn = i18n.t.bind(i18n)
+    expect(formatDelegationExpiry(now + 15 * 60_000, tEn, now)).toBe("in 15m")
+    expect(formatDelegationExpiry(now - 1_000, tEn, now)).toBe("Expired")
   })
 
   test("PeerHandoffAndDossierSection renders ContinuationPacket cards + Dossier briefings and collapses cleanly when empty", async () => {
@@ -432,6 +450,24 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(populatedHtml).toContain('data-testid="fleet-pairing-section"')
     expect(populatedHtml).toContain("1/4")
     expect(populatedHtml).toContain("2/4")
+    expect(populatedHtml).not.toContain("min-w-[520px]")
+
+    // B-02: zh-CN localization of SVG hub active count and inspector slot usage
+    await i18n.changeLanguage("zh-CN")
+    const zhFleetHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <FleetTopologyPane
+          hideTitle
+          initialFleet={{ totalNodes: 1, activeNodes: 1, pendingApprovalNodes: 0, drainingNodes: 0, revokedNodes: 0, totalRuntimeInstances: 1, readyRuntimeInstances: 1, busyRuntimeInstances: 0, totalCapacitySlots: 4, usedCapacitySlots: 1, workers: [] }}
+          initialInstances={[{ instanceId: "rt_mac", displayName: "Mac Studio", runtimeKind: "acp", status: "READY", activeExecutions: 1, maxConcurrentExecutions: 4 }]}
+        />
+      </I18nextProvider>,
+    )
+    expect(zhFleetHtml).toContain("1 运行中")
+    expect(zhFleetHtml).toContain("1/4 槽位")
+    expect(zhFleetHtml).not.toContain("1 active")
+    expect(zhFleetHtml).not.toContain("1/4 slots")
+    await i18n.changeLanguage("en")
   })
 
   test("Direct vs Governed Work, Worker worktree/@worker dispatch, ProjectArchive causal graph, bilingual parity & security guardrails", async () => {
@@ -517,30 +553,41 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
 
     // Security & code-splitting guardrails across all newly added files
     const newFiles = [
-      "api/nativeHaTypes.ts",
-      "api/nativeHaClient.ts",
-      "lib/deliverableOfflineHtml.ts",
-      "panes/DeliverablePackPane.tsx",
-      "panes/DocSyncConflictPane.tsx",
-      "panes/FleetTopologyPane.tsx",
-      "panes/DutyGovernancePane.tsx",
-      "panes/ArchiveCausalGraph.tsx",
-      "components/workbench/ExecutionModeBar.tsx",
-      "components/workbench/PeerHandoffAndDossierSection.tsx",
+      "api/nativeHaTypes.ts", "api/nativeHaClient.ts", "lib/deliverableOfflineHtml.ts",
+      "panes/DeliverablePackPane.tsx", "panes/DocSyncConflictPane.tsx", "panes/FleetTopologyPane.tsx",
+      "panes/DutyGovernancePane.tsx", "panes/ArchiveCausalGraph.tsx",
+      "components/workbench/ExecutionModeBar.tsx", "components/workbench/PeerHandoffAndDossierSection.tsx",
     ]
     for (const rel of newFiles) {
       const src = readFileSync(resolve(SRC_ROOT, rel), "utf8")
-      expect(src, rel).not.toContain("window.__TAURI__")
-      expect(src, rel).not.toContain("__AI4J_BOOTSTRAP__.token")
-      expect(src, rel).not.toContain("@vite-ignore")
-      expect(src, rel).not.toContain("text-[12px]")
-      expect(src, rel).not.toContain("transition-all")
-      expect(src, rel).not.toContain("Sparkles")
+      for (const forbidden of ["window.__TAURI__", "__AI4J_BOOTSTRAP__.token", "@vite-ignore", "text-[12px]", "transition-all", "Sparkles"]) {
+        expect(src, `${rel}:${forbidden}`).not.toContain(forbidden)
+      }
     }
     const appSecondarySrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
     for (const lazyPane of ["DeliverablePackPane", "DocSyncConflictPane", "FleetTopologyPane", "DutyGovernancePane", "PeerHandoffAndDossierSection"]) {
       expect(appSecondarySrc).toContain(lazyPane)
       expect(appSecondarySrc).toContain(`import(`)
     }
+
+    // B-03: Governed Work Enter/Send confirmation state machine (1st stages, 2nd confirms, edited draft re-stages, direct bypasses)
+    expect(resolveGovernedSubmitAction("direct", null, "Fix bug", "orders")).toEqual({ action: "direct" })
+    const staged = resolveGovernedSubmitAction("governed", null, "Ship SQLite WAL", "orders")
+    expect(staged.action).toBe("stage")
+    if (staged.action === "stage") {
+      expect(resolveGovernedSubmitAction("governed", staged.contract, "Ship SQLite WAL", "orders")).toEqual({ action: "confirm", contract: staged.contract })
+      expect(resolveGovernedSubmitAction("governed", staged.contract, "Ship SQLite WAL + vacuum", "orders").action).toBe("stage")
+    }
+    const composerSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/FloatingComposerCard.tsx"), "utf8")
+    expect(composerSrc).toContain("resolveGovernedSubmitAction")
+    expect(composerSrc).not.toContain(".catch(() => null)")
+
+    // B-04: Force Takeover dialog renders takeoverError inside <DialogContent> instead of hiding behind modal
+    const peerSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/PeerHandoffAndDossierSection.tsx"), "utf8")
+    expect(peerSrc).toContain('data-testid="peer-takeover-error"')
+    expect(peerSrc).toContain("setTakeoverError(")
+    const dialogIdx = peerSrc.indexOf('data-testid="peer-takeover-dialog"')
+    expect(dialogIdx).toBeGreaterThan(-1)
+    expect(peerSrc.indexOf('data-testid="peer-takeover-error"')).toBeGreaterThan(dialogIdx)
   })
 })

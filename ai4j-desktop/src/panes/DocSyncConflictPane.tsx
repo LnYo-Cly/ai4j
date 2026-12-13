@@ -18,6 +18,7 @@ export interface DocSyncConflictPaneProps {
   client?: DesktopDaemonClient
   haClient?: NativeHaClient
   scope?: string
+  hideTitle?: boolean
   initialStatus?: DocSyncStatusResponse | null
   initialConflicts?: DocSyncConflictRecord[]
   onToast?: (msg: string) => void
@@ -27,6 +28,7 @@ export function DocSyncConflictPane({
   client,
   haClient: injectedHaClient,
   scope,
+  hideTitle = false,
   initialStatus = null,
   initialConflicts,
   onToast,
@@ -154,10 +156,14 @@ export function DocSyncConflictPane({
 
   return (
     <div data-testid="docsync-conflict-pane" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-3">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <GitMerge className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-          <h2 className="truncate text-[14px] font-semibold">{t("ade.docSyncTitle")}</h2>
+          {!hideTitle && (
+            <>
+              <GitMerge className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
+              <h2 className="truncate text-[14px] font-semibold">{t("ade.docSyncTitle")}</h2>
+            </>
+          )}
           {gitLocked && (
             <Badge variant="amber" data-testid="docsync-git-lock-badge">
               <Lock className="h-3 w-3" />

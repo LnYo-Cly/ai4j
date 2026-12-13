@@ -19,6 +19,7 @@ export interface FleetTopologyPaneProps {
   client?: DesktopDaemonClient
   haClient?: NativeHaClient
   scope?: string
+  hideTitle?: boolean
   initialFleet?: FleetViewModel | null
   initialInstances?: NativeRuntimeInstanceRecord[]
   onToast?: (msg: string) => void
@@ -61,6 +62,7 @@ export function FleetTopologyPane({
   client,
   haClient: injectedHaClient,
   scope,
+  hideTitle = false,
   initialFleet = null,
   initialInstances,
   onToast,
@@ -189,18 +191,25 @@ export function FleetTopologyPane({
     window.setTimeout(() => setCopied(false), 1800)
   }
 
-  const svgWidth = 640
-  const rowStep = 76
-  const svgHeight = Math.max(180, realNodes.length * rowStep + 48)
-  const hubX = 112
+  const svgWidth = 480
+  const rowStep = 70
+  const svgHeight = Math.max(164, realNodes.length * rowStep + 40)
+  const hubX = 82
   const hubY = Math.round(svgHeight / 2)
+  const hubRight = hubX + 70
+  const nodeX = 216
+  const nodeW = 252
 
   return (
     <div data-testid="fleet-topology-pane" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-3">
+      <header className={cn("flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4", hideTitle ? "py-1.5" : "py-2.5")}>
         <div className="flex min-w-0 items-center gap-2">
-          <Network className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-          <h2 className="truncate text-[14px] font-semibold">{t("ade.fleetTopologyTitle")}</h2>
+          {!hideTitle && (
+            <>
+              <Network className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
+              <h2 className="truncate text-[14px] font-semibold">{t("ade.fleetTopologyTitle")}</h2>
+            </>
+          )}
           <FacetChipRow facets={fleet?.receiptFacets} />
         </div>
         <Button size="icon-sm" variant="ghost" disabled={!ha || loading} onClick={() => void refresh()} aria-label={t("common.refresh")}>
@@ -244,22 +253,21 @@ export function FleetTopologyPane({
               <span>{t("ade.fleetNoInstances")}</span>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div>
               <svg
                 data-testid="fleet-topology-svg"
                 viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-                className="h-auto w-full min-w-[520px]"
+                className="block h-auto w-full"
                 role="img"
                 aria-label={t("ade.fleetTopologyTitle")}
               >
                 {realNodes.map((node, idx) => {
-                  const ny = 48 + idx * rowStep
-                  const nx = 344
-                  const midX = Math.round((hubX + 76 + nx) / 2)
+                  const ny = 42 + idx * rowStep
+                  const midX = Math.round((hubRight + nodeX) / 2)
                   return (
                     <path
                       key={`edge-${node.id}`}
-                      d={`M ${hubX + 76} ${hubY} C ${midX} ${hubY}, ${midX} ${ny}, ${nx} ${ny}`}
+                      d={`M ${hubRight} ${hubY} C ${midX} ${hubY}, ${midX} ${ny}, ${nodeX} ${ny}`}
                       fill="none"
                       stroke={selectedNode?.id === node.id ? "var(--ai4j-accent)" : "var(--ai4j-border-strong)"}
                       strokeWidth={selectedNode?.id === node.id ? 2 : 1.25}
@@ -269,27 +277,26 @@ export function FleetTopologyPane({
 
                 <g data-testid="fleet-hub-node">
                   <rect
-                    x={hubX - 76}
-                    y={hubY - 26}
-                    width={152}
-                    height={52}
+                    x={hubX - 70}
+                    y={hubY - 25}
+                    width={140}
+                    height={50}
                     rx={12}
                     fill="var(--ai4j-surface-1)"
                     stroke="var(--ai4j-border-strong)"
                     strokeWidth={1.25}
                   />
-                  <circle cx={hubX - 56} cy={hubY} r={4.5} fill="var(--ai4j-success-solid)" />
-                  <text x={hubX - 42} y={hubY - 3} fontSize={12} fontWeight={600} fill="var(--ai4j-text-primary)">
+                  <circle cx={hubX - 52} cy={hubY} r={4.5} fill="var(--ai4j-success-solid)" />
+                  <text x={hubX - 38} y={hubY - 3} fontSize={12} fontWeight={600} fill="var(--ai4j-text-primary)">
                     {t("ade.fleetHubLabel")}
                   </text>
-                  <text x={hubX - 42} y={hubY + 13} fontSize={11} fontFamily="monospace" fill="var(--ai4j-text-muted)">
-                    {realNodes.length} active
+                  <text x={hubX - 38} y={hubY + 13} fontSize={11} fontFamily="monospace" fill="var(--ai4j-text-muted)">
+                    {t("ade.fleetHubActiveCount", { count: realNodes.length })}
                   </text>
                 </g>
 
                 {realNodes.map((node, idx) => {
-                  const ny = 48 + idx * rowStep
-                  const nx = 344
+                  const ny = 42 + idx * rowStep
                   const isSel = selectedNode?.id === node.id
                   return (
                     <g
@@ -299,23 +306,23 @@ export function FleetTopologyPane({
                       className="cursor-pointer"
                     >
                       <rect
-                        x={nx}
-                        y={ny - 26}
-                        width={268}
-                        height={52}
+                        x={nodeX}
+                        y={ny - 25}
+                        width={nodeW}
+                        height={50}
                         rx={12}
                         fill={isSel ? "var(--ai4j-accent-soft)" : "var(--ai4j-surface-1)"}
                         stroke={isSel ? "var(--ai4j-accent)" : "var(--ai4j-border-default)"}
                         strokeWidth={isSel ? 1.5 : 1}
                       />
-                      <circle cx={nx + 18} cy={ny} r={4.5} fill={statusDotFill(node.status)} />
-                      <text x={nx + 32} y={ny - 4} fontSize={12} fontWeight={600} fill="var(--ai4j-text-primary)">
-                        {node.label.slice(0, 26)}
+                      <circle cx={nodeX + 16} cy={ny} r={4.5} fill={statusDotFill(node.status)} />
+                      <text x={nodeX + 28} y={ny - 4} fontSize={12} fontWeight={600} fill="var(--ai4j-text-primary)">
+                        {node.label.slice(0, 22)}
                       </text>
-                      <text x={nx + 32} y={ny + 13} fontSize={11} fontFamily="monospace" fill="var(--ai4j-text-muted)">
-                        {node.subtitle.slice(0, 24)}
+                      <text x={nodeX + 28} y={ny + 13} fontSize={11} fontFamily="monospace" fill="var(--ai4j-text-muted)">
+                        {node.subtitle.slice(0, 22)}
                       </text>
-                      <text x={nx + 254} y={ny + 4} textAnchor="end" fontSize={11} fontFamily="monospace" fill="var(--ai4j-text-secondary)">
+                      <text x={nodeX + nodeW - 14} y={ny + 4} textAnchor="end" fontSize={11} fontFamily="monospace" fill="var(--ai4j-text-secondary)">
                         {node.active}/{node.max}
                       </text>
                     </g>
@@ -335,7 +342,7 @@ export function FleetTopologyPane({
                 {selectedNode.isolationMode && <Badge variant="outline" className="font-mono">{selectedNode.isolationMode}</Badge>}
               </div>
               <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">
-                {selectedNode.active}/{selectedNode.max} slots
+                {t("ade.fleetSlotsUsage", { active: selectedNode.active, max: selectedNode.max })}
               </span>
             </div>
           )}

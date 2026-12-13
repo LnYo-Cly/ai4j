@@ -11,6 +11,35 @@ export interface PendingFrozenContract {
   scopeLabel: string
 }
 
+export type GovernedSubmitDecision =
+  | { action: "direct" }
+  | { action: "stage"; contract: PendingFrozenContract }
+  | { action: "confirm"; contract: PendingFrozenContract }
+
+export function resolveGovernedSubmitAction(
+  mode: ComposerExecutionMode,
+  pendingContract: PendingFrozenContract | null,
+  rawDraft: string,
+  scopeLabel: string,
+): GovernedSubmitDecision {
+  if (mode !== "governed") return { action: "direct" }
+  const draft = rawDraft.trim()
+  if (!draft) {
+    return pendingContract ? { action: "confirm", contract: pendingContract } : { action: "direct" }
+  }
+  if (!pendingContract || pendingContract.goal !== draft) {
+    return {
+      action: "stage",
+      contract: {
+        title: draft.split(/\r?\n/)[0].slice(0, 72),
+        goal: draft,
+        scopeLabel,
+      },
+    }
+  }
+  return { action: "confirm", contract: pendingContract }
+}
+
 export interface ExecutionModeToggleProps {
   mode: ComposerExecutionMode
   onChangeMode: (next: ComposerExecutionMode) => void

@@ -230,7 +230,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     />
   )
 
-  const renderCenterPane = ({ pane }: IsolatedPaneRenderContext) => {
+  const renderCenterPane = ({ pane, isSplit }: IsolatedPaneRenderContext) => {
     const fallback = <div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>
     if (pane.kind === "needs-you") return <Suspense fallback={fallback}>{renderNeedsYouView()}</Suspense>
     if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView()}</Suspense>
@@ -258,9 +258,9 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
         </Suspense>
       )
     }
-    if (pane.kind === "docsync") return <Suspense fallback={fallback}><DocSyncConflictPane client={client} onToast={showToast} /></Suspense>
-    if (pane.kind === "fleet-topology") return <Suspense fallback={fallback}><FleetTopologyPane client={client} onToast={showToast} /></Suspense>
-    if (pane.kind === "duty") return <Suspense fallback={fallback}><DutyGovernancePane client={client} onToast={showToast} /></Suspense>
+    if (pane.kind === "docsync") return <Suspense fallback={fallback}><DocSyncConflictPane client={client} hideTitle={isSplit} onToast={showToast} /></Suspense>
+    if (pane.kind === "fleet-topology") return <Suspense fallback={fallback}><FleetTopologyPane client={client} hideTitle={isSplit} onToast={showToast} /></Suspense>
+    if (pane.kind === "duty") return <Suspense fallback={fallback}><DutyGovernancePane client={client} hideTitle={isSplit} onToast={showToast} /></Suspense>
     if (pane.kind === "sandbox-plugin") {
       if (pane.pluginId && slotRegistry.getKeyed("main.panel", pane.pluginId)) {
         return <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><SlotKeyedView entry={slotRegistry.getKeyed("main.panel", pane.pluginId)} slotId="main.panel" props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} /></div>
