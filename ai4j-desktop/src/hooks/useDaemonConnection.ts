@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
+import {
+  fetchQuitImpactSummary,
+  hasTauriIpc,
+  invokeDiscoverStandaloneDaemonLock,
+  invokeGetDaemonInfoWithToken,
+  isDaemonAuthMismatchError,
+  type HostLifecycleMode,
+  type QuitImpactSummary,
+} from "@/api/hostLifecycleClient"
 import { splitContextInjections } from "@/components/ai/AgentBlocks"
 import { applyHarnessOverview, clearTimerRef, fetchAndSyncModelCatalog, hydrateResumedSession, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
@@ -12,6 +21,7 @@ import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { SessionListItem, SessionStats, TrajectoryEntry } from "@/types"
 
 export interface DaemonReconnectInfo { attempt: number, delayMs: number, reason: string }
+export interface DaemonAuthMismatchInfo { status: 401, message: string, tokenPath?: string, lockPath?: string }
 export interface UseDaemonConnectionParams {
   client: DesktopDaemonClient, t: TFunction, slotRegistry: UiSlotRegistry, session: AppSessionState
   handleSseEventRef: MutableRefObject<(event: string, data: Record<string, unknown>) => void>
@@ -55,7 +65,12 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
   const [appBooting, setAppBooting] = useState(true)
   const [connectError, setConnectError] = useState<string | null>(null)
   const [daemonReconnect, setDaemonReconnect] = useState<DaemonReconnectInfo | null>(null)
+  const [authMismatch, setAuthMismatch] = useState<DaemonAuthMismatchInfo | null>(null)
+  const [hostLifecycleMode, setHostLifecycleMode] = useState<HostLifecycleMode>("desktop_managed")
+  const [quitImpact, setQuitImpact] = useState<QuitImpactSummary | null>(null)
   const [hasPairedDeviceToken, setHasPairedDeviceToken] = useState(() => client.hasPairedDeviceToken())
+  const hostLifecycleModeRef = useLatestRef(hostLifecycleMode)
+  const manualTokenOverrideRef = useRef<string | null>(null)
   const bootReconnectTimerRef = useRef<number | null>(null)
   const bootReconnectAttemptRef = useRef(0)
   const unsubSseRef = useRef<(() => void) | null>(null)
@@ -113,9 +128,24 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
         }, (message) => showToast(tRef.current("mobile.pairingFailed", { message })))
       }
       await client.ensureTauriDaemonReady()
+      const isLocalTarget = client.getTarget?.().isLocal !== false
+      if (hasTauriIpc() && isLocalTarget && !manualTokenOverrideRef.current) {
+        const discovered = await invokeDiscoverStandaloneDaemonLock()
+        if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
+          client.setTarget?.(discovered.lock.url, discovered.authToken)
+          setHostLifecycleMode(discovered.lock.mode)
+        } else {
+          const nativeInfo = await invokeGetDaemonInfoWithToken()
+          if (nativeInfo?.lifecycleMode) setHostLifecycleMode(nativeInfo.lifecycleMode)
+          if (nativeInfo?.url && nativeInfo.authToken) {
+            client.setTarget?.(nativeInfo.url, nativeInfo.authToken)
+          }
+        }
+      }
       const [init, sessList] = await Promise.all([client.initialize(), client.listSessions().catch(() => [])])
       if (isStale()) return
       bootReconnectAttemptRef.current = 0
+      setAuthMismatch(null)
       setConnected(true)
       setDaemonReconnect(null)
       patchState({ config: init.config, sessions: sessList, sessionsLoading: false, ...(init.interruptedTurn !== undefined ? { interruptedTurn: init.interruptedTurn ?? null } : {}) })
@@ -188,6 +218,18 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       setConnected(false)
       const reason = toErrMsg(err)
       setConnectError(reason)
+      if (isDaemonAuthMismatchError(err)) {
+        const discovered = hasTauriIpc() ? await invokeDiscoverStandaloneDaemonLock() : null
+        setAuthMismatch({
+          status: 401,
+          message: reason,
+          tokenPath: discovered?.tokenPath,
+          lockPath: discovered?.lockPath,
+        })
+        setDaemonReconnect(null)
+        return
+      }
+      setAuthMismatch(null)
       const attempt = ++bootReconnectAttemptRef.current
       const delayMs = Math.min(10000, 1500 * Math.pow(2, Math.min(3, attempt - 1)))
       setDaemonReconnect({ attempt, delayMs, reason })
@@ -198,6 +240,44 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     }
   }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEventRef, hydrateA2uiFromResumeTurns, patchState, refs, set, setRightDockOpen, showToast, streamingStore])
 
+  const recoverTokenHandshake = useCallback(async (manualToken?: string) => {
+    const trimmed = manualToken?.trim()
+    const target = client.getTarget?.()
+    const isLocalTarget = target?.isLocal !== false
+    if (trimmed) {
+      manualTokenOverrideRef.current = trimmed
+      if (isLocalTarget) {
+        client.setDeviceToken?.(trimmed)
+      } else if (target?.baseUrl) {
+        client.setTarget?.(target.baseUrl, trimmed)
+      }
+      setAuthMismatch(null)
+      await connectDaemon()
+      return
+    }
+    manualTokenOverrideRef.current = null
+    if (hasTauriIpc() && isLocalTarget) {
+      const discovered = await invokeDiscoverStandaloneDaemonLock()
+      if (discovered?.lock?.url && discovered.authToken) {
+        client.setTarget?.(discovered.lock.url, discovered.authToken)
+        setHostLifecycleMode(discovered.lock.mode)
+      } else {
+        const nativeInfo = await invokeGetDaemonInfoWithToken()
+        if (nativeInfo?.url && nativeInfo.authToken) {
+          client.setTarget?.(nativeInfo.url, nativeInfo.authToken)
+        }
+      }
+    }
+    setAuthMismatch(null)
+    await connectDaemon()
+  }, [client, connectDaemon])
+
+  const refreshQuitImpactSummary = useCallback(async () => {
+    const summary = await fetchQuitImpactSummary(client, hostLifecycleModeRef.current)
+    setQuitImpact(summary)
+    return summary
+  }, [client, hostLifecycleModeRef])
+
   useEffect(() => {
     void connectDaemon()
     return () => {
@@ -206,5 +286,9 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       unsubSseRef.current?.()
     }
   }, [connectDaemon, streamingStore])
-  return { connected, appBooting, connectError, daemonReconnect, hasPairedDeviceToken, handleDisablePlugin, resetWorkspaceScopedState, refreshHarnessOverview, connectDaemon }
+  return {
+    connected, appBooting, connectError, daemonReconnect, authMismatch, hostLifecycleMode, quitImpact,
+    hasPairedDeviceToken, handleDisablePlugin, resetWorkspaceScopedState, refreshHarnessOverview,
+    connectDaemon, recoverTokenHandshake, refreshQuitImpactSummary,
+  }
 }

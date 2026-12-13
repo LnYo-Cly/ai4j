@@ -8,6 +8,7 @@ import { MemoryView } from "@/components/MemoryView"
 import { RemoteAccessPanel } from "@/components/RemoteAccessPanel"
 import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
 import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSettingsPanel"
+import { HostLifecyclePanel } from "@/components/settings/HostLifecyclePanel"
 import { NetworkProxySettingsPanel } from "@/components/settings/NetworkProxySettingsPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
 import { resolveSettingsGroup, SETTINGS_ABOUT_ID, SETTINGS_APPEARANCE_ID, SETTINGS_CENTER_ID, SETTINGS_GENERAL_ID, SETTINGS_MEMORY_ID, SETTINGS_MODELS_ID, SETTINGS_REMOTE_ID, SETTINGS_SYSTEM_ID, SETTINGS_USAGE_ID, SettingsSidebar, type SettingsGroupId } from "@/components/settings/SettingsSidebar"
@@ -19,6 +20,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { setAppLanguage, type AppLocale } from "@/i18n"
+import { getHostLifecycleCopy } from "@/i18n/hostLifecycleLocales"
 import { localizeSettingsField, localizeSettingsOption, localizeSettingsSection } from "@/i18n/settingsSchema"
 import { cn } from "@/lib/utils"
 import type { DoctorExportResponse, DoctorReportResponse, RemoteAccessStatus, SettingsFieldDescriptor, SettingsSectionDescriptor, SettingsSnapshot, WebConfigSnapshot } from "@/types"
@@ -34,10 +36,11 @@ export interface SettingsViewProps {
 }
 
 type GeneralSubTab = "general" | "appearance"
-type SystemSubTab = "doctor" | "network" | "about" | "usage"
+type SystemSubTab = "doctor" | "host" | "network" | "about" | "usage"
 
 const initGeneralSub = (sec?: string | null): GeneralSubTab => (sec === SETTINGS_APPEARANCE_ID ? "appearance" : "general")
-const initSystemSub = (sec?: string | null): SystemSubTab => (sec === "network" ? "network" : sec === SETTINGS_ABOUT_ID ? "about" : sec === SETTINGS_USAGE_ID ? "usage" : "doctor")
+const initSystemSub = (sec?: string | null): SystemSubTab => (sec === "host" ? "host" : sec === "network" ? "network" : sec === SETTINGS_ABOUT_ID ? "about" : sec === SETTINGS_USAGE_ID ? "usage" : "doctor")
+const resolveGroup = (sec?: string | null): SettingsGroupId => (sec === "host" ? SETTINGS_SYSTEM_ID : resolveSettingsGroup(sec))
 const FIELD_INPUT_CLS = "h-[var(--ai4j-control-h)] rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] placeholder:text-[var(--ai4j-text-dim)] focus:ring-[var(--ai4j-accent)]"
 
 function downloadJsonFile(data: unknown, fileName: string) {
@@ -58,14 +61,14 @@ export function SettingsView({
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
   const sections = settings?.sections ?? []
-  const [nav, setNav] = useState<{ group: SettingsGroupId; generalSub: GeneralSubTab; systemSub: SystemSubTab; query: string }>(() => ({ group: resolveSettingsGroup(initialSection), generalSub: initGeneralSub(initialSection), systemSub: initSystemSub(initialSection), query: "" }))
+  const [nav, setNav] = useState<{ group: SettingsGroupId; generalSub: GeneralSubTab; systemSub: SystemSubTab; query: string }>(() => ({ group: resolveGroup(initialSection), generalSub: initGeneralSub(initialSection), systemSub: initSystemSub(initialSection), query: "" }))
   const [savingKey, setSavingKey] = useState<string | null>(null)
   const [flash, setFlash] = useState<{ kind: "saved" | "error"; text: string } | null>(null)
   const [remoteStatus, setRemoteStatus] = useState<RemoteAccessStatus | null>(null)
   const [doctor, setDoctor] = useState({ report: null as DoctorReportResponse | null, loading: false, exporting: false, exportResult: null as DoctorExportResponse | null, error: null as string | null })
   const railPane = useResizablePane("ai4j:pane:settings-rail", 216, 180, 280)
 
-  useEffect(() => { if (initialSection) setNav({ group: resolveSettingsGroup(initialSection), generalSub: initGeneralSub(initialSection), systemSub: initSystemSub(initialSection), query: "" }) }, [initialSection])
+  useEffect(() => { if (initialSection) setNav({ group: resolveGroup(initialSection), generalSub: initGeneralSub(initialSection), systemSub: initSystemSub(initialSection), query: "" }) }, [initialSection])
   useEffect(() => {
     let active = true
     void client.getRemoteStatus?.().then((st) => { if (active && st) setRemoteStatus(st) }).catch(() => {})
@@ -212,9 +215,10 @@ export function SettingsView({
               </div>
             ) : nav.group === SETTINGS_REMOTE_ID ? <div className="mx-auto max-w-2xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div> : (
               <div data-testid="settings-system-panel" className="mx-auto max-w-3xl space-y-5">
-                <SettingsSectionHeader title={t("settings6.groupSystem")} actions={<SegmentedControl<SystemSubTab> size="sm" value={nav.systemSub} onValueChange={(systemSub) => setNav((p) => ({ ...p, systemSub }))} options={[{ value: "doctor", label: t("settings6.subDoctor") }, { value: "network", label: t("settings6.subNetwork") }, { value: "about", label: t("settings6.subAbout") }, ...(usagePanel ? [{ value: "usage" as const, label: t("settings6.subUsage") }] : [])]} />} />
+                <SettingsSectionHeader title={t("settings6.groupSystem")} actions={<SegmentedControl<SystemSubTab> size="sm" value={nav.systemSub} onValueChange={(systemSub) => setNav((p) => ({ ...p, systemSub }))} options={[{ value: "doctor", label: t("settings6.subDoctor") }, { value: "host", label: getHostLifecycleCopy(activeLocale).subTabLabel }, { value: "network", label: t("settings6.subNetwork") }, { value: "about", label: t("settings6.subAbout") }, ...(usagePanel ? [{ value: "usage" as const, label: t("settings6.subUsage") }] : [])]} />} />
                 {onOpenControlPlane && <div className={SETTINGS_CARD_CLS}><SettingsRow icon={<ShieldCheck className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.controlPlaneTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-control-plane" onClick={onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>}
                 {nav.systemSub === "doctor" && <SettingsDoctorPanel activeLocale={activeLocale} doctorReport={doctor.report} doctorLoading={doctor.loading} doctorExporting={doctor.exporting} doctorExportResult={doctor.exportResult} doctorError={doctor.error} onRunChecks={() => void runDoctorChecks()} onExportDoctor={() => void handleExportDoctor()} />}
+                {nav.systemSub === "host" && <HostLifecyclePanel client={client} connected={connected} activeLocale={activeLocale} onToast={onToast} />}
                 {nav.systemSub === "network" && <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />}
                 {nav.systemSub === "about" && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} onToast={onToast} />}
                 {nav.systemSub === "usage" && usagePanel && <div className="-mx-[var(--ai4j-panel-px)] sm:-mx-8">{usagePanel}</div>}
