@@ -207,11 +207,12 @@ public class W06SessionTaskRecoveryTest {
             sub1.put("taskId", taskId);
             sub1.put("completionClaim", "Added idempotency guard and unit tests");
             sub1.put("verificationNotes", "mvn -pl ai4j-cli -Dtest=RetryPolicyTest test PASS");
-            sub1.put("actor", "agent:terra");
             sub1.set("deliverables", CliJson.newArray().add("reports/retry-draft.html"));
             sub1.set("evidenceIds", CliJson.newArray().add(evRec.getEvidenceId()));
             sub1.set("knownGaps", CliJson.newArray().add("Soak test under 503 storm not executed yet"));
-            service.handleRequest("harness.task.submit", sub1);
+            try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.agent("terra"))) {
+                service.handleRequest("harness.task.submit", sub1);
+            }
 
             // Return to ACTIVE and submit v2 with mixed scopes (LOCAL_ONLY, CENTER_PUBLISHED, REPO_REF)
             ObjectNode transActive = CliJson.newObject();
@@ -224,14 +225,15 @@ public class W06SessionTaskRecoveryTest {
             sub2.put("taskId", taskId);
             sub2.put("completionClaim", "Published checkout retry report and verified backoff");
             sub2.put("verificationNotes", "mvn test + bench smoke passed (14/14)");
-            sub2.put("actor", "agent:terra");
             sub2.set("deliverables", CliJson.newArray()
                     .add("reports/local-trace.html")
                     .add("https://center.ai4j.io/artifacts/checkout-retry-v2.html")
                     .add("commit:a1b2c3d4e5"));
             sub2.set("evidenceIds", CliJson.newArray().add(evRec.getEvidenceId()));
             sub2.set("residualRisks", CliJson.newArray().add("Production staging soak test pending"));
-            service.handleRequest("harness.task.submit", sub2);
+            try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.agent("terra"))) {
+                service.handleRequest("harness.task.submit", sub2);
+            }
 
             // 2. Archive sess-origin-09 — MUST NOT cascade-close or mutate task
             ObjectNode archiveP = CliJson.newObject();
