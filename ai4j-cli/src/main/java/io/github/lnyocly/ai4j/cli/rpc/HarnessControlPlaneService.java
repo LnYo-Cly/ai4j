@@ -29,6 +29,8 @@ import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
 import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionContext;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
@@ -37,6 +39,7 @@ import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessManagementToolExecutor;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
 import io.github.lnyocly.ai4j.harness.HarnessToolNames;
 import io.github.lnyocly.ai4j.harness.HarnessToolRegistry;
@@ -119,7 +122,7 @@ import java.util.function.Supplier;
 final class HarnessControlPlaneService implements Closeable {
 
     private static final long DEFAULT_LEASE_MS = 30L * 60L * 1000L;
-    private static final List<String> DEFAULT_VERTICALS = Collections.unmodifiableList(Arrays.asList(
+    static final List<String> DEFAULT_VERTICALS = Collections.unmodifiableList(Arrays.asList(
             "coding", "research", "ops", "governance", "data", "writing", "general"
     ));
 
@@ -177,7 +180,7 @@ final class HarnessControlPlaneService implements Closeable {
                                HarnessStore customStore,
                                HarnessBlobStore blobStore) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
-        this.scopeKey = this.workspacePath.toString().replace('\\', '/');
+        this.scopeKey = HarnessSupport.normalizeScope(this.workspacePath.toString());
         this.sessionIdSupplier = sessionIdSupplier;
         this.actorIdSupplier = actorIdSupplier;
         this.onStateChanged = onStateChanged;
@@ -284,8 +287,20 @@ final class HarnessControlPlaneService implements Closeable {
         return workspacePath;
     }
 
+    Path getStoreDir() {
+        return storeDir;
+    }
+
     String getActiveTaskId() {
         return activeTaskId;
+    }
+
+    String getActiveExecutionId() {
+        return activeExecutionId;
+    }
+
+    int getRemoteNodeCount() {
+        return remoteNodes.size();
     }
 
     boolean isReviewRequired() {
@@ -335,11 +350,13 @@ final class HarnessControlPlaneService implements Closeable {
                 this.consentOverride = null;
             }
         }
-        if (params != null && params.has("review")) {
-            this.reviewOverride = params.get("review").isNull() ? null : Boolean.valueOf(params.get("review").asBoolean());
+        if (params != null && (params.has("review") || params.has("reviewOverride"))) {
+            JsonNode reviewNode = params.has("reviewOverride") ? params.get("reviewOverride") : params.get("review");
+            this.reviewOverride = reviewNode.isNull() ? null : Boolean.valueOf(reviewNode.asBoolean());
         }
-        if (params != null && params.has("consent")) {
-            this.consentOverride = params.get("consent").isNull() ? null : Boolean.valueOf(params.get("consent").asBoolean());
+        if (params != null && (params.has("consent") || params.has("consentOverride"))) {
+            JsonNode consentNode = params.has("consentOverride") ? params.get("consentOverride") : params.get("consent");
+            this.consentOverride = consentNode.isNull() ? null : Boolean.valueOf(consentNode.asBoolean());
         }
         if (params != null && params.has("autoReviewer") && !params.get("autoReviewer").isNull()) {
             this.autoReviewer = params.get("autoReviewer").asBoolean(true);
@@ -567,8 +584,7 @@ final class HarnessControlPlaneService implements Closeable {
      */
     String buildCompactContextWarmup(List<Map<String, Object>> runtimeInstances) {
         try {
-            HarnessState state = gateway.getState();
-            StringBuilder sb = new StringBuilder();
+            final StringBuilder sb = new StringBuilder();
             if (activeGoal != null && activeGoal.get("title") != null) {
                 sb.append("- Active Goal: ").append(activeGoal.get("title"));
                 Object details = activeGoal.get("details");
@@ -577,29 +593,29 @@ final class HarnessControlPlaneService implements Closeable {
                 }
                 sb.append("\n");
             }
-            if (state != null && state.getTasks() != null && !state.getTasks().isEmpty()) {
-                int shown = 0;
-                for (TaskRecord t : state.getTasks().values()) {
+            gateway.incrementalStore().inReadTransaction(ctx -> {
+                int shownTasks = 0;
+                for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_TASK, null, null)) {
+                    TaskRecord t = row == null ? null : row.decode(TaskRecord.class);
                     if (t == null || t.getStatus() == TaskStatus.DONE || t.getStatus() == TaskStatus.CANCELLED) {
                         continue;
                     }
-                    if (shown == 0) {
+                    if (shownTasks == 0) {
                         sb.append("- Open Tasks:\n");
                     }
                     sb.append("  * [").append(t.getStatus()).append("] `").append(t.getTaskId()).append("`: ")
                             .append(truncateText(t.getTitle(), 72)).append("\n");
-                    if (++shown >= 5) {
+                    if (++shownTasks >= 5) {
                         break;
                     }
                 }
-            }
-            if (state != null && state.getDecisions() != null && !state.getDecisions().isEmpty()) {
-                int shown = 0;
-                for (DecisionRecord d : state.getDecisions().values()) {
+                int shownDecisions = 0;
+                for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_DECISION, null, null)) {
+                    DecisionRecord d = row == null ? null : row.decode(DecisionRecord.class);
                     if (d == null || d.getStatus() == DecisionStatus.REJECTED) {
                         continue;
                     }
-                    if (shown == 0) {
+                    if (shownDecisions == 0) {
                         sb.append("- Key Decisions:\n");
                     }
                     String dText = d.getQuestion() != null && !d.getQuestion().trim().isEmpty()
@@ -607,26 +623,26 @@ final class HarnessControlPlaneService implements Closeable {
                             : d.getChosenOption();
                     sb.append("  * [").append(d.getStatus()).append("] ")
                             .append(truncateText(dText, 90)).append("\n");
-                    if (++shown >= 3) {
+                    if (++shownDecisions >= 3) {
                         break;
                     }
                 }
-            }
-            if (state != null && state.getFacts() != null && !state.getFacts().isEmpty()) {
-                int shown = 0;
-                for (FactRecord f : state.getFacts().values()) {
+                int shownFacts = 0;
+                for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_FACT, null, null)) {
+                    FactRecord f = row == null ? null : row.decode(FactRecord.class);
                     if (f == null || !f.isValid() || f.getStatement() == null || f.getStatement().trim().isEmpty()) {
                         continue;
                     }
-                    if (shown == 0) {
+                    if (shownFacts == 0) {
                         sb.append("- Verified Facts:\n");
                     }
                     sb.append("  * ").append(truncateText(f.getStatement(), 90)).append("\n");
-                    if (++shown >= 3) {
+                    if (++shownFacts >= 3) {
                         break;
                     }
                 }
-            }
+                return null;
+            });
             if (runtimeInstances != null && runtimeInstances.size() > 1) {
                 List<String> rtNames = new ArrayList<String>();
                 for (Map<String, Object> rt : runtimeInstances) {
@@ -857,147 +873,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> overview(String actorId) {
-        String effectiveActor = safeTrim(actorId);
-        if (effectiveActor == null) {
-            effectiveActor = "owner";
-        }
-        HarnessState state = gateway.getState();
-        SupervisoryAgenda agenda = gateway.projectAgenda(effectiveActor, scopeKey);
-        WriterEpochFence fence = gateway.currentWriterEpoch();
-
-        List<TaskRecord> tasks = gateway.listTasks(scopeKey);
-        List<ExecutionRecord> executions = filterExecutionsInScope(state);
-        List<SubmissionRecord> submissions = filterSubmissionsInScope(state, tasks);
-        List<ExecutionReviewRecord> reviews = filterExecutionReviewsInScope(state);
-        List<ContentPinnedConsentRecord> consents = filterConsentsInScope(state);
-        List<EscalationRecord> escalations = gateway.listEscalations(scopeKey);
-        List<FactRecord> facts = gateway.listFactsInScope(scopeKey);
-        List<DecisionRecord> decisions = gateway.listDecisionsInScope(scopeKey);
-        List<EvidenceRecord> evidence = gateway.listEvidenceInScope(scopeKey);
-        List<RelationRecord> relations = gateway.listRelationsInScope(scopeKey);
-        List<WorkRecord> works = filterWorksInScope(state);
-        List<TodoRecord> todos = filterTodosInScope(state);
-        List<AgentBlueprintRecord> blueprints = filterBlueprintsInScope(state);
-        List<SquadRunRecord> squadRuns = filterSquadRunsInScope(state);
-        List<ScheduleRecord> schedules = filterSchedulesInScope(state);
-        List<ScheduleRunRecord> scheduleRuns = filterScheduleRunsInScope(state);
-        List<HarnessRule> learnedRules = filterLearnedRulesInScope(state);
-        List<FleetNodeRecord> fleetNodes = listFleetNodes(state);
-        List<OrphanHandoffExport> orphans = fleetCenter.listOrphanExports(scopeKey);
-        List<HarnessEventRecord> rawEvents = gateway.eventsSince(0L, 400);
-        if (rawEvents.size() > 400) {
-            rawEvents = new ArrayList<HarnessEventRecord>(
-                    rawEvents.subList(rawEvents.size() - 400, rawEvents.size()));
-        }
-        Collections.reverse(rawEvents);
-        List<Map<String, Object>> projectedEvents = projectEventsForUi(rawEvents, tasks, executions, submissions, reviews, consents);
-
-        Map<String, Object> workProgress = new LinkedHashMap<String, Object>();
-        for (WorkRecord w : works) {
-            try {
-                WorkProgress wp = gateway.getWorkProgress(w.getWorkId());
-                if (wp != null) {
-                    workProgress.put(w.getWorkId(), enrichWorkProgress(w, wp, tasks));
-                }
-            } catch (RuntimeException ignored) {
-            }
-        }
-
-        List<Map<String, Object>> enrichedTasks = enrichTasksForUi(tasks, executions, submissions, reviews, evidence);
-        List<Map<String, Object>> builtinPresets = BuiltinHarnessPresets.listSummaries();
-        List<Map<String, Object>> builtinVerticals =
-                HarnessControlPlaneStoreSupport.buildBuiltinVerticalCatalog(DEFAULT_VERTICALS);
-
-        int activeTasks = 0;
-        int inReviewTasks = 0;
-        int doneTasks = 0;
-        for (TaskRecord t : tasks) {
-            if (t.getStatus() == TaskStatus.ACTIVE || t.getStatus() == TaskStatus.PLANNED) {
-                activeTasks++;
-            } else if (t.getStatus() == TaskStatus.IN_REVIEW) {
-                inReviewTasks++;
-            } else if (t.getStatus() == TaskStatus.DONE) {
-                doneTasks++;
-            }
-        }
-        int awaitingRulingCount = (agenda == null || agenda.getAwaitingRuling() == null)
-                ? 0 : agenda.getAwaitingRuling().size();
-        // Also count IN_REVIEW tasks lacking approved consent so UI badge is always accurate
-        int pendingConsentCount = 0;
-        for (TaskRecord t : tasks) {
-            if (t.getStatus() == TaskStatus.IN_REVIEW && t.getSubmissionId() != null) {
-                boolean hasApprovedConsent = false;
-                for (ContentPinnedConsentRecord c : consents) {
-                    if (t.getSubmissionId().equals(c.getSubmissionId()) && c.isApproved()) {
-                        hasApprovedConsent = true;
-                        break;
-                    }
-                }
-                if (!hasApprovedConsent) {
-                    pendingConsentCount++;
-                }
-            }
-        }
-
-        Map<String, Object> stats = new LinkedHashMap<String, Object>();
-        stats.put("totalTasks", tasks.size());
-        stats.put("activeTasks", activeTasks);
-        stats.put("inReviewTasks", inReviewTasks);
-        stats.put("doneTasks", doneTasks);
-        stats.put("awaitingRuling", Math.max(awaitingRulingCount, pendingConsentCount));
-        stats.put("openEscalations", countOpenEscalations(escalations));
-        stats.put("facts", facts.size());
-        stats.put("decisions", decisions.size());
-        stats.put("evidence", evidence.size());
-        stats.put("fleetNodes", fleetNodes.size());
-        stats.put("remoteConnections", remoteNodes.size() + 1);
-        stats.put("blueprints", blueprints.size());
-        stats.put("squadRuns", squadRuns.size());
-        stats.put("schedules", schedules.size());
-        stats.put("learnedRules", learnedRules.size());
-        stats.put("presets", builtinPresets.size());
-        stats.put("verticals", builtinVerticals.size());
-        stats.put("stateVersion", state.getVersion());
-        stats.put("writerEpoch", fence == null ? 0L : fence.getEpoch());
-
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("harnessId", state.getHarnessId());
-        out.put("scopeKey", scopeKey);
-        out.put("activeTaskId", activeTaskId);
-        out.put("activeExecutionId", activeExecutionId);
-        out.put("closeoutSettings", getCloseoutSettings());
-        out.put("activeGoal", getActiveGoal());
-        out.put("verticals", DEFAULT_VERTICALS);
-        out.put("verticalCatalog", builtinVerticals);
-        out.put("presets", builtinPresets);
-        out.put("stats", stats);
-        out.put("agenda", toPlainObject(agenda));
-        out.put("tasks", enrichedTasks);
-        out.put("executions", toPlainObject(executions));
-        out.put("submissions", toPlainObject(submissions));
-        out.put("executionReviews", toPlainObject(reviews));
-        out.put("consents", toPlainObject(consents));
-        out.put("escalations", HarnessPrimarySessionSupport.enrichEscalations(escalations, tasks, executions));
-        out.put("facts", toPlainObject(facts));
-        out.put("decisions", HarnessPrimarySessionSupport.enrichDecisions(decisions, tasks, executions));
-        out.put("evidence", toPlainObject(evidence));
-        out.put("relations", toPlainObject(relations));
-        out.put("works", toPlainObject(works));
-        out.put("workProgress", workProgress);
-        out.put("todos", toPlainObject(todos));
-        out.put("agentBlueprints", toPlainObject(blueprints));
-        out.put("squadRuns", toPlainObject(squadRuns));
-        out.put("schedules", toPlainObject(schedules));
-        out.put("scheduleRuns", toPlainObject(scheduleRuns));
-        out.put("learnedRules", toPlainObject(learnedRules));
-        out.put("fleetNodes", toPlainObject(fleetNodes));
-        out.put("orphans", toPlainObject(orphans));
-        out.put("remoteNodes", listAllNodesWithLocal());
-        out.put("events", projectedEvents);
-        out.put("storage", storageStatus());
-        decisionsRuntime.enrichOverview(out, state, rawEvents);
-        HarnessOverlapBridgeSupport.enrichOverview(out, agenda);
-        return out;
+        return HarnessOverviewAssembler.buildOverview(this, actorId);
     }
 
     // ---- Task & Execution Lifecycle ----
@@ -1988,83 +1864,9 @@ final class HarnessControlPlaneService implements Closeable {
 
     // ---- Scope Filtering & Serialization Helpers ----
 
-    private List<ExecutionRecord> filterExecutionsInScope(HarnessState state) {
-        List<ExecutionRecord> list = new ArrayList<ExecutionRecord>();
-        for (ExecutionRecord e : state.getExecutions().values()) {
-            if (e != null && scopeMatches(e.getScopeKey())) {
-                list.add(e);
-            }
-        }
-        Collections.sort(list, new Comparator<ExecutionRecord>() {
-            @Override
-            public int compare(ExecutionRecord a, ExecutionRecord b) {
-                return Long.compare(b.getUpdatedAtEpochMs(), a.getUpdatedAtEpochMs());
-            }
-        });
-        return list;
-    }
-
-    private List<SubmissionRecord> filterSubmissionsInScope(HarnessState state, List<TaskRecord> scopeTasks) {
-        Map<String, Boolean> taskIds = new LinkedHashMap<String, Boolean>();
-        for (TaskRecord t : scopeTasks) {
-            taskIds.put(t.getTaskId(), Boolean.TRUE);
-        }
-        List<SubmissionRecord> list = new ArrayList<SubmissionRecord>();
-        for (SubmissionRecord s : state.getSubmissions().values()) {
-            if (s != null && taskIds.containsKey(s.getTaskId())) {
-                list.add(s);
-            }
-        }
-        Collections.sort(list, new Comparator<SubmissionRecord>() {
-            @Override
-            public int compare(SubmissionRecord a, SubmissionRecord b) {
-                return Long.compare(b.getCreatedAtEpochMs(), a.getCreatedAtEpochMs());
-            }
-        });
-        return list;
-    }
-
-    private List<ExecutionReviewRecord> filterExecutionReviewsInScope(HarnessState state) {
-        List<ExecutionReviewRecord> list = new ArrayList<ExecutionReviewRecord>();
-        for (ExecutionReviewRecord r : state.getExecutionReviews().values()) {
-            if (r != null && scopeMatches(r.getScopeKey())) {
-                list.add(r);
-            }
-        }
-        Collections.sort(list, new Comparator<ExecutionReviewRecord>() {
-            @Override
-            public int compare(ExecutionReviewRecord a, ExecutionReviewRecord b) {
-                return Long.compare(b.getCreatedAtEpochMs(), a.getCreatedAtEpochMs());
-            }
-        });
-        return list;
-    }
-
-    private List<ContentPinnedConsentRecord> filterConsentsInScope(HarnessState state) {
-        List<ContentPinnedConsentRecord> list = new ArrayList<ContentPinnedConsentRecord>();
-        for (ContentPinnedConsentRecord c : state.getConsents().values()) {
-            if (c != null && scopeMatches(c.getScopeKey())) {
-                list.add(c);
-            }
-        }
-        Collections.sort(list, new Comparator<ContentPinnedConsentRecord>() {
-            @Override
-            public int compare(ContentPinnedConsentRecord a, ContentPinnedConsentRecord b) {
-                return Long.compare(b.getConsentedAtEpochMs(), a.getConsentedAtEpochMs());
-            }
-        });
-        return list;
-    }
-
     private List<WorkRecord> filterWorksInScope(HarnessState state) {
         List<WorkRecord> list = new ArrayList<WorkRecord>();
         for (WorkRecord w : state.getWorks().values()) { if (w != null && scopeMatches(w.getScopeKey())) list.add(w); }
-        return list;
-    }
-
-    private List<TodoRecord> filterTodosInScope(HarnessState state) {
-        List<TodoRecord> list = new ArrayList<TodoRecord>();
-        for (TodoRecord t : state.getTodos().values()) { if (t != null && scopeMatches(t.getScopeKey())) list.add(t); }
         return list;
     }
 
@@ -2088,51 +1890,9 @@ final class HarnessControlPlaneService implements Closeable {
         return list;
     }
 
-    private List<ScheduleRunRecord> filterScheduleRunsInScope(HarnessState state) {
-        List<ScheduleRunRecord> list = new ArrayList<ScheduleRunRecord>();
-        if (state.getScheduleRuns() != null) {
-            for (ScheduleRunRecord r : state.getScheduleRuns().values()) { if (r != null && scopeMatches(r.getScopeKey())) list.add(r); }
-        }
-        Collections.sort(list, new Comparator<ScheduleRunRecord>() {
-            @Override
-            public int compare(ScheduleRunRecord a, ScheduleRunRecord b) { return Long.compare(b.getCreatedAtEpochMs(), a.getCreatedAtEpochMs()); }
-        });
-        return list.size() > 60 ? new ArrayList<ScheduleRunRecord>(list.subList(0, 60)) : list;
-    }
-
-    private List<HarnessRule> filterLearnedRulesInScope(HarnessState state) {
-        List<HarnessRule> list = new ArrayList<HarnessRule>();
-        if (state.getLearnedRules() != null) {
-            for (HarnessRule r : state.getLearnedRules().values()) { if (r != null && scopeMatches(r.getScopeKey())) list.add(r); }
-        }
-        return list;
-    }
-
-    private List<FleetNodeRecord> listFleetNodes(HarnessState state) {
-        List<FleetNodeRecord> list = new ArrayList<FleetNodeRecord>();
-        for (FleetNodeRecord n : state.getFleetNodes().values()) {
-            if (n != null) {
-                FleetNodeRecord sanitized = n.copy();
-                // Do not expose raw credential tokens in read projections
-                sanitized.setCredentialToken(sanitized.getCredentialToken() == null ? null : "***");
-                list.add(sanitized);
-            }
-        }
-        return list;
-    }
-
-    private static int countOpenEscalations(List<EscalationRecord> list) {
-        int count = 0;
-        for (EscalationRecord e : list) {
-            if (e != null && e.getStatus() != null && "OPEN".equals(e.getStatus().name())) {
-                count++;
-            }
-        }
-        return count;
-    }
-
     private boolean scopeMatches(String candidate) {
-        return candidate == null || candidate.trim().isEmpty() || scopeKey.equals(candidate);
+        String normalized = HarnessSupport.normalizeScope(candidate);
+        return normalized == null || scopeKey.equals(normalized);
     }
 
     private static Object toPlainObject(Object value) {
@@ -2204,190 +1964,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks) {
-        HarnessState state = gateway.getState();
-        List<ExecutionRecord> executions = filterExecutionsInScope(state);
-        List<SubmissionRecord> submissions = filterSubmissionsInScope(state, tasks);
-        List<ExecutionReviewRecord> reviews = filterExecutionReviewsInScope(state);
-        List<EvidenceRecord> evidence = gateway.listEvidenceInScope(scopeKey);
-        return enrichTasksForUi(tasks, executions, submissions, reviews, evidence);
-    }
-
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks,
-                                                       List<ExecutionRecord> executions,
-                                                       List<SubmissionRecord> submissions,
-                                                       List<ExecutionReviewRecord> reviews,
-                                                       List<EvidenceRecord> evidence) {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>(tasks.size());
-        for (TaskRecord t : tasks) {
-            Object plain = toPlainObject(t);
-            Map<String, Object> item = plain instanceof Map
-                    ? new LinkedHashMap<String, Object>((Map<String, Object>) plain)
-                    : new LinkedHashMap<String, Object>();
-            Path taskDir = resolveBuiltinTaskDir(t.getTaskId());
-            if (Files.isDirectory(taskDir)) {
-                item.put("packagePath", workspacePath.relativize(taskDir).toString().replace('\\', '/'));
-                List<String> artifactNames = listTaskArtifactNames(taskDir);
-                if (!artifactNames.isEmpty()) item.put("artifactNames", artifactNames);
-            }
-            MultiWorkspaceInboxAggregator.applyTaskGovernanceFields(item, t, submissions, reviews, evidence);
-            HarnessPrimarySessionSupport.applyPrimarySessionField(item, HarnessPrimarySessionSupport.resolveForTask(t, null, executions));
-            list.add(item);
-        }
-        return list;
-    }
-
-    private static List<String> listTaskArtifactNames(Path taskDir) {
-        List<String> names = new ArrayList<String>();
-        try {
-            Path artifacts = taskDir.resolve("artifacts");
-            if (Files.isDirectory(artifacts)) {
-                try (DirectoryStream<Path> ds = Files.newDirectoryStream(artifacts)) {
-                    for (Path p : ds) {
-                        Path fnPath = p.getFileName();
-                        if (Files.isRegularFile(p) && fnPath != null && !fnPath.toString().startsWith(".")) {
-                            names.add("artifacts/" + fnPath.toString());
-                        }
-                        if (names.size() >= 12) break;
-                    }
-                }
-            }
-            try (DirectoryStream<Path> ds = Files.newDirectoryStream(taskDir)) {
-                for (Path p : ds) {
-                    Path fnPath = Files.isRegularFile(p) ? p.getFileName() : null;
-                    if (fnPath != null) {
-                        String fn = fnPath.toString();
-                        String lower = fn.toLowerCase(Locale.ROOT);
-                        if (!fn.startsWith(".") && (lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".md"))) {
-                            names.add(fn);
-                        }
-                    }
-                    if (names.size() >= 16) break;
-                }
-            }
-        } catch (IOException ignored) {
-        }
-        return names;
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> enrichWorkProgress(WorkRecord work, WorkProgress wp, List<TaskRecord> tasks) {
-        Object plain = toPlainObject(wp);
-        Map<String, Object> m = plain instanceof Map
-                ? new LinkedHashMap<String, Object>((Map<String, Object>) plain)
-                : new LinkedHashMap<String, Object>();
-        int total = wp.getTotalTasks();
-        int done = wp.getDoneTasks();
-        int active = wp.getActiveTasks();
-        int inReview = wp.getInReviewTasks();
-        int blocked = wp.getBlockedTasks();
-        int cancelled = wp.getCancelledTasks();
-        int planned = Math.max(0, total - done - active - inReview - blocked - cancelled);
-        m.put("executingTasks", Integer.valueOf(active));
-        m.put("pendingTasks", Integer.valueOf(inReview));
-        m.put("plannedTasks", Integer.valueOf(planned));
-        m.put("completionRatio", Double.valueOf(total > 0 ? ((double) done / (double) total) : 0.0d));
-        long lastActivity = work.getUpdatedAtEpochMs();
-        for (TaskRecord t : tasks) {
-            if (work.getWorkId().equals(t.getWorkId())
-                    || (work.getTaskIds() != null && work.getTaskIds().contains(t.getTaskId()))) {
-                lastActivity = Math.max(lastActivity, t.getUpdatedAtEpochMs());
-            }
-        }
-        if (lastActivity > 0L) {
-            m.put("lastActivityAtEpochMs", Long.valueOf(lastActivity));
-        }
-        return m;
-    }
-
-    private List<Map<String, Object>> projectEventsForUi(List<HarnessEventRecord> events,
-                                                         List<TaskRecord> tasks,
-                                                         List<ExecutionRecord> executions,
-                                                         List<SubmissionRecord> submissions,
-                                                         List<ExecutionReviewRecord> reviews,
-                                                         List<ContentPinnedConsentRecord> consents) {
-        Map<String, String> execToTask = new LinkedHashMap<String, String>();
-        for (ExecutionRecord e : executions) {
-            if (e != null && e.getExecutionId() != null && e.getTaskId() != null) {
-                execToTask.put(e.getExecutionId(), e.getTaskId());
-            }
-        }
-        Map<String, String> subToTask = new LinkedHashMap<String, String>();
-        for (SubmissionRecord s : submissions) {
-            if (s != null && s.getSubmissionId() != null && s.getTaskId() != null) {
-                subToTask.put(s.getSubmissionId(), s.getTaskId());
-            }
-        }
-        Map<String, String> reviewToTask = new LinkedHashMap<String, String>();
-        for (ExecutionReviewRecord r : reviews) {
-            if (r != null && r.getReviewId() != null && r.getSubmissionId() != null) {
-                String tid = subToTask.get(r.getSubmissionId());
-                if (tid != null) reviewToTask.put(r.getReviewId(), tid);
-            }
-        }
-        Map<String, String> consentToTask = new LinkedHashMap<String, String>();
-        for (ContentPinnedConsentRecord c : consents) {
-            if (c != null && c.getConsentId() != null && c.getSubmissionId() != null) {
-                String tid = subToTask.get(c.getSubmissionId());
-                if (tid != null) consentToTask.put(c.getConsentId(), tid);
-            }
-        }
-        Map<String, Boolean> knownTasks = new LinkedHashMap<String, Boolean>();
-        for (TaskRecord t : tasks) {
-            if (t != null && t.getTaskId() != null) knownTasks.put(t.getTaskId(), Boolean.TRUE);
-        }
-
-        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>(events.size());
-        for (HarnessEventRecord ev : events) {
-            if (ev == null) continue;
-            Map<String, Object> item = new LinkedHashMap<String, Object>();
-            item.put("eventId", ev.getEventId());
-            item.put("sequence", Long.valueOf(ev.getSequence()));
-            item.put("type", ev.getEventType());
-            item.put("eventType", ev.getEventType());
-            item.put("timestampEpochMs", Long.valueOf(ev.getTimestampEpochMs()));
-            item.put("createdAtEpochMs", Long.valueOf(ev.getTimestampEpochMs()));
-            if (ev.getActor() != null && !ev.getActor().trim().isEmpty()) {
-                item.put("actor", ev.getActor());
-                item.put("actorLabel", ev.getActor());
-            }
-            String rawEntityId = ev.getEntityId();
-            String resolvedTaskId = null;
-            if (rawEntityId != null) {
-                if (knownTasks.containsKey(rawEntityId)) {
-                    resolvedTaskId = rawEntityId;
-                } else if (execToTask.containsKey(rawEntityId)) {
-                    resolvedTaskId = execToTask.get(rawEntityId);
-                } else if (subToTask.containsKey(rawEntityId)) {
-                    resolvedTaskId = subToTask.get(rawEntityId);
-                } else if (reviewToTask.containsKey(rawEntityId)) {
-                    resolvedTaskId = reviewToTask.get(rawEntityId);
-                } else if (consentToTask.containsKey(rawEntityId)) {
-                    resolvedTaskId = consentToTask.get(rawEntityId);
-                }
-            }
-            if (resolvedTaskId == null && ev.getPayload() != null) {
-                Object ptid = ev.getPayload().get("taskId");
-                if (ptid != null && !String.valueOf(ptid).trim().isEmpty()) {
-                    resolvedTaskId = String.valueOf(ptid).trim();
-                } else {
-                    Object psid = ev.getPayload().get("submissionId");
-                    if (psid != null && subToTask.containsKey(String.valueOf(psid))) {
-                        resolvedTaskId = subToTask.get(String.valueOf(psid));
-                    }
-                }
-            }
-            if (resolvedTaskId != null) {
-                item.put("entityType", "task");
-                item.put("entityId", resolvedTaskId);
-                item.put("entityRefs", Collections.singletonList("task/" + resolvedTaskId));
-            } else {
-                item.put("entityType", ev.getEntityType() == null ? "entity" : ev.getEntityType().toLowerCase(Locale.ROOT));
-                item.put("entityId", rawEntityId);
-            }
-            out.add(item);
-        }
-        return out;
+        return HarnessOverviewAssembler.enrichTasksForUi(gateway, workspacePath, storeDir, scopeKey, tasks);
     }
 
     Map<String, Object> readTaskDocs(String taskId) {

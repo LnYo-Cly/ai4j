@@ -70,19 +70,6 @@ final class JdbcHarnessTableOps {
     private static final String SQL_EVENT_EXISTS_SEQ =
             "SELECT 1 FROM ai4j_harness_events WHERE tenant_id = ? AND harness_id = ? AND seq = ?";
 
-    private static final String SQL_EVENT_LIST_SINCE =
-            "SELECT tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
-                    + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json "
-                    + "FROM ai4j_harness_events WHERE tenant_id = ? AND harness_id = ? AND seq > ? "
-                    + "ORDER BY seq ASC LIMIT ?";
-
-    private static final String SQL_EVENT_LIST_ALL =
-            "SELECT tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
-                    + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json "
-                    + "FROM ai4j_harness_events WHERE tenant_id = ? AND harness_id = ? ORDER BY seq ASC";
-
     // ---- Entities ----
 
     private static final String ENTITY_COLS =
@@ -614,35 +601,20 @@ final class JdbcHarnessTableOps {
                                                     String harnessId,
                                                     long afterSeq,
                                                     int limit) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(SQL_EVENT_LIST_SINCE)) {
-            statement.setString(1, tenantId);
-            statement.setString(2, harnessId);
-            statement.setLong(3, afterSeq);
-            statement.setInt(4, limit);
-            try (ResultSet rs = statement.executeQuery()) {
-                List<HarnessEventRecord> result = new ArrayList<HarnessEventRecord>();
-                while (rs.next()) {
-                    result.add(readEventRow(rs));
-                }
-                return result;
-            }
-        }
+        return JdbcHarnessEventQueryOps.listEventsSince(connection, tenantId, harnessId, afterSeq, limit);
+    }
+
+    static List<HarnessEventRecord> listLatestEvents(Connection connection,
+                                                     String tenantId,
+                                                     String harnessId,
+                                                     int limit) throws SQLException {
+        return JdbcHarnessEventQueryOps.listLatestEvents(connection, tenantId, harnessId, limit);
     }
 
     static List<HarnessEventRecord> listAllEvents(Connection connection,
                                                   String tenantId,
                                                   String harnessId) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(SQL_EVENT_LIST_ALL)) {
-            statement.setString(1, tenantId);
-            statement.setString(2, harnessId);
-            try (ResultSet rs = statement.executeQuery()) {
-                List<HarnessEventRecord> result = new ArrayList<HarnessEventRecord>();
-                while (rs.next()) {
-                    result.add(readEventRow(rs));
-                }
-                return result;
-            }
-        }
+        return JdbcHarnessEventQueryOps.listAllEvents(connection, tenantId, harnessId);
     }
 
     private static void bindEventInsert(PreparedStatement statement,
@@ -2410,7 +2382,7 @@ final class JdbcHarnessTableOps {
                 .build();
     }
 
-    private static HarnessEventRecord readEventRow(ResultSet rs) throws SQLException {
+    static HarnessEventRecord readEventRow(ResultSet rs) throws SQLException {
         long rawExpected = rs.getLong("expected_version");
         Long expectedVersion = rs.wasNull() ? null : Long.valueOf(rawExpected);
         return HarnessEventRecord.builder()

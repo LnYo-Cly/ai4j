@@ -118,7 +118,7 @@ public class PublicLedgerSyncService {
             throw new IllegalArgumentException("publicDir must not be null");
         }
         final PublicSyncMode effectiveMode = mode == null ? PublicSyncMode.PUBLIC_EXPORT_REDACT : mode;
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         if (effectiveMode == PublicSyncMode.PRIVATE_LOCAL_ONLY) {
             return PublicExportResult.builder()
                     .mode(effectiveMode)
@@ -175,6 +175,17 @@ public class PublicLedgerSyncService {
 
     /** Idempotently imports whitelisted per-ID public ledger files into the local store. */
     public PublicImportResult importIntoStore(final Path publicDir, final HarnessActor actor) throws IOException {
+        return importIntoStore(publicDir, actor, null);
+    }
+
+    /**
+     * Idempotently imports whitelisted per-ID public ledger files into the local store,
+     * mapping omitted or redacted scopes on fresh inserts to {@code targetScopeKey} (or {@code null}
+     * for workspace-global visibility when {@code targetScopeKey} is blank).
+     */
+    public PublicImportResult importIntoStore(final Path publicDir,
+                                              final HarnessActor actor,
+                                              final String targetScopeKey) throws IOException {
         if (publicDir == null) {
             throw new IllegalArgumentException("publicDir must not be null");
         }
@@ -185,6 +196,7 @@ public class PublicLedgerSyncService {
             return PublicImportResult.builder().pausedByGitLock(false).build();
         }
         final Path root = publicDir.toAbsolutePath().normalize();
+        final String fallbackScopeKey = HarnessSupport.normalizeScope(targetScopeKey);
         final List<Path> candidateFiles = new ArrayList<Path>();
         Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
             @Override
@@ -230,7 +242,7 @@ public class PublicLedgerSyncService {
                         throw new IllegalArgumentException(
                                 "Fail-closed import rejected sensitive content in " + rel + ": " + violations);
                     }
-                    ImportOutcome outcome = importSingleFile(ctx, rel, content, effectiveActor);
+                    ImportOutcome outcome = importSingleFile(ctx, rel, content, effectiveActor, fallbackScopeKey);
                     if (outcome.status == ImportStatus.INSERTED) {
                         counters[0]++;
                         importedRefs.add(outcome.entityRef);
@@ -292,9 +304,14 @@ public class PublicLedgerSyncService {
                         HarnessEntityIndex.TYPE_DELIVERY_CERTIFICATE, scopeKey, null)) {
                     DeliveryCertificateRecord cert = row.decode(DeliveryCertificateRecord.class);
                     if (cert != null && cert.getCertificateId() != null) {
+                        DeliveryCertificateRecord exportCert = cert;
+                        String portableScope = portableExportScopeKey(cert.getScopeKey());
+                        if (!HarnessSupport.safeEquals(portableScope, cert.getScopeKey())) {
+                            exportCert = cert.toBuilder().scopeKey(portableScope).build();
+                        }
                         String rel = "certificates/"
                                 + PublicLedgerSanitizer.prefixedFileStem("cert_", cert.getCertificateId()) + ".json";
-                        files.put(rel, HarnessJson.toPrettyJson(cert) + "\n");
+                        files.put(rel, HarnessJson.toPrettyJson(exportCert) + "\n");
                     }
                 }
                 return files;
@@ -305,16 +322,18 @@ public class PublicLedgerSyncService {
     private ImportOutcome importSingleFile(HarnessIncrementalStore.WriteContext ctx,
                                            String rel,
                                            String content,
-                                           HarnessActor actor) {
+                                           HarnessActor actor,
+                                           String fallbackScopeKey) {
         String tenant = ctx.getTenantId();
         String harnessId = ctx.getHarnessId();
         if (rel.startsWith("decisions/")) {
             DocSyncModels.ParsedDocument parsed = DocSyncModels.RefreshRegionPolicy.parseDocument(content);
             Map<String, String> fm = parsed.getFrontmatter();
             String id = requireFm(fm, "entity_id", rel);
+            String rawIncomingScope = sanitizeImportedScopeKey(fm.get("scope_key"));
             DecisionRecord incoming = DecisionRecord.builder()
                     .decisionId(id)
-                    .scopeKey(HarnessSupport.normalizeScope(fm.get("scope_key")))
+                    .scopeKey(rawIncomingScope != null ? rawIncomingScope : fallbackScopeKey)
                     .question(safe(fm.get("question")))
                     .chosenOption(HarnessSupport.trimToNull(fm.get("chosen_option")))
                     .status(parseEnum(DecisionStatus.class, fm.get("status"), DecisionStatus.PROPOSED))
@@ -327,7 +346,7 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 DecisionRecord cur = existing.decode(DecisionRecord.class);
                 if (cur != null) {
-                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), rawIncomingScope, fallbackScopeKey);
                     if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getQuestion()).equals(safe(incoming.getQuestion()))
                             && safe(cur.getChosenOption()).equals(safe(incoming.getChosenOption()))
@@ -362,9 +381,10 @@ public class PublicLedgerSyncService {
             DocSyncModels.ParsedDocument parsed = DocSyncModels.RefreshRegionPolicy.parseDocument(content);
             Map<String, String> fm = parsed.getFrontmatter();
             String id = requireFm(fm, "entity_id", rel);
+            String rawIncomingScope = sanitizeImportedScopeKey(fm.get("scope_key"));
             HarnessRule incoming = HarnessRule.builder()
                     .ruleId(id)
-                    .scopeKey(HarnessSupport.normalizeScope(fm.get("scope_key")))
+                    .scopeKey(rawIncomingScope != null ? rawIncomingScope : fallbackScopeKey)
                     .decisionId(HarnessSupport.trimToNull(fm.get("decision_id")))
                     .kind(parseEnum(RuleKind.class, fm.get("kind"), RuleKind.REQUIRE_ACCEPTANCE_CHECK))
                     .preset(HarnessSupport.trimToNull(fm.get("preset")))
@@ -377,7 +397,7 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 HarnessRule cur = existing.decode(HarnessRule.class);
                 if (cur != null) {
-                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), rawIncomingScope, fallbackScopeKey);
                     if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getDecisionId()).equals(safe(incoming.getDecisionId()))
                             && safe(cur.getPreset()).equals(safe(incoming.getPreset()))
@@ -410,9 +430,10 @@ public class PublicLedgerSyncService {
             DocSyncModels.ParsedDocument parsed = DocSyncModels.RefreshRegionPolicy.parseDocument(content);
             Map<String, String> fm = parsed.getFrontmatter();
             String id = requireFm(fm, "entity_id", rel);
+            String rawIncomingScope = sanitizeImportedScopeKey(fm.get("scope_key"));
             FactRecord incoming = FactRecord.builder()
                     .factId(id)
-                    .scopeKey(HarnessSupport.normalizeScope(fm.get("scope_key")))
+                    .scopeKey(rawIncomingScope != null ? rawIncomingScope : fallbackScopeKey)
                     .source(HarnessSupport.trimToNull(fm.get("source")))
                     .confidence(HarnessSupport.trimToNull(fm.get("confidence")))
                     .valid(!"false".equalsIgnoreCase(fm.get("valid")))
@@ -424,7 +445,7 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 FactRecord cur = existing.decode(FactRecord.class);
                 if (cur != null) {
-                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), rawIncomingScope, fallbackScopeKey);
                     if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getStatement()).equals(safe(incoming.getStatement()))
                             && cur.isValid() == incoming.isValid()
@@ -457,10 +478,11 @@ public class PublicLedgerSyncService {
             DocSyncModels.ParsedDocument parsed = DocSyncModels.RefreshRegionPolicy.parseDocument(content);
             Map<String, String> fm = parsed.getFrontmatter();
             String id = requireFm(fm, "entity_id", rel);
+            String rawIncomingScope = sanitizeImportedScopeKey(fm.get("scope_key"));
             long now = HarnessSupport.now();
             WorkRecord incoming = WorkRecord.builder()
                     .workId(id)
-                    .scopeKey(HarnessSupport.normalizeScope(fm.get("scope_key")))
+                    .scopeKey(rawIncomingScope != null ? rawIncomingScope : fallbackScopeKey)
                     .title(safe(fm.get("title")))
                     .status(parseEnum(WorkStatus.class, fm.get("status"), WorkStatus.OPEN))
                     .goal(parsed.getBody())
@@ -473,7 +495,7 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 WorkRecord cur = existing.decode(WorkRecord.class);
                 if (cur != null) {
-                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), rawIncomingScope, fallbackScopeKey);
                     if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getTitle()).equals(safe(incoming.getTitle()))
                             && safe(cur.getGoal()).equals(safe(incoming.getGoal()))
@@ -506,22 +528,30 @@ public class PublicLedgerSyncService {
             throw new IllegalArgumentException("Invalid delivery certificate JSON in " + rel);
         }
         String certId = cert.getCertificateId().trim();
+        String rawCertScope = sanitizeImportedScopeKey(cert.getScopeKey());
         HarnessEntityRecord existing = ctx.getEntity(HarnessEntityIndex.TYPE_DELIVERY_CERTIFICATE, certId);
         if (existing != null) {
             DeliveryCertificateRecord cur = existing.decode(DeliveryCertificateRecord.class);
-            if (cur != null && safe(cur.getCompletionDigest()).equals(safe(cert.getCompletionDigest()))) {
+            String resolvedScopeKey = cur != null
+                    ? resolveImportedScopeKey(cur.getScopeKey(), rawCertScope, fallbackScopeKey)
+                    : (rawCertScope != null ? rawCertScope : fallbackScopeKey);
+            cert.setScopeKey(resolvedScopeKey);
+            if (cur != null && safe(cur.getCompletionDigest()).equals(safe(cert.getCompletionDigest()))
+                    && safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))) {
                 return new ImportOutcome(ImportStatus.UNCHANGED, "CERTIFICATE:" + certId);
             }
             ctx.upsertEntity(HarnessEntityIndex.fromExtension(
                     tenant, harnessId, HarnessEntityIndex.TYPE_DELIVERY_CERTIFICATE, certId,
-                    existing.getEntityVersion() + 1L, cert.getScopeKey(), cert.getTaskId(),
+                    existing.getEntityVersion() + 1L, resolvedScopeKey, cert.getTaskId(),
                     cert.getExecutionId(), cert.getSubmissionId(), "ISSUED",
                     cert.getIssuedAtEpochMs(), cert));
             return new ImportOutcome(ImportStatus.UPDATED, "CERTIFICATE:" + certId);
         }
+        String insertScope = rawCertScope != null ? rawCertScope : fallbackScopeKey;
+        cert.setScopeKey(insertScope);
         ctx.insertEntity(HarnessEntityIndex.fromExtension(
                 tenant, harnessId, HarnessEntityIndex.TYPE_DELIVERY_CERTIFICATE, certId,
-                1L, cert.getScopeKey(), cert.getTaskId(), cert.getExecutionId(),
+                1L, insertScope, cert.getTaskId(), cert.getExecutionId(),
                 cert.getSubmissionId(), "ISSUED", cert.getIssuedAtEpochMs(), cert));
         return new ImportOutcome(ImportStatus.INSERTED, "CERTIFICATE:" + certId);
     }
@@ -530,7 +560,7 @@ public class PublicLedgerSyncService {
         Map<String, String> fm = new LinkedHashMap<String, String>();
         fm.put("schema", "ai4j.public.decision.v1");
         fm.put("entity_id", r.getDecisionId());
-        fm.put("scope_key", safe(r.getScopeKey()));
+        putPortableScope(fm, r.getScopeKey());
         fm.put("question", safe(r.getQuestion()));
         fm.put("chosen_option", safe(r.getChosenOption()));
         fm.put("status", r.getStatus() == null ? "" : r.getStatus().name());
@@ -543,7 +573,7 @@ public class PublicLedgerSyncService {
         Map<String, String> fm = new LinkedHashMap<String, String>();
         fm.put("schema", "ai4j.public.rule.v1");
         fm.put("entity_id", r.getRuleId());
-        fm.put("scope_key", safe(r.getScopeKey()));
+        putPortableScope(fm, r.getScopeKey());
         fm.put("decision_id", safe(r.getDecisionId()));
         fm.put("kind", r.getKind() == null ? "" : r.getKind().name());
         fm.put("preset", safe(r.getPreset()));
@@ -556,7 +586,7 @@ public class PublicLedgerSyncService {
         Map<String, String> fm = new LinkedHashMap<String, String>();
         fm.put("schema", "ai4j.public.fact.v1");
         fm.put("entity_id", r.getFactId());
-        fm.put("scope_key", safe(r.getScopeKey()));
+        putPortableScope(fm, r.getScopeKey());
         fm.put("source", safe(r.getSource()));
         fm.put("confidence", safe(r.getConfidence()));
         fm.put("valid", String.valueOf(r.isValid()));
@@ -569,7 +599,7 @@ public class PublicLedgerSyncService {
         Map<String, String> fm = new LinkedHashMap<String, String>();
         fm.put("schema", "ai4j.public.work.v1");
         fm.put("entity_id", r.getWorkId());
-        fm.put("scope_key", safe(r.getScopeKey()));
+        putPortableScope(fm, r.getScopeKey());
         fm.put("title", safe(r.getTitle()));
         fm.put("status", r.getStatus() == null ? "" : r.getStatus().name());
         fm.put("created_at_epoch_ms", String.valueOf(r.getCreatedAtEpochMs()));
@@ -627,13 +657,57 @@ public class PublicLedgerSyncService {
         }
     }
 
-    private static String resolveImportedScopeKey(String existingScopeKey, String incomingScopeKey) {
-        if (HarnessSupport.trimToNull(existingScopeKey) != null
-                && (HarnessSupport.trimToNull(incomingScopeKey) == null
-                || incomingScopeKey.contains(PublicLedgerSanitizer.REDACTED_PATH))) {
-            return existingScopeKey;
+    private static void putPortableScope(Map<String, String> fm, String rawScopeKey) {
+        String portable = portableExportScopeKey(rawScopeKey);
+        if (portable != null) {
+            fm.put("scope_key", portable);
         }
-        return incomingScopeKey;
+    }
+
+    static String portableExportScopeKey(String rawScopeKey) {
+        String normalized = HarnessSupport.normalizeScope(rawScopeKey);
+        if (normalized == null || isMachineLocalScope(normalized)) {
+            return null;
+        }
+        return normalized;
+    }
+
+    private static String sanitizeImportedScopeKey(String rawScopeKey) {
+        String normalized = HarnessSupport.normalizeScope(rawScopeKey);
+        if (normalized == null || normalized.contains(PublicLedgerSanitizer.REDACTED_PATH)) {
+            return null;
+        }
+        return normalized;
+    }
+
+    private static boolean isMachineLocalScope(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        if (value.contains(PublicLedgerSanitizer.REDACTED_PATH)) {
+            return true;
+        }
+        if (value.startsWith("/") || value.startsWith("\\\\")) {
+            return true;
+        }
+        if (value.length() >= 3 && Character.isLetter(value.charAt(0)) && value.charAt(1) == ':'
+                && (value.charAt(2) == '/' || value.charAt(2) == '\\')) {
+            return true;
+        }
+        return !PublicLedgerSanitizer.detectViolations(value).isEmpty();
+    }
+
+    private static String resolveImportedScopeKey(String existingScopeKey,
+                                                  String sanitizedIncomingScopeKey,
+                                                  String fallbackScopeKey) {
+        if (sanitizedIncomingScopeKey != null) {
+            return sanitizedIncomingScopeKey;
+        }
+        String existingNormalized = HarnessSupport.normalizeScope(existingScopeKey);
+        if (existingNormalized != null) {
+            return existingNormalized;
+        }
+        return fallbackScopeKey;
     }
 
     private static String safe(String value) {

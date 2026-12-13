@@ -499,7 +499,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 if (req.path.startsWith("/harness/center/")) {
                     ObjectNode cbBody = parseJsonBody(req.body);
                     DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, cbBody, authCtx.isAgentOrWorker() ? getOrCreateWorkspaceService(preWsParam).getHarnessControlPlane() : null, authClock);
-                    HarnessCenterBindingRoutes.Response cbr = centerBindingRoutes.handleHttp(req.method, req.path, req.query, cbBody, Paths.get(req.headers.getOrDefault("x-ai4j-workspace", defaultWorkspace.toString())));
+                    HarnessCenterBindingRoutes.Response cbr = centerBindingRoutes.handleHttp(req.method, req.path, req.query, cbBody, wsHint);
                     writeJsonResponse(rawOut, cbr.status, cbr.statusText, cbr.payload, requestOrigin);
                     return;
                 }

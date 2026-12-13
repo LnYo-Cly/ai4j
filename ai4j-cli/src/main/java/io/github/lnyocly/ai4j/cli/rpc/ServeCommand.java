@@ -177,7 +177,7 @@ public class ServeCommand {
             Thread shutdownHook = new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    server.close();
+                    cleanupLockAndClose(lockFile, server);
                 }
             }, "ai4j-serve-shutdown");
             Runtime.getRuntime().addShutdownHook(shutdownHook);
@@ -225,10 +225,7 @@ public class ServeCommand {
                     Runtime.getRuntime().removeShutdownHook(shutdownHook);
                 } catch (IllegalStateException ignored) {
                 }
-                if (lockFile != null) {
-                    StandaloneDaemonAuthSupport.deleteOwnLockFile(lockFile, server.getPort());
-                }
-                server.close();
+                cleanupLockAndClose(lockFile, server);
             }
         } catch (IllegalArgumentException ex) {
             writeLine(err, "Argument error: " + ex.getMessage());
@@ -237,6 +234,18 @@ public class ServeCommand {
         } catch (Exception ex) {
             writeLine(err, "Serve failed: " + safeMessage(ex));
             return 1;
+        }
+    }
+
+    static void cleanupLockAndClose(Path lockFile, Ai4jHttpDaemonServer server) {
+        try {
+            if (lockFile != null && server != null) {
+                StandaloneDaemonAuthSupport.deleteOwnLockFile(lockFile, server.getPort());
+            }
+        } finally {
+            if (server != null) {
+                server.close();
+            }
         }
     }
 

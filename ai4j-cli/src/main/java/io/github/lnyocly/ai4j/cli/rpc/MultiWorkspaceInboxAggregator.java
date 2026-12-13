@@ -138,6 +138,33 @@ final class MultiWorkspaceInboxAggregator {
         return out;
     }
 
+    static void applyTaskGovernanceFieldsIndexed(Map<String, Object> target,
+                                                 TaskRecord task,
+                                                 Map<String, SubmissionRecord> subsById,
+                                                 Map<String, List<SubmissionRecord>> subsByTask,
+                                                 Map<String, List<ExecutionReviewRecord>> reviewsBySub,
+                                                 Map<String, List<ExecutionReviewRecord>> reviewsByTask,
+                                                 Map<String, List<EvidenceRecord>> evidenceByTask) {
+        if (target == null || task == null) return;
+        String taskId = task.getTaskId();
+        String boundSubId = trimToNull(task.getSubmissionId());
+        SubmissionRecord boundSub = (boundSubId != null && subsById != null) ? subsById.get(boundSubId) : null;
+        Collection<SubmissionRecord> taskSubs = boundSub != null
+                ? Collections.singletonList(boundSub)
+                : (subsByTask != null && taskId != null ? subsByTask.get(taskId) : Collections.<SubmissionRecord>emptyList());
+        SubmissionRecord sub = boundSub != null ? boundSub : resolveSubmissionForTask(task, taskSubs);
+        String subId = sub != null ? sub.getSubmissionId() : boundSubId;
+        Collection<ExecutionReviewRecord> relevantReviews = subId != null
+                ? (reviewsBySub == null ? Collections.<ExecutionReviewRecord>emptyList() : reviewsBySub.get(subId))
+                : (reviewsByTask != null && taskId != null ? reviewsByTask.get(taskId) : Collections.<ExecutionReviewRecord>emptyList());
+        Collection<EvidenceRecord> taskEvidence = (evidenceByTask != null && taskId != null)
+                ? evidenceByTask.get(taskId)
+                : Collections.<EvidenceRecord>emptyList();
+        applyTaskGovernanceFields(target, task,
+                sub != null ? Collections.singletonList(sub) : Collections.<SubmissionRecord>emptyList(),
+                relevantReviews, taskEvidence);
+    }
+
     static void applyTaskGovernanceFields(Map<String, Object> target, TaskRecord task,
                                           Collection<SubmissionRecord> submissions,
                                           Collection<ExecutionReviewRecord> reviews,

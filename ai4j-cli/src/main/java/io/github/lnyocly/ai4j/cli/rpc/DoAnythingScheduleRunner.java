@@ -92,70 +92,39 @@ final class DoAnythingScheduleRunner {
         private final boolean writeCapable;
         private final boolean overrideConsumed;
         private final String consumedOverrideId;
+        private final long tokensUsed;
+        private final double costUsd;
 
-        RunOutcome(boolean success,
-                   int exitCode,
-                   String summary,
-                   String factStatement,
-                   String alertMessage,
-                   String reportPath,
-                   String notifyMode) {
-            this(success, exitCode, summary, factStatement, alertMessage, reportPath, notifyMode, false, false, null);
+        RunOutcome(boolean success, int exitCode, String summary, String factStatement,
+                   String alertMessage, String reportPath, String notifyMode) {
+            this(success, exitCode, summary, factStatement, alertMessage, reportPath, notifyMode, false, false, null, 0L, 0.0d);
         }
 
-        RunOutcome(boolean success,
-                   int exitCode,
-                   String summary,
-                   String factStatement,
-                   String alertMessage,
-                   String reportPath,
-                   String notifyMode,
-                   boolean writeCapable,
-                   boolean overrideConsumed,
-                   String consumedOverrideId) {
-            this.success = success;
-            this.exitCode = exitCode;
-            this.summary = summary;
-            this.factStatement = factStatement;
-            this.alertMessage = alertMessage;
-            this.reportPath = reportPath;
-            this.notifyMode = notifyMode;
-            this.writeCapable = writeCapable;
-            this.overrideConsumed = overrideConsumed;
+        RunOutcome(boolean success, int exitCode, String summary, String factStatement,
+                   String alertMessage, String reportPath, String notifyMode,
+                   boolean writeCapable, boolean overrideConsumed, String consumedOverrideId,
+                   long tokensUsed, double costUsd) {
+            this.success = success; this.exitCode = exitCode; this.summary = summary;
+            this.factStatement = factStatement; this.alertMessage = alertMessage;
+            this.reportPath = reportPath; this.notifyMode = notifyMode;
+            this.writeCapable = writeCapable; this.overrideConsumed = overrideConsumed;
             this.consumedOverrideId = consumedOverrideId;
+            this.tokensUsed = Math.max(0L, tokensUsed);
+            this.costUsd = (Double.isNaN(costUsd) || Double.isInfinite(costUsd)) ? 0.0d : Math.max(0.0d, costUsd);
         }
 
         boolean isWriteCapable() { return writeCapable; }
         boolean isOverrideConsumed() { return overrideConsumed; }
         String getConsumedOverrideId() { return consumedOverrideId; }
-
-        boolean isSuccess() {
-            return success;
-        }
-
-        int getExitCode() {
-            return exitCode;
-        }
-
-        String getSummary() {
-            return summary;
-        }
-
-        String getFactStatement() {
-            return factStatement;
-        }
-
-        String getAlertMessage() {
-            return alertMessage;
-        }
-
-        String getReportPath() {
-            return reportPath;
-        }
-
-        boolean shouldNotifyChannel() {
-            return !success || NOTIFY_ALWAYS.equals(notifyMode);
-        }
+        long getTokensUsed() { return tokensUsed; }
+        double getCostUsd() { return costUsd; }
+        boolean isSuccess() { return success; }
+        int getExitCode() { return exitCode; }
+        String getSummary() { return summary; }
+        String getFactStatement() { return factStatement; }
+        String getAlertMessage() { return alertMessage; }
+        String getReportPath() { return reportPath; }
+        boolean shouldNotifyChannel() { return !success || NOTIFY_ALWAYS.equals(notifyMode); }
     }
 
     private final Path workspacePath;
@@ -277,6 +246,7 @@ final class DoAnythingScheduleRunner {
                           String fallbackScheduleId, String scopeKey, Consumer<String> channelNotifier,
                           Instant effectiveNow, boolean dutyManagedByCaller) {
         RunOutcome rpa = execute(sched, meta, effectiveNow, !dutyManagedByCaller);
+        context.recordUsage(rpa.getTokensUsed(), rpa.getCostUsd());
         context.recordFact(HarnessFactSpec.builder()
                 .scopeKey(scopeKey)
                 .statement(rpa.getFactStatement())
@@ -527,13 +497,14 @@ final class DoAnythingScheduleRunner {
                 passed, runResult.exitCode, summaryStr,
                 scrubSecrets(fact.toString(), resolvedSecrets), scrubSecrets(alert.toString(), resolvedSecrets),
                 reportRelPath, notifyMode, runPerm != null && runPerm.isWriteCapable(),
-                runPerm != null && runPerm.isOverrideConsumed(), runPerm == null ? null : runPerm.getConsumedOverrideId()));
+                runPerm != null && runPerm.isOverrideConsumed(), runPerm == null ? null : runPerm.getConsumedOverrideId(),
+                stats == null ? 0L : stats.tokensUsed, stats == null ? 0.0d : stats.costUsd));
     }
 
     private RunOutcome finishOutcome(boolean manageDutyLifecycle, String scheduleId, String scheduleName, Instant now, RunOutcome outcome) {
         if (manageDutyLifecycle && this.dutyCircuitBreaker != null && outcome != null) {
-            if (outcome.isSuccess()) { this.dutyCircuitBreaker.recordRunSuccess(scheduleId, scheduleName, 0L, 0.0d, now); }
-            else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, outcome.getSummary(), 0L, 0.0d, now); }
+            if (outcome.isSuccess()) { this.dutyCircuitBreaker.recordRunSuccess(scheduleId, scheduleName, outcome.getTokensUsed(), outcome.getCostUsd(), now); }
+            else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, outcome.getSummary(), outcome.getTokensUsed(), outcome.getCostUsd(), now); }
         }
         return outcome;
     }
@@ -641,39 +612,56 @@ final class DoAnythingScheduleRunner {
             boolean ok = root.has("ok")
                     ? root.get("ok").asBoolean(failed == 0 && errored == 0)
                     : (failed == 0 && errored == 0);
-            return new ParsedRunStats(ok, hasCounts, totalCases, passed, steps, durationMs);
+            JsonNode usage = root.has("usage") && root.get("usage").isObject() ? root.get("usage")
+                    : (summary.has("usage") && summary.get("usage").isObject() ? summary.get("usage") : null);
+            long tokensUsed = firstPositiveLong(
+                    longField(usage, "total_tokens", 0L), longField(usage, "totalTokens", 0L),
+                    longField(usage, "tokens_used", 0L), longField(usage, "tokensUsed", 0L),
+                    longField(summary, "total_tokens", 0L), longField(summary, "totalTokens", 0L),
+                    longField(summary, "tokens_used", 0L), longField(summary, "tokensUsed", 0L),
+                    longField(root, "total_tokens", 0L), longField(root, "tokensUsed", 0L));
+            double costUsd = firstPositiveDouble(
+                    doubleField(usage, "cost_usd", 0.0d), doubleField(usage, "costUsd", 0.0d),
+                    doubleField(usage, "estimated_cost_usd", 0.0d), doubleField(usage, "estimatedCostUsd", 0.0d),
+                    doubleField(summary, "cost_usd", 0.0d), doubleField(summary, "costUsd", 0.0d),
+                    doubleField(summary, "estimated_cost_usd", 0.0d), doubleField(summary, "estimatedCostUsd", 0.0d),
+                    doubleField(root, "cost_usd", 0.0d), doubleField(root, "costUsd", 0.0d));
+            return new ParsedRunStats(ok, hasCounts, totalCases, passed, steps, durationMs, tokensUsed, costUsd);
         } catch (RuntimeException ignored) {
             return null;
         }
     }
 
     private static int intField(JsonNode node, String field, int fallback) {
-        return node != null && node.has(field) && node.get(field).isNumber()
-                ? node.get(field).asInt(fallback)
-                : fallback;
+        return node != null && node.has(field) && node.get(field).isNumber() ? node.get(field).asInt(fallback) : fallback;
     }
 
     private static long longField(JsonNode node, String field, long fallback) {
-        return node != null && node.has(field) && node.get(field).isNumber()
-                ? node.get(field).asLong(fallback)
-                : fallback;
+        return node != null && node.has(field) && node.get(field).isNumber() ? node.get(field).asLong(fallback) : fallback;
+    }
+
+    private static double doubleField(JsonNode node, String field, double fallback) {
+        return node != null && node.has(field) && node.get(field).isNumber() ? node.get(field).asDouble(fallback) : fallback;
+    }
+
+    private static long firstPositiveLong(long... values) {
+        for (long v : values) { if (v > 0L) return v; }
+        return 0L;
+    }
+
+    private static double firstPositiveDouble(double... values) {
+        for (double v : values) { if (v > 0.0d && !Double.isNaN(v) && !Double.isInfinite(v)) return v; }
+        return 0.0d;
     }
 
     private static final class ParsedRunStats {
-        final boolean ok;
-        final boolean hasCounts;
-        final int totalCases;
-        final int passed;
-        final int steps;
-        final long durationMs;
+        final boolean ok; final boolean hasCounts; final int totalCases; final int passed;
+        final int steps; final long durationMs; final long tokensUsed; final double costUsd;
 
-        ParsedRunStats(boolean ok, boolean hasCounts, int totalCases, int passed, int steps, long durationMs) {
-            this.ok = ok;
-            this.hasCounts = hasCounts;
-            this.totalCases = totalCases;
-            this.passed = passed;
-            this.steps = steps;
-            this.durationMs = durationMs;
+        ParsedRunStats(boolean ok, boolean hasCounts, int totalCases, int passed,
+                       int steps, long durationMs, long tokensUsed, double costUsd) {
+            this.ok = ok; this.hasCounts = hasCounts; this.totalCases = totalCases; this.passed = passed;
+            this.steps = steps; this.durationMs = durationMs; this.tokensUsed = tokensUsed; this.costUsd = costUsd;
         }
     }
 

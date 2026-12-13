@@ -332,10 +332,24 @@ final class HarnessDecisionsRuntimeService implements AutoCloseable {
                 }
             }
         }
-        overview.put("decisionsProviders", HarnessDecisionsPayloads.buildProviderList(providerRecords, settings));
-        overview.put("decisionsSettings", HarnessDecisionsPayloads.safeSettingsMap(settings));
+        enrichOverview(overview, settings, providerRecords, rawEvents);
+    }
+
+    void enrichOverview(Map<String, Object> overview,
+                        DecisionsSettingsRecord settings,
+                        List<DecisionsProviderRecord> providerRecords,
+                        List<HarnessEventRecord> rawEvents) {
+        if (overview == null) {
+            return;
+        }
+        DecisionsSettingsRecord effectiveSettings = settings == null ? DecisionsSettingsRecord.defaults() : settings;
+        List<DecisionsProviderRecord> effectiveProviders = providerRecords == null
+                ? new ArrayList<DecisionsProviderRecord>()
+                : providerRecords;
+        overview.put("decisionsProviders", HarnessDecisionsPayloads.buildProviderList(effectiveProviders, effectiveSettings));
+        overview.put("decisionsSettings", HarnessDecisionsPayloads.safeSettingsMap(effectiveSettings));
         overview.put("decisionsPoints",
-                HarnessDecisionsPayloads.buildPointCatalog(settings, advisoryEngine, registryService));
+                HarnessDecisionsPayloads.buildPointCatalog(effectiveSettings, advisoryEngine, registryService));
         overview.put("recentDecisionPointEvaluations",
                 HarnessDecisionsPayloads.projectRecentDecisionPointEvaluations(rawEvents));
     }

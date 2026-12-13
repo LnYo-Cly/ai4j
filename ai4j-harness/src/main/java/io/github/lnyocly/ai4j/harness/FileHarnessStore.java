@@ -259,15 +259,10 @@ public final class FileHarnessStore implements HarnessEventStore {
         HarnessProjectionEngine.decodeCursor(cursor);
         jvmLock.lock();
         try {
-            return withFileLock(new LockedOperation<CursorPage<HarnessEntityRecord>>() {
-                @Override
-                public CursorPage<HarnessEntityRecord> run() throws IOException {
-                    ensureLegacyCqrsMigratedIfPresent();
-                    Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> entities =
-                            readEntitiesMap(null);
-                    return HarnessProjectionEngine.paginateEntities(
-                            entities.values(), entityType, statusFilter, cursor, limit);
-                }
+            return withFileLock(() -> {
+                ensureLegacyCqrsMigratedIfPresent();
+                return HarnessProjectionEngine.paginateEntities(
+                        readEntitiesMap(null).values(), entityType, statusFilter, cursor, limit);
             });
         } finally {
             jvmLock.unlock();
@@ -279,28 +274,39 @@ public final class FileHarnessStore implements HarnessEventStore {
         final int effectiveLimit = limit <= 0 ? DEFAULT_EVENT_LIMIT : limit;
         jvmLock.lock();
         try {
-            return withFileLock(new LockedOperation<List<HarnessEventRecord>>() {
-                @Override
-                public List<HarnessEventRecord> run() throws IOException {
-                    ensureLegacyCqrsMigratedIfPresent();
-                    List<HarnessEventRecord> all = readAllEvents();
-                    List<HarnessEventRecord> filtered = new ArrayList<HarnessEventRecord>();
-                    for (HarnessEventRecord event : all) {
-                        if (event != null && event.getSeq() > afterSeq) {
-                            filtered.add(event.copy());
-                        }
+            return withFileLock(() -> {
+                ensureLegacyCqrsMigratedIfPresent();
+                List<HarnessEventRecord> filtered = new ArrayList<HarnessEventRecord>();
+                for (HarnessEventRecord event : readAllEvents()) {
+                    if (event != null && event.getSeq() > afterSeq) {
+                        filtered.add(event.copy());
                     }
-                    Collections.sort(filtered, new Comparator<HarnessEventRecord>() {
-                        @Override
-                        public int compare(HarnessEventRecord left, HarnessEventRecord right) {
-                            return Long.compare(left.getSeq(), right.getSeq());
-                        }
-                    });
-                    if (filtered.size() > effectiveLimit) {
-                        return new ArrayList<HarnessEventRecord>(filtered.subList(0, effectiveLimit));
-                    }
-                    return filtered;
                 }
+                Collections.sort(filtered, Comparator.comparingLong(HarnessEventRecord::getSeq));
+                return filtered.size() > effectiveLimit
+                        ? new ArrayList<HarnessEventRecord>(filtered.subList(0, effectiveLimit)) : filtered;
+            });
+        } finally {
+            jvmLock.unlock();
+        }
+    }
+
+    @Override
+    public List<HarnessEventRecord> listLatestEvents(final int limit) {
+        final int effectiveLimit = limit <= 0 ? DEFAULT_EVENT_LIMIT : limit;
+        jvmLock.lock();
+        try {
+            return withFileLock(() -> {
+                ensureLegacyCqrsMigratedIfPresent();
+                List<HarnessEventRecord> all = new ArrayList<HarnessEventRecord>();
+                for (HarnessEventRecord event : readAllEvents()) {
+                    if (event != null) {
+                        all.add(event.copy());
+                    }
+                }
+                Collections.sort(all, Comparator.comparingLong(HarnessEventRecord::getSeq));
+                return all.size() > effectiveLimit
+                        ? new ArrayList<HarnessEventRecord>(all.subList(all.size() - effectiveLimit, all.size())) : all;
             });
         } finally {
             jvmLock.unlock();
@@ -311,25 +317,21 @@ public final class FileHarnessStore implements HarnessEventStore {
     public int rebuildEntitiesFromEvents() {
         jvmLock.lock();
         try {
-            return withFileLock(new LockedOperation<Integer>() {
-                @Override
-                public Integer run() throws IOException {
-                    Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> existing = readEntitiesMap(null);
-                    List<HarnessEventRecord> events = readAllEvents();
-                    Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> rebuilt =
-                            HarnessProjectionEngine.foldEvents(harnessId, events);
-                    if (existing != null) {
-                        for (Map.Entry<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> entry : existing.entrySet()) {
-                            if (entry.getKey() != null
-                                    && HarnessEntityIndex.TYPE_IDEMPOTENCY.equals(entry.getKey().entityType)
-                                    && entry.getValue() != null) {
-                                rebuilt.put(entry.getKey(), entry.getValue());
-                            }
+            return withFileLock(() -> {
+                Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> existing = readEntitiesMap(null);
+                Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> rebuilt =
+                        HarnessProjectionEngine.foldEvents(harnessId, readAllEvents());
+                if (existing != null) {
+                    for (Map.Entry<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> entry : existing.entrySet()) {
+                        if (entry.getKey() != null
+                                && HarnessEntityIndex.TYPE_IDEMPOTENCY.equals(entry.getKey().entityType)
+                                && entry.getValue() != null) {
+                            rebuilt.put(entry.getKey(), entry.getValue());
                         }
                     }
-                    writeEntitiesMap(rebuilt);
-                    return rebuilt.size();
                 }
+                writeEntitiesMap(rebuilt);
+                return rebuilt.size();
             });
         } finally {
             jvmLock.unlock();

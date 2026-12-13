@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.ambient.duty.DutyUsageLedger;
 import io.github.lnyocly.ai4j.ambient.heartbeat.QuietHoursPolicy;
 import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.ScheduleContext;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunStatus;
@@ -259,16 +260,67 @@ final class DaemonDutyRoutes {
         }
         String sname = trimToNull(scheduleName) != null ? scheduleName.trim() : sid;
         Instant effectiveNow = now == null ? Instant.now() : now;
+        long tokensUsed = run == null ? 0L : Math.max(0L, run.getTokensUsed());
+        double costUsd = run == null || Double.isNaN(run.getCostUsd()) || Double.isInfinite(run.getCostUsd())
+                ? 0.0d : Math.max(0.0d, run.getCostUsd());
         if (error != null) {
             String msg = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
-            duty.recordRunFailure(sid, sname, msg, 0L, 0.0d, effectiveNow);
+            duty.recordRunFailure(sid, sname, msg, tokensUsed, costUsd, effectiveNow);
             return;
         }
         if (run != null && run.getStatus() == ScheduleRunStatus.FAILED) {
-            duty.recordRunFailure(sid, sname, run.getError(), 0L, 0.0d, effectiveNow);
+            duty.recordRunFailure(sid, sname, run.getError(), tokensUsed, costUsd, effectiveNow);
             return;
         }
-        duty.recordRunSuccess(sid, sname, 0L, 0.0d, effectiveNow);
+        duty.recordRunSuccess(sid, sname, tokensUsed, costUsd, effectiveNow);
+    }
+
+    static void recordDispatchedWorkerUsage(ScheduleContext context, Map<String, Object> dispatched) {
+        if (context == null || dispatched == null || dispatched.isEmpty()) {
+            return;
+        }
+        long tokens = extractPositiveLong(dispatched, "tokensUsed", "totalTokens", "tokens");
+        double cost = extractPositiveDouble(dispatched, "costUsd", "estimatedCostUsd", "totalCost");
+        if (tokens == 0L || cost == 0.0d) {
+            for (String nestedKey : new String[]{"usage", "result", "execution"}) {
+                Object nested = dispatched.get(nestedKey);
+                if (nested instanceof Map) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> m = (Map<String, Object>) nested;
+                    if (tokens == 0L) {
+                        tokens = extractPositiveLong(m, "tokensUsed", "totalTokens", "tokens");
+                    }
+                    if (cost == 0.0d) {
+                        cost = extractPositiveDouble(m, "costUsd", "estimatedCostUsd", "totalCost");
+                    }
+                }
+            }
+        }
+        if (tokens > 0L || cost > 0.0d) {
+            context.recordUsage(tokens, cost);
+        }
+    }
+
+    private static long extractPositiveLong(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object raw = map.get(key);
+            if (raw instanceof Number) {
+                long v = ((Number) raw).longValue();
+                if (v > 0L) return v;
+            }
+        }
+        return 0L;
+    }
+
+    private static double extractPositiveDouble(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object raw = map.get(key);
+            if (raw instanceof Number) {
+                double v = ((Number) raw).doubleValue();
+                if (v > 0.0d && !Double.isNaN(v) && !Double.isInfinite(v)) return v;
+            }
+        }
+        return 0.0d;
     }
 
     static Map<String, Object> maybeRunIdleStorageMaintenance(HarnessControlPlaneService controlPlane,

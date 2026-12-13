@@ -197,7 +197,7 @@ final class HarnessAmbientDaemon implements Closeable {
                 return t;
             }
         });
-        loadConfig();
+        if (loadConfig()) { dutyCircuitBreaker.syncQuietHours(currentQuietHoursPolicy()); }
         rebuildGatewayLocked();
         rescheduleLocked();
     }
@@ -297,24 +297,15 @@ final class HarnessAmbientDaemon implements Closeable {
                     this.heartbeatIntervalSeconds = Math.max(10, Math.min(3600, sec));
                 }
                 JsonNode qh = params.get("quietHours");
+                boolean quietHoursUpdated = false;
                 if (qh != null && qh.isObject()) {
-                    if (qh.has("enabled") && !qh.get("enabled").isNull()) {
-                        this.quietHoursEnabled = qh.get("enabled").asBoolean(true);
-                    }
-                    if (qh.has("startHour") && qh.get("startHour").isNumber()) {
-                        this.quietStartHour = normalizeHour(qh.get("startHour").asInt(23));
-                    }
-                    if (qh.has("endHour") && qh.get("endHour").isNumber()) {
-                        this.quietEndHour = normalizeHour(qh.get("endHour").asInt(8));
-                    }
+                    quietHoursUpdated = true;
+                    if (qh.has("enabled") && !qh.get("enabled").isNull()) { this.quietHoursEnabled = qh.get("enabled").asBoolean(true); }
+                    if (qh.has("startHour") && qh.get("startHour").isNumber()) { this.quietStartHour = normalizeHour(qh.get("startHour").asInt(23)); }
+                    if (qh.has("endHour") && qh.get("endHour").isNumber()) { this.quietEndHour = normalizeHour(qh.get("endHour").asInt(8)); }
                     String zone = trimToNull(qh.path("zoneId").asText(null));
-                    if (zone != null) {
-                        ZoneId.of(zone); // validate
-                        this.quietZoneId = zone;
-                    }
-                    if (qh.has("bypassForCritical") && !qh.get("bypassForCritical").isNull()) {
-                        this.quietBypassForCritical = qh.get("bypassForCritical").asBoolean(true);
-                    }
+                    if (zone != null) { ZoneId.of(zone); this.quietZoneId = zone; }
+                    if (qh.has("bypassForCritical") && !qh.get("bypassForCritical").isNull()) { this.quietBypassForCritical = qh.get("bypassForCritical").asBoolean(true); }
                 }
                 if (params.has("dreamEnabled") && !params.get("dreamEnabled").isNull()) {
                     this.dreamEnabled = params.get("dreamEnabled").asBoolean(true);
@@ -328,6 +319,7 @@ final class HarnessAmbientDaemon implements Closeable {
                 if (params.has("systemOne")) {
                     proactiveSentinel.applyConfig(params.get("systemOne"));
                 }
+                if (quietHoursUpdated) { dutyCircuitBreaker.syncQuietHours(currentQuietHoursPolicy()); }
             }
             saveConfigLocked();
             rebuildGatewayLocked();
@@ -756,7 +748,7 @@ final class HarnessAmbientDaemon implements Closeable {
                                 if (checkCommand != null) {
                                     dispatchParams.put("verifyCommand", checkCommand);
                                 }
-                                orchestrator.dispatchWorker(dispatchParams);
+                                DaemonDutyRoutes.recordDispatchedWorkerUsage(context, orchestrator.dispatchWorker(dispatchParams));
                             } catch (RuntimeException ignored) {
                                 // Task stays cleanly queued in the ledger even if no live model client is configured
                             }
@@ -1137,21 +1129,23 @@ final class HarnessAmbientDaemon implements Closeable {
         }, periodSec, periodSec, TimeUnit.SECONDS);
     }
 
-    private void loadConfig() {
+    private boolean loadConfig() {
         if (!Files.isRegularFile(configFile)) {
-            return;
+            return false;
         }
+        boolean loadedQuietHours = false;
         try {
             String raw = new String(Files.readAllBytes(configFile), StandardCharsets.UTF_8);
             ObjectNode root = CliJson.parseObject(raw);
             if (root == null) {
-                return;
+                return false;
             }
             this.enabled = root.path("enabled").asBoolean(false);
             int sec = root.path("heartbeatIntervalSeconds").asInt(DEFAULT_HEARTBEAT_SECONDS);
             this.heartbeatIntervalSeconds = Math.max(10, Math.min(3600, sec));
             JsonNode qh = root.get("quietHours");
             if (qh != null && qh.isObject()) {
+                loadedQuietHours = true;
                 this.quietHoursEnabled = qh.path("enabled").asBoolean(true);
                 this.quietStartHour = normalizeHour(qh.path("startHour").asInt(23));
                 this.quietEndHour = normalizeHour(qh.path("endHour").asInt(8));
@@ -1188,6 +1182,7 @@ final class HarnessAmbientDaemon implements Closeable {
             }
         } catch (IOException | RuntimeException ignored) {
         }
+        return loadedQuietHours;
     }
 
     private void saveConfigLocked() {

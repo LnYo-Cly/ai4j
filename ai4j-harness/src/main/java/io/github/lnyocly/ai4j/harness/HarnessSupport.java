@@ -40,7 +40,39 @@ public final class HarnessSupport {
     }
 
     public static String normalizeScope(String value) {
-        return trimToNull(value);
+        String trimmed = trimToNull(value);
+        if (trimmed == null) {
+            return null;
+        }
+        if (looksLikeWindowsDrivePath(trimmed)) {
+            String slashed = trimmed.replace('\\', '/');
+            String normalized = Character.toUpperCase(slashed.charAt(0)) + slashed.substring(1);
+            while (normalized.length() > 3 && normalized.endsWith("/")) {
+                normalized = normalized.substring(0, normalized.length() - 1);
+            }
+            return normalized;
+        }
+        if (trimmed.startsWith("\\\\")) {
+            String normalized = trimmed.replace('\\', '/');
+            while (normalized.length() > 2 && normalized.endsWith("/")) {
+                normalized = normalized.substring(0, normalized.length() - 1);
+            }
+            return normalized;
+        }
+        return trimmed;
+    }
+
+    private static boolean looksLikeWindowsDrivePath(String value) {
+        if (value == null || value.length() < 3) {
+            return false;
+        }
+        char first = value.charAt(0);
+        boolean asciiLetter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
+        if (!asciiLetter || value.charAt(1) != ':') {
+            return false;
+        }
+        char third = value.charAt(2);
+        return third == '\\' || third == '/';
     }
 
     static void assertCompatibleScope(String left, String right, String message) {

@@ -18,6 +18,8 @@ public final class ScheduleContext {
     private final List<String> alerts = new ArrayList<String>();
     private String remediationTaskId;
     private String remediationExecutionId;
+    private long tokensUsed;
+    private double costUsd;
 
     public ScheduleContext(HarnessCommandGateway gateway,
                            ScheduleRecord schedule,
@@ -103,5 +105,22 @@ public final class ScheduleContext {
 
     public String getRemediationExecutionId() {
         return remediationExecutionId;
+    }
+
+    public void recordUsage(long tokensUsed, double costUsd) {
+        if (tokensUsed > 0L) {
+            this.tokensUsed += tokensUsed;
+        }
+        if (costUsd > 0.0d && !Double.isNaN(costUsd) && !Double.isInfinite(costUsd)) {
+            this.costUsd += costUsd;
+        }
+    }
+
+    public long getTokensUsed() {
+        return tokensUsed;
+    }
+
+    public double getCostUsd() {
+        return costUsd;
     }
 }
