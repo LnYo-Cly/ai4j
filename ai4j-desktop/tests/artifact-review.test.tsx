@@ -14,7 +14,7 @@ import {
   formatActorLabel,
   isHostLocalPath,
 } from "../src/api/artifactReviewClient"
-import { HarnessCenterM2Client } from "../src/api/centerM2Client"
+import { HarnessCenterM2Client } from "../src/api/centerDispatchClient"
 import { CenterReviewRecoverSection } from "../src/components/control-plane/CenterReviewRecoverSection"
 import { ArtifactAvailabilityList } from "../src/components/control-plane/review/ArtifactAvailabilityList"
 import {

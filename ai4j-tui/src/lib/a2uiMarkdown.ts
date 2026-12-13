@@ -1,6 +1,6 @@
 import type { A2uiComponent, A2uiSurfaceState } from "../client/a2uiTypes.js"
 import { isPathDirective, resolveDynamicValue } from "./a2uiStore.js"
-import { isComponentVisible, normalizeChartModel, resolveDiffPatch } from "./a2uiWave2.js"
+import { isComponentVisible, normalizeChartModel, resolveDiffPatch } from "./a2uiDataHelpers.js"
 
 function asString(val: unknown, fallback = ""): string {
   if (val === undefined || val === null) return fallback

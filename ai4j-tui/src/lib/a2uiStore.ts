@@ -10,7 +10,7 @@ import {
   type A2uiSurfaceEventMeta,
   type A2uiSurfaceState,
 } from "../client/a2uiTypes.js"
-import { isComponentVisible } from "./a2uiWave2.js"
+import { isComponentVisible } from "./a2uiDataHelpers.js"
 
 const VALID_INBOUND_VERSIONS = new Set(["1.0", "v1.0"])
 

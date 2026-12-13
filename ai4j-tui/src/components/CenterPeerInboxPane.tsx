@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js"
-import type { TuiPeerMessageRecord } from "../client/centerM2Types.js"
+import type { TuiPeerMessageRecord } from "../client/centerDispatchTypes.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { computeVisibleWindow } from "./centerDualPaneState.js"
 

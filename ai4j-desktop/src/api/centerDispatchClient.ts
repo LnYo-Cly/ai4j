@@ -2,7 +2,7 @@ import {
   type BrowserLocationLike, type HarnessCenterClient, type ResolvedCenterEndpoint,
   generateIdempotencyKey, resolveCenterBaseUrl, sendCenterJson,
 } from "./centerClient"
-import type * as M2 from "./centerM2Types"
+import type * as M2 from "./centerDispatchTypes"
 import { buildQuery, enc } from "./http"
 
 export interface HarnessCenterM2ClientOptions {

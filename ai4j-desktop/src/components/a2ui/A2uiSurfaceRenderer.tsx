@@ -13,7 +13,7 @@ import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
 import { serializeA2uiSurfaceToMarkdown } from "@/lib/a2uiMarkdown"
 import { resolveDynamicValue } from "@/lib/a2uiStore"
-import { isComponentDisabled, isComponentVisible } from "@/lib/a2uiWave2"
+import { isComponentDisabled, isComponentVisible } from "@/lib/a2uiDataHelpers"
 import { cn } from "@/lib/utils"
 
 const MAX_RENDER_DEPTH = 24

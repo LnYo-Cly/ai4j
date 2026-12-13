@@ -13,7 +13,7 @@ import type {
   TuiSupervisoryAgenda,
 } from "./centerClient.js"
 import { parseMeshSlashCommand, type MeshSlashCommand } from "../commands/meshCommand.js"
-import { parseCenterM2SlashCommand, type CenterM2SlashCommand } from "./centerM2Commands.js"
+import { parseCenterM2SlashCommand, type CenterM2SlashCommand } from "./centerDispatchCommands.js"
 import type { TuiCenterProfile } from "./centerProfileStore.js"
 import type { HarnessOverviewPayload } from "./types.js"
 

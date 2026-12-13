@@ -1,7 +1,7 @@
 import { testRender } from "@opentui/solid"
 import { describe, expect, test } from "bun:test"
 import { TuiCenterClient, type TuiCenterSseFrame, type TuiSseStatus } from "./client/centerClient.js"
-import { TuiCenterM2Client } from "./client/centerM2Client.js"
+import { TuiCenterM2Client } from "./client/centerDispatchClient.js"
 import {
   applyCenterM2SseEvent,
   syncCenterM2SseIncrementally,

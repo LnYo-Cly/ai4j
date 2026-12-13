@@ -23,7 +23,7 @@ import {
   evaluateA2uiCondition,
   normalizeChartModel,
   serializeTableToCsv,
-} from "./a2uiWave2.ts"
+} from "./a2uiDataHelpers.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const GOLDEN_PATH = path.resolve(

@@ -11,7 +11,7 @@ import {
   renderUnicodeBar,
   renderUnicodeSparkline,
   resolveDiffPatch,
-} from "../lib/a2uiWave2.js"
+} from "../lib/a2uiDataHelpers.js"
 import { stringDisplayWidth } from "../lib/displayWidth.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { padCellDisplay } from "./TuiA2uiDataWidgets.js"

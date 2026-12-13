@@ -16,7 +16,7 @@ import { HttpStatusError } from "../src/api/http"
 import { A2uiSurfaceRenderer } from "../src/components/a2ui/A2uiSurfaceRenderer"
 import { A2uiTurnSurfaces } from "../src/components/a2ui/A2uiTurnSurfaces"
 import { extractSanitizedUnknownFields } from "../src/components/a2ui/A2uiUnknownFallbackCard"
-import { centerM2En, centerM2Zh } from "../src/i18n/centerM2Locales"
+import { centerM2En, centerM2Zh } from "../src/i18n/centerDispatchLocales"
 import { applyA2uiEnvelope, buildOutboundActionEnvelope, createEmptyA2uiStore } from "../src/lib/a2uiStore"
 
 const TOKENS_CSS_PATH = path.resolve(import.meta.dir, "../src/styles/tokens.css")

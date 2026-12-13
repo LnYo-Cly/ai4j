@@ -14,12 +14,12 @@ import {
   type TuiSseStatus,
   type TuiSupervisoryAgenda,
 } from "../client/centerClient.js"
-import { TuiCenterM2Client } from "../client/centerM2Client.js"
+import { TuiCenterM2Client } from "../client/centerDispatchClient.js"
 import type {
   TuiAgentBlueprintRecord,
   TuiPeerMessageRecord,
   TuiSquadPackageRecord,
-} from "../client/centerM2Types.js"
+} from "../client/centerDispatchTypes.js"
 import { type TuiCenterProfile, upsertCenterProfileInFile } from "../client/centerProfileStore.js"
 import {
   applyCenterM2SseEvent,

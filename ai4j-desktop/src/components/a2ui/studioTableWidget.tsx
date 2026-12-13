@@ -14,7 +14,7 @@ import {
   type NormalizedTableColumn,
   extractRowSelectionValue,
   serializeTableToCsv,
-} from "@/lib/a2uiWave2"
+} from "@/lib/a2uiDataHelpers"
 import { cn } from "@/lib/utils"
 
 interface RowActionSpec {

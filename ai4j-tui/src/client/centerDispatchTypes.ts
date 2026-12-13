@@ -4,7 +4,7 @@
  * DTOs for the OpenTUI Control Plane (`ai4j-tui`).
  *
  * Aligned 1:1 with `HarnessCenterDispatchController`, `HarnessCenterPeerHandler`,
- * and `ai4j-desktop/src/api/centerM2Types.ts`.
+ * and `ai4j-desktop/src/api/centerDispatchTypes.ts`.
  */
 
 import {
