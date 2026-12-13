@@ -39,11 +39,11 @@ import { useWorkbenchPersistence } from "@/hooks/useWorkbenchPersistence"
 import { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution } from "@/lib/workbenchOverview"
-import { buildSyncConflictMessages, hasSessionGoalInteraction, resolveNavPaneDescriptor, useAppPaneController } from "@/panes/paneNavigation"
+import { applyWorkbenchNavPage, buildDiffPaneDescriptor, buildSyncConflictMessages, buildWorkerPaneDescriptor, hasSessionGoalInteraction, resolveNavPaneDescriptor, useAppPaneController } from "@/panes/paneNavigation"
 import { createPaneStore } from "@/panes/paneStore"
 import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
-import type { BackgroundJobItem, DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
+import type { AgentActivityItem, BackgroundJobItem, DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeCitationItem, KnowledgeFocusTarget } from "@/types/knowledge"
 
 const ChatMessageStream = lazy(() => import("@/components/workbench/ChatMessageStream").then((m) => ({ default: m.ChatMessageStream })))
@@ -116,15 +116,7 @@ export default function App() {
     }
     setSettingsModalOpen(false)
     setSettingsInitialSection(null)
-    const desc = resolveNavPaneDescriptor(resolved, undefined, tRef.current, activeWorkspacePathRef.current)
-    if (desc && desc.id !== PRIMARY_CHAT_PANE_ID) {
-      paneStore.openPane(desc, { split: canSplitBesideChatRef.current })
-      setRawNavPage("workbench")
-      setRawWorkbenchTab("chat")
-      return
-    }
-    if (resolved === "workbench") paneStore.focusPane(PRIMARY_CHAT_PANE_ID)
-    setRawNavPage("workbench")
+    applyWorkbenchNavPage(resolved, { paneStore, t: tRef.current, workspacePath: activeWorkspacePathRef.current, split: canSplitBesideChatRef.current, setRawNavPage, setRawWorkbenchTab })
   }, [paneStore])
   const setWorkbenchTab = useCallback((next: WorkbenchTab | ((prev: WorkbenchTab) => WorkbenchTab)) => {
     const resolved = typeof next === "function" ? next(workbenchTabRef.current) : next
@@ -300,6 +292,14 @@ export default function App() {
   const { setSelectedDeliverable } = session.set
   const { setActiveCitationTarget } = knowledge
   const handleReviewChanges = useCallback(() => openDock("changes"), [openDock])
+  const handleOpenDiffPane = useCallback((filePath: string) => {
+    const norm = filePath.replace(/\\/g, "/")
+    paneStore.openPane(buildDiffPaneDescriptor(norm, session.activeWorkspacePath, fileTabs.sessionFileDiffs[norm]), { split: canSplitBesideChatRef.current })
+    void fileTabs.preloadFileDiff(filePath)
+  }, [fileTabs.preloadFileDiff, fileTabs.sessionFileDiffs, paneStore, session.activeWorkspacePath])
+  const handleOpenWorkerPane = useCallback((worker: Pick<AgentActivityItem, "id" | "label" | "role" | "primarySessionId">) => {
+    paneStore.openPane(buildWorkerPaneDescriptor(worker, session.activeWorkspacePath, session.activeSessionId), { split: canSplitBesideChatRef.current })
+  }, [paneStore, session.activeSessionId, session.activeWorkspacePath])
   const handlePreviewDeliverable = useCallback((item: DeliverableItem) => openDock("deliverables", () => setSelectedDeliverable(item)), [openDock, setSelectedDeliverable])
   const resolveKnowledgeMediaUrl = useCallback((url: string) => knowledge.kbClient.resolveMediaUrl(url), [knowledge.kbClient])
   const handleOpenKnowledgeCitation = useCallback((citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => openDock("knowledge", () => setActiveCitationTarget({ citation, allCitations: all })), [openDock, setActiveCitationTarget])
@@ -498,7 +498,7 @@ export default function App() {
                       onOpenDecisions={(sc) => openDock("decisions", () => setDockFocus((f) => ({ ...f, decisionsScope: sc ?? "workspace" })))}
                       onInspectJob={(j) => openDock("jobs", () => setDockFocus((f) => ({ ...f, inspectJob: j })))} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
                       onSelectDeliverable={session.set.setSelectedDeliverable} onSelectTask={iceberg.setSelectedDrawerTaskId}
-                      onSelectWorker={(wid) => openDock("worker", () => setDockFocus((f) => ({ ...f, workerId: wid })))}
+                      onSelectWorker={(wid) => openDock("worker", () => setDockFocus((f) => ({ ...f, workerId: wid })))} onOpenWorkerPane={handleOpenWorkerPane}
                       onOpenKnowledgeCitation={(citation, all) => openDock("knowledge", () => knowledge.setActiveCitationTarget({ citation, allCitations: all }))}
                       onOpenInKnowledge={openKnowledgeDoc} onOpenControlPlane={openControlPlane} onClose={() => setModal("overview", false)}
                     />
@@ -544,7 +544,7 @@ export default function App() {
                 jobs={session.jobs} agents={session.agentsSnapshot} deliverables={session.deliverables} selectedDeliverable={session.selectedDeliverable}
                 onSelectDeliverable={session.set.setSelectedDeliverable} previewFile={fileTabs.previewFile} modifiedFiles={session.files} workspaceName={workspaceName}
                 workspacePath={session.activeWorkspacePath} additionalFolders={session.activeWorkspaceAdditionalFolders} openFileTabs={fileTabs.openFileTabs}
-                sessionFileDiffs={fileTabs.sessionFileDiffs} onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onCloseFileTab={fileTabs.handleCloseFileTab}
+                sessionFileDiffs={fileTabs.sessionFileDiffs} onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onOpenDiffPane={handleOpenDiffPane} onOpenWorkerPane={handleOpenWorkerPane} onCloseFileTab={fileTabs.handleCloseFileTab}
                 onToggleFileTabMode={fileTabs.handleToggleFileTabMode} onRefreshFileTab={fileTabs.handleRefreshFileTab} pluginTabs={rightDockPluginTabs}
                 slotRegistry={slotRegistry} slotProps={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} onOpenInApp={fileTabs.handleOpenInAppCb}
                 onKillJob={handleKillJob} onRefreshJobs={() => void client.listJobs().then(session.set.setJobs).catch(NOOP)} onRefreshAgents={() => void daemon.refreshHarnessOverview()}

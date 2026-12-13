@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, BookOpen, ChevronRight, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Terminal, Wrench, X } from "lucide-react"
+import { AlertTriangle, Archive, BookOpen, ChevronRight, Columns2, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Terminal, Wrench, X } from "lucide-react"
 import type React from "react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -11,7 +11,7 @@ import { deriveTaskRecoveryContext } from "@/lib/sessionTaskRecovery"
 import { cn, formatDuration } from "@/lib/utils"
 import { computeDiffTotals, deriveSessionKnowledgeCitations, deriveSessionSkillsUsed, isHtmlDeliverable, type AsyncSyncConflictItem, type SessionSkillUsage, type SidePanelTarget } from "@/lib/workbenchOverview"
 import { normalizeActivityQuadState, resolveAgentEntityKind } from "@/lib/workerRouting"
-import type { AgentsSnapshot, BackgroundJobItem, ChatTurn, DeliverableItem, HarnessOverview, JobsSnapshot, SessionListItem, SkillItem } from "@/types"
+import type { AgentActivityItem, AgentsSnapshot, BackgroundJobItem, ChatTurn, DeliverableItem, HarnessOverview, JobsSnapshot, SessionListItem, SkillItem } from "@/types"
 import type { IcebergInboxItem } from "@/types/iceberg"
 import type { DatasetView, KnowledgeCitationItem } from "@/types/knowledge"
 
@@ -22,7 +22,7 @@ export interface SessionOverviewCardProps {
   knowledgeCitations?: KnowledgeCitationItem[]; datasets?: DatasetView[]; mobileSheet?: boolean
   onOpenTarget: (target: SidePanelTarget) => void; onOpenDecisions?: (scope?: "workspace" | "all") => void; onOpenCapabilities?: () => void
   onOpenFile: (path: string, opts?: { preferDiff?: boolean }) => void; onSelectDeliverable?: (item: DeliverableItem) => void
-  onSelectTask?: (taskId: string) => void; onSelectWorker?: (workerId: string) => void; onInspectJob?: (job: BackgroundJobItem) => void
+  onSelectTask?: (taskId: string) => void; onSelectWorker?: (workerId: string) => void; onOpenWorkerPane?: (worker: AgentActivityItem) => void; onInspectJob?: (job: BackgroundJobItem) => void
   onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
   onOpenInKnowledge?: (datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => void
   onOpenControlPlane: () => void; onClose?: () => void
@@ -131,19 +131,25 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
               const quad = normalizeActivityQuadState(act, p.harnessOverview)
               const dotCls = quad === "working" ? "bg-[var(--radix-blue-9)]" : quad === "needs_you" ? "bg-[var(--radix-amber-9)]" : quad === "blocked" ? "bg-[var(--radix-red-9)]" : "bg-[var(--radix-green-9)]"
               return (
-                <OverviewRow
-                  key={act.id}
-                  icon={<span className={cn("h-2 w-2 shrink-0 rounded-full", dotCls)} />}
-                  label={act.label || act.role || act.id}
-                  labelCls="font-medium"
-                  right={(
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <span data-testid={`overview-entity-kind-${act.id}`} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[var(--ai4j-text-muted)]">{t(entity.labelKey)}</span>
-                      <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
-                    </span>
+                <div key={act.id} className="group flex items-center gap-1">
+                  <OverviewRow
+                    icon={<span className={cn("h-2 w-2 shrink-0 rounded-full", dotCls)} />}
+                    label={act.label || act.role || act.id}
+                    labelCls="font-medium"
+                    right={(
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span data-testid={`overview-entity-kind-${act.id}`} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[var(--ai4j-text-muted)]">{t(entity.labelKey)}</span>
+                        <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
+                      </span>
+                    )}
+                    onClick={() => fire(() => (p.onSelectWorker ? p.onSelectWorker(act.id) : p.onOpenTarget("worker")))}
+                  />
+                  {p.onOpenWorkerPane && (
+                    <button type="button" data-testid={`overview-open-worker-pane-${act.id}`} title={t("panes.openWorkerInPane")} aria-label={t("panes.openWorkerInPane")} onClick={() => fire(() => p.onOpenWorkerPane?.(act))} className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] opacity-0 transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 focus-visible:opacity-100">
+                      <Columns2 className="h-3.5 w-3.5" />
+                    </button>
                   )}
-                  onClick={() => fire(() => (p.onSelectWorker ? p.onSelectWorker(act.id) : p.onOpenTarget("worker")))}
-                />
+                </div>
               )
             })}
           </SectionBlock>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, type Dispatch, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
-import type { ChatTurn, NavPage, WorkbenchTab } from "@/types"
+import type { AgentActivityItem, ChatTurn, NavPage, WorkbenchTab } from "@/types"
 import { createPaneStore, usePaneLayout, type PaneStore } from "./paneStore"
 import { PRIMARY_CHAT_PANE_ID, type OpenPaneInput } from "./paneTypes"
 
@@ -62,6 +62,64 @@ export function resolveNavPaneDescriptor(
     return { id: `plugin:${pluginId}`, kind: "sandbox-plugin", title: pluginId, pluginId, workspacePath }
   }
   return null
+}
+
+/**
+ * Transitions non-modal navPage changes into PaneStore.
+ * Explicitly avoids focusing PRIMARY_CHAT_PANE_ID on `resolved === "workbench"` so
+ * right-dock toggles and secondary pane transitions never clobber an active non-chat pane.
+ */
+export function applyWorkbenchNavPage(
+  resolved: NavPage,
+  opts: {
+    paneStore: PaneStore
+    t: TFunction
+    workspacePath: string | null
+    split: boolean
+    setRawNavPage: Dispatch<SetStateAction<NavPage>>
+    setRawWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
+  },
+): void {
+  const desc = resolveNavPaneDescriptor(resolved, undefined, opts.t, opts.workspacePath)
+  if (desc && desc.id !== PRIMARY_CHAT_PANE_ID) {
+    opts.paneStore.openPane(desc, { split: opts.split })
+    opts.setRawNavPage("workbench")
+    opts.setRawWorkbenchTab("chat")
+    return
+  }
+  opts.setRawNavPage("workbench")
+}
+
+export function buildDiffPaneDescriptor(
+  filePath: string,
+  workspacePath: string | null,
+  diffPatch?: string,
+): OpenPaneInput {
+  const norm = filePath.replace(/\\/g, "/")
+  const title = norm.split("/").pop() || norm
+  return {
+    id: `diff:${norm}`,
+    kind: "diff",
+    title,
+    workspacePath,
+    resourceId: norm,
+    meta: { path: norm, ...(diffPatch ? { diffPatch } : {}) },
+  }
+}
+
+export function buildWorkerPaneDescriptor(
+  worker: Pick<AgentActivityItem, "id" | "label" | "role" | "primarySessionId">,
+  workspacePath: string | null,
+  fallbackSessionId?: string | null,
+): OpenPaneInput {
+  return {
+    id: `worker:${worker.id}`,
+    kind: "worker",
+    title: worker.label || worker.role || worker.id,
+    sessionId: worker.primarySessionId ?? fallbackSessionId ?? null,
+    workspacePath,
+    resourceId: worker.id,
+  }
 }
 
 export interface UseAppPaneControllerParams {

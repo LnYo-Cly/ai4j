@@ -98,6 +98,18 @@ export function useWorkspaceFileTabs(p: UseWorkspaceFileTabsParams) {
     await loadFileIntoTab(parsed.path, norm, { matchedDiff, preferDiff: opts?.preferDiff, toastOnError: true })
   }, [latest, loadFileIntoTab, sessionFileDiffs])
 
+  const preloadFileDiff = useCallback(async (filePath: string) => {
+    const parsed = parseFileRef(filePath)
+    const norm = normPath(parsed.path)
+    const matchedDiff = sessionFileDiffs[norm]
+    setOpenFileTabs((prev) => {
+      const idx = prev.findIndex((tab) => normPath(tab.path) === norm)
+      if (idx >= 0) return prev.map((tab, i) => (i !== idx ? tab : { ...tab, diffPatch: matchedDiff ?? tab.diffPatch, viewMode: "diff", loading: !tab.content, error: null }))
+      return [...prev, { path: parsed.path, basename: parsed.basename, content: "", size: 0, loading: true, viewMode: "diff", diffPatch: matchedDiff, error: null }]
+    })
+    await loadFileIntoTab(parsed.path, norm, { matchedDiff, preferDiff: true, toastOnError: false })
+  }, [loadFileIntoTab, sessionFileDiffs])
+
   const tabActions = useMemo(() => ({
     handleOpenWorkspaceFileCb: (filePath: string, opts?: OpenWorkspaceFileOptions) => void handleOpenWorkspaceFile(filePath, opts),
     handleOpenInAppCb: (filePath: string, app: ExternalAppTarget, line?: number) => void handleOpenInApp(filePath, app, line),
@@ -121,5 +133,5 @@ export function useWorkspaceFileTabs(p: UseWorkspaceFileTabsParams) {
     },
     resolveRawFileUrl: (filePath: string, dl?: boolean) => latest.current.client.resolveRawFileUrl(filePath, dl),
   }), [handleOpenInApp, handleOpenWorkspaceFile, latest, loadFileIntoTab, patchTab])
-  return { previewFile, setPreviewFile, openFileTabs, sessionFileDiffs, handleOpenWorkspaceFile, handleOpenInApp, ...tabActions }
+  return { previewFile, setPreviewFile, openFileTabs, sessionFileDiffs, handleOpenWorkspaceFile, handleOpenInApp, preloadFileDiff, ...tabActions }
 }

@@ -1,7 +1,10 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
+import type { AppSecondaryViewsProps } from "../../src/components/workbench/AppSecondaryViews"
 import { createStreamingDeltaStore } from "../../src/lib/streamingDeltaBuffer"
 import type { PersistenceStorageLike } from "../../src/lib/workbenchPersistence"
+import type { PaneStore } from "../../src/panes/paneStore"
+import { UiSlotRegistry } from "../../src/slots/UiSlotRegistry"
 import type { ChatTurn, DeliverableItem } from "../../src/types"
 
 export interface FakeNode {
@@ -220,6 +223,7 @@ export function createMinimalDom() {
   const localStorage = createMemoryStorage()
   const sessionStorage = createMemoryStorage()
   const activeTimers = new Set<ReturnType<typeof setTimeout>>()
+  const activeIntervals = new Set<ReturnType<typeof setInterval>>()
   const trackTimeout = (fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
     const id = globalThis.setTimeout(() => {
       activeTimers.delete(id)
@@ -232,9 +236,20 @@ export function createMinimalDom() {
     activeTimers.delete(id as ReturnType<typeof setTimeout>)
     globalThis.clearTimeout(id as ReturnType<typeof setTimeout>)
   }
+  const trackInterval = (fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id = globalThis.setInterval(() => fn(...args), ms)
+    activeIntervals.add(id)
+    return id
+  }
+  const untrackInterval = (id: ReturnType<typeof setInterval> | number) => {
+    activeIntervals.delete(id as ReturnType<typeof setInterval>)
+    globalThis.clearInterval(id as ReturnType<typeof setInterval>)
+  }
   const clearAllTimers = () => {
     for (const id of activeTimers) globalThis.clearTimeout(id)
     activeTimers.clear()
+    for (const id of activeIntervals) globalThis.clearInterval(id)
+    activeIntervals.clear()
   }
   const win = {
     document: doc, window: null as unknown, localStorage, sessionStorage,
@@ -250,6 +265,7 @@ export function createMinimalDom() {
     MutationObserver: FakeObserver, ResizeObserver: FakeObserver,
     addEventListener: doc.addEventListener, removeEventListener: doc.removeEventListener,
     setTimeout: trackTimeout, clearTimeout: untrackTimeout,
+    setInterval: trackInterval, clearInterval: untrackInterval,
     requestAnimationFrame: (cb: (t: number) => void) => trackTimeout(() => cb(Date.now()), 0),
     cancelAnimationFrame: (id: number) => untrackTimeout(id),
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
@@ -352,6 +368,51 @@ export function makeMockSession(overrides: Record<string, unknown> = {}) {
     },
     patchState: noop, applySnapshot: noop, applyPlugins: noop, upsertTrajectoryEntry: noop,
     clearTurnRetryIfActive: noop, flushAllStreamingToTurns: noop,
+    ...overrides,
+  }
+}
+
+export function makeSecondaryProps(paneStore: PaneStore, overrides: Partial<AppSecondaryViewsProps> = {}): AppSecondaryViewsProps {
+  return {
+    client: {
+      getTarget: () => ({ isLocal: true }), resolveRawFileUrl: (fp: string) => `/raw/${fp}`,
+      previewWorkspaceFile: async () => null, getStatsHeatmap: async () => ({ days: [] }),
+      getRemoteStatus: async () => null, steerExecution: async () => ({}),
+    } as never,
+    daemon: { connected: true, connectDaemon: async () => {}, refreshHarnessOverview: async () => {}, handleDisablePlugin: () => {} } as never,
+    session: makeMockSession() as never,
+    actions: { handleSwitchWorkspace: async () => {}, handleJumpToSession: async () => {}, handleToggleTeamCollaboration: async () => {}, handleCompact: async () => {}, handleResumeSession: async () => {}, handleRefreshModelMeta: async () => {}, handleSwitchNode: async () => {} } as never,
+    chrome: { theme: "light", handleToggleTheme: () => {}, handleUpdateSettingsSection: async () => {} } as never,
+    conv: { desktopNotificationsEnabled: false, handleToggleDesktopNotifications: () => {}, handleOpenSideQuestion: () => {} } as never,
+    composer: { setComposerText: () => {}, handleQuoteSelection: () => {} } as never,
+    fileTabs: {
+      openFileTabs: [], previewFile: null, sessionFileDiffs: {},
+      handleOpenWorkspaceFileCb: () => {}, handleToggleFileTabMode: () => {},
+      handleRefreshFileTab: () => {}, handleOpenInAppCb: () => {}, preloadFileDiff: async () => {},
+    } as never,
+    knowledge: { kbClient: {}, kbV2Client: {}, kbV3Client: {}, datasets: [], sessionMount: { mountedDatasetIds: [] }, refreshDatasets: async () => {}, toggleDatasetMount: async () => {}, ensureDatasetMounted: async () => {} } as never,
+    iceberg: { localMicroCards: [], globalInbox: { items: [] }, globalInboxLoading: false, syncConflicts: [], refreshGlobalInbox: async () => {}, handleInspectTask: () => {}, handleApproveItem: () => {}, handleRejectItem: () => {}, handleAnswerEscalation: () => {}, handleResolveDecision: () => {}, handleSteerItem: () => {}, handleCancelItem: () => {} } as never,
+    navPage: "workbench", workbenchTab: "chat", workspaceName: "orders", isMac: false,
+    paneStore, isCompactCenter: false, effectiveContextLimit: 128000, poolAlertCount: 0,
+    settingsOpen: false, settingsInitialSection: null, updateCheckToken: 0, knowledgeFocus: null,
+    slotRegistry: new UiSlotRegistry(), sharedSlotProps: {},
+    setNavPage: () => {}, setWorkbenchTab: () => {}, onConsumeUpdateCheckToken: () => {},
+    onClearKnowledgeFocus: () => {}, onRefreshSettings: async () => {}, onOpenCommandPalette: () => {},
+    onOpenInLivePreview: () => {}, onOpenFilesPanel: () => {}, onZoomImage: () => {}, showToast: () => {},
+    children: null,
+    ...overrides,
+  }
+}
+
+export function makeSessionActionsBase(overrides: Record<string, unknown> = {}) {
+  const noop = () => {}
+  return {
+    connected: true, goalDraft: "", resetWorkspaceScopedState: noop, connectDaemon: async () => {},
+    hydrateA2uiFromResumeTurns: noop, setComposerText: noop, showToast: noop, setNavPage: noop,
+    setWorkbenchTab: noop, setRightDockOpen: noop, setShowScrollDown: noop, setQuotedSnippets: noop,
+    setMentionedFiles: noop, setPastedTexts: noop, setAttachments: noop, setSideQuestionQuote: noop,
+    setSideQuestionTurns: noop, setExpandedCompactIds: noop, setEffortMenuOpen: noop,
+    setTeamDisableConfirmOpen: noop, setGoalEditing: noop,
     ...overrides,
   }
 }

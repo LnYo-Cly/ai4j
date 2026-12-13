@@ -1,6 +1,6 @@
 import { FileDiff, FolderOpen } from "lucide-react"
-import type React from "react"
-import { lazy, Suspense, useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from "react"
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react"
+import type { TFunction } from "i18next"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
@@ -20,8 +20,9 @@ import { extractRagModelsSettings } from "@/lib/knowledgeUtils"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
 import { mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution, type SyncConflictResolutionResult } from "@/lib/workbenchOverview"
 import { PaneManager, type IsolatedPaneRenderContext } from "@/panes/PaneManager"
+import { PanePropsBus, usePanePropsSelector } from "@/panes/panePropsBus"
 import type { PaneStore } from "@/panes/paneStore"
-import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
+import { PRIMARY_CHAT_PANE_ID, type PaneDescriptor } from "@/panes/paneTypes"
 import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { NavPage, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
@@ -61,39 +62,100 @@ export interface AppSecondaryViewsProps {
   showToast: (msg: string) => void; children: React.ReactNode
 }
 
-export function AppSecondaryViews(p: AppSecondaryViewsProps) {
-  const { t } = useTranslation()
-  const { client, daemon, session, actions, chrome, fileTabs, iceberg, navPage, workbenchTab, workspaceName, knowledgeFocus, slotRegistry, sharedSlotProps, setNavPage, onClearKnowledgeFocus, onRefreshSettings, onResolveConflict, showToast } = p
-  const { set, applyPlugins } = session
-  const ragModelsSettings = useMemo(() => extractRagModelsSettings(session.settings?.values), [session.settings?.values])
-  const latestRef = useRef(p)
-  latestRef.current = p
+interface SecondarySnapshot {
+  p: AppSecondaryViewsProps
+  t: TFunction
+  ragModelsSettings: ReturnType<typeof extractRagModelsSettings>
+}
 
-  const canSplitNow = () => !latestRef.current.isCompactCenter && latestRef.current.session.turns.length > 0
+function selectPaneSliceDeps(snap: SecondarySnapshot, pane: PaneDescriptor): readonly unknown[] {
+  const { p, t, ragModelsSettings } = snap
+  const { session, daemon, fileTabs, iceberg, knowledge, chrome } = p
+  switch (pane.kind) {
+    case "needs-you":
+      return [p.client, iceberg.localMicroCards, iceberg.globalInbox.items, iceberg.globalInboxLoading, iceberg.syncConflicts, session.activeWorkspacePath, t]
+    case "knowledge":
+      return [knowledge.kbClient, knowledge.kbV2Client, knowledge.kbV3Client, session.activeSessionId, knowledge.datasets, knowledge.sessionMount.mountedDatasetIds, daemon.connected, p.knowledgeFocus, p.isMac, t]
+    case "fleet":
+      return [p.client, session.harnessOverview, session.harnessLoading, session.activeNodeId, p.workspaceName, session.activeWorkspacePath, session.workspaces, session.config, session.model, chrome.theme, t]
+    case "settings":
+      return [p.client, daemon.connected, session.settings, session.webConfig, p.workspaceName, session.activeSessionId, p.conv.desktopNotificationsEnabled, session.teamCollaborationEnabled, p.poolAlertCount, p.updateCheckToken, p.settingsInitialSection, session.config, session.model, session.protocol, session.reasoningEffort, session.stats, session.sessions, p.effectiveContextLimit, session.compacting, ragModelsSettings, t]
+    case "memory":
+      return [p.client, daemon.connected, p.workspaceName, session.activeSessionId, t]
+    case "trajectory":
+      return [session.trajectory, t]
+    case "archive":
+      return [p.client, p.workspaceName, session.harnessOverview, session.deliverables, session.harnessLoading, session.activeWorkspacePath, t]
+    case "docsync":
+    case "fleet-topology":
+    case "duty":
+      return [p.client, t]
+    case "sandbox-plugin":
+      if (pane.pluginId) return [p.slotRegistry, p.sharedSlotProps, t]
+      return [p.slotRegistry, p.sharedSlotProps, p.client, daemon.connected, p.capabilitiesInitialTab, session.plugins, session.marketplace, session.pluginsDir, session.skills, session.harnessOverview, session.mcpGateway, session.registrySources, session.registryCatalog, t]
+    case "worker":
+      return [session.agentsSnapshot, session.harnessOverview, p.client, p.workspaceName, session.model, t]
+    case "diff":
+      return [fileTabs.openFileTabs, fileTabs.sessionFileDiffs, session.files, p.workspaceName, p.slotRegistry, p.sharedSlotProps, t]
+    case "deliverable":
+      return [p.client, p.workspaceName, session.deliverables, session.selectedDeliverable, session.harnessOverview?.tasks, t]
+    default:
+      return [t]
+  }
+}
+
+const CenterPaneSlot = React.memo(function CenterPaneSlot({
+  bus,
+  ctx,
+  renderBody,
+}: {
+  bus: PanePropsBus<SecondarySnapshot>
+  ctx: IsolatedPaneRenderContext
+  renderBody: (snap: SecondarySnapshot, ctx: IsolatedPaneRenderContext) => React.ReactNode
+}) {
+  const selectDeps = useCallback((snap: SecondarySnapshot) => selectPaneSliceDeps(snap, ctx.pane), [ctx.pane])
+  const snap = usePanePropsSelector(bus, selectDeps)
+  return <>{renderBody(snap, ctx)}</>
+})
+
+export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
+  const { t } = useTranslation()
+  const ragModelsSettings = useMemo(() => extractRagModelsSettings(p.session.settings?.values), [p.session.settings?.values])
+  const snapValue: SecondarySnapshot = { p, t, ragModelsSettings }
+  const latestRef = useRef<SecondarySnapshot>(snapValue)
+  latestRef.current = snapValue
+
+  const propsBusRef = useRef<PanePropsBus<SecondarySnapshot> | null>(null)
+  if (!propsBusRef.current) propsBusRef.current = new PanePropsBus(snapValue)
+  const propsBus = propsBusRef.current
+  propsBus.set(snapValue)
+  useEffect(() => { propsBus.notify() })
+
+  const canSplitNow = () => !latestRef.current.p.isCompactCenter && latestRef.current.p.session.turns.length > 0
 
   const openControlPlane = useCallback(() => {
-    const cur = latestRef.current
+    const { p: cur, t: curT } = latestRef.current
     cur.onCloseSettings?.()
     void cur.daemon.refreshHarnessOverview()
     if (cur.paneStore) {
+      cur.setNavPage("workbench")
       cur.paneStore.openPane(
-        { id: "fleet", kind: "fleet", title: t("iceberg.openControlPlane"), workspacePath: cur.session.activeWorkspacePath },
+        { id: "fleet", kind: "fleet", title: curT("iceberg.openControlPlane"), workspacePath: cur.session.activeWorkspacePath },
         { split: canSplitNow() },
       )
-      cur.setNavPage("workbench")
       return
     }
     cur.setNavPage("harness")
-  }, [t])
+  }, [])
 
   const goWorkbench = useCallback((tab: WorkbenchTab, after?: () => void) => {
-    const cur = latestRef.current
+    const { p: cur, t: curT } = latestRef.current
     if (tab === "trajectory" && cur.paneStore) {
+      cur.setNavPage("workbench")
       cur.paneStore.openPane(
-        { id: "trajectory", kind: "trajectory", title: t("header.trajectoryTitle"), workspacePath: cur.session.activeWorkspacePath },
+        { id: "trajectory", kind: "trajectory", title: curT("header.trajectoryTitle"), workspacePath: cur.session.activeWorkspacePath },
         { split: canSplitNow() },
       )
-      cur.setNavPage("workbench")
       after?.()
       return
     }
@@ -101,84 +163,85 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     cur.setWorkbenchTab(tab)
     if (tab === "chat") cur.paneStore?.focusPane(PRIMARY_CHAT_PANE_ID)
     after?.()
-  }, [t])
+  }, [])
 
-  const syncReg = useCallback((res: { sources: typeof session.registrySources; catalog: typeof session.registryCatalog } | null) => {
+  const syncReg = useCallback((res: { sources: AppSessionState["registrySources"]; catalog: AppSessionState["registryCatalog"] } | null) => {
     if (!res) return
-    latestRef.current.session.set.setRegistrySources(res.sources)
-    latestRef.current.session.set.setRegistryCatalog(res.catalog)
+    latestRef.current.p.session.set.setRegistrySources(res.sources)
+    latestRef.current.p.session.set.setRegistryCatalog(res.catalog)
   }, [])
   const runReg = useCallback(async (payload: Parameters<DesktopDaemonClient["mutatePluginRegistries"]>[0], msg: string) => {
-    syncReg(await latestRef.current.client.mutatePluginRegistries(payload))
-    latestRef.current.showToast(msg)
+    syncReg(await latestRef.current.p.client.mutatePluginRegistries(payload))
+    latestRef.current.p.showToast(msg)
   }, [syncReg])
   const runPlug = useCallback(async (fn: () => Promise<Awaited<ReturnType<DesktopDaemonClient["reloadPlugins"]>>>, msg: string, refreshReg = false) => {
-    latestRef.current.session.applyPlugins(await fn())
-    if (refreshReg) syncReg(await latestRef.current.client.listPluginRegistries().catch(() => null))
-    latestRef.current.showToast(msg)
+    latestRef.current.p.session.applyPlugins(await fn())
+    if (refreshReg) syncReg(await latestRef.current.p.client.listPluginRegistries().catch(() => null))
+    latestRef.current.p.showToast(msg)
   }, [syncReg])
-  const runMcp = useCallback(async (fn: () => Promise<typeof session.mcpGateway>, msg: string) => {
-    latestRef.current.session.set.setMcpGateway(await fn())
-    latestRef.current.showToast(msg)
+  const runMcp = useCallback(async (fn: () => Promise<AppSessionState["mcpGateway"]>, msg: string) => {
+    latestRef.current.p.session.set.setMcpGateway(await fn())
+    latestRef.current.p.showToast(msg)
   }, [])
   const refreshMcp = useCallback(async () => {
-    const snap = await latestRef.current.client.getMcpGateway().catch(() => null)
-    if (snap) latestRef.current.session.set.setMcpGateway(snap)
+    const snap = await latestRef.current.p.client.getMcpGateway().catch(() => null)
+    if (snap) latestRef.current.p.session.set.setMcpGateway(snap)
   }, [])
   const openWorkspaceFromInbox = useCallback(async (wsPath: string) => {
-    await latestRef.current.actions.handleSwitchWorkspace(wsPath)
+    await latestRef.current.p.actions.handleSwitchWorkspace(wsPath)
     goWorkbench("chat")
   }, [goWorkbench])
   const dispatchPrompt = useCallback((prompt?: string) => {
-    goWorkbench("chat", prompt ? () => latestRef.current.composer.setComposerText(prompt, "end") : undefined)
+    goWorkbench("chat", prompt ? () => latestRef.current.p.composer.setComposerText(prompt, "end") : undefined)
   }, [goWorkbench])
-
-  const settingsModalVisible = Boolean(p.settingsOpen || navPage === "settings" || navPage === "models")
   const closeSettings = useCallback(() => {
-    const cur = latestRef.current
+    const cur = latestRef.current.p
     cur.onCloseSettings?.()
     if (cur.navPage === "settings" || cur.navPage === "models") cur.setNavPage("workbench")
   }, [])
 
-  const renderSettingsView = useCallback((opts: { modal: boolean; onClose: () => void; initialSection?: string | null }) => {
-    const cur = latestRef.current
+  const renderSettingsView = useCallback((opts: { modal: boolean; onClose: () => void; initialSection?: string | null }, snap = latestRef.current) => {
+    const { p: cur, ragModelsSettings: curRag } = snap
     return (
       <SettingsView
         modal={opts.modal}
         onClose={opts.onClose}
         client={cur.client} connected={cur.daemon.connected} settings={cur.session.settings} webConfig={cur.session.webConfig} workspaceName={cur.workspaceName}
         activeSessionId={cur.session.activeSessionId} desktopNotificationsEnabled={cur.conv.desktopNotificationsEnabled} onToggleDesktopNotifications={cur.conv.handleToggleDesktopNotifications}
-        teamCollaborationEnabled={cur.session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void cur.actions.handleToggleTeamCollaboration(next)}
+        teamCollaborationEnabled={cur.session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void latestRef.current.p.actions.handleToggleTeamCollaboration(next)}
         onUpdateSection={cur.chrome.handleUpdateSettingsSection} onOpenControlPlane={openControlPlane} poolAlertCount={cur.poolAlertCount} onToast={cur.showToast}
         autoCheckUpdateToken={cur.updateCheckToken} onConsumeUpdateCheckToken={cur.onConsumeUpdateCheckToken}
         initialSection={opts.initialSection ?? cur.settingsInitialSection ?? (cur.navPage === "models" ? SETTINGS_MODELS_ID : cur.workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
         modelsPanel={(
           <ModelsAndRuntimesPanel
             client={cur.client} connected={cur.daemon.connected} config={cur.session.config} activeModel={cur.session.model} activeProtocol={cur.session.protocol}
-            activeEffort={cur.session.reasoningEffort} onPoolChanged={() => void cur.daemon.refreshHarnessOverview()} onToast={cur.showToast}
+            activeEffort={cur.session.reasoningEffort} onPoolChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onToast={cur.showToast}
             onFetchModels={async (inp) => {
-              const res = await cur.client.fetchModels(inp)
-              if (Array.isArray(res.items) && res.items.length > 0) cur.session.set.setModelCatalog(res.items)
+              const latestP = latestRef.current.p
+              const res = await latestP.client.fetchModels(inp)
+              if (Array.isArray(res.items) && res.items.length > 0) latestP.session.set.setModelCatalog(res.items)
               return res
             }}
             onSelectModel={async (inp) => {
-              const res = await cur.client.saveProvider(inp)
-              cur.session.set.setConfig(res.config)
-              cur.session.applySnapshot(res.session, { syncBusy: false })
-              const matched = findModelDescriptor(cur.session.modelCatalog, inp.model)
-              if (matched) cur.session.set.setActiveModelMeta(matched)
-              cur.showToast(t("appWave3.modelSwitched", { model: inp.model }))
+              const { p: latestP, t: latestT } = latestRef.current
+              const res = await latestP.client.saveProvider(inp)
+              latestP.session.set.setConfig(res.config)
+              latestP.session.applySnapshot(res.session, { syncBusy: false })
+              const matched = findModelDescriptor(latestP.session.modelCatalog, inp.model)
+              if (matched) latestP.session.set.setActiveModelMeta(matched)
+              latestP.showToast(latestT("appWave3.modelSwitched", { model: inp.model }))
             }}
             ragModelsSection={(
               <RagModelsSection
-                value={ragModelsSettings} kbV3Client={cur.knowledge.kbV3Client} onRefreshDatasets={cur.knowledge.refreshDatasets} onRefreshSettings={cur.onRefreshSettings} onToast={cur.showToast}
+                value={curRag} kbV3Client={cur.knowledge.kbV3Client} onRefreshDatasets={cur.knowledge.refreshDatasets} onRefreshSettings={cur.onRefreshSettings} onToast={cur.showToast}
                 onSave={async (next) => {
+                  const { p: latestP, t: latestT } = latestRef.current
                   try {
-                    await cur.chrome.handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
-                    await cur.knowledge.refreshDatasets()
-                    cur.showToast(t("ragModels.savedToast"))
+                    await latestP.chrome.handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
+                    await latestP.knowledge.refreshDatasets()
+                    latestP.showToast(latestT("ragModels.savedToast"))
                   } catch (err) {
-                    cur.showToast(t("ragModels.saveFailed", { message: err instanceof Error ? err.message : String(err) }))
+                    latestP.showToast(latestT("ragModels.saveFailed", { message: err instanceof Error ? err.message : String(err) }))
                     throw err
                   }
                 }}
@@ -186,34 +249,19 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
             )}
           />
         )}
-        usagePanel={<StatsView stats={cur.session.stats} model={cur.session.model} sessions={cur.session.sessions} activeSessionId={cur.session.activeSessionId} workspaceName={cur.workspaceName} contextLimit={cur.effectiveContextLimit} compacting={cur.session.compacting} fetchHeatmap={(days) => cur.client.getStatsHeatmap(days)} onCompact={() => void cur.actions.handleCompact()} onOpenTrajectory={() => { opts.onClose(); goWorkbench("trajectory") }} onResumeSession={(sid) => { opts.onClose(); void cur.actions.handleResumeSession(sid) }} onRefreshModelMeta={() => void cur.actions.handleRefreshModelMeta()} />}
+        usagePanel={<StatsView stats={cur.session.stats} model={cur.session.model} sessions={cur.session.sessions} activeSessionId={cur.session.activeSessionId} workspaceName={cur.workspaceName} contextLimit={cur.effectiveContextLimit} compacting={cur.session.compacting} fetchHeatmap={(days) => latestRef.current.p.client.getStatsHeatmap(days)} onCompact={() => void latestRef.current.p.actions.handleCompact()} onOpenTrajectory={() => { opts.onClose(); goWorkbench("trajectory") }} onResumeSession={(sid) => { opts.onClose(); void latestRef.current.p.actions.handleResumeSession(sid) }} onRefreshModelMeta={() => void latestRef.current.p.actions.handleRefreshModelMeta()} />}
       />
     )
-  }, [goWorkbench, openControlPlane, ragModelsSettings, t])
+  }, [goWorkbench, openControlPlane])
 
-  const renderSettingsModal = () => (
-    <Dialog open={settingsModalVisible} onOpenChange={(open) => { if (!open) closeSettings() }}>
-      <DialogContent
-        hideClose
-        data-testid="settings-modal"
-        className="flex h-[min(82dvh,640px)] w-[min(92vw,860px)] max-w-[860px] flex-col overflow-hidden rounded-2xl p-0 shadow-[var(--ai4j-shadow-lg)] ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
-      >
-        <DialogTitle className="sr-only">{t("settings6.title")}</DialogTitle>
-        <DialogDescription className="sr-only">{t("settings6.groupGeneral")}</DialogDescription>
-        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
-          {renderSettingsView({ modal: true, onClose: closeSettings })}
-        </Suspense>
-      </DialogContent>
-    </Dialog>
-  )
-
-  const renderKnowledgeView = useCallback(() => {
-    const cur = latestRef.current
+  const renderKnowledgeView = useCallback((snap = latestRef.current) => {
+    const cur = snap.p
+    const { knowledgeFocus, onClearKnowledgeFocus, onRefreshSettings, setNavPage, showToast } = cur
     return (
       <KnowledgeView
         kbClient={cur.knowledge.kbClient} kbV2Client={cur.knowledge.kbV2Client} kbV3Client={cur.knowledge.kbV3Client} activeSessionId={cur.session.activeSessionId}
         datasets={cur.knowledge.datasets} mountedDatasetIds={cur.knowledge.sessionMount.mountedDatasetIds} isLocalTarget={cur.client.getTarget().isLocal}
-        connected={cur.daemon.connected} onReconnect={() => void cur.daemon.connectDaemon()}
+        connected={cur.daemon.connected} onReconnect={() => void latestRef.current.p.daemon.connectDaemon()}
         initialDatasetId={knowledgeFocus?.datasetId} initialDocumentId={knowledgeFocus?.documentId} initialChunkId={knowledgeFocus?.chunkId}
         initialRange={typeof knowledgeFocus?.startOffset === "number" && typeof knowledgeFocus?.endOffset === "number" && knowledgeFocus.endOffset > knowledgeFocus.startOffset ? { start: knowledgeFocus.startOffset, end: knowledgeFocus.endOffset } : null}
         onConsumeInitialFocus={onClearKnowledgeFocus} onRefreshDatasets={cur.knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings}
@@ -223,71 +271,81 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
           setNavPage("models")
         }}
         onAskInChat={(dsId, question) => {
-          if (dsId) void cur.knowledge.ensureDatasetMounted(dsId)
+          if (dsId) void latestRef.current.p.knowledge.ensureDatasetMounted(dsId)
           dispatchPrompt(question)
         }}
         isMac={cur.isMac} onToast={showToast} onZoomImage={cur.onZoomImage}
       />
     )
-  }, [dispatchPrompt, knowledgeFocus, onClearKnowledgeFocus, onRefreshSettings, setNavPage, showToast])
+  }, [dispatchPrompt])
 
-  const renderNeedsYouView = useCallback(() => (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
-      <Suspense fallback={null}>
-        <PeerHandoffAndDossierSection client={client} onToast={showToast} onChanged={() => { void iceberg.refreshGlobalInbox(); void daemon.refreshHarnessOverview() }} />
-      </Suspense>
-      <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
-    </div>
-  ), [actions.handleJumpToSession, client, daemon.refreshHarnessOverview, iceberg.globalInbox.items, iceberg.globalInboxLoading, iceberg.handleAnswerEscalation, iceberg.handleApproveItem, iceberg.handleCancelItem, iceberg.handleInspectTask, iceberg.handleRejectItem, iceberg.handleResolveDecision, iceberg.handleSteerItem, iceberg.localMicroCards, iceberg.refreshGlobalInbox, iceberg.syncConflicts, onResolveConflict, openControlPlane, openWorkspaceFromInbox, session.activeWorkspacePath, showToast])
+  const renderNeedsYouView = useCallback((snap = latestRef.current) => {
+    const { client, iceberg, session, actions, onResolveConflict, showToast } = snap.p
+    return (
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
+        <Suspense fallback={null}>
+          <PeerHandoffAndDossierSection client={client} onToast={showToast} onChanged={() => { void latestRef.current.p.iceberg.refreshGlobalInbox(); void latestRef.current.p.daemon.refreshHarnessOverview() }} />
+        </Suspense>
+        <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
+      </div>
+    )
+  }, [openControlPlane, openWorkspaceFromInbox])
 
-  const renderFleetView = useCallback(() => {
-    const cur = latestRef.current
+  const renderFleetView = useCallback((snap = latestRef.current) => {
+    const cur = snap.p
+    const { client, session, actions, chrome, daemon, fileTabs, workspaceName, setNavPage, showToast } = cur
     return (
       <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
     )
-  }, [actions.handleSwitchNode, actions.handleSwitchWorkspace, chrome.handleToggleTheme, chrome.theme, client, daemon.refreshHarnessOverview, dispatchPrompt, fileTabs.handleOpenWorkspaceFileCb, goWorkbench, session.activeNodeId, session.activeWorkspacePath, session.config, session.harnessLoading, session.harnessOverview, session.model, session.workspaces, setNavPage, showToast, workspaceName])
+  }, [dispatchPrompt, goWorkbench])
 
-  const renderPluginsView = useCallback(() => (
-    <PluginsView
-      client={client} connected={daemon.connected} onReconnect={() => void daemon.connectDaemon()} initialTab={p.capabilitiesInitialTab}
-      plugins={session.plugins} marketplace={session.marketplace} pluginsDir={session.pluginsDir} skills={session.skills}
-      harnessOverview={session.harnessOverview} mcpGateway={session.mcpGateway} registrySources={session.registrySources} registryCatalog={session.registryCatalog}
-      onRefreshHarnessOverview={daemon.refreshHarnessOverview} onDispatchPrompt={dispatchPrompt} onToast={showToast}
-      onAddRegistry={(url, name) => runReg({ action: "add", url, ...(name ? { name } : {}) }, t("appWave3.pluginSourceAdded", { name: name || url }))}
-      onRemoveRegistry={(id) => runReg({ action: "remove", id }, t("appWave3.pluginSourceRemoved", { id }))}
-      onRefreshRegistries={(id) => runReg({ action: "refresh", ...(id ? { id } : {}) }, t("appWave3.pluginCatalogRefreshed"))}
-      onToggle={(id, en) => runPlug(() => client.togglePlugin(id, en), t(en ? "appWave3.pluginEnabled" : "appWave3.pluginDisabled", { id }))}
-      onInstall={(src) => runPlug(() => client.installPlugin(src), t("appWave3.pluginInstalled", { src }), true)}
-      onUpdate={(id) => runPlug(() => client.updatePlugin(id), t("appWave3.pluginUpdated", { id }))}
-      onRemove={(id) => runPlug(() => client.removePlugin(id), t("appWave3.pluginUninstalled", { id }))}
-      onReload={async () => {
-        applyPlugins(await client.reloadPlugins())
-        const [mcp, sk, reg] = await Promise.all([client.getMcpGateway().catch(() => null), client.getSkills().catch(() => null), client.listPluginRegistries().catch(() => null)])
-        if (mcp) set.setMcpGateway(mcp)
-        if (sk) set.setSkills(sk)
-        syncReg(reg)
-        showToast(t("appWave3.mcpStatusRefreshed"))
-      }}
-      onToggleMcp={(server, en) => runMcp(() => client.toggleMcpServer(server, en), t(en ? "appWave3.mcpEnabled" : "appWave3.mcpDisabled", { server }))}
-      onResetMcpGateway={() => runMcp(() => client.resetMcpGateway(), t("appWave3.mcpReconnected"))}
-      onChangeMcpMode={(nextMode) => runMcp(() => client.setMcpToolMode(nextMode), t(nextMode === "gateway" ? "appWave3.mcpGatewayOn" : "appWave3.mcpGatewayOff"))}
-      onSaveMcpServer={(payload) => runMcp(() => client.saveMcpServer(payload), payload.json ? t("appWave3.mcpImported") : t("appWave3.mcpSaved", { name: payload.name }))}
-      onDeleteMcpServer={(server) => runMcp(() => client.deleteMcpServer(server), t("appWave3.mcpDeleted", { server }))}
-      onRefreshMcpGateway={refreshMcp} onEnterCreatorMode={() => goWorkbench("chat", () => latestRef.current.composer.setComposerText(t("pluginsView.actions.createPluginPrompt"), "end"))}
-    />
-  ), [applyPlugins, client, daemon.connectDaemon, daemon.connected, daemon.refreshHarnessOverview, dispatchPrompt, goWorkbench, p.capabilitiesInitialTab, refreshMcp, runMcp, runPlug, runReg, session.harnessOverview, session.marketplace, session.mcpGateway, session.plugins, session.pluginsDir, session.registryCatalog, session.registrySources, session.skills, set, showToast, syncReg, t])
+  const renderPluginsView = useCallback((snap = latestRef.current) => {
+    const { p: cur, t: curT } = snap
+    const { client, daemon, session, showToast } = cur
+    const { set, applyPlugins } = session
+    return (
+      <PluginsView
+        client={client} connected={daemon.connected} onReconnect={() => void daemon.connectDaemon()} initialTab={cur.capabilitiesInitialTab}
+        plugins={session.plugins} marketplace={session.marketplace} pluginsDir={session.pluginsDir} skills={session.skills}
+        harnessOverview={session.harnessOverview} mcpGateway={session.mcpGateway} registrySources={session.registrySources} registryCatalog={session.registryCatalog}
+        onRefreshHarnessOverview={daemon.refreshHarnessOverview} onDispatchPrompt={dispatchPrompt} onToast={showToast}
+        onAddRegistry={(url, name) => runReg({ action: "add", url, ...(name ? { name } : {}) }, curT("appWave3.pluginSourceAdded", { name: name || url }))}
+        onRemoveRegistry={(id) => runReg({ action: "remove", id }, curT("appWave3.pluginSourceRemoved", { id }))}
+        onRefreshRegistries={(id) => runReg({ action: "refresh", ...(id ? { id } : {}) }, curT("appWave3.pluginCatalogRefreshed"))}
+        onToggle={(id, en) => runPlug(() => client.togglePlugin(id, en), curT(en ? "appWave3.pluginEnabled" : "appWave3.pluginDisabled", { id }))}
+        onInstall={(src) => runPlug(() => client.installPlugin(src), curT("appWave3.pluginInstalled", { src }), true)}
+        onUpdate={(id) => runPlug(() => client.updatePlugin(id), curT("appWave3.pluginUpdated", { id }))}
+        onRemove={(id) => runPlug(() => client.removePlugin(id), curT("appWave3.pluginUninstalled", { id }))}
+        onReload={async () => {
+          applyPlugins(await client.reloadPlugins())
+          const [mcp, sk, reg] = await Promise.all([client.getMcpGateway().catch(() => null), client.getSkills().catch(() => null), client.listPluginRegistries().catch(() => null)])
+          if (mcp) set.setMcpGateway(mcp)
+          if (sk) set.setSkills(sk)
+          syncReg(reg)
+          showToast(curT("appWave3.mcpStatusRefreshed"))
+        }}
+        onToggleMcp={(server, en) => runMcp(() => client.toggleMcpServer(server, en), curT(en ? "appWave3.mcpEnabled" : "appWave3.mcpDisabled", { server }))}
+        onResetMcpGateway={() => runMcp(() => client.resetMcpGateway(), curT("appWave3.mcpReconnected"))}
+        onChangeMcpMode={(nextMode) => runMcp(() => client.setMcpToolMode(nextMode), curT(nextMode === "gateway" ? "appWave3.mcpGatewayOn" : "appWave3.mcpGatewayOff"))}
+        onSaveMcpServer={(payload) => runMcp(() => client.saveMcpServer(payload), payload.json ? curT("appWave3.mcpImported") : curT("appWave3.mcpSaved", { name: payload.name }))}
+        onDeleteMcpServer={(server) => runMcp(() => client.deleteMcpServer(server), curT("appWave3.mcpDeleted", { server }))}
+        onRefreshMcpGateway={refreshMcp} onEnterCreatorMode={() => goWorkbench("chat", () => latestRef.current.p.composer.setComposerText(latestRef.current.t("pluginsView.actions.createPluginPrompt"), "end"))}
+      />
+    )
+  }, [dispatchPrompt, goWorkbench, refreshMcp, runMcp, runPlug, runReg, syncReg])
 
-  const renderCenterPane = useCallback(({ pane, payload, isSplit, onClose }: IsolatedPaneRenderContext) => {
-    const cur = latestRef.current
-    const fallback = <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>
-    if (pane.kind === "needs-you") return <Suspense fallback={fallback}>{renderNeedsYouView()}</Suspense>
-    if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView()}</Suspense>
-    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView()}</Suspense>
+  const renderPaneBody = useCallback((snap: SecondarySnapshot, { pane, payload, isSplit, onClose }: IsolatedPaneRenderContext) => {
+    const { p: cur, t: curT } = snap
+    const { client, daemon, session, fileTabs, workspaceName, slotRegistry, sharedSlotProps, showToast } = cur
+    const fallback = <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{curT("common.loading")}</div>
+    if (pane.kind === "needs-you") return <Suspense fallback={fallback}>{renderNeedsYouView(snap)}</Suspense>
+    if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView(snap)}</Suspense>
+    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView(snap)}</Suspense>
     if (pane.kind === "settings") {
       const section = typeof pane.meta?.initialSection === "string" ? pane.meta.initialSection : null
       return (
         <div data-testid="settings-pane-host" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <Suspense fallback={fallback}>{renderSettingsView({ modal: false, onClose, initialSection: section })}</Suspense>
+          <Suspense fallback={fallback}>{renderSettingsView({ modal: false, onClose, initialSection: section }, snap)}</Suspense>
         </div>
       )
     }
@@ -299,16 +357,17 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
           <ProjectArchivePane
             workspaceName={workspaceName} overview={session.harnessOverview} deliverables={session.deliverables} loading={session.harnessLoading}
             client={client} onToast={showToast}
-            onRefresh={() => void daemon.refreshHarnessOverview()}
+            onRefresh={() => void latestRef.current.p.daemon.refreshHarnessOverview()}
             onOpenDeliverable={(item) => {
-              set.setSelectedDeliverable(item)
-              cur.paneStore?.openPane({ id: `deliverable:${item.id}`, kind: "deliverable", title: item.title || t("panes.deliverablePaneTitle"), workspacePath: session.activeWorkspacePath, resourceId: item.id }, { split: canSplitNow() })
+              const latestP = latestRef.current.p
+              latestP.session.set.setSelectedDeliverable(item)
+              latestP.paneStore?.openPane({ id: `deliverable:${item.id}`, kind: "deliverable", title: item.title || latestRef.current.t("panes.deliverablePaneTitle"), workspacePath: latestP.session.activeWorkspacePath, resourceId: item.id }, { split: canSplitNow() })
             }}
-            onOpenDocSync={() => cur.paneStore?.openPane({ id: "docsync", kind: "docsync", title: t("ade.docSyncTitle"), workspacePath: session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenDuty={() => cur.paneStore?.openPane({ id: "duty", kind: "duty", title: t("ade.dutyTitle"), workspacePath: session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenTopology={() => cur.paneStore?.openPane({ id: "fleet-topology", kind: "fleet-topology", title: t("ade.fleetTopologyTitle"), workspacePath: session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenMemory={() => cur.paneStore?.openPane({ id: "memory", kind: "memory", title: t("sidebar.memoryExplorer"), workspacePath: session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenTrajectory={() => cur.paneStore?.openPane({ id: "trajectory", kind: "trajectory", title: t("header.trajectoryTitle"), workspacePath: session.activeWorkspacePath }, { split: canSplitNow() })}
+            onOpenDocSync={() => latestRef.current.p.paneStore?.openPane({ id: "docsync", kind: "docsync", title: latestRef.current.t("ade.docSyncTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
+            onOpenDuty={() => latestRef.current.p.paneStore?.openPane({ id: "duty", kind: "duty", title: latestRef.current.t("ade.dutyTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
+            onOpenTopology={() => latestRef.current.p.paneStore?.openPane({ id: "fleet-topology", kind: "fleet-topology", title: latestRef.current.t("ade.fleetTopologyTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
+            onOpenMemory={() => latestRef.current.p.paneStore?.openPane({ id: "memory", kind: "memory", title: latestRef.current.t("sidebar.memoryExplorer"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
+            onOpenTrajectory={() => latestRef.current.p.paneStore?.openPane({ id: "trajectory", kind: "trajectory", title: latestRef.current.t("header.trajectoryTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
             onOpenFleet={openControlPlane}
           />
         </Suspense>
@@ -322,7 +381,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
       if (pane.pluginId && slotRegistry.getKeyed(slotId, pane.pluginId)) {
         return <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><SlotKeyedView entry={slotRegistry.getKeyed(slotId, pane.pluginId)} slotId={slotId} props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} /></div>
       }
-      return <Suspense fallback={fallback}>{renderPluginsView()}</Suspense>
+      return <Suspense fallback={fallback}>{renderPluginsView(snap)}</Suspense>
     }
     if (pane.kind === "worker") {
       return (
@@ -331,7 +390,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
             agents={session.agentsSnapshot} harnessOverview={session.harnessOverview} harnessBlueprints={session.harnessOverview?.agentBlueprints ?? []} harnessSquadRuns={session.harnessOverview?.squadRuns ?? []}
             selectedWorkerId={pane.resourceId ?? null} client={client} workspaceName={workspaceName} activeModel={session.model}
             liveStreamText={payload.text || undefined}
-            onFollowUpAgent={(prompt) => dispatchPrompt(prompt)} onRefreshAgents={() => void daemon.refreshHarnessOverview()} onToast={showToast}
+            onFollowUpAgent={(prompt) => dispatchPrompt(prompt)} onRefreshAgents={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onToast={showToast}
           />
         </Suspense>
       )
@@ -345,12 +404,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
       const fallbackPath = normRes || Object.keys(fileTabs.sessionFileDiffs)[0] || null
       const fallbackPatch = metaPatch || (fallbackPath ? fileTabs.sessionFileDiffs[fallbackPath] : undefined)
       const targetTab: OpenFileTabItem | null = matchedTab ?? (fallbackPath && fallbackPatch ? {
-        path: fallbackPath,
-        basename: fallbackPath.split("/").pop() || fallbackPath,
-        content: "",
-        size: fallbackPatch.length,
-        diffPatch: fallbackPatch,
-        viewMode: "diff",
+        path: fallbackPath, basename: fallbackPath.split("/").pop() || fallbackPath, content: "", size: fallbackPatch.length, diffPatch: fallbackPatch, viewMode: "diff",
       } : null)
 
       if (!targetTab) {
@@ -359,31 +413,26 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
             <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2">
               <div className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
                 <FileDiff className="h-4 w-4 text-[var(--ai4j-accent)]" />
-                <span>{t("dock.modifiedFilesTitle")}</span>
+                <span>{curT("dock.modifiedFilesTitle")}</span>
                 <span className="font-mono text-[13px] font-normal tabular-nums text-[var(--ai4j-text-dim)]">{session.files.length}</span>
               </div>
               {cur.onOpenFilesPanel && (
                 <button type="button" onClick={cur.onOpenFilesPanel} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] px-2.5 py-1 text-[13px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
-                  <FolderOpen className="h-3.5 w-3.5" /><span>{t("dockWave3.browseWorkspaceFiles")}</span>
+                  <FolderOpen className="h-3.5 w-3.5" /><span>{curT("dockWave3.browseWorkspaceFiles")}</span>
                 </button>
               )}
             </div>
             {session.files.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-[13px] text-[var(--ai4j-text-dim)]">
                 <FileDiff className="h-5 w-5 opacity-50" />
-                <span>{t("dock.noModifiedFiles")}</span>
+                <span>{curT("dock.noModifiedFiles")}</span>
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
                 {session.files.map((mf) => {
                   const base = mf.path.replace(/\\/g, "/").split("/").pop() || mf.path
                   return (
-                    <button
-                      key={mf.path}
-                      type="button"
-                      onClick={() => void fileTabs.handleOpenWorkspaceFileCb(mf.path, { preferDiff: true })}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-subtle)] px-3 py-2 text-left text-[13px] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-subtle)]"
-                    >
+                    <button key={mf.path} type="button" onClick={() => void latestRef.current.p.fileTabs.handleOpenWorkspaceFileCb(mf.path, { preferDiff: true })} className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-subtle)] px-3 py-2 text-left text-[13px] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-subtle)]">
                       <span className="flex min-w-0 items-center gap-2">
                         <WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate font-mono text-[var(--ai4j-text-primary)]">{mf.path}</span>
@@ -409,12 +458,12 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
               tab={targetTab}
               effectiveDiffPatch={fileTabs.sessionFileDiffs[normTabPath] || targetTab.diffPatch}
               workspaceName={workspaceName}
-              onOpenFile={(fp) => void fileTabs.handleOpenWorkspaceFileCb(fp)}
-              onToggleViewMode={(mode) => fileTabs.handleToggleFileTabMode(targetTab.path, mode)}
-              onRefreshFile={() => void fileTabs.handleRefreshFileTab(targetTab.path)}
+              onOpenFile={(fp) => void latestRef.current.p.fileTabs.handleOpenWorkspaceFileCb(fp)}
+              onToggleViewMode={(mode) => latestRef.current.p.fileTabs.handleToggleFileTabMode(targetTab.path, mode)}
+              onRefreshFile={() => void latestRef.current.p.fileTabs.handleRefreshFileTab(targetTab.path)}
               onCloseTab={onClose}
               onOpenInLivePreview={cur.onOpenInLivePreview}
-              onOpenInApp={(fp, app, line) => void fileTabs.handleOpenInAppCb(fp, app, line)}
+              onOpenInApp={(fp, app, line) => void latestRef.current.p.fileTabs.handleOpenInAppCb(fp, app, line)}
               onQuoteSelection={cur.composer.handleQuoteSelection}
               onSideQuestionSelection={cur.conv.handleOpenSideQuestion}
               slotRegistry={slotRegistry}
@@ -440,8 +489,8 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
               deliverables={session.deliverables}
               selectedDeliverable={targetDeliverable}
               tasks={session.harnessOverview?.tasks ?? []}
-              onSelectDeliverable={set.setSelectedDeliverable}
-              onOpenFile={(fp) => void fileTabs.handleOpenWorkspaceFileCb(fp)}
+              onSelectDeliverable={session.set.setSelectedDeliverable}
+              onOpenFile={(fp) => void latestRef.current.p.fileTabs.handleOpenWorkspaceFileCb(fp)}
               onToast={showToast}
             />
           </Suspense>
@@ -453,10 +502,37 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
         {pane.title}
       </div>
     )
-  }, [client, daemon.connected, daemon.handleDisablePlugin, daemon.refreshHarnessOverview, dispatchPrompt, fileTabs.handleOpenInAppCb, fileTabs.handleOpenWorkspaceFileCb, fileTabs.handleRefreshFileTab, fileTabs.handleToggleFileTabMode, fileTabs.openFileTabs, fileTabs.sessionFileDiffs, openControlPlane, renderFleetView, renderKnowledgeView, renderNeedsYouView, renderPluginsView, renderSettingsView, session.activeSessionId, session.activeWorkspacePath, session.agentsSnapshot, session.deliverables, session.files, session.harnessLoading, session.harnessOverview, session.model, session.selectedDeliverable, session.trajectory, set.setSelectedDeliverable, sharedSlotProps, showToast, slotRegistry, t, workspaceName])
+  }, [dispatchPrompt, openControlPlane, renderFleetView, renderKnowledgeView, renderNeedsYouView, renderPluginsView, renderSettingsView])
+
+  const renderCenterPane = useCallback((ctx: IsolatedPaneRenderContext) => (
+    <CenterPaneSlot bus={propsBus} ctx={ctx} renderBody={renderPaneBody} />
+  ), [propsBus, renderPaneBody])
+
+  const settingsModalVisible = Boolean(p.settingsOpen || p.navPage === "settings" || p.navPage === "models")
+  return { t, openControlPlane, goWorkbench, closeSettings, settingsModalVisible, renderSettingsView, renderKnowledgeView, renderNeedsYouView, renderFleetView, renderPluginsView, renderCenterPane }
+}
+
+export function AppSecondaryViews(p: AppSecondaryViewsProps) {
+  const { t, closeSettings, settingsModalVisible, renderSettingsView, renderKnowledgeView, renderNeedsYouView, renderFleetView, renderPluginsView, renderCenterPane } = useAppSecondaryViews(p)
+  const { client, daemon, session, navPage, workbenchTab, workspaceName, slotRegistry, sharedSlotProps, showToast } = p
+
+  const renderSettingsModal = () => (
+    <Dialog open={settingsModalVisible} onOpenChange={(open) => { if (!open) closeSettings() }}>
+      <DialogContent
+        hideClose
+        data-testid="settings-modal"
+        className="flex h-[min(82dvh,640px)] w-[min(92vw,860px)] max-w-[860px] flex-col overflow-hidden rounded-2xl p-0 shadow-[var(--ai4j-shadow-lg)] ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
+      >
+        <DialogTitle className="sr-only">{t("settings6.title")}</DialogTitle>
+        <DialogDescription className="sr-only">{t("settings6.groupGeneral")}</DialogDescription>
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+          {renderSettingsView({ modal: true, onClose: closeSettings })}
+        </Suspense>
+      </DialogContent>
+    </Dialog>
+  )
 
   const renderContent = () => {
-    // Always keep PaneManager mounted as the single center surface whenever paneStore is active (zero split-brain unmount).
     if (p.paneStore) {
       return <PaneManager store={p.paneStore} primaryChatNode={p.children} renderPane={renderCenterPane} compact={p.isCompactCenter} />
     }

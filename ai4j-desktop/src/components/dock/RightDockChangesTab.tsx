@@ -1,5 +1,5 @@
 import {
-  ArrowRight, Bot, CheckCircle2, ExternalLink, FileDiff, FileText,
+  ArrowRight, Bot, CheckCircle2, Columns2, ExternalLink, FileDiff, FileText,
   FolderOpen, Globe, Loader2, Search, Target, Terminal, X,
 } from "lucide-react"
 import type { ReactNode } from "react"
@@ -26,6 +26,7 @@ export interface RightDockChangesTabProps {
   activeGoal?: ActiveGoal | null
   onOmniboxQueryChange: (q: string) => void
   onOpenFile: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void
+  onOpenDiffPane?: (path: string) => void
   onOpenInLivePreview: (target: string) => void
   onSelectDeliverable: (d: DeliverableItem | null) => void
   onInspectJob: (job: BackgroundJobItem) => void
@@ -55,7 +56,7 @@ const SearchRow = ({ icon, text, query, mono, badge, filePath, onClick }: { icon
 export function RightDockChangesTab({
   omniboxQuery, omniboxFiles, omniboxSearching, modifiedFiles, reviewedPaths,
   deliverables, agents, jobs, activeGoal, onOmniboxQueryChange, onOpenFile,
-  onOpenInLivePreview, onSelectDeliverable, onInspectJob, onSelectTab,
+  onOpenDiffPane, onOpenInLivePreview, onSelectDeliverable, onInspectJob, onSelectTab,
   onToggleReviewed, onMarkAllReviewed,
 }: RightDockChangesTabProps) {
   const { t } = useTranslation()
@@ -193,6 +194,13 @@ export function RightDockChangesTab({
                           {mf.added > 0 && mf.removed > 0 && " "}
                           {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}
                         </span>
+                        {onOpenDiffPane && (
+                          <Tip content={t("panes.openDiffInPane")}>
+                            <button type="button" data-testid={`open-diff-pane-${norm}`} aria-label={t("panes.openDiffInPane")} title={t("panes.openDiffInPane")} onClick={() => onOpenDiffPane(mf.path)} className="cursor-pointer rounded p-0.5 text-[var(--ai4j-text-muted)] opacity-0 transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 focus-visible:opacity-100">
+                              <Columns2 className="h-3.5 w-3.5" />
+                            </button>
+                          </Tip>
+                        )}
                         <Tip content={t("dock.reviewed")}>
                           <button type="button" aria-label={t("dock.reviewed")} aria-pressed={isReviewed} onClick={() => onToggleReviewed(norm)} className={cn("cursor-pointer rounded p-0.5 transition-colors", isReviewed ? "text-emerald-500" : "text-[var(--ai4j-text-muted)] opacity-0 hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 focus-visible:opacity-100")}>
                             <CheckCircle2 className="h-3.5 w-3.5" />
