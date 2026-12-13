@@ -11,8 +11,6 @@ import io.github.lnyocly.ai4j.harness.HarnessContract;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,33 +26,30 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Lightweight, read-only, human-centric Harness summarizer for TUI & CLI surfaces.
  *
- * <p>Unlike AI-facing ledger dumps ({@code task-contract.json}, leases, schema envelopes),
- * this formats only what a human Owner cares about: pending approvals/sign-offs, active &
- * blocked work, multi-work progress bars, and collapsed daily task transition digests.</p>
+ * <p>Operates strictly against the native {@code ai4j-harness} workspace ledger under
+ * {@code .ai4j/harness/} with zero external CLI subprocess invocation.</p>
  */
 public final class CliHarnessSummarySupport {
 
     private static final long CACHE_TTL_MS = 15000L;
-    private static final long CLI_TIMEOUT_SEC = 4L;
     private static final List<String> SECTION_ORDER = Arrays.asList("overview", "approvals", "progress", "works", "tasks");
-    private static volatile List<String> cachedHaCmdPrefix;
-    private static final ExecutorService CLI_POOL =
-            io.github.lnyocly.ai4j.cli.rpc.DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(3, "ai4j-tui-ha");
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter MM_DD = DateTimeFormatter.ofPattern("MM-dd");
+    private static final Comparator<TaskItem> PIN_RECENT_ORDER = new Comparator<TaskItem>() {
+        @Override
+        public int compare(TaskItem a, TaskItem b) {
+            if (a.pinned != b.pinned) {
+                return a.pinned ? -1 : 1;
+            }
+            return Long.compare(b.updatedAtMs, a.updatedAtMs);
+        }
+    };
 
     private final Path workspaceRoot;
-    private final boolean windows;
     private final Object cacheLock = new Object();
     private Snapshot cachedSnapshot;
     private long cachedAtMs;
@@ -63,8 +58,6 @@ public final class CliHarnessSummarySupport {
         this.workspaceRoot = workspaceRoot == null
                 ? null
                 : workspaceRoot.toAbsolutePath().normalize();
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        this.windows = os.contains("win");
     }
 
     public Snapshot loadSnapshot(boolean forceRefresh) {
@@ -92,21 +85,14 @@ public final class CliHarnessSummarySupport {
         if (workspaceRoot == null || !Files.isDirectory(workspaceRoot)) {
             return Snapshot.EMPTY;
         }
-        if (hasHaLedger(workspaceRoot)) {
-            Snapshot ha = loadFromHaCli();
-            if (ha.isAvailable()) {
-                return ha;
-            }
-        }
-        return loadFromBuiltinState(workspaceRoot);
+        return loadFromNativeState(workspaceRoot);
     }
 
-    public static boolean hasHaLedger(Path root) {
-        if (root == null) return false;
-        Path harnessDir = root.resolve("harness");
-        return Files.isDirectory(harnessDir)
-                && (Files.isRegularFile(harnessDir.resolve("harness.yaml"))
-                || Files.isDirectory(harnessDir.resolve("tasks")));
+    public static boolean hasNativeLedger(Path root) {
+        if (root == null) {
+            return false;
+        }
+        return Files.isRegularFile(root.resolve(".ai4j").resolve("harness").resolve("state.json"));
     }
 
     public static String cycleSection(String currentSection, int delta) {
@@ -182,14 +168,20 @@ public final class CliHarnessSummarySupport {
         return lines;
     }
 
+    /**
+     * Legacy compatibility entry point kept for callers that invoke {@code completeTaskViaHa};
+     * executes strictly via the native {@code ai4j-harness} store with zero external CLI calls.
+     */
     public String completeTaskViaHa(String taskIdOrPrefix) {
+        return completeTask(taskIdOrPrefix);
+    }
+
+    public String completeTask(String taskIdOrPrefix) {
         if (workspaceRoot == null) {
             return "harness: no workspace configured.";
         }
-        boolean useHa = hasHaLedger(workspaceRoot);
         Path builtinDir = workspaceRoot.resolve(".ai4j").resolve("harness");
-        boolean useBuiltin = !useHa && Files.isRegularFile(builtinDir.resolve("state.json"));
-        if (!useHa && !useBuiltin) {
+        if (!Files.isRegularFile(builtinDir.resolve("state.json"))) {
             return "harness: no active project ledger detected in this workspace.";
         }
         Snapshot snap = loadSnapshot(false);
@@ -217,23 +209,7 @@ public final class CliHarnessSummarySupport {
         if (hits.size() > 1) {
             return "harness: ambiguous prefix '" + taskIdOrPrefix + "' (" + hits.size() + " matches); pass full task ID.";
         }
-        TaskItem target = hits.get(0);
-        if (useBuiltin) {
-            return completeTaskInBuiltinStore(builtinDir, target);
-        }
-        ObjectNode receipt = runHaJson(Arrays.asList("--actor", "human:owner", "task", "complete", target.taskId, "--json"));
-        synchronized (cacheLock) {
-            cachedSnapshot = null;
-            cachedAtMs = 0L;
-        }
-        if (receipt == null) {
-            return "harness: no response from ha CLI while completing " + target.taskId + ".";
-        }
-        if (!receipt.path("ok").asBoolean(false)) {
-            String detail = firstNonBlank(textOf(receipt, "summary"), textOf(receipt, "error"), "check closeout gate");
-            return "harness: task complete rejected for #" + shortId(target.taskId) + " — " + detail;
-        }
-        return "Completed task #" + shortId(target.taskId) + " (" + clip(target.title, 60) + ").";
+        return completeTaskInBuiltinStore(builtinDir, hits.get(0));
     }
 
     private String completeTaskInBuiltinStore(Path storeDir, TaskItem target) {
@@ -315,26 +291,28 @@ public final class CliHarnessSummarySupport {
     }
 
     private static Path resolveTaskPackageDir(Path workspaceRoot, String taskId) {
-        if (workspaceRoot == null || taskId == null || taskId.trim().isEmpty()) return null;
-        Path haTasksRoot = workspaceRoot.resolve("harness").resolve("tasks");
-        if (Files.isDirectory(haTasksRoot)) {
-            try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(haTasksRoot)) {
+        if (workspaceRoot == null || taskId == null || taskId.trim().isEmpty()) {
+            return null;
+        }
+        Path nativeTasksRoot = workspaceRoot.resolve(".ai4j").resolve("harness").resolve("tasks");
+        String safeId = taskId.replaceAll("[^a-zA-Z0-9._-]", "_");
+        Path directDir = nativeTasksRoot.resolve(safeId);
+        if (Files.isDirectory(directDir)) {
+            return directDir;
+        }
+        if (Files.isDirectory(nativeTasksRoot)) {
+            try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(nativeTasksRoot)) {
                 for (Path entry : stream) {
                     if (!Files.isDirectory(entry)) continue;
                     Path fn = entry.getFileName();
                     if (fn == null) continue;
                     String name = fn.toString();
-                    if (name.equals(taskId) || name.startsWith(taskId + "-")) {
+                    if (name.equals(taskId) || name.startsWith(taskId + "-") || name.startsWith(safeId + "-")) {
                         return entry;
                     }
                 }
             } catch (Exception ignored) {
             }
-        }
-        String safeId = taskId.replaceAll("[^a-zA-Z0-9._-]", "_");
-        Path builtinTaskDir = workspaceRoot.resolve(".ai4j").resolve("harness").resolve("tasks").resolve(safeId);
-        if (Files.isDirectory(builtinTaskDir)) {
-            return builtinTaskDir;
         }
         return null;
     }
@@ -464,48 +442,10 @@ public final class CliHarnessSummarySupport {
         return sb.toString();
     }
 
-    private Snapshot loadFromHaCli() {
-        Future<ObjectNode> fTasks = submitHaJson(Arrays.asList("task", "list", "--limit", "500", "--json"));
-        Future<ObjectNode> fWorks = submitHaJson(Arrays.asList("work", "list", "--json"));
-        Future<ObjectNode> fEvents = submitHaJson(Arrays.asList("event", "list", "--limit", "250", "--json"));
-        ObjectNode tasksReceipt = getFutureQuietly(fTasks);
-        if (tasksReceipt == null || !tasksReceipt.path("ok").asBoolean(false)) {
-            fWorks.cancel(true);
-            fEvents.cancel(true);
-            return Snapshot.EMPTY;
-        }
-        ObjectNode worksReceipt = getFutureQuietly(fWorks);
-        ObjectNode eventsReceipt = getFutureQuietly(fEvents);
-        return buildSnapshotFromHaJson(
-                workspaceRoot.getFileName() != null ? workspaceRoot.getFileName().toString() : "workspace",
-                tasksReceipt,
-                worksReceipt,
-                eventsReceipt
-        );
-    }
-
-    private Future<ObjectNode> submitHaJson(final List<String> args) {
-        return CLI_POOL.submit(new Callable<ObjectNode>() {
-            @Override
-            public ObjectNode call() {
-                return runHaJson(args);
-            }
-        });
-    }
-
-    private static ObjectNode getFutureQuietly(Future<ObjectNode> future) {
-        if (future == null) return null;
-        try {
-            return future.get(CLI_TIMEOUT_SEC + 1L, TimeUnit.SECONDS);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    static Snapshot buildSnapshotFromHaJson(String repoName,
-                                            ObjectNode tasksReceipt,
-                                            ObjectNode worksReceipt,
-                                            ObjectNode eventsReceipt) {
+    static Snapshot buildSnapshotFromJson(String repoName,
+                                          ObjectNode tasksReceipt,
+                                          ObjectNode worksReceipt,
+                                          ObjectNode eventsReceipt) {
         List<TaskItem> allTasks = new ArrayList<TaskItem>();
         Map<String, String> titlesById = new LinkedHashMap<String, String>();
         JsonNode taskRows = extractRows(tasksReceipt);
@@ -544,15 +484,8 @@ public final class CliHarnessSummarySupport {
             }
         }
 
-        Comparator<TaskItem> pinRecentOrder = new Comparator<TaskItem>() {
-            @Override
-            public int compare(TaskItem a, TaskItem b) {
-                if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
-                return Long.compare(b.updatedAtMs, a.updatedAtMs);
-            }
-        };
-        Collections.sort(attention, pinRecentOrder);
-        Collections.sort(activeList, pinRecentOrder);
+        Collections.sort(attention, PIN_RECENT_ORDER);
+        Collections.sort(activeList, PIN_RECENT_ORDER);
 
         List<WorkItem> works = new ArrayList<WorkItem>();
         JsonNode workRows = extractRows(worksReceipt);
@@ -571,7 +504,7 @@ public final class CliHarnessSummarySupport {
         return new Snapshot(true, repoName, allTasks.size(), done, active, inReview, blocked, openAttn, allTasks, attention, activeList, works, dailyDigests);
     }
 
-    private static Snapshot loadFromBuiltinState(Path root) {
+    private static Snapshot loadFromNativeState(Path root) {
         try {
             Path harnessDir = root.resolve(".ai4j").resolve("harness");
             Path stateFile = harnessDir.resolve("state.json");
@@ -628,6 +561,8 @@ public final class CliHarnessSummarySupport {
             if (total == 0) {
                 return Snapshot.EMPTY;
             }
+            Collections.sort(attention, PIN_RECENT_ORDER);
+            Collections.sort(activeList, PIN_RECENT_ORDER);
 
             List<WorkItem> works = new ArrayList<WorkItem>();
             for (JsonNode w : iterateValues(rootObj.path("works"))) {
@@ -891,98 +826,6 @@ public final class CliHarnessSummarySupport {
             }
         }
         return null;
-    }
-
-    public static List<String> buildHaProcessCommand(boolean windows, List<String> args) {
-        List<String> prefix = resolveHaPrefix(windows);
-        List<String> cmd = new ArrayList<String>(prefix.size() + (args == null ? 0 : args.size()));
-        cmd.addAll(prefix);
-        if (args != null) {
-            cmd.addAll(args);
-        }
-        return cmd;
-    }
-
-    private static List<String> resolveHaPrefix(boolean windows) {
-        List<String> cached = cachedHaCmdPrefix;
-        if (cached != null) {
-            return cached;
-        }
-        List<String> resolved = null;
-        if (windows) {
-            String pathEnv = System.getenv("PATH");
-            if (pathEnv != null) {
-                String[] dirs = pathEnv.split(java.io.File.pathSeparator);
-                for (String rawDir : dirs) {
-                    if (rawDir == null || rawDir.trim().isEmpty()) continue;
-                    try {
-                        Path dir = java.nio.file.Paths.get(rawDir.trim());
-                        Path cmdShim = dir.resolve("ha.cmd");
-                        if (Files.isRegularFile(cmdShim)) {
-                            String content = new String(Files.readAllBytes(cmdShim), StandardCharsets.UTF_8);
-                            List<String> direct = parseDirectNodeCommandFromCmd(dir, content);
-                            if (direct != null) {
-                                resolved = direct;
-                                break;
-                            }
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-            if (resolved == null) {
-                resolved = Arrays.asList("cmd.exe", "/c", "ha");
-            }
-        } else {
-            resolved = Collections.singletonList("ha");
-        }
-        cachedHaCmdPrefix = resolved;
-        return resolved;
-    }
-
-    static List<String> parseDirectNodeCommandFromCmd(Path shimDir, String cmdContent) {
-        if (shimDir == null || cmdContent == null) return null;
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("%dp0%[/\\\\]+([^\"\\r\\n]+\\.js)")
-                .matcher(cmdContent);
-        if (!m.find()) {
-            return null;
-        }
-        String relJs = m.group(1).replace('\\', '/').replaceFirst("^/+", "");
-        Path jsPath = shimDir.resolve(relJs).normalize();
-        if (!Files.isRegularFile(jsPath)) {
-            return null;
-        }
-        Path siblingNode = shimDir.resolve("node.exe");
-        String nodeExe = Files.isRegularFile(siblingNode) ? siblingNode.toAbsolutePath().toString() : "node";
-        return Arrays.asList(nodeExe, jsPath.toAbsolutePath().toString());
-    }
-
-    private ObjectNode runHaJson(List<String> args) {
-        try {
-            List<String> cmd = buildHaProcessCommand(windows, args);
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(workspaceRoot.toFile());
-            pb.redirectErrorStream(true);
-            Process proc = pb.start();
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            try (InputStream in = proc.getInputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    if (n > 0) baos.write(buf, 0, n);
-                }
-            }
-            if (!proc.waitFor(CLI_TIMEOUT_SEC, TimeUnit.SECONDS)) {
-                proc.destroyForcibly();
-                return null;
-            }
-            String raw = new String(baos.toByteArray(), StandardCharsets.UTF_8).trim();
-            int idx = raw.indexOf('{');
-            return idx < 0 ? null : CliJson.parseObjectOrNull(raw.substring(idx));
-        } catch (Exception ignored) {
-            return null;
-        }
     }
 
     private static JsonNode extractRows(ObjectNode receipt) {

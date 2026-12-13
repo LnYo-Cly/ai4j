@@ -28,7 +28,7 @@ public final class GitHubSourceSpec {
     }
 
     private static final Pattern GITHUB_TREE_URL = Pattern.compile(
-            "^https?://github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?(?:/tree/([^/]+)(?:/(.*))?)?/?$"
+            "^https://github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?(?:/tree/([^/]+)(?:/(.*))?)?/?$"
     );
     private static final Pattern GITHUB_SHORTHAND = Pattern.compile(
             "^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?(?:#([^:]+))?(?::(.+))?$"
@@ -66,15 +66,27 @@ public final class GitHubSourceSpec {
             throw new IllegalArgumentException("Plugin source is required (GitHub URL, owner/repo, or local path)");
         }
         String trimmed = rawInput.trim();
+        PluginSupplyChainGuard.rejectPlaintextHttp(trimmed);
 
-        // 1. Direct remote .jar URL
+        // 0. Local file:// URL
         String lower = trimmed.toLowerCase(Locale.ROOT);
-        if ((lower.startsWith("http://") || lower.startsWith("https://")) && lower.endsWith(".jar")) {
+        if (lower.startsWith("file://")) {
+            try {
+                Path localFromFileUrl = PluginSupplyChainGuard.resolveFileUrlToPath(trimmed);
+                return new GitHubSourceSpec(Kind.LOCAL_PATH, trimmed, null, null, null, null, null, localFromFileUrl);
+            } catch (java.io.IOException ex) {
+                throw new IllegalArgumentException("Invalid local file:// plugin source: " + trimmed, ex);
+            }
+        }
+
+        // 1. Direct remote HTTPS .jar URL (plaintext http:// is rejected above)
+        if (lower.startsWith("https://") && lower.endsWith(".jar")) {
+            PluginSupplyChainGuard.requireHttpsUrl(trimmed);
             return new GitHubSourceSpec(Kind.JAR_URL, trimmed, null, null, null, null, trimmed, null);
         }
 
-        // 2. Full GitHub URL (with optional /tree/<ref>/<subdir> or #ref:subdir)
-        if (lower.startsWith("https://github.com/") || lower.startsWith("http://github.com/")) {
+        // 2. Full HTTPS GitHub URL (with optional /tree/<ref>/<subdir> or #ref:subdir)
+        if (lower.startsWith("https://github.com/")) {
             String mainPart = trimmed;
             String hashRef = null;
             String hashSubdir = null;
@@ -98,8 +110,12 @@ public final class GitHubSourceSpec {
             String repo = stripDotGit(m.group(2));
             String ref = firstNonBlank(trimToNull(m.group(3)), hashRef);
             String subdir = firstNonBlank(sanitizeSubdir(m.group(4)), hashSubdir);
-            String repoUrl = "https://github.com/" + owner + "/" + repo;
+            String repoUrl = PluginSupplyChainGuard.requireHttpsUrl("https://github.com/" + owner + "/" + repo);
             return new GitHubSourceSpec(Kind.GITHUB, trimmed, owner, repo, ref, subdir, repoUrl, null);
+        }
+
+        if (lower.startsWith("https://")) {
+            throw new IllegalArgumentException("Unsupported HTTPS plugin source (expected https://github.com/owner/repo or https://.../plugin.jar): " + trimmed);
         }
 
         // 3. Explicit local path (starts with ./ ../ / ~ or drive letter, or exists on disk)
@@ -165,7 +181,7 @@ public final class GitHubSourceSpec {
 
     public String buildArchiveZipUrl(String effectiveRef) {
         String branchOrTag = firstNonBlank(effectiveRef, "main");
-        return "https://github.com/" + owner + "/" + repo + "/archive/" + branchOrTag + ".zip";
+        return PluginSupplyChainGuard.requireHttpsUrl("https://github.com/" + owner + "/" + repo + "/archive/" + branchOrTag + ".zip");
     }
 
     private static Path resolveLocalPath(String raw, Path baseDir) {
