@@ -10,6 +10,7 @@ import type {
 } from "@/api/a2aDirectoryClient"
 import type { DesktopDaemonClient } from "@/api/client"
 import { ExpertSharePanel } from "@/components/a2a/ExpertSharePanel"
+import { useLiveA2aExpertDirectory } from "@/components/a2a/useLiveA2aExpertDirectory"
 import { ListRow, ModalCloseButton, ModalFooterButtons, PillTabBar, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
 import { PluginsInstalledTab } from "@/components/plugins/PluginsInstalledTab"
 import { PluginsMarketplaceTab, PluginsRegistriesTab } from "@/components/plugins/PluginsMarketTabs"
@@ -56,10 +57,11 @@ const EMPTY_SCHED = { open: false, name: "", mode: "DETECT" as "DETECT" | "REMED
 const SEARCH_KEY = { mcp: "pluginsView.search.mcpPlaceholder", automation: "capabilities.automationSearchPlaceholder", identities: "capabilities.identitiesSearchPlaceholder", market: "pluginsView.search.marketPlaceholder", registries: "pluginsView.search.registriesPlaceholder", installed: "pluginsView.search.installedPlaceholder", skills: "pluginsView.search.installedPlaceholder" } as const
 
 export function PluginsView(props: PluginsViewProps) {
-  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast, expertServices = [], expertGrantsByService = {}, onPublishExpertService, onPauseExpertService, onOfflineExpertService, onResumeExpertService, onCreateExpertGrant, onRevokeExpertGrant } = props
+  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast, expertServices, expertGrantsByService, onPublishExpertService, onPauseExpertService, onOfflineExpertService, onResumeExpertService, onCreateExpertGrant, onRevokeExpertGrant } = props
   const { t } = useTranslation()
   const [tab, setTab] = useState<CapabilitiesTabId>(initialTab)
   useEffect(() => { setTab(initialTab) }, [initialTab])
+  const liveA2a = useLiveA2aExpertDirectory(tab === "identities", expertServices !== undefined)
   const [pluginsSub, setPluginsSub] = useState<PluginsSubTab>("installed")
   const [searchQuery, setSearchQuery] = useState("")
   const [busy, setBusy] = useState({ main: null as string | null, mcp: null as string | null, reg: null as string | null })
@@ -272,15 +274,19 @@ export function PluginsView(props: PluginsViewProps) {
               </SectionList>
             )}
             <ExpertSharePanel
-              services={expertServices}
-              grantsByService={expertGrantsByService}
-              busyAction={busy.main}
-              onPublishService={onPublishExpertService}
-              onPauseService={onPauseExpertService}
-              onOfflineService={onOfflineExpertService}
-              onResumeService={onResumeExpertService}
-              onCreateGrant={onCreateExpertGrant}
-              onRevokeGrant={onRevokeExpertGrant}
+              services={expertServices ?? liveA2a.services}
+              grantsByService={expertGrantsByService ?? liveA2a.grantsByService}
+              busyAction={busy.main ?? liveA2a.busyAction}
+              invocationBanner={liveA2a.banner}
+              onPublishService={onPublishExpertService ?? liveA2a.publishService}
+              onPauseService={onPauseExpertService ?? liveA2a.pauseService}
+              onOfflineService={onOfflineExpertService ?? liveA2a.offlineService}
+              onResumeService={onResumeExpertService ?? liveA2a.resumeService}
+              onCreateGrant={onCreateExpertGrant ?? liveA2a.createGrant}
+              onRevokeGrant={onRevokeExpertGrant ?? liveA2a.revokeGrant}
+              onInvokeService={liveA2a.invokeFrozenService}
+              onQueryRemoteStatus={liveA2a.queryRemoteStatus}
+              onCancelInvocation={liveA2a.cancelInvocation}
             />
           </div>
         )}

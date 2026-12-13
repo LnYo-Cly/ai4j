@@ -166,6 +166,19 @@ public class W12LoopbackA2aMultiplexerTest {
         }
     }
 
+    @Test
+    public void ipv6LoopbackMultiplexerUrlWrapsHostInBrackets() {
+        InboundA2aServerManager manager = new InboundA2aServerManager(Paths.get("w12-ws-v6"), null, null);
+        try {
+            ObjectNode params = CliJson.newObject().put("host", "::1").put("port", 0);
+            Map<String, Object> status = manager.start(params);
+            String muxUrl = String.valueOf(status.get("multiplexerBaseUrl"));
+            assertTrue("Expected bracketed IPv6 URL, got: " + muxUrl, muxUrl.startsWith("http://[::1]:"));
+        } finally {
+            manager.close();
+        }
+    }
+
     private static final class HttpResult {
         final int status;
         final String body;

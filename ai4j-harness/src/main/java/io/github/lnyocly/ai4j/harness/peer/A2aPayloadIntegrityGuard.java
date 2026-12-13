@@ -30,8 +30,14 @@ public final class A2aPayloadIntegrityGuard {
     public static final String ERROR_NON_LOOPBACK_BIND_FORBIDDEN = "NON_LOOPBACK_BIND_FORBIDDEN";
     public static final String ERROR_MONETARY_FIELD_FORBIDDEN = "MONETARY_FIELD_FORBIDDEN";
     public static final String ERROR_IDEMPOTENCY_KEY_REQUIRED = "IDEMPOTENCY_KEY_REQUIRED";
+    public static final String ERROR_IDEMPOTENCY_PAYLOAD_MISMATCH = "IDEMPOTENCY_PAYLOAD_MISMATCH";
     public static final String ERROR_SERVICE_NOT_FOUND = "SERVICE_NOT_FOUND";
+    public static final String ERROR_SERVICE_OWNER_REQUIRED = "SERVICE_OWNER_REQUIRED";
     public static final String ERROR_INVOCATION_NOT_FOUND = "INVOCATION_NOT_FOUND";
+    public static final String ERROR_INVOCATION_FORBIDDEN = "INVOCATION_FORBIDDEN";
+    public static final String ERROR_INVOCATION_ALREADY_TERMINAL = "INVOCATION_ALREADY_TERMINAL";
+    public static final String ERROR_DEFINITION_SHARE_NOT_INVOKABLE = "DEFINITION_SHARE_NOT_INVOKABLE";
+    public static final String ERROR_PROJECT_MEMBERSHIP_REQUIRED = "PROJECT_MEMBERSHIP_REQUIRED";
 
     private static final Pattern HEX_64 = Pattern.compile("^[0-9a-f]{64}$");
 

@@ -17,8 +17,14 @@ export const A2A_DIRECTORY_ERROR_CODES = {
   CAPABILITY_FORBIDDEN: "CAPABILITY_FORBIDDEN",
   MONETARY_FIELD_FORBIDDEN: "MONETARY_FIELD_FORBIDDEN",
   IDEMPOTENCY_KEY_REQUIRED: "IDEMPOTENCY_KEY_REQUIRED",
+  IDEMPOTENCY_PAYLOAD_MISMATCH: "IDEMPOTENCY_PAYLOAD_MISMATCH",
   SERVICE_NOT_FOUND: "SERVICE_NOT_FOUND",
+  SERVICE_OWNER_REQUIRED: "SERVICE_OWNER_REQUIRED",
   INVOCATION_NOT_FOUND: "INVOCATION_NOT_FOUND",
+  INVOCATION_FORBIDDEN: "INVOCATION_FORBIDDEN",
+  INVOCATION_ALREADY_TERMINAL: "INVOCATION_ALREADY_TERMINAL",
+  DEFINITION_SHARE_NOT_INVOKABLE: "DEFINITION_SHARE_NOT_INVOKABLE",
+  PROJECT_MEMBERSHIP_REQUIRED: "PROJECT_MEMBERSHIP_REQUIRED",
 } as const
 
 export interface A2aExpertServiceRecord {
@@ -286,11 +292,11 @@ async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * Pure deterministic frozen-payload builder for T21 confirmation:
- * snapshots and desensitizes query, execution plan, and selected attachments into an
- * immutable UTF-8 byte stream with real SHA-256 `payloadDigest`, eliminating TOCTOU drift.
+ * Pure synchronous deterministic frozen-payload builder for T21 confirmation (zero stale async window):
+ * snapshots and desensitizes query, execution plan, and selected attachments into an immutable UTF-8
+ * byte stream with real SHA-256 `payloadDigest`, eliminating TOCTOU drift.
  */
-export async function freezeSanitizedPayload(input: FreezePayloadInput): Promise<FrozenSanitizedPayload> {
+export function freezeSanitizedPayloadSync(input: FreezePayloadInput): FrozenSanitizedPayload {
   let redactedCount = 0
   const cleanQuery = sanitizeSensitiveText(input.query.trim())
   redactedCount += cleanQuery.redactedCount
@@ -325,7 +331,7 @@ export async function freezeSanitizedPayload(input: FreezePayloadInput): Promise
 
   const frozenPayload = JSON.stringify(canonical)
   const frozenBytes = new TextEncoder().encode(frozenPayload)
-  const hex = await computeSha256Hex(frozenBytes)
+  const hex = sha256HexBytes(frozenBytes)
   return {
     frozenPayload,
     frozenBytes,
@@ -333,6 +339,38 @@ export async function freezeSanitizedPayload(input: FreezePayloadInput): Promise
     byteLength: frozenBytes.byteLength,
     redactedCount,
   }
+}
+
+export async function freezeSanitizedPayload(input: FreezePayloadInput): Promise<FrozenSanitizedPayload> {
+  const syncResult = freezeSanitizedPayloadSync(input)
+  const hex = await computeSha256Hex(syncResult.frozenBytes)
+  return {
+    ...syncResult,
+    payloadDigest: `sha256:${hex}`,
+  }
+}
+
+export function createDefaultA2aDirectoryClient(): A2aDirectoryClient {
+  let baseUrl = "/api/harness"
+  let token = ""
+  let tenantId: string | undefined
+  if (typeof window !== "undefined") {
+    try {
+      const rawProfile = window.localStorage.getItem("ai4j_center_profile")
+      if (rawProfile) {
+        const parsed = JSON.parse(rawProfile) as { baseUrl?: string; token?: string; tenantId?: string }
+        if (parsed.baseUrl) baseUrl = parsed.baseUrl
+        if (parsed.token) token = parsed.token
+        if (parsed.tenantId) tenantId = parsed.tenantId
+      }
+      if (!token) {
+        token = (window.localStorage.getItem("ai4j_studio_device_token") || "").trim()
+      }
+    } catch {
+      // Fallback to same-origin /api/harness
+    }
+  }
+  return new A2aDirectoryClient({ baseUrl, token, tenantId })
 }
 
 export interface A2aDirectoryClientOptions {

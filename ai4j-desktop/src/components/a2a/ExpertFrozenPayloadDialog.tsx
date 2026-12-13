@@ -1,12 +1,12 @@
 import { Lock, Paperclip, ShieldCheck, X } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   type A2aExpertGrantRecord,
   type A2aExpertServiceRecord,
   type FrozenSanitizedPayload,
   type SanitizedAttachmentInput,
-  freezeSanitizedPayload,
+  freezeSanitizedPayloadSync,
 } from "@/api/a2aDirectoryClient"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -32,7 +32,7 @@ export interface ExpertFrozenPayloadDialogProps {
   onConfirmSend: (frozen: FrozenSanitizedPayload) => Promise<void> | void
 }
 
-export function ExpertFrozenPayloadDialog({
+export function ExpertFrozenPayloadBody({
   open,
   onOpenChange,
   service,
@@ -48,7 +48,6 @@ export function ExpertFrozenPayloadDialog({
   const [query, setQuery] = useState(initialQuery)
   const [selectedPlan, setSelectedPlan] = useState<string[]>(initialExecutionPlan)
   const [attachments, setAttachments] = useState<SanitizedAttachmentInput[]>(initialAttachments)
-  const [preview, setPreview] = useState<FrozenSanitizedPayload | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
@@ -57,22 +56,20 @@ export function ExpertFrozenPayloadDialog({
       setSelectedPlan(initialExecutionPlan)
       setAttachments(initialAttachments)
     }
-  }, [open, initialQuery, initialExecutionPlan, initialAttachments])
+  }, [open, service.serviceId, initialQuery, initialExecutionPlan, initialAttachments])
 
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    void freezeSanitizedPayload({
-      serviceId: service.serviceId,
-      query,
-      executionPlan: selectedPlan,
-      attachments,
-      requestedTools,
-    }).then((frozen) => {
-      if (!cancelled) setPreview(frozen)
-    })
-    return () => { cancelled = true }
-  }, [open, service.serviceId, query, selectedPlan, attachments, requestedTools])
+  // Synchronous deterministic freeze (F3): zero stale async window between edits/removal and confirm.
+  const preview = useMemo<FrozenSanitizedPayload>(
+    () =>
+      freezeSanitizedPayloadSync({
+        serviceId: service.serviceId,
+        query,
+        executionPlan: selectedPlan,
+        attachments,
+        requestedTools,
+      }),
+    [service.serviceId, query, selectedPlan, attachments, requestedTools],
+  )
 
   const togglePlanStep = (step: string) => {
     setSelectedPlan((prev) => (prev.includes(step) ? prev.filter((s) => s !== step) : [...prev, step]))
@@ -86,14 +83,13 @@ export function ExpertFrozenPayloadDialog({
     if (submitting || sending) return
     setSubmitting(true)
     try {
-      // Freeze the exact in-memory preview byte stream + SHA-256 digest at confirmation time (zero TOCTOU).
-      const frozen = preview ?? (await freezeSanitizedPayload({
+      const frozen = freezeSanitizedPayloadSync({
         serviceId: service.serviceId,
         query,
         executionPlan: selectedPlan,
         attachments,
         requestedTools,
-      }))
+      })
       await onConfirmSend(frozen)
     } finally {
       setSubmitting(false)
@@ -103,17 +99,8 @@ export function ExpertFrozenPayloadDialog({
   const busy = submitting || sending
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="a2a-frozen-payload-dialog" className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-[var(--ai4j-accent)]" />
-            <span>{t("a2aExperts.frozenDialogTitle")}</span>
-          </DialogTitle>
-          <DialogDescription>{service.name}</DialogDescription>
-        </DialogHeader>
-
-        <div className="mt-3 flex flex-col gap-3 text-[12px]">
+    <>
+      <div className="mt-3 flex flex-col gap-3 text-[12px]">
           <div className="grid grid-cols-1 gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3 sm:grid-cols-2">
             <div className="flex flex-col gap-0.5">
               <span className="text-[var(--ai4j-text-dim)]">{t("a2aExperts.frozenHostLabel")}</span>
@@ -204,17 +191,15 @@ export function ExpertFrozenPayloadDialog({
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-[var(--ai4j-text-secondary)]">{t("a2aExperts.frozenPreviewLabel")}</span>
-              {preview && (
-                <code data-testid="a2a-frozen-digest" className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">
-                  {preview.payloadDigest.slice(0, 24)}…
-                </code>
-              )}
+              <code data-testid="a2a-frozen-digest" className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">
+                {preview.payloadDigest.slice(0, 24)}…
+              </code>
             </div>
             <pre
               data-testid="a2a-frozen-preview"
               className="max-h-32 overflow-auto rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]"
             >
-              {preview?.frozenPayload ?? ""}
+              {preview.frozenPayload}
             </pre>
           </div>
 
@@ -238,6 +223,23 @@ export function ExpertFrozenPayloadDialog({
             {busy ? t("a2aExperts.frozenSending") : t("a2aExperts.frozenConfirmOnce")}
           </Button>
         </DialogFooter>
+    </>
+  )
+}
+
+export function ExpertFrozenPayloadDialog(props: ExpertFrozenPayloadDialogProps) {
+  const { t } = useTranslation()
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent data-testid="a2a-frozen-payload-dialog" className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-[var(--ai4j-accent)]" />
+            <span>{t("a2aExperts.frozenDialogTitle")}</span>
+          </DialogTitle>
+          <DialogDescription>{props.service.name}</DialogDescription>
+        </DialogHeader>
+        <ExpertFrozenPayloadBody {...props} />
       </DialogContent>
     </Dialog>
   )

@@ -195,7 +195,16 @@ final class InboundA2aServerManager implements AutoCloseable {
             }
             applySkills(created, params);
 
-            HttpServer mux = startServiceMultiplexer(requestedHost);
+            HttpServer mux;
+            try {
+                mux = startServiceMultiplexer(requestedHost);
+            } catch (IOException | RuntimeException ex) {
+                try {
+                    created.close();
+                } catch (RuntimeException ignored) {
+                }
+                throw ex;
+            }
             this.server = created;
             this.serviceMuxServer = mux;
             this.host = requestedHost;
@@ -231,7 +240,10 @@ final class InboundA2aServerManager implements AutoCloseable {
         if (serviceMuxServer == null) {
             return null;
         }
-        return "http://" + host + ":" + serviceMuxServer.getAddress().getPort();
+        String formattedHost = host != null && host.contains(":") && !host.startsWith("[")
+                ? "[" + host + "]"
+                : host;
+        return "http://" + formattedHost + ":" + serviceMuxServer.getAddress().getPort();
     }
 
     synchronized String getServiceInvokeUrl(String serviceId) {

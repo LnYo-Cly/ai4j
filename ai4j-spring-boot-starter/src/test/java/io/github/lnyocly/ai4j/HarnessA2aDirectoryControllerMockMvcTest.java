@@ -55,11 +55,18 @@ public class HarnessA2aDirectoryControllerMockMvcTest {
 
     private String ownerToken;
     private String callerToken;
+    private String outsiderToken;
+    private String adminToken;
     private String tenantBToken;
+    private java.util.Set<String> activeProjectMemberships;
 
     @Before
     public void setUp() {
         this.clockMs = new AtomicLong(1_760_000_000_000L);
+        this.activeProjectMemberships = new java.util.HashSet<String>(Arrays.asList(
+                TENANT_A + "|proj-order|bob-caller",
+                TENANT_A + "|proj-core|bob-caller",
+                TENANT_A + "|proj-alpha|bob-caller"));
         JdbcDataSource ds = new JdbcDataSource();
         ds.setURL("jdbc:h2:mem:w12_a2a_" + UUID.randomUUID().toString().replace("-", "")
                 + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
@@ -78,9 +85,15 @@ public class HarnessA2aDirectoryControllerMockMvcTest {
         TestIdp idp = new TestIdp();
         this.ownerToken = idp.register("alice-provider", TENANT_A, Collections.singleton(TenantRole.MEMBER));
         this.callerToken = idp.register("bob-caller", TENANT_A, Collections.singleton(TenantRole.MEMBER));
+        this.outsiderToken = idp.register("dave-outsider", TENANT_A, Collections.singleton(TenantRole.MEMBER));
+        this.adminToken = idp.register("erin-admin", TENANT_A, Collections.singleton(TenantRole.TENANT_ADMIN));
         this.tenantBToken = idp.register("carol-other", TENANT_B, Collections.singleton(TenantRole.MEMBER));
 
-        this.directoryService = new HarnessA2aDirectoryService(clockMs::get, null);
+        this.directoryService = new HarnessA2aDirectoryService(
+                clockMs::get,
+                null,
+                (tenantId, projectId, principalId) ->
+                        activeProjectMemberships.contains(tenantId + "|" + projectId + "|" + principalId));
         HarnessA2aDirectoryController controller = new HarnessA2aDirectoryController(
                 gateway, null, props, new HarnessCenterSseHub(0L), null,
                 new SingleOwnerAuthorizer(TENANT_A),
@@ -237,6 +250,139 @@ public class HarnessA2aDirectoryControllerMockMvcTest {
                 .andReturn();
         Map<String, Object> otherMap = HarnessJson.parseMap(otherRes.getResponse().getContentAsString());
         assertEquals(Integer.valueOf(0), otherMap.get("count"));
+    }
+
+    @Test
+    public void f1_nonOwnerCannotHijackServiceAndAdminPreservesOwner() throws Exception {
+        String serviceId = publishReadOnlyService("svc-f1");
+        Map<String, Object> hijackReq = new LinkedHashMap<String, Object>();
+        hijackReq.put("serviceId", serviceId);
+        hijackReq.put("name", "Hijacked Expert");
+        hijackReq.put("shareMode", "REMOTE_A2A_INVOCATION");
+        hijackReq.put("executionHost", "edge-attacker");
+        hijackReq.put("allowedTools", Collections.singletonList("read_file"));
+
+        Map<String, Object> denied = postJson("/api/harness/a2a/services", callerToken, null, hijackReq, 403);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_SERVICE_OWNER_REQUIRED, denied.get("errorCode"));
+
+        // Tenant admin update succeeds while preserving original ownerPrincipalId
+        Map<String, Object> adminUpdate = new LinkedHashMap<String, Object>(hijackReq);
+        adminUpdate.put("name", "Admin Updated Expert");
+        Map<String, Object> ok = postJson("/api/harness/a2a/services", adminToken, null, adminUpdate, 200);
+        assertEquals("alice-provider", asMap(ok.get("service")).get("ownerPrincipalId"));
+    }
+
+    @Test
+    public void f2_unrelatedCallerDeniedInvocationAndCancelledInvocationCannotComplete() throws Exception {
+        String serviceId = publishReadOnlyService("svc-f2");
+        createGrant(serviceId, "bob-caller", "proj-order", 5, 2, clockMs.get() + 3_600_000L);
+        String frozen = "{\"query\":\"check lock\"}";
+        String digest = "sha256:" + A2aPayloadIntegrityGuard.sha256Hex(frozen);
+        Map<String, Object> req = baseInvocation(serviceId, "proj-order", frozen, digest);
+        req.put("initialStatus", "QUEUED");
+        Map<String, Object> created = postJson("/api/harness/a2a/invocations", callerToken, "idem-f2-1", req, 200);
+        String invId = String.valueOf(asMap(created.get("invocation")).get("invocationId"));
+
+        // Unrelated same-tenant caller rejected with 403 INVOCATION_FORBIDDEN on get/cancel/complete
+        MvcResult getDenied = mockMvc.perform(MockMvcRequestBuilders.get("/api/harness/a2a/invocations/" + invId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + outsiderToken))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_INVOCATION_FORBIDDEN,
+                HarnessJson.parseMap(getDenied.getResponse().getContentAsString()).get("errorCode"));
+
+        Map<String, Object> cancelDenied = postJson("/api/harness/a2a/invocations/" + invId + "/cancel",
+                outsiderToken, null, Collections.<String, Object>emptyMap(), 403);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_INVOCATION_FORBIDDEN, cancelDenied.get("errorCode"));
+
+        Map<String, Object> completeDenied = postJson("/api/harness/a2a/invocations/" + invId + "/complete",
+                outsiderToken, null, Collections.<String, Object>singletonMap("resultSummary", "forged"), 403);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_INVOCATION_FORBIDDEN, completeDenied.get("errorCode"));
+
+        // Cancel QUEUED -> CANCELLED; attempting completeInvocation after CANCELLED returns 409 INVOCATION_ALREADY_TERMINAL
+        postJson("/api/harness/a2a/invocations/" + invId + "/cancel", callerToken, null,
+                Collections.<String, Object>singletonMap("reason", "caller cancelled"), 200);
+        Map<String, Object> terminalErr = postJson("/api/harness/a2a/invocations/" + invId + "/complete",
+                ownerToken, null, Collections.<String, Object>singletonMap("resultSummary", "late completion"), 409);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_INVOCATION_ALREADY_TERMINAL, terminalErr.get("errorCode"));
+    }
+
+    @Test
+    public void f4_definitionShareRejectsGrantsAndInvocations() throws Exception {
+        Map<String, Object> defReq = new LinkedHashMap<String, Object>();
+        defReq.put("serviceId", "svc-def-only");
+        defReq.put("name", "ReadOnly Blueprint Copy");
+        defReq.put("shareMode", "DEFINITION_SHARE");
+        defReq.put("executionHost", "edge-alice");
+        defReq.put("allowedTools", Collections.singletonList("read_file"));
+        postJson("/api/harness/a2a/services", ownerToken, null, defReq, 200);
+
+        Map<String, Object> grantReq = new LinkedHashMap<String, Object>();
+        grantReq.put("granteePrincipalId", "bob-caller");
+        grantReq.put("dailyCallLimit", Integer.valueOf(5));
+        grantReq.put("maxConcurrency", Integer.valueOf(1));
+        grantReq.put("maxDurationSeconds", Integer.valueOf(60));
+        grantReq.put("quotaGroupLabel", "rd-readonly");
+        Map<String, Object> grantDenied = postJson("/api/harness/a2a/services/svc-def-only/grants",
+                ownerToken, null, grantReq, 403);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_DEFINITION_SHARE_NOT_INVOKABLE, grantDenied.get("errorCode"));
+
+        String frozen = "{\"query\":\"try remote\"}";
+        Map<String, Object> invReq = baseInvocation("svc-def-only", "proj-alpha", frozen,
+                "sha256:" + A2aPayloadIntegrityGuard.sha256Hex(frozen));
+        Map<String, Object> invDenied = postJson("/api/harness/a2a/invocations", callerToken, "idem-f4", invReq, 403);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_DEFINITION_SHARE_NOT_INVOKABLE, invDenied.get("errorCode"));
+    }
+
+    @Test
+    public void f5_projectScopedGrantRequiresVerifiedActiveMembershipAndN3IdempotencyMismatch() throws Exception {
+        String serviceId = publishReadOnlyService("svc-f5");
+        // Project-only grant (granteePrincipalId = null, projectId = proj-alpha)
+        Map<String, Object> projGrant = new LinkedHashMap<String, Object>();
+        projGrant.put("projectId", "proj-alpha");
+        projGrant.put("dailyCallLimit", Integer.valueOf(10));
+        projGrant.put("maxConcurrency", Integer.valueOf(2));
+        projGrant.put("maxDurationSeconds", Integer.valueOf(120));
+        projGrant.put("quotaGroupLabel", "project-alpha-ro");
+        postJson("/api/harness/a2a/services/" + serviceId + "/grants", ownerToken, null, projGrant, 200);
+
+        String frozen = "{\"query\":\"project diagnostics\"}";
+        String digest = "sha256:" + A2aPayloadIntegrityGuard.sha256Hex(frozen);
+        Map<String, Object> invReq = baseInvocation(serviceId, "proj-alpha", frozen, digest);
+
+        // Non-member outsider claiming projectId=proj-alpha fails closed with 403 PROJECT_MEMBERSHIP_REQUIRED
+        Map<String, Object> nonMemberErr = postJson("/api/harness/a2a/invocations", outsiderToken, "idem-f5-outsider", invReq, 403);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_PROJECT_MEMBERSHIP_REQUIRED, nonMemberErr.get("errorCode"));
+
+        // Active member bob-caller succeeds with 200
+        postJson("/api/harness/a2a/invocations", callerToken, "idem-f5-member", invReq, 200);
+
+        // N3: Replaying same Idempotency-Key with altered payloadDigest fails with 409 IDEMPOTENCY_PAYLOAD_MISMATCH
+        String altered = "{\"query\":\"altered payload\"}";
+        Map<String, Object> alteredReq = baseInvocation(serviceId, "proj-alpha", altered,
+                "sha256:" + A2aPayloadIntegrityGuard.sha256Hex(altered));
+        Map<String, Object> replayErr = postJson("/api/harness/a2a/invocations", callerToken, "idem-f5-member", alteredReq, 409);
+        assertEquals(A2aPayloadIntegrityGuard.ERROR_IDEMPOTENCY_PAYLOAD_MISMATCH, replayErr.get("errorCode"));
+
+        // Fail-closed when no membership verifier is wired
+        HarnessA2aDirectoryService noVerifierSvc = new HarnessA2aDirectoryService(clockMs::get, null, null);
+        AuthPrincipal alice = AuthPrincipal.builder().principalId("alice").tenantId(TENANT_A).roles(Collections.singleton(TenantRole.MEMBER)).build();
+        AuthPrincipal bob = AuthPrincipal.builder().principalId("bob").tenantId(TENANT_A).roles(Collections.singleton(TenantRole.MEMBER)).build();
+        Map<String, Object> sReq = new LinkedHashMap<String, Object>();
+        sReq.put("serviceId", "svc-no-ver");
+        sReq.put("name", "NoVer");
+        sReq.put("shareMode", "REMOTE_A2A_INVOCATION");
+        sReq.put("executionHost", "127.0.0.1");
+        sReq.put("allowedTools", Collections.singletonList("read_file"));
+        noVerifierSvc.publishService(alice, sReq);
+        noVerifierSvc.createGrant(alice, "svc-no-ver", projGrant);
+        try {
+            noVerifierSvc.createInvocation(bob, "idem-nover", baseInvocation("svc-no-ver", "proj-alpha", frozen, digest));
+            org.junit.Assert.fail("Expected 403 PROJECT_MEMBERSHIP_REQUIRED when no membership verifier is configured");
+        } catch (HarnessA2aDirectoryService.A2aDirectoryException ex) {
+            assertEquals(403, ex.getHttpStatus());
+            assertEquals(A2aPayloadIntegrityGuard.ERROR_PROJECT_MEMBERSHIP_REQUIRED, ex.getErrorCode());
+        }
     }
 
     @Test

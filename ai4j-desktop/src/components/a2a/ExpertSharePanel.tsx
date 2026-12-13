@@ -1,4 +1,4 @@
-import { Pause, Play, Plus, PowerOff, Server, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react"
+import { Pause, Play, Plus, PowerOff, Send, Server, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import type {
@@ -8,8 +8,12 @@ import type {
   A2aExpertShareMode,
   A2aRevokeGrantResponse,
   CreateA2aGrantRequest,
+  FrozenSanitizedPayload,
   PublishA2aServiceRequest,
 } from "@/api/a2aDirectoryClient"
+import { ExpertFrozenPayloadDialog } from "@/components/a2a/ExpertFrozenPayloadDialog"
+import { ExpertInvocationStatusBanner } from "@/components/a2a/ExpertInvocationStatusBanner"
+import type { LiveInvocationBannerState } from "@/components/a2a/useLiveA2aExpertDirectory"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,12 +32,17 @@ export interface ExpertSharePanelProps {
   services: A2aExpertServiceRecord[]
   grantsByService: Record<string, A2aExpertGrantRecord[]>
   busyAction?: string | null
+  invocationBanner?: LiveInvocationBannerState | null
+  onDismissBanner?: () => void
   onPublishService?: (req: PublishA2aServiceRequest) => Promise<void>
   onPauseService?: (serviceId: string) => Promise<void>
   onOfflineService?: (serviceId: string) => Promise<void>
   onResumeService?: (serviceId: string) => Promise<void>
   onCreateGrant?: (serviceId: string, req: CreateA2aGrantRequest) => Promise<void>
   onRevokeGrant?: (serviceId: string, grantId: string, reason?: string) => Promise<A2aRevokeGrantResponse | void>
+  onInvokeService?: (service: A2aExpertServiceRecord, grant: A2aExpertGrantRecord | null, frozen: FrozenSanitizedPayload) => Promise<void>
+  onQueryRemoteStatus?: (invocationId: string) => Promise<void>
+  onCancelInvocation?: (invocationId: string) => Promise<void>
 }
 
 interface RevokeTarget {
@@ -51,12 +60,16 @@ export function ExpertSharePanel({
   services,
   grantsByService,
   busyAction = null,
+  invocationBanner = null,
   onPublishService,
   onPauseService,
   onOfflineService,
   onResumeService,
   onCreateGrant,
   onRevokeGrant,
+  onInvokeService,
+  onQueryRemoteStatus,
+  onCancelInvocation,
 }: ExpertSharePanelProps) {
   const { t } = useTranslation()
   const [publishOpen, setPublishOpen] = useState(false)
@@ -78,6 +91,10 @@ export function ExpertSharePanel({
   const [revokeTarget, setRevokeTarget] = useState<RevokeTarget | null>(null)
   const [revokeReason, setRevokeReason] = useState("")
   const [lastRevokeOutcomes, setLastRevokeOutcomes] = useState<A2aCancelOutcome[] | null>(null)
+  const [invokeTarget, setInvokeTarget] = useState<A2aExpertServiceRecord | null>(null)
+  const [localOfflineBanner, setLocalOfflineBanner] = useState<LiveInvocationBannerState | null>(null)
+
+  const effectiveBanner = invocationBanner ?? localOfflineBanner
 
   const handlePublish = async () => {
     if (!onPublishService || !publishForm.name.trim() || !publishForm.executionHost.trim()) return
@@ -114,6 +131,19 @@ export function ExpertSharePanel({
     setLastRevokeOutcomes(resp && Array.isArray(resp.cancelOutcomes) ? resp.cancelOutcomes : [])
   }
 
+  const handleOpenInvoke = (svc: A2aExpertServiceRecord) => {
+    if (svc.status !== "ONLINE") {
+      setLocalOfflineBanner({ kind: "offline", serviceName: svc.name, invocation: null, cancelOutcome: null })
+      return
+    }
+    setLocalOfflineBanner(null)
+    setInvokeTarget(svc)
+  }
+
+  const activeInvokeGrant = invokeTarget
+    ? (grantsByService[invokeTarget.serviceId] ?? []).find((g) => !g.revoked) ?? null
+    : null
+
   return (
     <section data-testid="a2a-expert-share-panel" className="flex flex-col gap-4 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -129,6 +159,18 @@ export function ExpertSharePanel({
         )}
       </div>
 
+      {effectiveBanner && (
+        <ExpertInvocationStatusBanner
+          kind={effectiveBanner.kind}
+          serviceName={effectiveBanner.serviceName}
+          invocation={effectiveBanner.invocation}
+          cancelOutcome={effectiveBanner.cancelOutcome}
+          busy={Boolean(busyAction)}
+          onQueryRemoteStatus={onQueryRemoteStatus}
+          onCancelInvocation={onCancelInvocation}
+        />
+      )}
+
       {services.length === 0 ? (
         <StructuredEmptyState
           kind="missing"
@@ -143,6 +185,7 @@ export function ExpertSharePanel({
             const grants = grantsByService[svc.serviceId] ?? []
             const isOnline = svc.status === "ONLINE"
             const isPaused = svc.status === "PAUSED"
+            const isRemote = svc.shareMode === "REMOTE_A2A_INVOCATION"
             const statusVariant = isOnline ? "emerald" : isPaused ? "amber" : "rose"
             const statusText = isOnline
               ? t("a2aExperts.statusOnline")
@@ -159,14 +202,20 @@ export function ExpertSharePanel({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{svc.name}</span>
                     <Badge variant={statusVariant} data-testid={`a2a-expert-status-${svc.serviceId}`}>{statusText}</Badge>
-                    <Badge variant={svc.shareMode === "REMOTE_A2A_INVOCATION" ? "blue" : "outline"} data-testid={`a2a-expert-mode-${svc.serviceId}`}>
-                      {svc.shareMode === "REMOTE_A2A_INVOCATION" ? t("a2aExperts.shareModeRemote") : t("a2aExperts.shareModeDefinition")}
+                    <Badge variant={isRemote ? "blue" : "outline"} data-testid={`a2a-expert-mode-${svc.serviceId}`}>
+                      {isRemote ? t("a2aExperts.shareModeRemote") : t("a2aExperts.shareModeDefinition")}
                     </Badge>
                     <Badge variant="outline" data-testid={`a2a-expert-shared-instance-${svc.serviceId}`}>
                       {svc.sharedRuntimeInstanceEnabled ? t("a2aExperts.sharedInstanceEnabled") : t("a2aExperts.sharedInstanceClosed")}
                     </Badge>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isRemote && onInvokeService && (
+                      <Button variant="outline" size="sm" data-testid={`a2a-expert-invoke-${svc.serviceId}`} onClick={() => handleOpenInvoke(svc)}>
+                        <Send className="h-3.5 w-3.5" />
+                        <span>{t("a2aExperts.invokeAction")}</span>
+                      </Button>
+                    )}
                     {isOnline && onPauseService && (
                       <Button variant="outline" size="sm" data-testid={`a2a-expert-pause-${svc.serviceId}`} disabled={busyAction === `pause-${svc.serviceId}`} onClick={() => void onPauseService(svc.serviceId)}>
                         <Pause className="h-3.5 w-3.5" />
@@ -185,7 +234,7 @@ export function ExpertSharePanel({
                         <span>{t("a2aExperts.offlineAction")}</span>
                       </Button>
                     )}
-                    {onCreateGrant && (
+                    {isRemote && onCreateGrant && (
                       <Button variant="outline" size="sm" data-testid={`a2a-expert-add-grant-${svc.serviceId}`} onClick={() => setGrantServiceId(svc.serviceId)}>
                         <Plus className="h-3.5 w-3.5" />
                         <span>{t("a2aExperts.newGrantAction")}</span>
@@ -257,6 +306,31 @@ export function ExpertSharePanel({
         </div>
       )}
 
+      {invokeTarget && onInvokeService && (
+        <ExpertFrozenPayloadDialog
+          open={Boolean(invokeTarget)}
+          onOpenChange={(open) => { if (!open) setInvokeTarget(null) }}
+          service={invokeTarget}
+          grant={activeInvokeGrant}
+          initialQuery={t("a2aExperts.defaultInvokeQuery")}
+          initialExecutionPlan={[t("a2aExperts.defaultInvokePlanRead"), t("a2aExperts.defaultInvokePlanVerify")]}
+          initialAttachments={[
+            {
+              id: `ctx-${invokeTarget.serviceId}`,
+              name: "sanitized-context.txt",
+              mimeType: "text/plain",
+              sanitizedPreview: `service=${invokeTarget.serviceId} host=${invokeTarget.executionHost}`,
+            },
+          ]}
+          requestedTools={invokeTarget.allowedTools}
+          sending={busyAction === `invoke-${invokeTarget.serviceId}`}
+          onConfirmSend={async (frozen) => {
+            await onInvokeService(invokeTarget, activeInvokeGrant, frozen)
+            setInvokeTarget(null)
+          }}
+        />
+      )}
+
       <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
         <DialogContent data-testid="a2a-expert-publish-dialog" className="max-w-md">
           <DialogHeader>
@@ -321,7 +395,7 @@ export function ExpertSharePanel({
             <DialogDescription>{t("a2aExperts.revokeDialogDesc")}</DialogDescription>
           </DialogHeader>
           <div className="mt-3 flex flex-col gap-3">
-            <Input data-testid="a2a-grant-revoke-reason-input" value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} placeholder={t("a2aExperts.revokeAction")} />
+            <Input data-testid="a2a-grant-revoke-reason-input" value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} placeholder={t("a2aExperts.revokeReasonPlaceholder")} />
             {lastRevokeOutcomes !== null && (
               <div data-testid="a2a-grant-revoke-outcomes" className="flex flex-col gap-1.5 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3 text-[12px]">
                 <div className="font-medium text-[var(--ai4j-text-primary)]">{t("a2aExperts.revokeOutcomesTitle")}</div>

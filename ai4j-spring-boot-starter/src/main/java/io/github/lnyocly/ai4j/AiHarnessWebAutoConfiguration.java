@@ -145,8 +145,14 @@ public class AiHarnessWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(HarnessA2aDirectoryService.class)
-    public HarnessA2aDirectoryService harnessA2aDirectoryService() {
-        return new HarnessA2aDirectoryService();
+    public HarnessA2aDirectoryService harnessA2aDirectoryService(
+            ObjectProvider<ProjectMemberService> projectMemberServiceProvider) {
+        ProjectMemberService memberService = projectMemberServiceProvider == null
+                ? null : projectMemberServiceProvider.getIfAvailable();
+        return new HarnessA2aDirectoryService(
+                System::currentTimeMillis,
+                null,
+                HarnessA2aDirectoryService.fromProjectMemberService(memberService));
     }
 
     @Bean
