@@ -46,7 +46,16 @@ final class HarnessHostLifecycleRoutes {
         return governance;
     }
 
+    void bindDutyCircuitBreaker(io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService duty) {
+        governance.setDutyCircuitBreaker(duty);
+    }
+
     Response handleHttp(String method, String path, Map<String, String> query, ObjectNode body) {
+        return handleHttp(method, path, query, body, null);
+    }
+
+    Response handleHttp(String method, String path, Map<String, String> query, ObjectNode body,
+                        io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker) {
         String m = method == null ? "" : method.trim().toUpperCase(Locale.ROOT);
         Map<String, String> q = query == null ? Collections.<String, String>emptyMap() : query;
         long nowMs = resolveNowMs(q, body);
@@ -104,7 +113,7 @@ final class HarnessHostLifecycleRoutes {
                 return methodNotAllowed(m, path);
             }
             if (path.startsWith("/harness/schedules/")) {
-                return handleScheduleSubRoute(m, path.substring("/harness/schedules/".length()), body, nowMs);
+                return handleScheduleSubRoute(m, path.substring("/harness/schedules/".length()), body, nowMs, dutyCircuitBreaker);
             }
             return error(404, "Not Found", "ROUTE_NOT_FOUND", "Unknown host lifecycle route: " + m + " " + path);
         } catch (ScheduleHostGovernanceService.HostAuthorizationException ex) {
@@ -124,7 +133,8 @@ final class HarnessHostLifecycleRoutes {
         }
     }
 
-    private Response handleScheduleSubRoute(String method, String remainder, ObjectNode body, long nowMs) {
+    private Response handleScheduleSubRoute(String method, String remainder, ObjectNode body, long nowMs,
+                                            io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker) {
         int slash = remainder.indexOf('/');
         if (slash <= 0 || slash == remainder.length() - 1) {
             return error(404, "Not Found", "ROUTE_NOT_FOUND", "Invalid schedule route: /harness/schedules/" + remainder);
@@ -142,7 +152,7 @@ final class HarnessHostLifecycleRoutes {
             if (!"POST".equals(method)) {
                 return methodNotAllowed(method, "/harness/schedules/" + remainder);
             }
-            return new Response(200, "OK", governance.reconcileDowntimeRecovery(scheduleId, nowMs));
+            return new Response(200, "OK", governance.reconcileDowntimeRecovery(scheduleId, nowMs, dutyCircuitBreaker));
         }
         if ("migrate".equals(action)) {
             if (!"POST".equals(method)) {

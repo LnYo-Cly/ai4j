@@ -273,13 +273,10 @@ final class DoAnythingScheduleRunner {
         }
     }
 
-    String runForSchedule(ScheduleContext context,
-                          ScheduleRecord sched,
-                          Map<String, Object> meta,
-                          String fallbackScheduleId,
-                          String scopeKey,
-                          Consumer<String> channelNotifier) {
-        RunOutcome rpa = execute(sched, meta);
+    String runForSchedule(ScheduleContext context, ScheduleRecord sched, Map<String, Object> meta,
+                          String fallbackScheduleId, String scopeKey, Consumer<String> channelNotifier,
+                          Instant effectiveNow, boolean dutyManagedByCaller) {
+        RunOutcome rpa = execute(sched, meta, effectiveNow, !dutyManagedByCaller);
         context.recordFact(HarnessFactSpec.builder()
                 .scopeKey(scopeKey)
                 .statement(rpa.getFactStatement())
@@ -291,6 +288,9 @@ final class DoAnythingScheduleRunner {
         }
         if (rpa.shouldNotifyChannel() && channelNotifier != null) {
             channelNotifier.accept(rpa.getAlertMessage());
+        }
+        if (!rpa.isSuccess()) {
+            throw new IllegalStateException(rpa.getSummary());
         }
         return rpa.getSummary();
     }
@@ -375,14 +375,26 @@ final class DoAnythingScheduleRunner {
     }
 
     RunOutcome execute(ScheduleRecord schedule, Map<String, Object> metadata) {
+        return execute(schedule, metadata, Instant.now(), true);
+    }
+
+    RunOutcome execute(ScheduleRecord schedule, Map<String, Object> metadata, Instant now, boolean manageDutyLifecycle) {
+        Instant effectiveNow = now == null ? Instant.now() : now;
         String scheduleName = schedule == null ? "do-anything" : firstNonBlank(schedule.getName(), schedule.getScheduleId(), "do-anything");
         String scheduleId = schedule == null ? "sched" : firstNonBlank(schedule.getScheduleId(), "sched");
         Map<String, Object> meta = metadata == null ? Collections.<String, Object>emptyMap() : metadata;
+        SchedulePermissionGuard guard = this.permissionGuard != null
+                ? this.permissionGuard
+                : ScheduleAutomationAndChannelSupport.forWorkspace(this.workspacePath).getPermissionGuard();
+        if (manageDutyLifecycle && this.dutyCircuitBreaker != null) {
+            this.dutyCircuitBreaker.assertAllowedOrThrow(scheduleId, scheduleName, effectiveNow, guard);
+        }
 
         String target = trimToNull(meta.get(META_TARGET));
         if (target == null) {
             String msg = "RPA schedule `" + scheduleName + "` is missing required metadata field `daTarget`.";
-            return new RunOutcome(false, -1, "RPA config error: missing daTarget", msg, "[RPA Failed] " + msg, null, NOTIFY_ON_FAILURE);
+            return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                    new RunOutcome(false, -1, "RPA config error: missing daTarget", msg, "[RPA Failed] " + msg, null, NOTIFY_ON_FAILURE));
         }
         String varsFile = trimToNull(meta.get(META_VARS_FILE));
         boolean generateReport = parseBoolean(meta.get(META_GENERATE_REPORT), true);
@@ -406,14 +418,16 @@ final class DoAnythingScheduleRunner {
                 if (secret == null) {
                     String err = "RPA schedule `" + scheduleName + "` could not resolve credential ref `"
                             + ref + "` for env `" + envKey + "`.";
-                    return new RunOutcome(false, -1, "RPA credential missing: " + envKey, err, "[RPA Failed] " + err, null, notifyMode);
+                    return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                            new RunOutcome(false, -1, "RPA credential missing: " + envKey, err, "[RPA Failed] " + err, null, notifyMode));
                 }
                 extraEnv.put(envKey, secret);
                 resolvedSecrets.add(secret);
             }
         } catch (RuntimeException ex) {
             String err = "RPA schedule `" + scheduleName + "` invalid credential binding: " + ex.getMessage();
-            return new RunOutcome(false, -1, "RPA invalid credential binding", err, "[RPA Failed] " + err, null, notifyMode);
+            return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                    new RunOutcome(false, -1, "RPA invalid credential binding", err, "[RPA Failed] " + err, null, notifyMode));
         }
 
         String bin = resolveBinary();
@@ -438,10 +452,6 @@ final class DoAnythingScheduleRunner {
         }
 
         String runId = firstNonBlank(trimToNull(meta.get("runId")), "run-" + UUID.randomUUID().toString().substring(0, 8));
-        SchedulePermissionGuard guard = this.permissionGuard != null
-                ? this.permissionGuard
-                : ScheduleAutomationAndChannelSupport.forWorkspace(this.workspacePath).getPermissionGuard();
-        if (this.dutyCircuitBreaker != null) { this.dutyCircuitBreaker.assertAllowedOrThrow(scheduleId, scheduleName, Instant.now(), guard); }
         SchedulePermissionGuard.EffectiveRunPermission runPerm = guard == null
                 ? null : guard.consumeForRun(scheduleId, runId);
         if (runPerm != null) {
@@ -513,19 +523,19 @@ final class DoAnythingScheduleRunner {
             alert.append("\n").append(truncate(scrubbedRunOutput, 320));
         }
 
-        if (this.dutyCircuitBreaker != null) { if (passed) { this.dutyCircuitBreaker.recordRunSuccess(scheduleId, scheduleName, 0L, 0.0d, Instant.now()); } else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, summaryStr, 0L, 0.0d, Instant.now()); } }
-        return new RunOutcome(
-                passed,
-                runResult.exitCode,
-                summaryStr,
-                scrubSecrets(fact.toString(), resolvedSecrets),
-                scrubSecrets(alert.toString(), resolvedSecrets),
-                reportRelPath,
-                notifyMode,
-                runPerm != null && runPerm.isWriteCapable(),
-                runPerm != null && runPerm.isOverrideConsumed(),
-                runPerm == null ? null : runPerm.getConsumedOverrideId()
-        );
+        return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow, new RunOutcome(
+                passed, runResult.exitCode, summaryStr,
+                scrubSecrets(fact.toString(), resolvedSecrets), scrubSecrets(alert.toString(), resolvedSecrets),
+                reportRelPath, notifyMode, runPerm != null && runPerm.isWriteCapable(),
+                runPerm != null && runPerm.isOverrideConsumed(), runPerm == null ? null : runPerm.getConsumedOverrideId()));
+    }
+
+    private RunOutcome finishOutcome(boolean manageDutyLifecycle, String scheduleId, String scheduleName, Instant now, RunOutcome outcome) {
+        if (manageDutyLifecycle && this.dutyCircuitBreaker != null && outcome != null) {
+            if (outcome.isSuccess()) { this.dutyCircuitBreaker.recordRunSuccess(scheduleId, scheduleName, 0L, 0.0d, now); }
+            else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, outcome.getSummary(), 0L, 0.0d, now); }
+        }
+        return outcome;
     }
 
     private String resolveBinary() {

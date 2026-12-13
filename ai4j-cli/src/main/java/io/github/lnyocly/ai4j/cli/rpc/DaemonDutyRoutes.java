@@ -88,6 +88,11 @@ final class DaemonDutyRoutes {
         return duty.evaluateBeforeRun(sched.getScheduleId(), sched.getName(), now, permGuard);
     }
 
+    static DutyCircuitBreakerService dutyServiceOf(TuiBridgeService service) {
+        HarnessAmbientDaemon ambient = service == null ? null : service.getHarnessAmbientDaemon();
+        return ambient == null ? null : ambient.getDutyCircuitBreaker();
+    }
+
     static void recordScheduleOutcome(DutyCircuitBreakerService duty,
                                       ScheduleRecord sched,
                                       ScheduleRunRecord run,
@@ -96,18 +101,31 @@ final class DaemonDutyRoutes {
         if (duty == null || sched == null) {
             return;
         }
-        String sid = sched.getScheduleId();
-        String sname = sched.getName();
+        recordScheduleOutcome(duty, sched.getScheduleId(), sched.getName(), run, error, now);
+    }
+
+    static void recordScheduleOutcome(DutyCircuitBreakerService duty,
+                                      String scheduleId,
+                                      String scheduleName,
+                                      ScheduleRunRecord run,
+                                      Throwable error,
+                                      Instant now) {
+        String sid = trimToNull(scheduleId);
+        if (duty == null || sid == null) {
+            return;
+        }
+        String sname = trimToNull(scheduleName) != null ? scheduleName.trim() : sid;
+        Instant effectiveNow = now == null ? Instant.now() : now;
         if (error != null) {
             String msg = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
-            duty.recordRunFailure(sid, sname, msg, 0L, 0.0d, now);
+            duty.recordRunFailure(sid, sname, msg, 0L, 0.0d, effectiveNow);
             return;
         }
         if (run != null && run.getStatus() == ScheduleRunStatus.FAILED) {
-            duty.recordRunFailure(sid, sname, run.getError(), 0L, 0.0d, now);
+            duty.recordRunFailure(sid, sname, run.getError(), 0L, 0.0d, effectiveNow);
             return;
         }
-        duty.recordRunSuccess(sid, sname, 0L, 0.0d, now);
+        duty.recordRunSuccess(sid, sname, 0L, 0.0d, effectiveNow);
     }
 
     static Map<String, Object> maybeRunIdleStorageMaintenance(HarnessControlPlaneService controlPlane,

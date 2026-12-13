@@ -126,6 +126,7 @@ public final class ScheduleHostGovernanceService {
     private final Map<String, Set<String>> fencedLeases = new LinkedHashMap<String, Set<String>>();
     private volatile io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker;
     public void setDutyCircuitBreaker(io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService d) { this.dutyCircuitBreaker = d; }
+    public io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService getDutyCircuitBreaker() { return dutyCircuitBreaker; }
 
     public ScheduleHostGovernanceService(Path stateDir) {
         this.stateFile = stateDir == null
@@ -252,8 +253,11 @@ public final class ScheduleHostGovernanceService {
         return fenced == null || !fenced.contains(hostId + "@" + hostLeaseEpoch);
     }
 
-    public Map<String, Object> reconcileDowntimeRecovery(String scheduleId, long nowMs) {
+    public Map<String, Object> reconcileDowntimeRecovery(String scheduleId, long nowMs) { return reconcileDowntimeRecovery(scheduleId, nowMs, null); }
+
+    public Map<String, Object> reconcileDowntimeRecovery(String scheduleId, long nowMs, io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyOverride) {
         long now = nowMs > 0L ? nowMs : System.currentTimeMillis();
+        io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService effectiveDuty = dutyOverride != null ? dutyOverride : this.dutyCircuitBreaker;
         synchronized (lock) {
             ScheduleRecord s = requireSchedule(scheduleId);
             List<Map<String, Object>> newlyRecorded = new ArrayList<Map<String, Object>>();
@@ -289,6 +293,7 @@ public final class ScheduleHostGovernanceService {
                     }
                     writeReviewRequired = true;
                 } else if (s.missedRunPolicy == MissedRunPolicy.CATCH_UP_ONCE) {
+                    if (effectiveDuty != null) { effectiveDuty.assertAllowedOrThrow(s.scheduleId, s.name, java.time.Instant.ofEpochMilli(now), false, null); }
                     for (int i = 0; i < missedTicks.size() - 1; i++) {
                         long tick = missedTicks.get(i).longValue();
                         String mk = s.scheduleId + ":missed:" + tick;
@@ -300,7 +305,6 @@ public final class ScheduleHostGovernanceService {
                         }
                     }
                     String catchUpKey = s.scheduleId + ":catchup:" + latestMissedTick;
-                    if (dutyCircuitBreaker != null) { dutyCircuitBreaker.assertAllowedOrThrow(s.scheduleId, s.name, java.time.Instant.ofEpochMilli(now), false, null); }
                     if (markTriggerKeyIfAbsentLocked(s.scheduleId, catchUpKey)) {
                         ScheduleRunRecord catchUp = buildRun(s, catchUpKey, LastRunStatus.CATCH_UP_ONCE, latestMissedTick, now, false,
                                 "Read-only catch-up executed once after " + missedTickCount + " missed tick(s)");
