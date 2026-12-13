@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { resolve } from "node:path"
 import React from "react"
@@ -117,6 +117,10 @@ function makeSidebarProps(overrides: Partial<LeftSidebarProps> = {}): LeftSideba
 }
 
 describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization & Bundle Diet", () => {
+  let prevLang = "zh-CN"
+  beforeEach(() => { prevLang = i18n.language || "zh-CN" })
+  afterEach(async () => { await i18n.changeLanguage(prevLang) })
+
   test("PaneStore manages multi-tab, horizontal split, ratio clamping, workspace reset, and pinned chat tab", () => {
     const store = createPaneStore("Chat")
     expect(store.getLayoutSnapshot().tabs).toHaveLength(1)

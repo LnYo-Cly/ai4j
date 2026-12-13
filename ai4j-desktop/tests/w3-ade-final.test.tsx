@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import React from "react"
@@ -42,6 +42,10 @@ function createMockTransport(
 }
 
 describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
+  let prevLang = "zh-CN"
+  beforeEach(() => { prevLang = i18n.language || "zh-CN" })
+  afterEach(async () => { await i18n.changeLanguage(prevLang) })
+
   test("nativeHaClient wires all existing + Track I routes with exact paths, payloads, and 404 fallback", async () => {
     const { transport, calls } = createMockTransport((method, path) => {
       if (path === "/harness/duty/status") return { ok: true, globalPaused: false, quietNow: false, openCircuitsCount: 0, policy: { globalMaxRunsPerDay: 50 }, globalUsageToday: { runs: 2, tokens: 1000, costUsd: 0.2 }, schedules: [] }

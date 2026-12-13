@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import React, { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -120,7 +120,9 @@ class MockNode {
 }
 
 let restoreDom: (() => void) | null = null
-afterEach(() => { restoreDom?.(); restoreDom = null })
+let prevLang = "zh-CN"
+beforeEach(() => { prevLang = i18n.language || "zh-CN" })
+afterEach(async () => { restoreDom?.(); restoreDom = null; await i18n.changeLanguage(prevLang) })
 
 function getReactProps(node: MockNode | null): Record<string, unknown> {
   if (!node) return {}

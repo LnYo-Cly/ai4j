@@ -152,6 +152,10 @@ jobs:
         working-directory: ai4j-desktop
         run: npm run typecheck
 
+      - name: Production Vite build
+        working-directory: ai4j-desktop
+        run: npm run build
+
       - name: Run desktop unit & regression tests
         working-directory: ai4j-desktop
         run: bun test tests/
@@ -159,10 +163,6 @@ jobs:
       - name: Run A2UI golden wire contract tests
         working-directory: ai4j-desktop
         run: npm run test:a2ui
-
-      - name: Production Vite build
-        working-directory: ai4j-desktop
-        run: npm run build
 
       - name: Enforce First-Paint Bundle Budget (dist/assets/index-*.js <= 680 kB raw / <= 210 kB gzip)
         working-directory: ai4j-desktop
@@ -438,7 +438,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -609,8 +609,8 @@ jobs:
         run: |
           set -euo pipefail
           EVIDENCE_DIR="${{ runner.temp }}/t29-stories-evidence"
-          mkdir -p "$EVIDENCE_DIR"
-          SERVER_LOG="${EVIDENCE_DIR}/t29-mock-server.log"
+          SERVER_LOG="${{ runner.temp }}/t29-mock-server.log"
+          rm -rf "$EVIDENCE_DIR"
 
           AI4J_T29_HOST=127.0.0.1 AI4J_T29_PORT=0 \
             node scripts/e2e/t29-stories/t29-mock-harness-server.mjs >"$SERVER_LOG" 2>&1 &
@@ -635,10 +635,13 @@ jobs:
           if [[ -z "$T29_URL" ]]; then
             echo "Timed out waiting for T29 mock Harness server ready banner:" >&2
             cat "$SERVER_LOG" >&2 || true
+            mkdir -p "$EVIDENCE_DIR"
+            cp "$SERVER_LOG" "${EVIDENCE_DIR}/t29-mock-server.log" || true
             exit 1
           fi
           echo "T29 mock Harness server ready at $T29_URL"
 
+          rm -rf "$EVIDENCE_DIR"
           set +e
           da run scripts/e2e/t29-stories \
             --var "base=${T29_URL}" \
@@ -650,6 +653,8 @@ jobs:
 
           if [[ "$EXIT_CODE" -ne 0 ]]; then
             da report "$EVIDENCE_DIR" -o "${EVIDENCE_DIR}/report.html" || true
+            mkdir -p "$EVIDENCE_DIR"
+            cp "$SERVER_LOG" "${EVIDENCE_DIR}/t29-mock-server.log" || true
             exit "$EXIT_CODE"
           fi
 
