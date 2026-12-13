@@ -396,7 +396,7 @@ public final class GovernanceReviewService {
         String submissionId = submission.getSubmissionId();
         boolean hasExecReview = hasExecutionReviews(ctx, submissionId);
         boolean hasConsents = hasConsents(ctx, submissionId);
-        boolean consentMode = contract.requiresContentPinnedConsent(task, submission)
+        boolean consentMode = FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission)
                 || hasExecReview || hasConsents;
 
         if (consentMode) {
@@ -414,7 +414,7 @@ public final class GovernanceReviewService {
                             "latest review verdict must be APPROVED before completion (got "
                                     + latestLegacy.getVerdict() + ")");
                 }
-                if (contract.requiresApprovedReview(task, submission)
+                if (FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
                         && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
                     throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
                             "an approved review is required before completion");
@@ -447,14 +447,14 @@ public final class GovernanceReviewService {
                         "latest review verdict must be APPROVED before completion (got "
                                 + latestLegacy.getVerdict() + ")");
             }
-            if (contract.requiresApprovedReview(task, submission)
+            if (FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
                     && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
                 throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
                         "an approved review is required before completion");
             }
         }
 
-        Set<String> requiredWitnesses = contract.requiredWitnessGates(task, submission);
+        Set<String> requiredWitnesses = FrozenTaskContract.effectiveRequiredWitnessGates(contract, task, submission);
         if (requiredWitnesses != null && !requiredWitnesses.isEmpty()) {
             for (String gateName : requiredWitnesses) {
                 String normalizedGate = HarnessSupport.trimToNull(gateName);
@@ -491,7 +491,7 @@ public final class GovernanceReviewService {
         String submissionId = submission.getSubmissionId();
         boolean hasExecReview = hasExecutionReviews(state, submissionId);
         boolean hasConsents = hasConsents(state, submissionId);
-        boolean consentMode = contract.requiresContentPinnedConsent(task, submission)
+        boolean consentMode = FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission)
                 || hasExecReview || hasConsents;
 
         if (consentMode) {
@@ -509,7 +509,7 @@ public final class GovernanceReviewService {
                             "latest review verdict must be APPROVED before completion (got "
                                     + latestLegacy.getVerdict() + ")");
                 }
-                if (contract.requiresApprovedReview(task, submission)
+                if (FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
                         && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
                     throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
                             "an approved review is required before completion");
@@ -542,14 +542,14 @@ public final class GovernanceReviewService {
                         "latest review verdict must be APPROVED before completion (got "
                                 + latestLegacy.getVerdict() + ")");
             }
-            if (contract.requiresApprovedReview(task, submission)
+            if (FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
                     && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
                 throw new HarnessValidationException(ERROR_GATE_UNSATISFIED,
                         "an approved review is required before completion");
             }
         }
 
-        Set<String> requiredWitnesses = contract.requiredWitnessGates(task, submission);
+        Set<String> requiredWitnesses = FrozenTaskContract.effectiveRequiredWitnessGates(contract, task, submission);
         if (requiredWitnesses != null && !requiredWitnesses.isEmpty()) {
             for (String gateName : requiredWitnesses) {
                 String normalizedGate = HarnessSupport.trimToNull(gateName);

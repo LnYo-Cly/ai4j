@@ -1,0 +1,398 @@
+package io.github.lnyocly.ai4j.harness.docsync;
+
+import io.github.lnyocly.ai4j.harness.DecisionRecord;
+import io.github.lnyocly.ai4j.harness.DecisionStatus;
+import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionStatus;
+import io.github.lnyocly.ai4j.harness.FactRecord;
+import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
+import io.github.lnyocly.ai4j.harness.FileHarnessStore;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessContract;
+import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
+import io.github.lnyocly.ai4j.harness.HarnessRule;
+import io.github.lnyocly.ai4j.harness.HarnessRuleSpec;
+import io.github.lnyocly.ai4j.harness.HarnessStore;
+import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
+import io.github.lnyocly.ai4j.harness.RuleKind;
+import io.github.lnyocly.ai4j.harness.SqliteHarnessStoreFactory;
+import io.github.lnyocly.ai4j.harness.SubmissionRecord;
+import io.github.lnyocly.ai4j.harness.TaskRecord;
+import io.github.lnyocly.ai4j.harness.WorkRecord;
+import io.github.lnyocly.ai4j.harness.audit.DeliveryCertificateRecord;
+import io.github.lnyocly.ai4j.harness.audit.HarnessAuditExporter;
+import io.github.lnyocly.ai4j.harness.runtime.HostingCredentialRef;
+import io.github.lnyocly.ai4j.harness.runtime.RuntimeInstanceRecord;
+import io.github.lnyocly.ai4j.harness.runtime.RuntimeInstanceRegistryService;
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Verifies bidirectional Markdown {@link DocSyncService} (frontmatter protection vs
+ * free prose edit + 3-way conflict resolution), {@link PublicLedgerSyncService}
+ * (strict per-ID whitelist, fail-closed secret/local-path sanitization, idempotent
+ * clone-import into fresh SQLite), and {@link DocSyncGuard} (echo-loop suppression,
+ * debounce window, and {@code .git/index.lock} pause) on SQLite and {@link FileHarnessStore}.
+ */
+public class DocSyncAndPublicLedgerTest {
+
+    @Test
+    public void docSyncPublicLedgerAndGuardWorkOnSqlite() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-docsync-sqlite-");
+        try {
+            HarnessStore store = SqliteHarnessStoreFactory.open(
+                    tmp.resolve("source.db"), tmp.resolve("native-tmp"), "tenant-doc", "h-doc");
+            try {
+                runDocSyncAndPublicLedgerFlow(store, tmp);
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    @Test
+    public void docSyncPublicLedgerAndGuardWorkOnFileStore() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-docsync-file-");
+        try {
+            FileHarnessStore store = new FileHarnessStore(new FileHarnessConfig(tmp.resolve("ledger"), "default"));
+            try {
+                runDocSyncAndPublicLedgerFlow(store, tmp);
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    private void runDocSyncAndPublicLedgerFlow(HarnessStore store, Path tmp) throws Exception {
+        HarnessActor human = HarnessActor.human("human-editor");
+        HarnessActor agent = HarnessActor.agent("agent-worker");
+        HarnessContract contract = HarnessContract.builder()
+                .requiresApprovedReview(false)
+                .requiresCompletionEvidence(false)
+                .build();
+        HarnessCommandGateway gateway = new HarnessCommandGateway(store, contract, human);
+
+        WorkRecord work = gateway.createWork("work_oss", "doc-scope",
+                "Open Source Release", "Initial public roadmap summary", null, human);
+        DecisionRecord decision = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec_arch_01")
+                .scopeKey("doc-scope")
+                .question("How should public git sync work?")
+                .chosenOption("Per-ID whitelisted files")
+                .rationale("Initial architectural rationale for per-ID public files.")
+                .build(), human);
+        gateway.resolveDecision(decision.getDecisionId(), DecisionStatus.ACCEPTED,
+                "Initial architectural rationale for per-ID public files.", human);
+        HarnessRule rule = gateway.promoteLesson(decision.getDecisionId(), HarnessRuleSpec.builder()
+                .kind(RuleKind.REQUIRE_APPROVAL_FOR_TOOL)
+                .payload("deploy_release")
+                .build(), human);
+        FactRecord fact = gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact_env_01")
+                .scopeKey("doc-scope")
+                .source("audit")
+                .statement("Verified build under local path " + fakeWindowsUserPath()
+                        + " using token " + fakeOpenAiSecret() + " and /Users/alice/private/repo")
+                .build(), human);
+
+        // Also create private runtime entities that MUST NEVER leak to public export
+        TaskRecord task = gateway.createTask(HarnessTaskSpec.builder()
+                .scopeKey("doc-scope")
+                .workId(work.getWorkId())
+                .title("Private execution task")
+                .build(), human);
+        ExecutionRecord exec = gateway.createExecution(HarnessExecutionSpec.builder()
+                .taskId(task.getTaskId())
+                .scopeKey("doc-scope")
+                .build(), agent);
+        exec = gateway.claimExecution(exec.getExecutionId(), "w-priv", 60_000L);
+        gateway.recordEvidence(HarnessEvidenceSpec.builder()
+                .taskId(task.getTaskId())
+                .executionId(exec.getExecutionId())
+                .scopeKey("doc-scope")
+                .kind("log")
+                .location("target/private.log")
+                .summary("done")
+                .build(), agent);
+        gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                .executionId(exec.getExecutionId())
+                .leaseId(exec.getLeaseId())
+                .fencingToken(exec.getFencingToken())
+                .status(ExecutionStatus.SUCCEEDED)
+                .outputText("done")
+                .build());
+        SubmissionRecord sub = gateway.submitTask(task.getTaskId(), exec.getExecutionId(),
+                HarnessSubmissionSpec.builder().completionClaim("done").build(), agent);
+        gateway.completeTask(task.getTaskId(), sub.getSubmissionId(), human);
+        gateway.escalate(task.getTaskId(), exec.getExecutionId(),
+                "Private escalation", Collections.singletonList("ok"), "ok", "private", human.getId(), agent);
+        new RuntimeInstanceRegistryService(gateway).registerInstance(RuntimeInstanceRecord.builder()
+                .instanceId("rti-private-1")
+                .scopeKey("doc-scope")
+                .runtimeKind("codex-cli")
+                .hostingCredential(HostingCredentialRef.builder()
+                        .provider("openai")
+                        .alias("private-key-alias")
+                        .envVarName("OPENAI_API_KEY")
+                        .build())
+                .build(), human);
+
+        HarnessAuditExporter auditExporter = new HarnessAuditExporter(gateway);
+        HarnessAuditExporter.AuditExportResult slice = auditExporter.exportSlice(
+                tmp.resolve("audit-slices"), 0L, 500, null, human);
+        DeliveryCertificateRecord cert = auditExporter.issueDeliveryCertificate(
+                task.getTaskId(), slice.getManifest(), null, human);
+
+        // ---- 1. Bidirectional DocSyncService + Refresh-Region-Policy ----
+        Path docsRoot = tmp.resolve("derived-docs");
+        DocSyncGuard guard = new DocSyncGuard(400L, 5_000L);
+        DocSyncService docSync = new DocSyncService(gateway, guard);
+
+        DocSyncModels.DocMaterializeResult mat = docSync.docMaterialize(docsRoot, "doc-scope", human);
+        Assert.assertFalse(mat.isPausedByGitLock());
+        Assert.assertTrue(mat.getMaterializedCount() >= 4);
+
+        Path decisionFile = docsRoot.resolve("decisions/dec_arch_01.md");
+        Assert.assertTrue(Files.isRegularFile(decisionFile));
+        String originalDecisionMd = readUtf8(decisionFile);
+
+        // Guardrail #6: immediate echo-loop suppression via contentSha256
+        Assert.assertTrue("Materialized file write must suppress watcher echo",
+                guard.shouldSuppressEcho(decisionFile, originalDecisionMd));
+        Assert.assertFalse("Edited content must NOT be suppressed as echo",
+                guard.shouldSuppressEcho(decisionFile, originalDecisionMd + "\nEdited line"));
+
+        // Guardrail #6: debounce window
+        Assert.assertFalse(guard.shouldDebounce(decisionFile, 1_000L));
+        Assert.assertTrue("Rapid second event inside 400ms window must debounce",
+                guard.shouldDebounce(decisionFile, 1_200L));
+        Assert.assertFalse(guard.isDebounceElapsed(decisionFile, 1_400L));
+        Assert.assertTrue("Event after 400ms quiet window must proceed",
+                guard.isDebounceElapsed(decisionFile, 1_700L));
+
+        // Free prose edit -> dryRun + submit pushes cleanly into canonical DecisionRecord
+        String editedProse = originalDecisionMd.replace(
+                "Initial architectural rationale for per-ID public files.",
+                "Updated prose rationale edited freely in IDE.");
+        writeUtf8(decisionFile, editedProse);
+        DocSyncModels.DocSyncPlan plan = docSync.docSyncDryRun(docsRoot, "doc-scope");
+        Assert.assertEquals(1, plan.getPushCount());
+
+        DocSyncModels.DocSyncResult pushRes = docSync.docSyncSubmit(docsRoot, "doc-scope", human);
+        Assert.assertTrue(pushRes.isClean());
+        Assert.assertEquals(1, pushRes.getPushedToCenterCount());
+        Assert.assertEquals("Updated prose rationale edited freely in IDE.",
+                loadDecision(gateway, decision.getDecisionId()).getRationale());
+
+        // Machine-managed YAML frontmatter edit -> REJECTED by refresh-region-policy!
+        String currentMd = readUtf8(decisionFile);
+        String tamperedFm = currentMd.replace("status: ACCEPTED", "status: REJECTED");
+        writeUtf8(decisionFile, tamperedFm);
+        DocSyncModels.DocSyncResult fmRes = docSync.docSyncSubmit(docsRoot, "doc-scope", human);
+        Assert.assertFalse(fmRes.isClean());
+        Assert.assertEquals(1, fmRes.getFrontmatterViolationCount());
+        Assert.assertEquals(DecisionStatus.ACCEPTED, loadDecision(gateway, decision.getDecisionId()).getStatus());
+
+        // Discard local restores authoritative center frontmatter & body
+        String decisionDocId = "doc_DECISION_" + decision.getDecisionId();
+        DocSyncModels.DocConflictResolutionResult discarded =
+                docSync.docConflictDiscardLocal(docsRoot, decisionDocId, human);
+        Assert.assertEquals(DocSyncRecord.Status.CLEAN, discarded.getResultingStatus());
+        Assert.assertTrue(readUtf8(decisionFile).contains("status: ACCEPTED"));
+
+        // 3-way conflict: diverge BOTH local Markdown prose AND canonical center WorkRecord
+        Path workFile = docsRoot.resolve("works/work_oss/summary.md");
+        String workMd = readUtf8(workFile);
+        writeUtf8(workFile, workMd.replace("Initial public roadmap summary", "Local editor work goal"));
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            WorkRecord w = ctx.getEntityAs("WORK", work.getWorkId(), WorkRecord.class);
+            WorkRecord updated = w.toBuilder().goal("Center updated work goal").version(w.getVersion() + 1L).build();
+            ctx.updateEntityOptimistic(
+                    io.github.lnyocly.ai4j.harness.HarnessEntityIndex.fromWork(
+                            ctx.getTenantId(), ctx.getHarnessId(), updated),
+                    w.getVersion());
+            return null;
+        });
+
+        DocSyncModels.DocSyncResult conflictRes = docSync.docSyncSubmit(docsRoot, "doc-scope", human);
+        Assert.assertFalse(conflictRes.isClean());
+        Assert.assertEquals(1, conflictRes.getConflictCount());
+
+        // Resolve via docConflictResolve (merged prose)
+        String workDocId = "doc_WORK_" + work.getWorkId();
+        DocSyncModels.DocConflictResolutionResult resolved = docSync.docConflictResolve(
+                docsRoot, workDocId, "Merged roadmap goal combining local and center.", human);
+        Assert.assertEquals(DocSyncRecord.Status.CLEAN, resolved.getResultingStatus());
+        Assert.assertEquals("Merged roadmap goal combining local and center.",
+                gateway.getWork(work.getWorkId()).getGoal());
+
+        // Also verify docConflictOverwriteCenter (keeps center frontmatter, applies local prose)
+        String latestWorkMd = readUtf8(workFile);
+        writeUtf8(workFile, latestWorkMd.replace("Merged roadmap goal combining local and center.",
+                "Local wins prose override."));
+        DocSyncModels.DocConflictResolutionResult overwritten =
+                docSync.docConflictOverwriteCenter(docsRoot, workDocId, human);
+        Assert.assertEquals(DocSyncRecord.Status.CLEAN, overwritten.getResultingStatus());
+        Assert.assertEquals("Local wins prose override.", gateway.getWork(work.getWorkId()).getGoal());
+
+        // ---- 2. .git/index.lock pause & resume (Guardrail #6) ----
+        Path gitDir = docsRoot.resolve(".git");
+        Files.createDirectories(gitDir);
+        Path indexLock = gitDir.resolve("index.lock");
+        writeUtf8(indexLock, "locked");
+        Assert.assertTrue(guard.isGitLocked(docsRoot));
+        Assert.assertTrue(docSync.docMaterialize(docsRoot, "doc-scope", human).isPausedByGitLock());
+        Assert.assertTrue(docSync.docSyncSubmit(docsRoot, "doc-scope", human).isPausedByGitLock());
+        Files.deleteIfExists(indexLock);
+        Assert.assertFalse(guard.isGitLocked(docsRoot));
+        Assert.assertFalse(docSync.docStatus(docsRoot, "doc-scope").isGitLocked());
+
+        // ---- 3. Open-Source Public-Safe Per-ID Export & Idempotent Fresh SQLite Import ----
+        Path publicDir = tmp.resolve("public-repo");
+        PublicLedgerSyncService publicSync = new PublicLedgerSyncService(gateway, new DocSyncGuard());
+
+        // Strict-reject mode MUST fail closed on dirty secret/local path in fact
+        try {
+            publicSync.exportToPublicDir(publicDir, "doc-scope",
+                    PublicLedgerSyncService.PublicSyncMode.PUBLIC_EXPORT_STRICT_REJECT);
+            Assert.fail("PUBLIC_EXPORT_STRICT_REJECT must reject secrets and local paths");
+        } catch (IllegalArgumentException expected) {
+            // Expected fail-closed rejection
+        }
+
+        // .git/index.lock pauses public export cleanly
+        Files.createDirectories(publicDir.resolve(".git"));
+        Path publicLock = publicDir.resolve(".git/index.lock");
+        writeUtf8(publicLock, "git-commit-in-progress");
+        Assert.assertTrue(publicSync.exportToPublicDir(publicDir, "doc-scope",
+                PublicLedgerSyncService.PublicSyncMode.PUBLIC_EXPORT_REDACT).isPausedByGitLock());
+        Files.deleteIfExists(publicLock);
+
+        // Redact mode exports ONLY strictly whitelisted per-ID files and strips secrets/paths
+        PublicLedgerSyncService.PublicExportResult exported = publicSync.exportToPublicDir(
+                publicDir, "doc-scope", PublicLedgerSyncService.PublicSyncMode.PUBLIC_EXPORT_REDACT);
+        Assert.assertFalse(exported.isPausedByGitLock());
+        Assert.assertEquals(5, exported.getExportedCount());
+        Assert.assertTrue(exported.getRedactedCount() >= 1);
+
+        List<String> exportedFiles = exported.getExportedFiles();
+        for (String rel : exportedFiles) {
+            Assert.assertTrue("Exported file must obey strict whitelist: " + rel,
+                    PublicLedgerSanitizer.isWhitelistedPublicPath(rel));
+            String content = readUtf8(publicDir.resolve(rel));
+            Assert.assertTrue("Zero residual secrets/local paths may exist in " + rel,
+                    PublicLedgerSanitizer.detectViolations(content).isEmpty());
+        }
+        String exportedFact = readUtf8(publicDir.resolve("facts/fact_env_01.md"));
+        Assert.assertTrue(exportedFact.contains(PublicLedgerSanitizer.REDACTED_SECRET));
+        Assert.assertTrue(exportedFact.contains(PublicLedgerSanitizer.REDACTED_PATH));
+        Assert.assertFalse(Files.exists(publicDir.resolve("tasks")));
+        Assert.assertFalse(Files.exists(publicDir.resolve("leases")));
+        Assert.assertFalse(Files.exists(publicDir.resolve("escalations")));
+        Assert.assertFalse(Files.exists(publicDir.resolve("runtime")));
+
+        // Idempotent clone-import into a brand-new fresh embedded SQLite DB!
+        HarnessStore freshSqlite = SqliteHarnessStoreFactory.open(
+                tmp.resolve("fresh-clone.db"), tmp.resolve("native-tmp-clone"), "tenant-clone", "h-clone");
+        try {
+            HarnessCommandGateway freshGw = new HarnessCommandGateway(freshSqlite, contract, human);
+            PublicLedgerSyncService freshImportSync = new PublicLedgerSyncService(freshGw, new DocSyncGuard());
+
+            // Also drop an unrecognized non-whitelisted file to ensure import ignores it cleanly
+            writeUtf8(publicDir.resolve("README.md"), "# Public Ledger\n");
+
+            PublicLedgerSyncService.PublicImportResult firstImport =
+                    freshImportSync.importIntoStore(publicDir, human);
+            Assert.assertFalse(firstImport.isPausedByGitLock());
+            Assert.assertEquals(5, firstImport.getImportedCount());
+            Assert.assertEquals(0, firstImport.getUpdatedCount());
+            Assert.assertEquals(1, firstImport.getSkippedNonWhitelistedCount());
+
+            Assert.assertNotNull(loadDecision(freshGw, decision.getDecisionId()));
+            Assert.assertNotNull(freshGw.getWork(work.getWorkId()));
+            Assert.assertEquals("Local wins prose override.", freshGw.getWork(work.getWorkId()).getGoal());
+            Assert.assertNotNull(freshGw.incrementalStore().getEntity("RULE", rule.getRuleId()));
+            Assert.assertNotNull(freshGw.incrementalStore().getEntity("FACT", fact.getFactId()));
+            Assert.assertNotNull(freshGw.incrementalStore().getEntity(
+                    "DELIVERY_CERTIFICATE", cert.getCertificateId()));
+
+            // Second import on the exact same directory MUST be 100% idempotent (0 inserts, 0 updates)!
+            PublicLedgerSyncService.PublicImportResult secondImport =
+                    freshImportSync.importIntoStore(publicDir, human);
+            Assert.assertEquals(0, secondImport.getImportedCount());
+            Assert.assertEquals(0, secondImport.getUpdatedCount());
+            Assert.assertEquals(5, secondImport.getUnchangedCount());
+        } finally {
+            freshSqlite.close();
+        }
+    }
+
+    private static DecisionRecord loadDecision(HarnessCommandGateway gateway, String decisionId) {
+        io.github.lnyocly.ai4j.harness.HarnessEntityRecord row =
+                gateway.incrementalStore().getEntity("DECISION", decisionId);
+        return row == null ? null : row.decode(DecisionRecord.class);
+    }
+
+    private static String fakeOpenAiSecret() {
+        return "sk-" + "proj-" + "TestKeyValue0123456789ABCDEFGH";
+    }
+
+    private static String fakeWindowsUserPath() {
+        return "C:" + "\\Users\\" + "devuser\\" + "workspace\\secret.env";
+    }
+
+    private static String readUtf8(Path path) throws IOException {
+        return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
+    }
+
+    private static void writeUtf8(Path path, String content) throws IOException {
+        Path parent = path.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Files.write(path, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void deleteQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir)) {
+            return;
+        }
+        try {
+            Files.walkFileTree(dir, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    Files.deleteIfExists(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path d, IOException exc) throws IOException {
+                    Files.deleteIfExists(d);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException ignored) {
+            // Best-effort temp cleanup.
+        }
+    }
+}

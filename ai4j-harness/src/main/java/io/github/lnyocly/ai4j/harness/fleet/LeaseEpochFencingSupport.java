@@ -7,12 +7,14 @@ import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
 import io.github.lnyocly.ai4j.harness.HarnessProvenance;
-import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.LeaseRecord;
@@ -108,16 +110,22 @@ public final class LeaseEpochFencingSupport {
                 ? request.getIdempotencyKey().trim()
                 : compositeEventKey(executionId, Math.max(0L, presentedEpoch), sourceEventId);
 
-        HarnessState snapshot = gateway.getState();
-        if (snapshot.getIdempotency().get(dedupKey) != null) {
-            ExecutionRecord existing = snapshot.getExecutions().get(executionId);
-            if (existing != null) {
-                return existing.copy();
+        final ExecutionRecord[] dedupExisting = new ExecutionRecord[1];
+        EpochAssessment assessment = gateway.incrementalStore().inReadTransaction(ctx -> {
+            if (ctx.getIdempotencyTarget(dedupKey) != null) {
+                ExecutionRecord existing = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_EXECUTION, executionId, ExecutionRecord.class);
+                if (existing != null) {
+                    dedupExisting[0] = existing.copy();
+                    return null;
+                }
             }
+            return assessLeaseEpoch(ctx, executionId, outcome.getLeaseId(), presentedEpoch);
+        });
+        if (dedupExisting[0] != null) {
+            return dedupExisting[0];
         }
-
-        EpochAssessment assessment = assessLeaseEpoch(snapshot, executionId, outcome.getLeaseId(), presentedEpoch);
-        if (assessment.fenced) {
+        if (assessment != null && assessment.fenced) {
             FencedWriteRecord archived = archiveOutcomeWrite(gateway, assessment, nodeId, presentedEpoch, sourceEventId, outcome);
             String ownerSuffix = archived.getCurrentOwnerNodeId() != null ? " (owner: " + archived.getCurrentOwnerNodeId() + ")" : "";
             throw new LeaseEpochFencedException(archived,
@@ -128,7 +136,8 @@ public final class LeaseEpochFencingSupport {
         try {
             persisted = gateway.persistExecutionOutcome(outcome);
         } catch (HarnessConflictException ex) {
-            EpochAssessment retry = assessLeaseEpoch(gateway.getState(), executionId, outcome.getLeaseId(), presentedEpoch);
+            EpochAssessment retry = gateway.incrementalStore().inReadTransaction(
+                    ctx -> assessLeaseEpoch(ctx, executionId, outcome.getLeaseId(), presentedEpoch));
             if (retry.fenced || isFencingErrorCode(ex.getErrorCode()) || isFencingMessage(ex.getMessage())) {
                 throw new LeaseEpochFencedException(
                         archiveOutcomeWrite(gateway, retry, nodeId, presentedEpoch, sourceEventId, outcome), ex.getMessage());
@@ -136,12 +145,9 @@ public final class LeaseEpochFencingSupport {
             throw ex;
         }
 
-        HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<Void>() {
-            @Override
-            public Void apply(HarnessState state) {
-                state.getIdempotency().put(dedupKey, executionId + ":" + persisted.getVersion());
-                return null;
-            }
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            ctx.putIdempotency(dedupKey, executionId + ":" + persisted.getVersion());
+            return null;
         });
         return persisted;
     }
@@ -174,53 +180,54 @@ public final class LeaseEpochFencingSupport {
             final String compositeKey = compositeEventKey(execId, leaseEpoch, srcId);
             final String normalizedKind = normalizeKind(evt.getKind());
 
-            EpochAssessment assessment = assessLeaseEpoch(gateway.getState(), execId, evt.getLeaseId(), leaseEpoch);
+            EpochAssessment assessment = gateway.incrementalStore().inReadTransaction(
+                    ctx -> assessLeaseEpoch(ctx, execId, evt.getLeaseId(), leaseEpoch));
             if (assessment.fenced) {
                 fencedRecords.add(archiveFencedWrite(gateway, assessment, nodeId, "fleet-worker:" + nodeId,
                         normalizedKind, leaseEpoch, srcId, evt.getSummary(), buildEventPayloadMap(evt, compositeKey)));
                 continue;
             }
 
-            Boolean appended = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<Boolean>() {
-                @Override
-                public Boolean apply(HarnessState state) {
-                    if (state.getIdempotency().containsKey(compositeKey)) {
-                        return Boolean.FALSE;
-                    }
-                    long now = evt.getOccurredAtEpochMs() > 0L ? evt.getOccurredAtEpochMs() : HarnessSupport.now();
-                    ExecutionRecord exec = state.getExecutions().get(execId);
-                    String taskId = HarnessSupport.trimToNull(evt.getTaskId()) != null
-                            ? evt.getTaskId().trim() : (exec == null ? null : exec.getTaskId());
-                    String targetRef;
-                    if (KIND_EVIDENCE.equals(normalizedKind)) {
-                        String evidenceId = HarnessSupport.valueOrGenerated(null, "ev_edge_");
-                        String evKind = evt.getPayload() != null && evt.getPayload().get("evidenceKind") != null
-                                ? String.valueOf(evt.getPayload().get("evidenceKind")) : "edge_evidence";
-                        state.getEvidence().put(evidenceId, EvidenceRecord.builder()
-                                .evidenceId(evidenceId).scopeKey(exec == null ? null : exec.getScopeKey())
-                                .taskId(taskId).executionId(execId).kind(evKind)
-                                .location(evt.getDetail()).summary(evt.getSummary()).contentRef(compositeKey)
-                                .createdAtEpochMs(now)
-                                .provenance(HarnessProvenance.builder().actor(actor).executionId(execId)
-                                        .sourceType("edge_offline_sync").sourceId(srcId).recordedAtEpochMs(now).build())
-                                .build());
-                        targetRef = evidenceId;
-                    } else {
-                        targetRef = HarnessSupport.valueOrGenerated(null, "prog_edge_");
-                    }
-                    state.getIdempotency().put(compositeKey, targetRef);
-                    Map<String, Object> payload = buildEventPayloadMap(evt, compositeKey);
-                    payload.put("taskId", taskId);
-                    payload.put("targetRef", targetRef);
-                    state.getEvents().add(HarnessEventRecord.builder()
-                            .seq(nextEventSequence(state)).eventId(HarnessSupport.valueOrGenerated(null, "evt_"))
-                            .harnessId(state.getHarnessId()).entityType("EXECUTION").entityId(execId)
-                            .eventType(KIND_EVIDENCE.equals(normalizedKind)
-                                    ? "execution.evidence_synced" : "execution.progress_synced")
-                            .writerEpoch(leaseEpoch).actor(actor.getId()).idempotencyKey(compositeKey)
-                            .timestampEpochMs(now).payload(payload).build());
-                    return Boolean.TRUE;
+            Boolean appended = gateway.incrementalStore().inWriteTransaction(ctx -> {
+                if (ctx.getIdempotencyTarget(compositeKey) != null) {
+                    return Boolean.FALSE;
                 }
+                long now = evt.getOccurredAtEpochMs() > 0L ? evt.getOccurredAtEpochMs() : HarnessSupport.now();
+                ExecutionRecord exec = ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION, execId, ExecutionRecord.class);
+                String taskId = HarnessSupport.trimToNull(evt.getTaskId()) != null
+                        ? evt.getTaskId().trim() : (exec == null ? null : exec.getTaskId());
+                String targetRef;
+                if (KIND_EVIDENCE.equals(normalizedKind)) {
+                    String evidenceId = HarnessSupport.valueOrGenerated(null, "ev_edge_");
+                    String evKind = evt.getPayload() != null && evt.getPayload().get("evidenceKind") != null
+                            ? String.valueOf(evt.getPayload().get("evidenceKind")) : "edge_evidence";
+                    EvidenceRecord evidence = EvidenceRecord.builder()
+                            .evidenceId(evidenceId).scopeKey(exec == null ? null : exec.getScopeKey())
+                            .taskId(taskId).executionId(execId).kind(evKind)
+                            .location(evt.getDetail()).summary(evt.getSummary()).contentRef(compositeKey)
+                            .createdAtEpochMs(now)
+                            .provenance(HarnessProvenance.builder().actor(actor).executionId(execId)
+                                    .sourceType("edge_offline_sync").sourceId(srcId).recordedAtEpochMs(now).build())
+                            .build();
+                    ctx.insertEntity(HarnessEntityIndex.fromEvidence(ctx.getTenantId(), ctx.getHarnessId(), evidence));
+                    targetRef = evidenceId;
+                } else {
+                    targetRef = HarnessSupport.valueOrGenerated(null, "prog_edge_");
+                }
+                ctx.putIdempotency(compositeKey, targetRef);
+                Map<String, Object> payload = buildEventPayloadMap(evt, compositeKey);
+                payload.put("taskId", taskId);
+                payload.put("targetRef", targetRef);
+                ctx.appendEvent(
+                        KIND_EVIDENCE.equals(normalizedKind) ? "execution.evidence_synced" : "execution.progress_synced",
+                        HarnessEntityIndex.TYPE_EXECUTION,
+                        execId,
+                        exec == null ? 1L : Math.max(1L, exec.getVersion()),
+                        actor.getId(),
+                        payload,
+                        null,
+                        compositeKey);
+                return Boolean.TRUE;
             });
             if (Boolean.TRUE.equals(appended)) {
                 acceptedKeys.add(compositeKey);
@@ -289,7 +296,11 @@ public final class LeaseEpochFencingSupport {
     public static List<FencedWriteRecord> listFencedHistory(HarnessCommandGateway gateway, String executionId) {
         List<FencedWriteRecord> out = new ArrayList<FencedWriteRecord>();
         String filter = HarnessSupport.trimToNull(executionId);
-        for (CheckpointRecord cp : gateway.getState().getCheckpoints().values()) {
+        List<HarnessEntityRecord> rows = filter != null
+                ? gateway.incrementalStore().listEntitiesByExecution(HarnessEntityIndex.TYPE_CHECKPOINT, filter)
+                : gateway.incrementalStore().listEntitiesByType(HarnessEntityIndex.TYPE_CHECKPOINT, null, null);
+        for (HarnessEntityRecord row : rows) {
+            CheckpointRecord cp = row == null ? null : row.decode(CheckpointRecord.class);
             if (cp == null || cp.getState() == null || !Boolean.TRUE.equals(cp.getState().get(ARCHIVE_MARKER))) {
                 continue;
             }
@@ -310,11 +321,22 @@ public final class LeaseEpochFencingSupport {
     public static List<HarnessEventRecord> listSyncedExecutionEvents(HarnessCommandGateway gateway, String executionId) {
         String filter = HarnessSupport.requireText(executionId, "executionId");
         List<HarnessEventRecord> out = new ArrayList<HarnessEventRecord>();
-        for (HarnessEventRecord evt : gateway.getState().getEvents()) {
-            if (evt != null && filter.equals(evt.getEntityId())
-                    && ("execution.progress_synced".equals(evt.getEventType())
-                    || "execution.evidence_synced".equals(evt.getEventType()))) {
-                out.add(evt.copy());
+        long cursor = 0L;
+        while (true) {
+            List<HarnessEventRecord> batch = gateway.eventsSince(cursor, 500);
+            if (batch == null || batch.isEmpty()) {
+                break;
+            }
+            for (HarnessEventRecord evt : batch) {
+                if (evt != null && filter.equals(evt.getEntityId())
+                        && ("execution.progress_synced".equals(evt.getEventType())
+                        || "execution.evidence_synced".equals(evt.getEventType()))) {
+                    out.add(evt.copy());
+                }
+            }
+            cursor = batch.get(batch.size() - 1).getSeq();
+            if (batch.size() < 500) {
+                break;
             }
         }
         return out;
@@ -344,40 +366,41 @@ public final class LeaseEpochFencingSupport {
                                                         final Map<String, Object> payload) {
         final String dedupArchiveKey = FENCED_KEY_PREFIX + assessment.executionId + ":"
                 + staleLeaseEpoch + ":" + kind + ":" + sourceEventId;
-        FencedWriteRecord record = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<FencedWriteRecord>() {
-            @Override
-            public FencedWriteRecord apply(HarnessState state) {
-                String existingArchiveId = state.getIdempotency().get(dedupArchiveKey);
-                if (existingArchiveId != null && state.getCheckpoints().get(existingArchiveId) != null) {
-                    return fromCheckpoint(state.getCheckpoints().get(existingArchiveId));
+        FencedWriteRecord record = gateway.incrementalStore().inWriteTransaction(ctx -> {
+            String existingArchiveId = ctx.getIdempotencyTarget(dedupArchiveKey);
+            if (existingArchiveId != null) {
+                CheckpointRecord existing = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_CHECKPOINT, existingArchiveId, CheckpointRecord.class);
+                if (existing != null) {
+                    return fromCheckpoint(existing);
                 }
-                long now = HarnessSupport.now();
-                String archiveId = HarnessSupport.valueOrGenerated(null, "fenced_");
-                Map<String, Object> cpState = new LinkedHashMap<String, Object>();
-                cpState.put(ARCHIVE_MARKER, Boolean.TRUE);
-                cpState.put("archiveId", archiveId);
-                cpState.put("errorCode", FleetCenterService.ERROR_EPOCH_FENCED);
-                cpState.put("httpStatus", Integer.valueOf(HTTP_STATUS_CONFLICT));
-                cpState.put("kind", kind);
-                cpState.put("nodeId", nodeId);
-                cpState.put("workerId", workerId);
-                cpState.put("staleLeaseEpoch", Long.valueOf(staleLeaseEpoch));
-                cpState.put("currentLeaseEpoch", Long.valueOf(assessment.currentLeaseEpoch));
-                cpState.put("currentOwnerNodeId", assessment.currentOwnerNodeId);
-                cpState.put("currentOwnerWorkerId", assessment.currentOwnerWorkerId);
-                cpState.put("sourceEventId", sourceEventId);
-                cpState.put("localWorkPreserved", Boolean.TRUE);
-                cpState.put("payload", payload == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(payload));
-
-                CheckpointRecord archived = CheckpointRecord.builder()
-                        .checkpointId(archiveId).executionId(assessment.executionId).taskId(assessment.taskId)
-                        .summary(summary == null ? ("Fenced " + kind + " from epoch " + staleLeaseEpoch) : summary)
-                        .createdAtEpochMs(now).state(cpState).build();
-                // Archive under historical checkpoints ONLY — never overwrite execution.checkpointId or active state.
-                state.getCheckpoints().put(archiveId, archived);
-                state.getIdempotency().put(dedupArchiveKey, archiveId);
-                return fromCheckpoint(archived);
             }
+            long now = HarnessSupport.now();
+            String archiveId = HarnessSupport.valueOrGenerated(null, "fenced_");
+            Map<String, Object> cpState = new LinkedHashMap<String, Object>();
+            cpState.put(ARCHIVE_MARKER, Boolean.TRUE);
+            cpState.put("archiveId", archiveId);
+            cpState.put("errorCode", FleetCenterService.ERROR_EPOCH_FENCED);
+            cpState.put("httpStatus", Integer.valueOf(HTTP_STATUS_CONFLICT));
+            cpState.put("kind", kind);
+            cpState.put("nodeId", nodeId);
+            cpState.put("workerId", workerId);
+            cpState.put("staleLeaseEpoch", Long.valueOf(staleLeaseEpoch));
+            cpState.put("currentLeaseEpoch", Long.valueOf(assessment.currentLeaseEpoch));
+            cpState.put("currentOwnerNodeId", assessment.currentOwnerNodeId);
+            cpState.put("currentOwnerWorkerId", assessment.currentOwnerWorkerId);
+            cpState.put("sourceEventId", sourceEventId);
+            cpState.put("localWorkPreserved", Boolean.TRUE);
+            cpState.put("payload", payload == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(payload));
+
+            CheckpointRecord archived = CheckpointRecord.builder()
+                    .checkpointId(archiveId).executionId(assessment.executionId).taskId(assessment.taskId)
+                    .summary(summary == null ? ("Fenced " + kind + " from epoch " + staleLeaseEpoch) : summary)
+                    .createdAtEpochMs(now).state(cpState).build();
+            // Archive under historical checkpoints ONLY — never overwrite execution.checkpointId or active state.
+            ctx.insertEntity(HarnessEntityIndex.fromCheckpoint(ctx.getTenantId(), ctx.getHarnessId(), archived));
+            ctx.putIdempotency(dedupArchiveKey, archiveId);
+            return fromCheckpoint(archived);
         });
         gateway.recordEvent("fleet.fenced_write_archived", assessment.executionId,
                 HarnessSupport.mapOf("archiveId", record.getArchiveId(), "errorCode", FleetCenterService.ERROR_EPOCH_FENCED,
@@ -390,9 +413,9 @@ public final class LeaseEpochFencingSupport {
         return record;
     }
 
-    private static EpochAssessment assessLeaseEpoch(HarnessState state, String executionId,
+    private static EpochAssessment assessLeaseEpoch(HarnessIncrementalStore.ReadContext ctx, String executionId,
                                                     String presentedLeaseId, long presentedEpoch) {
-        ExecutionRecord exec = state.getExecutions().get(executionId);
+        ExecutionRecord exec = ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION, executionId, ExecutionRecord.class);
         long maxEpoch = exec == null ? 0L : exec.getFencingToken();
         String ownerNode = exec == null ? null : exec.getAssignedNodeId();
         String ownerWorker = exec == null ? null : exec.getWorkerId();
@@ -400,7 +423,7 @@ public final class LeaseEpochFencingSupport {
         long latestLeaseEpoch = 0L;
         String latestLeaseId = null;
 
-        for (LeaseRecord lease : state.getLeases().values()) {
+        for (LeaseRecord lease : ctx.listLeasesByExecution(executionId)) {
             if (lease != null && executionId.equals(lease.getExecutionId())) {
                 if (lease.getFencingToken() >= maxEpoch) {
                     maxEpoch = lease.getFencingToken();
@@ -415,7 +438,8 @@ public final class LeaseEpochFencingSupport {
             }
         }
         boolean fencedByOrphan = false;
-        for (OrphanHandoffExport export : state.getOrphanExports().values()) {
+        for (HarnessEntityRecord row : ctx.listEntitiesByExecution(HarnessEntityIndex.TYPE_ORPHAN_EXPORT, executionId)) {
+            OrphanHandoffExport export = row == null ? null : row.decode(OrphanHandoffExport.class);
             if (export != null && executionId.equals(export.getExecutionId())) {
                 if (export.getTakenOverByNodeId() != null) ownerNode = export.getTakenOverByNodeId();
                 if (export.getTakenOverByWorkerId() != null) ownerWorker = export.getTakenOverByWorkerId();
@@ -485,16 +509,7 @@ public final class LeaseEpochFencingSupport {
     }
 
     private static long latestSeq(HarnessCommandGateway gateway) {
-        List<HarnessEventRecord> events = gateway.getState().getEvents();
-        return (events == null || events.isEmpty()) ? 0L : events.get(events.size() - 1).getSeq();
-    }
-
-    private static long nextEventSequence(HarnessState state) {
-        long max = 0L;
-        for (HarnessEventRecord e : state.getEvents()) {
-            if (e != null && e.getSeq() > max) max = e.getSeq();
-        }
-        return max + 1L;
+        return gateway.incrementalStore().inReadTransaction(HarnessIncrementalStore.ReadContext::currentHeadSeq);
     }
 
     @SuppressWarnings("unchecked")

@@ -18,44 +18,73 @@ public final class HarnessEntityIndex {
 
     public static final String TYPE_TASK = "TASK";
     public static final String TYPE_EXECUTION = "EXECUTION";
-    static final String TYPE_FACT = "FACT";
-    static final String TYPE_DECISION = "DECISION";
-    static final String TYPE_EVIDENCE = "EVIDENCE";
-    static final String TYPE_CHECKPOINT = "CHECKPOINT";
+    public static final String TYPE_FACT = "FACT";
+    public static final String TYPE_DECISION = "DECISION";
+    public static final String TYPE_EVIDENCE = "EVIDENCE";
+    public static final String TYPE_CHECKPOINT = "CHECKPOINT";
     public static final String TYPE_WAIT = "WAIT";
-    static final String TYPE_WAKEUP = "WAKEUP";
+    public static final String TYPE_WAKEUP = "WAKEUP";
     public static final String TYPE_SESSION_LEASE = "SESSION_LEASE";
-    static final String TYPE_GATE = "GATE";
-    static final String TYPE_ACCEPTANCE = "ACCEPTANCE";
+    public static final String TYPE_GATE = "GATE";
+    public static final String TYPE_ACCEPTANCE = "ACCEPTANCE";
     public static final String TYPE_SUBMISSION = "SUBMISSION";
-    static final String TYPE_REVIEW = "REVIEW";
-    static final String TYPE_EXECUTION_REVIEW = "EXECUTION_REVIEW";
-    static final String TYPE_CONSENT = "CONSENT";
-    static final String TYPE_ESCALATION = "ESCALATION";
-    static final String TYPE_READ_SET = "READ_SET";
-    static final String TYPE_GATE_RUN = "GATE_RUN";
-    static final String TYPE_STEER = "STEER";
-    static final String TYPE_HANDOFF = "HANDOFF";
+    public static final String TYPE_REVIEW = "REVIEW";
+    public static final String TYPE_EXECUTION_REVIEW = "EXECUTION_REVIEW";
+    public static final String TYPE_CONSENT = "CONSENT";
+    public static final String TYPE_ESCALATION = "ESCALATION";
+    public static final String TYPE_READ_SET = "READ_SET";
+    public static final String TYPE_GATE_RUN = "GATE_RUN";
+    public static final String TYPE_STEER = "STEER";
+    public static final String TYPE_HANDOFF = "HANDOFF";
     public static final String TYPE_AGENT_BLUEPRINT = "AGENT_BLUEPRINT";
     public static final String TYPE_SQUAD_PACKAGE = "SQUAD_PACKAGE";
-    static final String TYPE_SQUAD_RUN = "SQUAD_RUN";
-    static final String TYPE_TYPED_ARTIFACT = "TYPED_ARTIFACT";
-    static final String TYPE_TODO = "TODO";
+    public static final String TYPE_SQUAD_RUN = "SQUAD_RUN";
+    public static final String TYPE_TYPED_ARTIFACT = "TYPED_ARTIFACT";
+    public static final String TYPE_TODO = "TODO";
     public static final String TYPE_WORK = "WORK";
-    static final String TYPE_SCHEDULE = "SCHEDULE";
-    static final String TYPE_SCHEDULE_RUN = "SCHEDULE_RUN";
-    static final String TYPE_ORPHAN_EXPORT = "ORPHAN_EXPORT";
-    static final String TYPE_TOOL_INVOCATION = "TOOL_INVOCATION";
-    static final String TYPE_RULE = "RULE";
+    public static final String TYPE_SCHEDULE = "SCHEDULE";
+    public static final String TYPE_SCHEDULE_RUN = "SCHEDULE_RUN";
+    public static final String TYPE_ORPHAN_EXPORT = "ORPHAN_EXPORT";
+    public static final String TYPE_TOOL_INVOCATION = "TOOL_INVOCATION";
+    public static final String TYPE_RULE = "RULE";
     public static final String TYPE_DECISIONS_PROVIDER = "DECISIONS_PROVIDER";
     public static final String TYPE_DECISIONS_SETTINGS = "DECISIONS_SETTINGS";
     public static final String TYPE_DELEGATED_TOKEN = "DELEGATED_TOKEN";
-    static final String TYPE_SESSION = "SESSION";
-    static final String TYPE_IDEMPOTENCY = "IDEMPOTENCY";
+    public static final String TYPE_CONTINUATION_PACKET = "CONTINUATION_PACKET";
+    public static final String TYPE_RUNTIME_INSTANCE = "RUNTIME_INSTANCE";
+    public static final String TYPE_DOSSIER_SLOT = "DOSSIER_SLOT";
+    public static final String TYPE_DELIVERY_CERTIFICATE = "DELIVERY_CERTIFICATE";
+    public static final String TYPE_DOC_SYNC_RECORD = "DOC_SYNC_RECORD";
+    public static final String TYPE_SESSION = "SESSION";
+    public static final String TYPE_IDEMPOTENCY = "IDEMPOTENCY";
 
-    static final String TYPE_RELATION = "RELATION";
-    static final String TYPE_LEASE = "LEASE";
-    static final String TYPE_FLEET_NODE = "FLEET_NODE";
+    public static final String TYPE_RELATION = "RELATION";
+    public static final String TYPE_LEASE = "LEASE";
+    public static final String TYPE_FLEET_NODE = "FLEET_NODE";
+
+    public static boolean isExtensionEntityType(String entityType) {
+        return TYPE_CONTINUATION_PACKET.equals(entityType)
+                || TYPE_RUNTIME_INSTANCE.equals(entityType)
+                || TYPE_DOSSIER_SLOT.equals(entityType)
+                || TYPE_DELIVERY_CERTIFICATE.equals(entityType)
+                || TYPE_DOC_SYNC_RECORD.equals(entityType);
+    }
+
+    public static HarnessEntityRecord fromExtension(String tenantId,
+                                                    String harnessId,
+                                                    String entityType,
+                                                    String entityId,
+                                                    long version,
+                                                    String scopeKey,
+                                                    String taskId,
+                                                    String executionId,
+                                                    String refId,
+                                                    String status,
+                                                    long updatedAtEpochMs,
+                                                    Object payload) {
+        return record(tenantId, harnessId, entityType, entityId, Math.max(1L, version),
+                scopeKey, taskId, executionId, refId, status, updatedAtEpochMs, payload);
+    }
 
     private HarnessEntityIndex() {
     }
@@ -78,27 +107,27 @@ public final class HarnessEntityIndex {
                 enumName(r.getStatus()), r.getUpdatedAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromFact(String tenantId, String harnessId, FactRecord r) {
+    public static HarnessEntityRecord fromFact(String tenantId, String harnessId, FactRecord r) {
         return record(tenantId, harnessId, TYPE_FACT, r.getFactId(), Math.max(1L, r.getVersion()),
                 r.getScopeKey(), r.getTaskId(), null, r.getFactTypeId(),
                 r.isValid() ? "VALID" : "INVALIDATED",
                 Math.max(r.getCreatedAtEpochMs(), r.getInvalidatedAtEpochMs()), r);
     }
 
-    static HarnessEntityRecord fromDecision(String tenantId, String harnessId, DecisionRecord r) {
+    public static HarnessEntityRecord fromDecision(String tenantId, String harnessId, DecisionRecord r) {
         return record(tenantId, harnessId, TYPE_DECISION, r.getDecisionId(), Math.max(1L, r.getVersion()),
                 r.getScopeKey(), r.getTaskId(), null, enumName(r.getReckonStatus()),
                 enumName(r.getStatus()),
                 Math.max(r.getCreatedAtEpochMs(), Math.max(r.getResolvedAtEpochMs(), r.getAmendedAtEpochMs())), r);
     }
 
-    static HarnessEntityRecord fromEvidence(String tenantId, String harnessId, EvidenceRecord r) {
+    public static HarnessEntityRecord fromEvidence(String tenantId, String harnessId, EvidenceRecord r) {
         return record(tenantId, harnessId, TYPE_EVIDENCE, r.getEvidenceId(), 1L,
                 r.getScopeKey(), r.getTaskId(), r.getExecutionId(), r.getContentRef(),
                 "RECORDED", r.getCreatedAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromCheckpoint(String tenantId, String harnessId, CheckpointRecord r) {
+    public static HarnessEntityRecord fromCheckpoint(String tenantId, String harnessId, CheckpointRecord r) {
         return record(tenantId, harnessId, TYPE_CHECKPOINT, r.getCheckpointId(), 1L,
                 null, r.getTaskId(), r.getExecutionId(), r.getSessionId(),
                 "RECORDED", r.getCreatedAtEpochMs(), r);
@@ -225,7 +254,7 @@ public final class HarnessEntityIndex {
                 enumName(r.getStatus()), Math.max(r.getCreatedAtEpochMs(), r.getUpdatedAtEpochMs()), r);
     }
 
-    static HarnessEntityRecord fromWork(String tenantId, String harnessId, WorkRecord r) {
+    public static HarnessEntityRecord fromWork(String tenantId, String harnessId, WorkRecord r) {
         return record(tenantId, harnessId, TYPE_WORK, r.getWorkId(), Math.max(1L, r.getVersion()),
                 r.getScopeKey(), null, null, null,
                 enumName(r.getStatus()), Math.max(r.getCreatedAtEpochMs(), r.getUpdatedAtEpochMs()), r);
@@ -244,7 +273,7 @@ public final class HarnessEntityIndex {
                 enumName(r.getStatus()), Math.max(r.getCreatedAtEpochMs(), r.getFinishedAtEpochMs()), r);
     }
 
-    static HarnessEntityRecord fromOrphanExport(String tenantId, String harnessId, OrphanHandoffExport r) {
+    public static HarnessEntityRecord fromOrphanExport(String tenantId, String harnessId, OrphanHandoffExport r) {
         return record(tenantId, harnessId, TYPE_ORPHAN_EXPORT, r.getExportId(), 1L,
                 r.getScopeKey(), r.getTaskId(), r.getExecutionId(), r.getPreviousNodeId(),
                 enumName(r.getStatus()), Math.max(r.getExportedAtEpochMs(), r.getTakenOverAtEpochMs()), r);
@@ -256,7 +285,7 @@ public final class HarnessEntityIndex {
                 enumName(r.getStatus()), r.getUpdatedAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromRule(String tenantId, String harnessId, HarnessRule r) {
+    public static HarnessEntityRecord fromRule(String tenantId, String harnessId, HarnessRule r) {
         return record(tenantId, harnessId, TYPE_RULE, r.getRuleId(), 1L,
                 r.getScopeKey(), null, null, r.getDecisionId(),
                 r.isEnabled() ? "ENABLED" : "REVOKED",
@@ -497,6 +526,14 @@ public final class HarnessEntityIndex {
         }
         for (DelegatedExecutionTokenRecord r : state.getDelegatedTokens().values()) {
             if (r != null && r.getTokenId() != null) put(result, fromDelegatedToken(tenantId, harnessId, r));
+        }
+        for (HarnessEntityRecord ext : state.getExtensionEntities().values()) {
+            if (ext != null && ext.getEntityType() != null && ext.getEntityId() != null) {
+                HarnessEntityRecord copy = ext.copy();
+                if (copy.getTenantId() == null) copy.setTenantId(tenantId);
+                if (copy.getHarnessId() == null) copy.setHarnessId(harnessId);
+                put(result, copy);
+            }
         }
         for (Map.Entry<String, AgentSessionSnapshot> entry : state.getSessions().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null) {

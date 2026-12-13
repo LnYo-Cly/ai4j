@@ -568,7 +568,8 @@ public final class HarnessProjectionEngine {
     Set<String> effectiveRequiredChecks(HarnessIncrementalStore.ReadContext ctx,
                                         TaskRecord task,
                                         SubmissionRecord submission) {
-        Set<String> required = normalizedChecks(contract.requiredAcceptanceChecks(task, submission));
+        Set<String> required = normalizedChecks(
+                FrozenTaskContract.effectiveRequiredAcceptanceChecks(contract, task, submission));
         if (task == null || ctx == null) {
             return required;
         }
@@ -592,7 +593,8 @@ public final class HarnessProjectionEngine {
     Set<String> effectiveRequiredChecks(HarnessState state,
                                         TaskRecord task,
                                         SubmissionRecord submission) {
-        Set<String> required = normalizedChecks(contract.requiredAcceptanceChecks(task, submission));
+        Set<String> required = normalizedChecks(
+                FrozenTaskContract.effectiveRequiredAcceptanceChecks(contract, task, submission));
         if (task == null) {
             return required;
         }
@@ -1147,6 +1149,13 @@ public final class HarnessProjectionEngine {
                     DecisionsSettingsRecord.SINGLETON_ENTITY_ID, 1L, mode, settings.getUpdatedAtEpochMs(), settings));
         }
         HarnessEntityIndex.extractDelegatedTokens(hid, state, result);
+        for (HarnessEntityRecord ext : state.getExtensionEntities().values()) {
+            if (ext != null && ext.getEntityType() != null && ext.getEntityId() != null) {
+                HarnessEntityRecord copy = ext.copy();
+                if (copy.getHarnessId() == null) copy.setHarnessId(hid);
+                putEntity(result, copy);
+            }
+        }
         for (Map.Entry<String, AgentSessionSnapshot> entry : state.getSessions().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null) {
                 long updatedAt = entry.getValue().getMetadata() == null ? 0L : entry.getValue().getMetadata().getUpdatedAtEpochMs();
@@ -1432,6 +1441,9 @@ public final class HarnessProjectionEngine {
                 if (r != null) { r.ensureDefaults(); state.setDecisionsSettings(r); return true; }
             } else if (HarnessEntityIndex.TYPE_DELEGATED_TOKEN.equals(type)) {
                 return HarnessEntityIndex.applyDelegatedToken(state, id, json);
+            } else if (HarnessEntityIndex.isExtensionEntityType(type)) {
+                state.getExtensionEntities().put(type + ":" + id, entity.copy());
+                return true;
             } else if ("SESSION".equals(type)) {
                 AgentSessionSnapshot r = HarnessJson.fromJson(json, AgentSessionSnapshot.class);
                 if (r != null) { state.getSessions().put(id, r); return true; }
@@ -1535,6 +1547,11 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("decisions.provider.")) return HarnessEntityIndex.TYPE_DECISIONS_PROVIDER;
         if (lower.startsWith("decisions.settings.")) return HarnessEntityIndex.TYPE_DECISIONS_SETTINGS;
         if (lower.startsWith("delegation.token.")) return HarnessEntityIndex.TYPE_DELEGATED_TOKEN;
+        if (lower.startsWith("continuation.")) return HarnessEntityIndex.TYPE_CONTINUATION_PACKET;
+        if (lower.startsWith("runtime.instance.")) return HarnessEntityIndex.TYPE_RUNTIME_INSTANCE;
+        if (lower.startsWith("dossier.")) return HarnessEntityIndex.TYPE_DOSSIER_SLOT;
+        if (lower.startsWith("audit.certificate.")) return HarnessEntityIndex.TYPE_DELIVERY_CERTIFICATE;
+        if (lower.startsWith("docsync.")) return HarnessEntityIndex.TYPE_DOC_SYNC_RECORD;
         if (lower.startsWith("decisions.point.") || "decision_point_evaluated".equals(lower)) return "DECISION_POINT";
         if (lower.startsWith("decisions.gate.")) return "PROPOSAL_GATE";
         if (lower.startsWith("session.lease")) return "SESSION_LEASE";

@@ -859,7 +859,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                                 .message("applied")
                                 .build();
                     }
-                });
+                }).withComputedFacets();
     }
 
     @Override

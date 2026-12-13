@@ -34,6 +34,7 @@ public class TaskRecord {
     private int priority;
     private HarnessBudgetPolicy budgetPolicy;
     private HarnessBudgetUsage budgetUsage;
+    private FrozenTaskContract frozenContract;
     private String createdBy;
     private long createdAtEpochMs;
     private long updatedAtEpochMs;

@@ -111,6 +111,8 @@ public class HarnessState {
     @Builder.Default
     private Map<String, DelegatedExecutionTokenRecord> delegatedTokens = new LinkedHashMap<String, DelegatedExecutionTokenRecord>();
     @Builder.Default
+    private Map<String, HarnessEntityRecord> extensionEntities = new LinkedHashMap<String, HarnessEntityRecord>();
+    @Builder.Default
     private Map<String, String> idempotency = new LinkedHashMap<String, String>();
     @Builder.Default
     private List<HarnessEventRecord> events = new ArrayList<HarnessEventRecord>();
@@ -171,6 +173,7 @@ public class HarnessState {
         if (decisionsProviders == null) decisionsProviders = new LinkedHashMap<String, DecisionsProviderRecord>();
         if (decisionsSettings != null) decisionsSettings.ensureDefaults();
         if (delegatedTokens == null) delegatedTokens = new LinkedHashMap<String, DelegatedExecutionTokenRecord>();
+        if (extensionEntities == null) extensionEntities = new LinkedHashMap<String, HarnessEntityRecord>();
         if (idempotency == null) idempotency = new LinkedHashMap<String, String>();
         if (events == null) events = new ArrayList<HarnessEventRecord>();
     }
