@@ -310,6 +310,12 @@ public class HarnessScheduleHostService {
                     missedTicks.add(Long.valueOf(cursor));
                     cursor += s.intervalMs;
                 }
+                if (cursor <= now) {
+                    long latestAligned = now - ((now - s.lastScheduledTickAt) % s.intervalMs);
+                    if (!missedTicks.contains(Long.valueOf(latestAligned))) {
+                        missedTicks.set(missedTicks.size() - 1, Long.valueOf(latestAligned));
+                    }
+                }
                 missedTickCount = missedTicks.size();
                 long latestTick = missedTicks.get(missedTicks.size() - 1).longValue();
                 if (s.writeCapable) {

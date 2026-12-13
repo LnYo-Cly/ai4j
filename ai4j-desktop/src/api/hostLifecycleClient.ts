@@ -233,6 +233,36 @@ export async function invokeInstallStandaloneServiceDescriptor(
   })
 }
 
+export async function invokeHideMainWindowToTray(): Promise<boolean> {
+  const invoke = getTauriInvoke()
+  if (!invoke) return false
+  await invoke<void>("hide_main_window_to_tray")
+  return true
+}
+
+export async function invokeConfirmFullQuit(): Promise<boolean> {
+  const invoke = getTauriInvoke()
+  if (!invoke) return false
+  await invoke<void>("confirm_full_quit")
+  return true
+}
+
+export async function syncLocalDaemonTokenHandshake(
+  client: Pick<DesktopDaemonClient, "getTarget" | "setTarget">,
+): Promise<HostLifecycleMode | null> {
+  if (!hasTauriIpc() || client.getTarget?.().isLocal === false) return null
+  const discovered = await invokeDiscoverStandaloneDaemonLock()
+  if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
+    client.setTarget?.(discovered.lock.url, discovered.authToken)
+    return discovered.lock.mode
+  }
+  const nativeInfo = await invokeGetDaemonInfoWithToken()
+  if (nativeInfo?.url && nativeInfo.authToken) {
+    client.setTarget?.(nativeInfo.url, nativeInfo.authToken)
+  }
+  return nativeInfo?.lifecycleMode ?? null
+}
+
 export function isDaemonAuthMismatchError(err: unknown): boolean {
   if (err instanceof HttpStatusError && err.status === 401) return true
   if (err && typeof err === "object" && "status" in err && (err as { status?: number }).status === 401) return true
@@ -290,9 +320,11 @@ export function stopGovernedScheduleRun(
 export async function fetchQuitImpactSummary(
   client: Pick<DesktopDaemonClient, "request">,
   fallbackMode: HostLifecycleMode = "desktop_managed",
+  locale: "zh-CN" | "en" = "zh-CN",
 ): Promise<QuitImpactSummary> {
   const nativeSummary = await invokeGetQuitImpactSummary().catch(() => null)
   if (nativeSummary) return nativeSummary
+  const isEn = locale === "en"
   if (fallbackMode === "standalone_local_service") {
     return {
       mode: "standalone_local_service",
@@ -302,7 +334,9 @@ export async function fetchQuitImpactSummary(
       enabledScheduleCount: 0,
       impactedSchedules: [],
       recommendedAction: "safe_quit_detached",
-      summaryMessage: "当前由本机独立服务托管，退出桌面端不会停止后台守护进程与定时巡检。",
+      summaryMessage: isEn
+        ? "Running as a detached standalone service. Quitting the desktop app will not stop the background daemon or scheduled tasks."
+        : "当前由本机独立服务托管，退出桌面端不会停止后台守护进程与定时巡检。",
     }
   }
   const res = await client.request<{
@@ -327,7 +361,11 @@ export async function fetchQuitImpactSummary(
     impactedSchedules: impacted,
     recommendedAction: hasImpact ? "hide_to_tray" : "confirm_quit",
     summaryMessage: hasImpact
-      ? `完全退出将中断 ${activeRunCount} 个运行中任务，并使 ${enabledScheduleCount} 个已启用定时任务离线。`
-      : "完全退出将停止桌面托管的本机守护进程。",
+      ? (isEn
+        ? `Full quit will stop ${activeRunCount} active run(s) and take ${enabledScheduleCount} enabled schedule(s) offline.`
+        : `完全退出将中断 ${activeRunCount} 个运行中任务，并使 ${enabledScheduleCount} 个已启用定时任务离线。`)
+      : (isEn
+        ? "Full quit will stop the desktop-managed local daemon."
+        : "完全退出将停止桌面托管的本机守护进程。"),
   }
 }

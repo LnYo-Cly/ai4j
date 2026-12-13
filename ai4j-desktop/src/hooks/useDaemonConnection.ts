@@ -70,6 +70,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
   const [quitImpact, setQuitImpact] = useState<QuitImpactSummary | null>(null)
   const [hasPairedDeviceToken, setHasPairedDeviceToken] = useState(() => client.hasPairedDeviceToken())
   const hostLifecycleModeRef = useLatestRef(hostLifecycleMode)
+  const manualTokenOverrideRef = useRef<string | null>(null)
   const bootReconnectTimerRef = useRef<number | null>(null)
   const bootReconnectAttemptRef = useRef(0)
   const unsubSseRef = useRef<(() => void) | null>(null)
@@ -127,7 +128,8 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
         }, (message) => showToast(tRef.current("mobile.pairingFailed", { message })))
       }
       await client.ensureTauriDaemonReady()
-      if (hasTauriIpc()) {
+      const isLocalTarget = client.getTarget?.().isLocal !== false
+      if (hasTauriIpc() && isLocalTarget && !manualTokenOverrideRef.current) {
         const discovered = await invokeDiscoverStandaloneDaemonLock()
         if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
           client.setTarget?.(discovered.lock.url, discovered.authToken)
@@ -240,13 +242,21 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
 
   const recoverTokenHandshake = useCallback(async (manualToken?: string) => {
     const trimmed = manualToken?.trim()
+    const target = client.getTarget?.()
+    const isLocalTarget = target?.isLocal !== false
     if (trimmed) {
-      client.setDeviceToken?.(trimmed)
+      manualTokenOverrideRef.current = trimmed
+      if (isLocalTarget) {
+        client.setDeviceToken?.(trimmed)
+      } else if (target?.baseUrl) {
+        client.setTarget?.(target.baseUrl, trimmed)
+      }
       setAuthMismatch(null)
       await connectDaemon()
       return
     }
-    if (hasTauriIpc()) {
+    manualTokenOverrideRef.current = null
+    if (hasTauriIpc() && isLocalTarget) {
       const discovered = await invokeDiscoverStandaloneDaemonLock()
       if (discovered?.lock?.url && discovered.authToken) {
         client.setTarget?.(discovered.lock.url, discovered.authToken)

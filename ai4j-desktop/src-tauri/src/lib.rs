@@ -118,13 +118,22 @@ impl DaemonProcessState {
     ) -> Result<(), String> {
         let ai4j_dir = standalone_service::default_ai4j_dir()?;
         standalone_service::save_lifecycle_mode(&ai4j_dir, mode)?;
+        self.apply_lifecycle_mode_preference(mode);
+        Ok(())
+    }
+
+    /// Update the configured lifecycle mode preference without falsifying `guard.detached`
+    /// for an already-running process (`guard.detached` is strictly owned by `start()`).
+    pub(crate) fn apply_lifecycle_mode_preference(
+        &self,
+        mode: standalone_service::HostLifecycleMode,
+    ) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.lifecycle_mode = mode;
-            if mode == standalone_service::HostLifecycleMode::StandaloneLocalService {
-                guard.detached = true;
+            if guard.child.is_some() {
+                guard.detached = false;
             }
         }
-        Ok(())
     }
 
     pub fn start(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
@@ -355,15 +364,13 @@ impl DaemonProcessState {
     }
 
     /// Invoked when the desktop application exits.
+    /// Terminates only a currently running desktop-managed child process;
     /// NEVER kills a detached `standalone_local_service` daemon.
     pub fn stop_for_desktop_exit(&self) {
         let should_stop = self
             .inner
             .lock()
-            .map(|g| {
-                g.lifecycle_mode == standalone_service::HostLifecycleMode::DesktopManaged
-                    && !g.detached
-            })
+            .map(|g| !g.detached && g.child.is_some())
             .unwrap_or(false);
         if should_stop {
             self.stop_managed_child();
@@ -1066,12 +1073,32 @@ fn get_quit_impact_summary(
     } else {
         (0, Vec::new())
     };
+    let effective_mode = if info.detached {
+        standalone_service::HostLifecycleMode::StandaloneLocalService
+    } else if info.running {
+        standalone_service::HostLifecycleMode::DesktopManaged
+    } else {
+        info.lifecycle_mode
+    };
     standalone_service::build_quit_impact_summary(
-        info.lifecycle_mode,
+        effective_mode,
         info.running,
         active_run_count,
         impacted_schedules,
     )
+}
+
+#[tauri::command]
+fn hide_main_window_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn confirm_full_quit(app: AppHandle, state: State<'_, DaemonProcessState>) -> Result<(), String> {
+    mark_quitting();
+    state.stop_for_desktop_exit();
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1371,6 +1398,8 @@ pub fn run() {
             get_host_lifecycle_mode,
             set_host_lifecycle_mode,
             get_quit_impact_summary,
+            hide_main_window_to_tray,
+            confirm_full_quit,
             install_standalone_service_descriptor,
             discover_standalone_daemon_lock,
             window_minimize,
@@ -1517,5 +1546,61 @@ mod tests {
         let guard = state.inner.lock().expect("lock");
         assert!(guard.ready, "detached standalone service must not be stopped on desktop exit");
         assert!(guard.detached);
+    }
+
+    #[test]
+    fn switching_mode_preference_never_orphans_running_managed_child_on_exit() {
+        let state = DaemonProcessState::new();
+        #[cfg(target_os = "windows")]
+        let child = {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "ping -n 30 127.0.0.1 >nul"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            cmd.spawn().expect("spawn dummy managed child")
+        };
+        #[cfg(not(target_os = "windows"))]
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn dummy managed child");
+        let child_pid = child.id();
+
+        {
+            let mut guard = state.inner.lock().expect("lock");
+            guard.lifecycle_mode = standalone_service::HostLifecycleMode::DesktopManaged;
+            guard.detached = false;
+            guard.child = Some(child);
+            guard.ready = true;
+        }
+
+        // Toggle DesktopManaged -> StandaloneLocalService -> DesktopManaged
+        state.apply_lifecycle_mode_preference(
+            standalone_service::HostLifecycleMode::StandaloneLocalService,
+        );
+        {
+            let guard = state.inner.lock().expect("lock");
+            assert!(
+                !guard.detached,
+                "toggling mode preference must NOT mark a running managed child as detached"
+            );
+        }
+        state.apply_lifecycle_mode_preference(
+            standalone_service::HostLifecycleMode::DesktopManaged,
+        );
+        state.stop_for_desktop_exit();
+
+        let guard = state.inner.lock().expect("lock");
+        assert!(guard.child.is_none(), "managed child handle must be reaped");
+        assert!(!guard.ready);
+        assert!(
+            !standalone_service::is_pid_alive(child_pid),
+            "managed child process must be terminated on desktop exit"
+        );
     }
 }

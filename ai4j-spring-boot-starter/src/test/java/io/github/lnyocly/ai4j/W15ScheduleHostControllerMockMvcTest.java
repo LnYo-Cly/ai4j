@@ -290,6 +290,49 @@ public class W15ScheduleHostControllerMockMvcTest {
     }
 
     @Test
+    public void downtimeOver64IntervalsFastForwardsAndFiresCatchUpOnceOnlyOnce() throws Exception {
+        long t0 = 1_760_000_000_000L;
+        long intervalMs = 60_000L;
+        registerHostViaHttp(ownerToken, "host-long", "本机独立服务", "standalone_local_service", true, t0);
+        upsertScheduleViaHttp(ownerToken, "sched-long", "长离线只读巡检", intervalMs, "host-long", "CATCH_UP_ONCE", false, t0);
+
+        // Simulate 100 missed intervals (> MAX_RECOVERY_TICKS = 64)
+        long recoveryMs = t0 + 100L * intervalMs + 5_000L;
+        Map<String, Object> recBody1 = Collections.<String, Object>singletonMap("nowMs", Long.valueOf(recoveryMs));
+        MvcResult r1 = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/schedules/sched-long/reconcile")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(recBody1)))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Assert.assertEquals(Boolean.TRUE, HarnessJson.parseMap(r1.getResponse().getContentAsString()).get("catchUpTriggered"));
+
+        // Second reconcile immediately afterwards MUST NOT trigger another CATCH_UP_ONCE
+        Map<String, Object> recBody2 = Collections.<String, Object>singletonMap("nowMs", Long.valueOf(recoveryMs + 1_000L));
+        MvcResult r2 = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/schedules/sched-long/reconcile")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(recBody2)))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Assert.assertEquals(Boolean.FALSE, HarnessJson.parseMap(r2.getResponse().getContentAsString()).get("catchUpTriggered"));
+
+        MvcResult runsRes = mockMvc.perform(MockMvcRequestBuilders.get("/api/harness/schedules/sched-long/runs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> runs = (List<Map<String, Object>>) HarnessJson.parseMap(runsRes.getResponse().getContentAsString()).get("runs");
+        int catchUpRuns = 0;
+        for (Map<String, Object> run : runs) {
+            if ("CATCH_UP_ONCE".equals(run.get("status"))) {
+                catchUpRuns++;
+            }
+        }
+        Assert.assertEquals("Long downtime (>64 intervals) must trigger CATCH_UP_ONCE at most once", 1, catchUpRuns);
+    }
+
+    @Test
     public void standaloneAutoConfigurationWiresControllerAndRespectsOptInProperty() {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(

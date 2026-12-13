@@ -277,6 +277,33 @@ public class W15StandaloneHostAndMissedRunTest {
         Assert.assertEquals(Integer.valueOf(1), runsResp.payload.get("count"));
     }
 
+    @Test
+    public void hostOfflineDiskReloadAndHeartbeatRecoveryPreservesRealLocationLabel() {
+        long t0 = 1_760_000_000_000L;
+        ScheduleHostGovernanceService svc1 = new ScheduleHostGovernanceService(tempDir);
+        svc1.registerHost("host-srv", "研发服务器", "remote_server", true, t0, 30_000L, 90_000L);
+        svc1.upsertSchedule("sched-persist", "持久化巡检", 60_000L, "0 * * * *", "host-srv",
+                ScheduleHostGovernanceService.MissedRunPolicy.MARK_MISSED, false, t0);
+
+        // Mark offline (persists to disk while offline)
+        svc1.markHostOffline("host-srv");
+
+        // Reload fresh instance from disk and recover host via heartbeat
+        ScheduleHostGovernanceService svc2 = new ScheduleHostGovernanceService(tempDir);
+        long tRecover = t0 + 120_000L;
+        svc2.recordHeartbeat("host-srv", tRecover);
+
+        Map<String, Object> overview = svc2.getHostHealthOverview(tRecover + 1_000L);
+        Assert.assertEquals("WATCHING", overview.get("watchState"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> hosts = (List<Map<String, Object>>) overview.get("hosts");
+        Assert.assertEquals("ONLINE", hosts.get(0).get("hostHealthStatus"));
+        Assert.assertEquals("由研发服务器运行", hosts.get(0).get("locationLabel"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> schedules = (List<Map<String, Object>>) overview.get("schedules");
+        Assert.assertEquals("由研发服务器运行", schedules.get(0).get("hostLocationLabel"));
+    }
+
     private static final class HttpResult {
         final int status;
         final String body;

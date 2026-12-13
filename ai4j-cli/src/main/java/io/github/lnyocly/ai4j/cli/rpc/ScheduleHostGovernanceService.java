@@ -54,6 +54,20 @@ public final class ScheduleHostGovernanceService {
         public boolean authorized, manuallyOffline;
         public long lastHeartbeatAt, unknownAfterMs, offlineAfterMs;
 
+        Map<String, Object> toPersistedMap() {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("hostId", hostId);
+            m.put("displayName", displayName);
+            m.put("hostKind", hostKind);
+            m.put("locationLabel", locationLabel);
+            m.put("authorized", Boolean.valueOf(authorized));
+            m.put("lastHeartbeatAt", Long.valueOf(lastHeartbeatAt));
+            m.put("unknownAfterMs", Long.valueOf(unknownAfterMs));
+            m.put("offlineAfterMs", Long.valueOf(offlineAfterMs));
+            m.put("manuallyOffline", Boolean.valueOf(manuallyOffline));
+            return m;
+        }
+
         Map<String, Object> toView(long nowMs) {
             HostHealthStatus health = evaluateHostHealth(this, nowMs);
             Map<String, Object> m = new LinkedHashMap<String, Object>();
@@ -669,7 +683,7 @@ public final class ScheduleHostGovernanceService {
             Map<String, Object> root = new LinkedHashMap<String, Object>();
             List<Map<String, Object>> hostList = new ArrayList<Map<String, Object>>();
             long now = System.currentTimeMillis();
-            for (HostRecord h : hosts.values()) { hostList.add(h.toView(now)); }
+            for (HostRecord h : hosts.values()) { hostList.add(h.toPersistedMap()); }
             List<Map<String, Object>> schedList = new ArrayList<Map<String, Object>>();
             for (ScheduleRecord s : schedules.values()) { schedList.add(buildScheduleViewLocked(s, now)); }
             Map<String, Object> runsMap = new LinkedHashMap<String, Object>();
@@ -698,7 +712,10 @@ public final class ScheduleHostGovernanceService {
                     if (h.hostId == null) { continue; }
                     h.displayName = item.path("displayName").asText(h.hostId);
                     h.hostKind = normalizeHostKind(item.path("hostKind").asText(null));
-                    h.locationLabel = item.path("locationLabel").asText(defaultLocationLabel(h.hostKind, h.displayName));
+                    String persistedLoc = trimToNull(item.path("locationLabel").asText(null));
+                    h.locationLabel = (persistedLoc == null || "未在值守".equals(persistedLoc))
+                            ? defaultLocationLabel(h.hostKind, h.displayName)
+                            : persistedLoc;
                     h.authorized = item.path("authorized").asBoolean(true);
                     h.lastHeartbeatAt = item.path("lastHeartbeatAt").asLong(0L);
                     h.unknownAfterMs = item.path("unknownAfterMs").asLong(DEFAULT_UNKNOWN_AFTER_MS);

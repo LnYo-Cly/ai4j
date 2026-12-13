@@ -2,9 +2,10 @@ import { AlertTriangle, ArrowRightLeft, FileCode2, Pause, Play, RefreshCw, Serve
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import {
-  fetchHostHealth, fetchQuitImpactSummary, fetchScheduleRuns, hasTauriIpc, invokeGetHostLifecycleMode,
-  invokeInstallStandaloneServiceDescriptor, invokeSetHostLifecycleMode, isDaemonAuthMismatchError,
-  migrateScheduleHost, pauseGovernedSchedule, reconcileScheduleDowntime, resumeGovernedSchedule, stopGovernedScheduleRun,
+  fetchHostHealth, fetchQuitImpactSummary, fetchScheduleRuns, hasTauriIpc, invokeConfirmFullQuit,
+  invokeGetHostLifecycleMode, invokeHideMainWindowToTray, invokeInstallStandaloneServiceDescriptor,
+  invokeSetHostLifecycleMode, isDaemonAuthMismatchError, migrateScheduleHost, pauseGovernedSchedule,
+  reconcileScheduleDowntime, resumeGovernedSchedule, stopGovernedScheduleRun, syncLocalDaemonTokenHandshake,
   type HostHealthOverview, type HostHealthStatus, type HostLifecycleConfig, type HostLifecycleMode,
   type InstalledServiceDescriptor, type LastRunStatus, type QuitImpactSummary,
   type ScheduleEnabledStatus, type ScheduleGovernanceItem, type ScheduleRunsResponse,
@@ -69,7 +70,6 @@ export function HostLifecyclePanel({
   initialLifecycleConfig = null,
 }: HostLifecyclePanelProps) {
   const copy = useMemo(() => getHostLifecycleCopy(activeLocale), [activeLocale])
-  const [lifecycleConfig, setLifecycleConfig] = useState<HostLifecycleConfig | null>(initialLifecycleConfig)
   const [mode, setMode] = useState<HostLifecycleMode>(initialLifecycleConfig?.mode ?? "desktop_managed")
   const [overview, setOverview] = useState<HostHealthOverview | null>(initialOverview)
   const [loading, setLoading] = useState(false)
@@ -79,15 +79,19 @@ export function HostLifecyclePanel({
   const [descriptor, setDescriptor] = useState<InstalledServiceDescriptor | null>(
     initialLifecycleConfig?.descriptorPreview ?? null,
   )
-
   const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null)
   const [runsData, setRunsData] = useState<ScheduleRunsResponse | null>(null)
   const [runsLoading, setRunsLoading] = useState(false)
-
   const [migrateTargetSchedule, setMigrateTargetSchedule] = useState<ScheduleGovernanceItem | null>(null)
   const [migrateHostId, setMigrateHostId] = useState<string>("")
   const [quitDialogOpen, setQuitDialogOpen] = useState(false)
   const [quitSummary, setQuitSummary] = useState<QuitImpactSummary | null>(null)
+
+  const runBusy = async (key: string, fn: () => Promise<void>) => {
+    setBusyKey(key)
+    setErrorMsg(null)
+    try { await fn() } catch (err) { setErrorMsg(toErrMsg(err)) } finally { setBusyKey(null) }
+  }
 
   const loadAll = useCallback(async () => {
     if (!connected) return
@@ -99,16 +103,13 @@ export function HostLifecyclePanel({
         fetchHostHealth(client),
       ])
       if (cfg) {
-        setLifecycleConfig(cfg)
         setMode(cfg.mode)
         setDescriptor(cfg.descriptorPreview)
       }
       setOverview(health)
       setAuthMismatch(false)
     } catch (err) {
-      if (isDaemonAuthMismatchError(err)) {
-        setAuthMismatch(true)
-      }
+      if (isDaemonAuthMismatchError(err)) setAuthMismatch(true)
       setErrorMsg(toErrMsg(err))
     } finally {
       setLoading(false)
@@ -116,111 +117,48 @@ export function HostLifecyclePanel({
   }, [client, connected])
 
   useEffect(() => {
-    if (!initialOverview && connected) {
-      void loadAll()
-    }
+    if (!initialOverview && connected) void loadAll()
   }, [connected, initialOverview, loadAll])
 
-  const handleModeChange = async (nextMode: HostLifecycleMode) => {
-    setBusyKey("mode")
-    setErrorMsg(null)
-    try {
-      if (hasTauriIpc()) {
-        const updated = await invokeSetHostLifecycleMode(nextMode)
-        if (updated) {
-          setLifecycleConfig(updated)
-          setMode(updated.mode)
-          setDescriptor(updated.descriptorPreview)
-        } else {
-          setMode(nextMode)
-        }
-      } else {
-        setMode(nextMode)
-      }
-      onToast?.(nextMode === "standalone_local_service" ? copy.modeStandaloneService : copy.modeDesktopManaged)
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
-  }
+  const handleModeChange = (nextMode: HostLifecycleMode) => runBusy("mode", async () => {
+    if (hasTauriIpc()) {
+      const updated = await invokeSetHostLifecycleMode(nextMode)
+      if (updated) { setMode(updated.mode); setDescriptor(updated.descriptorPreview) }
+      else setMode(nextMode)
+    } else setMode(nextMode)
+    onToast?.(nextMode === "standalone_local_service" ? copy.modeStandaloneService : copy.modeDesktopManaged)
+  })
 
-  const handleInstallDescriptor = async () => {
-    setBusyKey("descriptor")
-    setErrorMsg(null)
-    try {
-      const installed = await invokeInstallStandaloneServiceDescriptor()
-      if (installed) {
-        setDescriptor(installed)
-        onToast?.(copy.descriptorInstalledToast)
-      }
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
-  }
+  const handleInstallDescriptor = () => runBusy("descriptor", async () => {
+    const installed = await invokeInstallStandaloneServiceDescriptor()
+    if (installed) { setDescriptor(installed); onToast?.(copy.descriptorInstalledToast) }
+  })
 
   const handleOpenRuns = async (scheduleId: string) => {
     setSelectedScheduleId(scheduleId)
     setRunsLoading(true)
     setErrorMsg(null)
-    try {
-      const res = await fetchScheduleRuns(client, scheduleId)
-      setRunsData(res)
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setRunsLoading(false)
-    }
+    try { setRunsData(await fetchScheduleRuns(client, scheduleId)) }
+    catch (err) { setErrorMsg(toErrMsg(err)) }
+    finally { setRunsLoading(false) }
   }
 
-  const handleReconcile = async (scheduleId: string) => {
-    setBusyKey(`reconcile:${scheduleId}`)
-    setErrorMsg(null)
-    try {
-      await reconcileScheduleDowntime(client, scheduleId)
-      await loadAll()
-      if (selectedScheduleId === scheduleId) {
-        const res = await fetchScheduleRuns(client, scheduleId)
-        setRunsData(res)
-      }
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
-  }
+  const handleReconcile = (scheduleId: string) => runBusy(`reconcile:${scheduleId}`, async () => {
+    await reconcileScheduleDowntime(client, scheduleId)
+    await loadAll()
+    if (selectedScheduleId === scheduleId) setRunsData(await fetchScheduleRuns(client, scheduleId))
+  })
 
-  const handleTogglePause = async (item: ScheduleGovernanceItem) => {
-    setBusyKey(`toggle:${item.scheduleId}`)
-    setErrorMsg(null)
-    try {
-      if (item.scheduleEnabledStatus === "ENABLED") {
-        await pauseGovernedSchedule(client, item.scheduleId)
-      } else {
-        await resumeGovernedSchedule(client, item.scheduleId)
-      }
-      await loadAll()
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
-  }
+  const handleTogglePause = (item: ScheduleGovernanceItem) => runBusy(`toggle:${item.scheduleId}`, async () => {
+    if (item.scheduleEnabledStatus === "ENABLED") await pauseGovernedSchedule(client, item.scheduleId)
+    else await resumeGovernedSchedule(client, item.scheduleId)
+    await loadAll()
+  })
 
-  const handleStopActiveRun = async (scheduleId: string) => {
-    setBusyKey(`stop:${scheduleId}`)
-    setErrorMsg(null)
-    try {
-      await stopGovernedScheduleRun(client, scheduleId)
-      await loadAll()
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
-  }
+  const handleStopActiveRun = (scheduleId: string) => runBusy(`stop:${scheduleId}`, async () => {
+    await stopGovernedScheduleRun(client, scheduleId)
+    await loadAll()
+  })
 
   const eligibleTargetHosts = useMemo(() => {
     if (!overview || !migrateTargetSchedule) return []
@@ -237,32 +175,32 @@ export function HostLifecyclePanel({
     setMigrateHostId(firstOnline?.hostId ?? "")
   }
 
-  const confirmMigration = async () => {
+  const confirmMigration = () => runBusy(`migrate:${migrateTargetSchedule?.scheduleId ?? ""}`, async () => {
     if (!migrateTargetSchedule || !migrateHostId) return
-    setBusyKey(`migrate:${migrateTargetSchedule.scheduleId}`)
-    setErrorMsg(null)
-    try {
-      await migrateScheduleHost(client, migrateTargetSchedule.scheduleId, migrateHostId)
-      setMigrateTargetSchedule(null)
-      await loadAll()
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
+    await migrateScheduleHost(client, migrateTargetSchedule.scheduleId, migrateHostId)
+    setMigrateTargetSchedule(null)
+    await loadAll()
+  })
+
+  const handleRehandshake = () => runBusy("rehandshake", async () => {
+    const syncedMode = await syncLocalDaemonTokenHandshake(client)
+    if (syncedMode) setMode(syncedMode)
+    await loadAll()
+  })
+
+  const handleCheckQuitImpact = () => runBusy("quit-impact", async () => {
+    setQuitSummary(await fetchQuitImpactSummary(client, mode, activeLocale))
+    setQuitDialogOpen(true)
+  })
+
+  const handleHideToTray = async () => {
+    setQuitDialogOpen(false)
+    if (hasTauriIpc()) await invokeHideMainWindowToTray().catch((err) => setErrorMsg(toErrMsg(err)))
   }
 
-  const handleCheckQuitImpact = async () => {
-    setBusyKey("quit-impact")
-    try {
-      const summary = await fetchQuitImpactSummary(client, mode)
-      setQuitSummary(summary)
-      setQuitDialogOpen(true)
-    } catch (err) {
-      setErrorMsg(toErrMsg(err))
-    } finally {
-      setBusyKey(null)
-    }
+  const handleConfirmQuit = async () => {
+    setQuitDialogOpen(false)
+    if (hasTauriIpc()) await invokeConfirmFullQuit().catch((err) => setErrorMsg(toErrMsg(err)))
   }
 
   const watchBadge = useMemo(() => {
@@ -308,7 +246,7 @@ export function HostLifecyclePanel({
       />
 
       {authMismatch && (
-        <SettingsAlert tone="danger" testId="host-auth-mismatch-alert" action={<Button type="button" variant="outline" size="sm" onClick={() => void loadAll()}>{copy.authMismatchAction}</Button>}>
+        <SettingsAlert tone="danger" testId="host-auth-mismatch-alert" action={<Button type="button" variant="outline" size="sm" data-testid="host-rehandshake-btn" disabled={busyKey === "rehandshake"} onClick={() => void handleRehandshake()}>{copy.authMismatchAction}</Button>}>
           {copy.authMismatchTitle}
         </SettingsAlert>
       )}
@@ -388,20 +326,20 @@ export function HostLifecyclePanel({
                     <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--ai4j-text-muted)]">
                       <span data-testid={`schedule-location-${item.scheduleId}`}>{item.hostLocationLabel}</span>
                       <span className="font-mono tabular-nums">
-                        {copy.heartbeatPrefix}：{item.lastHeartbeatAt ? formatTs(item.lastHeartbeatAt) : copy.heartbeatNever}
+                        {copy.heartbeatPrefix}{copy.colon}{item.lastHeartbeatAt ? formatTs(item.lastHeartbeatAt) : copy.heartbeatNever}
                       </span>
-                      <span className="font-mono">{copy.policyPrefix}：{item.missedRunPolicy}</span>
+                      <span className="font-mono">{copy.policyPrefix}{copy.colon}{item.missedRunPolicy}</span>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span data-testid={`badge-enabled-${item.scheduleId}`} className={cn(BADGE_BASE, scheduleBadgeTone(item.scheduleEnabledStatus))}>
-                      {copy.colScheduleStatus}：{scheduleStatusText(item.scheduleEnabledStatus)}
+                      {copy.colScheduleStatus}{copy.colon}{scheduleStatusText(item.scheduleEnabledStatus)}
                     </span>
                     <span data-testid={`badge-health-${item.scheduleId}`} className={cn(BADGE_BASE, hostHealthTone(item.hostHealthStatus))}>
-                      {copy.colHostHealth}：{hostHealthText(item.hostHealthStatus)}
+                      {copy.colHostHealth}{copy.colon}{hostHealthText(item.hostHealthStatus)}
                     </span>
                     <span data-testid={`badge-lastrun-${item.scheduleId}`} className={cn(BADGE_BASE, lastRunTone(item.lastRunStatus))}>
-                      {copy.colLastRun}：{lastRunText(item.lastRunStatus)}
+                      {copy.colLastRun}{copy.colon}{lastRunText(item.lastRunStatus)}
                     </span>
                   </div>
                 </div>
@@ -491,11 +429,11 @@ export function HostLifecyclePanel({
                   data-testid="migrate-host-select"
                   value={migrateHostId}
                   onChange={(e) => setMigrateHostId(e.target.value)}
-                  className="h-9 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 text-[13px] text-[var(--ai4j-text-primary)] outline-none focus:border-[var(--ai4j-accent)]"
+                  className="h-9 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 text-[14px] text-[var(--ai4j-text-primary)] outline-none focus:border-[var(--ai4j-accent)]"
                 >
                   {eligibleTargetHosts.map((h) => (
                     <option key={h.hostId} value={h.hostId}>
-                      {h.displayName}（{h.locationLabel}）
+                      {h.displayName}{copy.openParen}{h.locationLabel}{copy.closeParen}
                     </option>
                   ))}
                 </select>
@@ -506,7 +444,7 @@ export function HostLifecyclePanel({
             <Button type="button" variant="outline" size="sm" onClick={() => setMigrateTargetSchedule(null)}>
               {copy.migrateCancelBtn}
             </Button>
-            <Button type="button" size="sm" data-testid="migrate-host-confirm" disabled={!migrateHostId || eligibleTargetHosts.length === 0} onClick={() => void confirmMigration()}>
+            <Button type="button" variant="primary" size="sm" data-testid="migrate-host-confirm" disabled={!migrateHostId || eligibleTargetHosts.length === 0} onClick={() => void confirmMigration()}>
               {copy.migrateConfirmBtn}
             </Button>
           </DialogFooter>
@@ -532,20 +470,49 @@ export function HostLifecyclePanel({
                 <span>{copy.quitImpactSchedules}</span>
                 <span className="font-mono font-semibold tabular-nums text-[var(--ai4j-text-primary)]">{quitSummary.enabledScheduleCount}</span>
               </div>
+              {quitSummary.impactedSchedules.length > 0 && (
+                <div data-testid="quit-impacted-schedules-list" className="mt-1 flex flex-col gap-1.5 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5">
+                  <div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">{copy.quitImpactedListTitle}</div>
+                  {quitSummary.impactedSchedules.map((sched) => (
+                    <div key={sched.id} data-testid={`quit-impacted-item-${sched.id}`} className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="truncate font-medium text-[var(--ai4j-text-primary)]">{sched.name}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {sched.activeRun && <span className={cn(BADGE_BASE, TONE_AMBER)}>{copy.quitActiveRunBadge}</span>}
+                        <span className="text-[var(--ai4j-text-muted)]">{sched.hostLocation}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <DialogFooter>
-            <Button type="button" variant="outline" size="sm" onClick={() => setQuitDialogOpen(false)}>
-              {copy.quitDialogCancelBtn}
-            </Button>
-            {quitSummary?.willKillDaemon && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setQuitDialogOpen(false)}>
-                {copy.quitDialogHideTrayBtn}
+            {hasTauriIpc() ? (
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={() => setQuitDialogOpen(false)}>
+                  {copy.quitDialogCancelBtn}
+                </Button>
+                {quitSummary?.willKillDaemon && (
+                  <Button type="button" variant="outline" size="sm" data-testid="quit-impact-hide-tray" onClick={() => void handleHideToTray()}>
+                    {copy.quitDialogHideTrayBtn}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant={quitSummary?.willKillDaemon ? "destructive" : "primary"}
+                  size="sm"
+                  data-testid="quit-impact-confirm"
+                  className={quitSummary?.willKillDaemon ? "bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]" : undefined}
+                  onClick={() => void handleConfirmQuit()}
+                >
+                  {copy.quitDialogConfirmBtn}
+                </Button>
+              </>
+            ) : (
+              <Button type="button" variant="primary" size="sm" data-testid="quit-impact-confirm" onClick={() => setQuitDialogOpen(false)}>
+                {copy.quitDialogDismissBtn}
               </Button>
             )}
-            <Button type="button" size="sm" data-testid="quit-impact-confirm" onClick={() => setQuitDialogOpen(false)}>
-              {copy.quitDialogConfirmBtn}
-            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

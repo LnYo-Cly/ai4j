@@ -56,9 +56,15 @@ export interface HostLifecycleCopy {
   quitDialogHideTrayBtn: string
   quitDialogConfirmBtn: string
   quitDialogCancelBtn: string
+  quitDialogDismissBtn: string
   quitSafeDetachedMsg: string
   quitImpactActiveRuns: string
   quitImpactSchedules: string
+  quitImpactedListTitle: string
+  quitActiveRunBadge: string
+  colon: string
+  openParen: string
+  closeParen: string
   locDesktopManaged: string
   locStandaloneService: string
   locRemoteServer: string
@@ -135,9 +141,15 @@ export const HOST_LIFECYCLE_ZH: HostLifecycleCopy = {
   quitDialogHideTrayBtn: "最小化到托盘",
   quitDialogConfirmBtn: "确认退出",
   quitDialogCancelBtn: "取消",
+  quitDialogDismissBtn: "关闭",
   quitSafeDetachedMsg: "当前为本机独立服务模式，退出桌面端不会停止后台服务与定时巡检。",
   quitImpactActiveRuns: "运行中任务",
   quitImpactSchedules: "受影响定时任务",
+  quitImpactedListTitle: "受影响任务清单",
+  quitActiveRunBadge: "运行中",
+  colon: "：",
+  openParen: "（",
+  closeParen: "）",
   locDesktopManaged: "依赖此电脑和应用",
   locStandaloneService: "本机独立服务",
   locRemoteServer: "由研发服务器运行",
@@ -214,9 +226,15 @@ export const HOST_LIFECYCLE_EN: HostLifecycleCopy = {
   quitDialogHideTrayBtn: "Hide to tray",
   quitDialogConfirmBtn: "Confirm quit",
   quitDialogCancelBtn: "Cancel",
+  quitDialogDismissBtn: "Close",
   quitSafeDetachedMsg: "Running as a detached standalone service. Quitting the desktop app will not stop it.",
   quitImpactActiveRuns: "Active runs",
   quitImpactSchedules: "Impacted schedules",
+  quitImpactedListTitle: "Impacted schedules",
+  quitActiveRunBadge: "Running",
+  colon: ": ",
+  openParen: " (",
+  closeParen: ")",
   locDesktopManaged: "Depends on this computer & app",
   locStandaloneService: "Standalone local service",
   locRemoteServer: "Running on dev server",

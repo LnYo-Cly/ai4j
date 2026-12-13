@@ -7,7 +7,10 @@ import { I18nextProvider } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import {
   fetchQuitImpactSummary,
+  invokeConfirmFullQuit,
+  invokeHideMainWindowToTray,
   isDaemonAuthMismatchError,
+  syncLocalDaemonTokenHandshake,
   type HostHealthOverview,
   type HostLifecycleConfig,
 } from "@/api/hostLifecycleClient"
@@ -423,6 +426,180 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
       expect(runner.current.authMismatch).toBeNull()
       expect(runner.current.connected).toBe(true)
       runner.unmount()
+    } finally {
+      ;(globalThis as unknown as { window?: unknown }).window = prevWindow
+    }
+  })
+
+  test("F1: remote node target (isLocal: false) and explicit manualToken are never clobbered by local Tauri handshake", async () => {
+    const targetsSet: Array<{ url: string | null; token?: string }> = []
+    const deviceTokensSet: Array<string | null> = []
+    const remoteClient = {
+      getWorkspace: () => "/remote-repo",
+      getTarget: () => ({ baseUrl: "https://center.company.example", isLocal: false }),
+      setTarget: (url: string | null, token?: string) => { targetsSet.push({ url, token }) },
+      setDeviceToken: (token: string | null) => { deviceTokensSet.push(token) },
+      hasPairedDeviceToken: () => false,
+      ensureTauriDaemonReady: async () => "http://127.0.0.1:18080",
+      initialize: async () => ({
+        config: { configured: true, provider: "openai", protocol: "chat", model: "gpt-5", baseUrl: "" },
+        session: {
+          workspace: "/remote-repo", workspaceName: "remote", sessionId: "sess-remote", mode: "standard",
+          busy: false, configured: true, provider: "openai", protocol: "chat", model: "gpt-5",
+          contextTokens: 0, contextLimit: 128000, modifiedFiles: [], mcpServers: [], pendingApprovals: [],
+        },
+      }),
+      listSessions: async () => [],
+      listWorkspaces: async () => [],
+      getTrajectory: async () => ({ entries: [] }),
+      getSettings: async () => ({ revision: 1, sections: [], values: {} }),
+      listPlugins: async () => null,
+      listPluginRegistries: async () => null,
+      getHarnessOverview: async () => null,
+      getMcpGateway: async () => null,
+      getSkills: async () => [],
+      listCheckpoints: async () => null,
+      subscribeEvents: () => () => {},
+    } as unknown as DesktopDaemonClient
+
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window
+    ;(globalThis as unknown as { window?: unknown }).window = {
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+      location: { href: "http://127.0.0.1:18080/" },
+      history: { state: null, replaceState: () => {} },
+      __TAURI__: {
+        core: {
+          invoke: async (cmd: string) => {
+            if (cmd === "discover_standalone_daemon_lock") {
+              return {
+                found: true, alive: true, healthy: true, stalePidCleaned: false, upgradeRequired: false,
+                lock: { url: "http://127.0.0.1:18080", port: 18080, pid: 4242, mode: "standalone_local_service", tokenPath: "~/.ai4j/daemon.token", startedAt: 1, version: "0.1.1" },
+                authToken: "local-lock-token-should-not-overwrite",
+                tokenPath: "~/.ai4j/daemon.token", lockPath: "~/.ai4j/daemon.lock.json",
+              }
+            }
+            return null
+          },
+        },
+      },
+    }
+
+    try {
+      // 1. Remote target (isLocal: false) must NEVER be overwritten to 127.0.0.1
+      const slotRegistry = new UiSlotRegistry()
+      const noopT = ((k: string) => k) as Parameters<typeof useDaemonConnection>[0]["t"]
+      const runner = createHookRunner(() => {
+        const session = useAppSessionState(remoteClient, slotRegistry)
+        const handleSseEventRef = useRef(() => {})
+        const hydrateA2uiFromResumeTurns = useCallback(() => {}, [])
+        const onResetAuxState = useCallback(() => {}, [])
+        const setRightDockOpen = useCallback(() => {}, [])
+        const showToast = useCallback(() => {}, [])
+        return useDaemonConnection({
+          client: remoteClient, t: noopT, slotRegistry, session, handleSseEventRef,
+          hydrateA2uiFromResumeTurns, onResetAuxState, setRightDockOpen, showToast,
+        })
+      })
+      await new Promise((r) => setTimeout(r, 40))
+      expect(targetsSet).toEqual([])
+      expect(runner.current.connected).toBe(true)
+
+      // 2. Manual token on remote node updates remote target, never 127.0.0.1
+      await runner.current.recoverTokenHandshake("manual-remote-token-999")
+      await new Promise((r) => setTimeout(r, 40))
+      expect(targetsSet).toEqual([{ url: "https://center.company.example", token: "manual-remote-token-999" }])
+      runner.unmount()
+
+      // 3. Explicit manual token on local target is preserved across connectDaemon() (not clobbered by lockfile token)
+      const localTargets: Array<{ url: string | null; token?: string }> = []
+      const localDeviceTokens: Array<string | null> = []
+      const localClient = {
+        ...remoteClient,
+        getTarget: () => ({ baseUrl: "http://127.0.0.1:18080", isLocal: true }),
+        setTarget: (url: string | null, token?: string) => { localTargets.push({ url, token }) },
+        setDeviceToken: (token: string | null) => { localDeviceTokens.push(token) },
+      } as unknown as DesktopDaemonClient
+      const runner2 = createHookRunner(() => {
+        const session = useAppSessionState(localClient, slotRegistry)
+        const handleSseEventRef = useRef(() => {})
+        const hydrateA2uiFromResumeTurns = useCallback(() => {}, [])
+        const onResetAuxState = useCallback(() => {}, [])
+        const setRightDockOpen = useCallback(() => {}, [])
+        const showToast = useCallback(() => {}, [])
+        return useDaemonConnection({
+          client: localClient, t: noopT, slotRegistry, session, handleSseEventRef,
+          hydrateA2uiFromResumeTurns, onResetAuxState, setRightDockOpen, showToast,
+        })
+      })
+      await new Promise((r) => setTimeout(r, 40))
+      localTargets.length = 0
+      await runner2.current.recoverTokenHandshake("explicit-manual-local-token")
+      await new Promise((r) => setTimeout(r, 40))
+      expect(localDeviceTokens).toEqual(["explicit-manual-local-token"])
+      expect(localTargets).toEqual([])
+      runner2.unmount()
+    } finally {
+      ;(globalThis as unknown as { window?: unknown }).window = prevWindow
+    }
+  })
+
+  test("F5 & Polish: EN locale has zero mixed CJK punctuation, re-handshake syncs local token, and Tauri hide/quit IPC works", async () => {
+    const stubClient = { request: async () => SAMPLE_OVERVIEW } as unknown as DesktopDaemonClient
+    const enHtml = renderToStaticMarkup(
+      <HostLifecyclePanel
+        client={stubClient}
+        connected
+        activeLocale="en"
+        initialOverview={SAMPLE_OVERVIEW}
+        initialLifecycleConfig={SAMPLE_CONFIG}
+      />,
+    )
+    expect(enHtml).toContain("Schedule: Enabled")
+    expect(enHtml).toContain("Host health: Offline")
+    expect(enHtml).toContain("Last run: Caught up once")
+    expect(enHtml).not.toContain("Schedule：")
+    expect(enHtml).not.toContain("Heartbeat：")
+
+    const enQuit = await fetchQuitImpactSummary(
+      { request: async () => ({ activeRunCount: 1, enabledScheduleCount: 2, impactedSchedules: [] }) } as unknown as DesktopDaemonClient,
+      "desktop_managed",
+      "en",
+    )
+    expect(enQuit.summaryMessage).toContain("Full quit will stop 1 active run(s)")
+
+    const invoked: string[] = []
+    const synced: Array<{ url: string | null; token?: string }> = []
+    const prevWindow = (globalThis as unknown as { window?: unknown }).window
+    ;(globalThis as unknown as { window?: unknown }).window = {
+      __TAURI__: {
+        core: {
+          invoke: async (cmd: string) => {
+            invoked.push(cmd)
+            if (cmd === "discover_standalone_daemon_lock") {
+              return {
+                found: true, alive: true, healthy: true, stalePidCleaned: false, upgradeRequired: false,
+                lock: { url: "http://127.0.0.1:18080", port: 18080, pid: 100, mode: "standalone_local_service", tokenPath: "~/.ai4j/daemon.token", startedAt: 1, version: "0.1.1" },
+                authToken: "refreshed-tok-64",
+                tokenPath: "~/.ai4j/daemon.token", lockPath: "~/.ai4j/daemon.lock.json",
+              }
+            }
+            return null
+          },
+        },
+      },
+    }
+    try {
+      const mode = await syncLocalDaemonTokenHandshake({
+        getTarget: () => ({ baseUrl: "http://127.0.0.1:18080", isLocal: true }),
+        setTarget: (url, token) => { synced.push({ url, token }) },
+      })
+      expect(mode).toBe("standalone_local_service")
+      expect(synced).toEqual([{ url: "http://127.0.0.1:18080", token: "refreshed-tok-64" }])
+      expect(await invokeHideMainWindowToTray()).toBe(true)
+      expect(await invokeConfirmFullQuit()).toBe(true)
+      expect(invoked).toContain("hide_main_window_to_tray")
+      expect(invoked).toContain("confirm_full_quit")
     } finally {
       ;(globalThis as unknown as { window?: unknown }).window = prevWindow
     }

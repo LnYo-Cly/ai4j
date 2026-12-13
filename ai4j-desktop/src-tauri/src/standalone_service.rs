@@ -556,7 +556,12 @@ pub fn configure_detached_command(cmd: &mut Command) {
     {
         cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(all(not(target_os = "windows"), not(unix)))]
     {
         let _ = cmd;
     }
