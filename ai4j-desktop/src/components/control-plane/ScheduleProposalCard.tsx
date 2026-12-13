@@ -27,6 +27,13 @@ export interface ScheduleProposalCardProps {
 }
 
 const TIMEZONE_FALLBACK = "Asia/Shanghai"
+const OP_KEY_MAP: Record<string, string> = {
+  RUN_SPECIFIED_TESTS: "harness.system.opRunSpecifiedTests",
+  READ_LOGS: "harness.system.opReadLogs",
+  CHECK_SERVICE_HEALTH: "harness.system.opCheckServiceHealth",
+  READ_METRICS: "harness.system.opReadMetrics",
+  APPLY_SINGLE_REPAIR_PATCH: "harness.system.opApplySingleRepair",
+}
 
 function detectBrowserTimeZone(): string {
   try {
@@ -49,7 +56,9 @@ export function ScheduleProposalCard({
   onCancel,
   className,
 }: ScheduleProposalCardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isEn = i18n.language?.startsWith("en")
+  const colon = isEn ? ": " : "："
   const clientRef = useRef<ScheduleAutomationClient | null>(automationClient ?? null)
   if (automationClient && clientRef.current !== automationClient) {
     clientRef.current = automationClient
@@ -72,6 +81,10 @@ export function ScheduleProposalCard({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const effectiveTz = defaultTimeZone || detectBrowserTimeZone()
+  const formatOp = (op: string) => {
+    const key = OP_KEY_MAP[op]
+    return key ? t(key) : op
+  }
 
   const handleGenerate = async () => {
     const trimmed = intent.trim()
@@ -183,7 +196,7 @@ export function ScheduleProposalCard({
               }
             }}
             placeholder={t("harness.system.nlIntentPlaceholder")}
-            className="flex-1 text-[13px]"
+            className="flex-1 text-[14px]"
           />
           <Button
             type="button"
@@ -282,7 +295,10 @@ export function ScheduleProposalCard({
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] text-[var(--ai4j-text-muted)]">{t("harness.system.nlQuotaLabel")} ({t("harness.system.nlQuotaRunsUnit")})</label>
+                <label className="text-[12px] text-[var(--ai4j-text-muted)]">
+                  {t("harness.system.nlQuotaLabel")}
+                  {isEn ? ` (${t("harness.system.nlQuotaRunsUnit")})` : `（${t("harness.system.nlQuotaRunsUnit")}）`}
+                </label>
                 <Input
                   type="number"
                   min={1}
@@ -294,7 +310,10 @@ export function ScheduleProposalCard({
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[12px] text-[var(--ai4j-text-muted)]">{t("harness.system.nlQuotaLabel")} ({t("harness.system.nlQuotaDurationUnit")})</label>
+                <label className="text-[12px] text-[var(--ai4j-text-muted)]">
+                  {t("harness.system.nlQuotaLabel")}
+                  {isEn ? ` (${t("harness.system.nlQuotaDurationUnit")})` : `（${t("harness.system.nlQuotaDurationUnit")}）`}
+                </label>
                 <Input
                   type="number"
                   min={10}
@@ -323,7 +342,9 @@ export function ScheduleProposalCard({
                   <Server className="h-3.5 w-3.5" />
                   <span>{t("harness.system.nlHostLabel")}</span>
                 </div>
-                <div className="mt-0.5 font-mono text-[var(--ai4j-text-primary)]">{proposal.assignedHostId}</div>
+                <div className="mt-0.5 font-mono text-[var(--ai4j-text-primary)]">
+                  {isUnassignedHost ? t("harness.system.nlUnassignedHostShort") : proposal.assignedHostId}
+                </div>
               </div>
               <div className="rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-surface-elevated)] px-3 py-2">
                 <div className="text-[var(--ai4j-text-muted)]">{t("harness.system.nlQuotaLabel")}</div>
@@ -336,10 +357,10 @@ export function ScheduleProposalCard({
 
           <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
             <ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
-            <span className="text-[var(--ai4j-text-muted)]">{t("harness.system.nlAllowedOpsLabel")}:</span>
+            <span className="text-[var(--ai4j-text-muted)]">{t("harness.system.nlAllowedOpsLabel")}{colon}</span>
             {proposal.allowedOperations.map((op) => (
-              <Badge key={op} variant="outline" className="font-mono text-[12px]">
-                {op}
+              <Badge key={op} variant="outline" className="text-[12px]">
+                {formatOp(op)}
               </Badge>
             ))}
           </div>
@@ -362,7 +383,7 @@ export function ScheduleProposalCard({
               </ul>
               {dryRunPreview.nextTriggers.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[var(--ai4j-text-muted)]">
-                  <span>{t("harness.system.nlNextTriggersLabel")}:</span>
+                  <span>{t("harness.system.nlNextTriggersLabel")}{colon}</span>
                   {dryRunPreview.nextTriggers.map((ts) => (
                     <span key={ts} className="rounded bg-[var(--ai4j-surface-elevated)] px-1.5 py-0.5 font-mono tabular-nums text-[var(--ai4j-text-primary)]">
                       {ts}

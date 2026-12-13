@@ -440,7 +440,9 @@ final class DoAnythingScheduleRunner {
         }
 
         String runId = firstNonBlank(trimToNull(meta.get("runId")), "run-" + UUID.randomUUID().toString().substring(0, 8));
-        SchedulePermissionGuard guard = this.permissionGuard;
+        SchedulePermissionGuard guard = this.permissionGuard != null
+                ? this.permissionGuard
+                : ScheduleAutomationAndChannelSupport.forWorkspace(this.workspacePath).getPermissionGuard();
         SchedulePermissionGuard.EffectiveRunPermission runPerm = guard == null
                 ? null : guard.consumeForRun(scheduleId, runId);
         if (runPerm != null) {

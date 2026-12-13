@@ -403,16 +403,19 @@ public class FeishuChannelAdapter implements ChannelEndpointAdapter {
         );
 
         boolean accepted = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.APPLIED;
-        boolean stale = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE;
-        String resolvedChannel = ChannelHttpSupport.trimToNull(valueNode.path("resolvedChannel").asText(null));
+        boolean stale = CardCallbackCodec.isStaleOrConflict(result);
+        String resolvedChannel = firstNonBlank(result.getResolvedChannel(), valueNode.path("resolvedChannel").asText(null));
         ObjectNode toastBody = JsonCodec.createObjectNode();
         ObjectNode toast = toastBody.putObject("toast");
         toast.put("type", accepted ? "success" : "warning");
         if (stale) {
-            String staleMsg = CardCallbackCodec.resolveStaleFeedback(result, resolvedChannel == null ? "desktop" : resolvedChannel, java.util.Locale.CHINA);
+            String staleMsg = CardCallbackCodec.resolveStaleFeedback(result, resolvedChannel, java.util.Locale.CHINA);
             toast.put("content", staleMsg);
-            toastBody.put("errorCode", "ESCALATION_ALREADY_RESOLVED");
+            toastBody.put("errorCode", CardCallbackCodec.resolveConflictErrorCode(result));
             toastBody.put("cardInvalidated", true);
+            if (resolvedChannel != null) {
+                toastBody.put("resolvedChannel", resolvedChannel);
+            }
         } else {
             toast.put("content", firstNonBlank(result.getReason(), accepted ? "Recorded" : "Rejected"));
         }

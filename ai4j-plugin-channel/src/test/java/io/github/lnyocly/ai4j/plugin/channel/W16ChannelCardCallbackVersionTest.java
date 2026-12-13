@@ -89,9 +89,13 @@ public class W16ChannelCardCallbackVersionTest {
                                 .build()
                 ))
                 .build();
+        EscalationOptionCard dingCard = card.toBuilder().cardId("card-w16-ding-2").build();
         gateway.publishEscalationCard(card);
+        gateway.publishEscalationCard(dingCard);
         codec.registerCard(card);
+        codec.registerCard(dingCard);
         String token = codec.encodeForCard(card, card.getOptions().get(0));
+        String dingToken = codec.encodeForCard(dingCard, dingCard.getOptions().get(0));
 
         final AtomicReference<EscalationCallback> captured = new AtomicReference<EscalationCallback>();
         gateway.registerCallbackListener((c, cb, res) -> captured.set(cb));
@@ -119,13 +123,14 @@ public class W16ChannelCardCallbackVersionTest {
         assertEquals(1L, captured.get().getExpectedVersion());
         assertEquals("ONE_SHOT_FIX", captured.get().getOverrideScope());
 
-        // 2. Stale click via Feishu returns localized cardInvalidated + ESCALATION_ALREADY_RESOLVED
+        // 2. Stale click via Feishu returns localized cardInvalidated + ESCALATION_ALREADY_RESOLVED + true Feishu attribution
         WebhookResponse staleFeishu = feishu.handleWebhook(WebhookRequest.builder().rawBody(feishuBody).build(), gateway);
         assertEquals(ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE, staleFeishu.getCallbackResult().getStatus());
         assertTrue(staleFeishu.getBody().contains("ESCALATION_ALREADY_RESOLVED"));
+        assertTrue(staleFeishu.getBody().contains("已由飞书处理"));
         assertTrue(staleFeishu.getBody().contains("当前卡片已失效"));
 
-        // 3. Stale click via DingTalk returns localized cardInvalidated + ESCALATION_ALREADY_RESOLVED
+        // 3. Stale click via DingTalk (even on a separate card for the SAME escalationId) MUST cite 飞书, NOT 桌面端
         DingTalkChannelAdapter dingTalk = new DingTalkChannelAdapter(
                 DingTalkChannelConfig.builder()
                         .endpointId("ep-dingtalk")
@@ -136,13 +141,14 @@ public class W16ChannelCardCallbackVersionTest {
                 codec
         );
         gateway.registerEndpoint(dingTalk.toChannelEndpoint());
-        String dingBody = "{\"senderStaffId\":\"owner-1\",\"text\":{\"content\":\"" + token + "\"}}";
+        String dingBody = "{\"senderStaffId\":\"owner-1\",\"text\":{\"content\":\"" + dingToken + "\"}}";
         WebhookResponse staleDing = dingTalk.handleWebhook(WebhookRequest.builder().rawBody(dingBody).build(), gateway);
         assertEquals(ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE, staleDing.getCallbackResult().getStatus());
         assertTrue(staleDing.getBody().contains("ESCALATION_ALREADY_RESOLVED"));
+        assertTrue("DingTalk stale card must attribute Feishu: " + staleDing.getBody(), staleDing.getBody().contains("已由飞书处理"));
         assertTrue(staleDing.getBody().contains("当前卡片已失效"));
 
-        // 4. Stale click via Telegram returns localized cardInvalidated + ESCALATION_ALREADY_RESOLVED
+        // 4. Stale click via Telegram returns localized cardInvalidated + ESCALATION_ALREADY_RESOLVED citing 飞书
         TelegramChannelAdapter telegram = new TelegramChannelAdapter(
                 TelegramChannelConfig.builder()
                         .endpointId("ep-telegram")
@@ -159,6 +165,7 @@ public class W16ChannelCardCallbackVersionTest {
         WebhookResponse staleTg = telegram.handleWebhook(WebhookRequest.builder().rawBody(tgBody).build(), gateway);
         assertEquals(ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE, staleTg.getCallbackResult().getStatus());
         assertTrue(staleTg.getBody().contains("ESCALATION_ALREADY_RESOLVED"));
+        assertTrue("Telegram stale card must attribute Feishu: " + staleTg.getBody(), staleTg.getBody().contains("已由飞书处理"));
         assertTrue(staleTg.getBody().contains("当前卡片已失效"));
     }
 }

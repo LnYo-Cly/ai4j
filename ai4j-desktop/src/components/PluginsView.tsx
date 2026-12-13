@@ -9,20 +9,20 @@ import type {
   PublishA2aServiceRequest,
 } from "@/api/a2aDirectoryClient"
 import type { DesktopDaemonClient } from "@/api/client"
+import { createScheduleAutomationClientFromDaemon } from "@/api/scheduleAutomationClient"
 import { ExpertSharePanel } from "@/components/a2a/ExpertSharePanel"
 import { useLiveA2aExpertDirectory } from "@/components/a2a/useLiveA2aExpertDirectory"
+import { CreateScheduleModal } from "@/components/control-plane/CreateScheduleModal"
 import { CrossChannelEscalationPanel } from "@/components/control-plane/CrossChannelEscalationPanel"
 import { ScheduleProposalCard } from "@/components/control-plane/ScheduleProposalCard"
-import { ListRow, ModalCloseButton, ModalFooterButtons, PillTabBar, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
+import { ListRow, ModalCloseButton, PillTabBar, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
 import { PluginsInstalledTab } from "@/components/plugins/PluginsInstalledTab"
 import { PluginsMarketplaceTab, PluginsRegistriesTab } from "@/components/plugins/PluginsMarketTabs"
 import { parseSmartMcpInput, PluginsMcpTab, SmartMcpModal } from "@/components/plugins/PluginsMcpTab"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { StructuredEmptyState } from "@/components/ui/empty-state"
-import { Input } from "@/components/ui/input"
-import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import type { HarnessOverview, MarketplaceItem, McpGatewayServerItem, McpGatewaySnapshot, PluginCatalogItem, PluginItem, PluginRegistrySource, SkillItem } from "@/types"
@@ -55,7 +55,6 @@ export interface PluginsViewProps {
 }
 
 const EMPTY_MCP = { open: false, editing: null as string | null, input: "", customOpen: false, overrideName: "", overrideTransport: "auto" as "auto" | "stdio" | "streamable_http" | "sse", error: null as string | null }
-const EMPTY_SCHED = { open: false, name: "", mode: "DETECT" as "DETECT" | "REMEDIATE", cron: "interval:1800", detail: "" }
 const SEARCH_KEY = { mcp: "pluginsView.search.mcpPlaceholder", automation: "capabilities.automationSearchPlaceholder", identities: "capabilities.identitiesSearchPlaceholder", market: "pluginsView.search.marketPlaceholder", registries: "pluginsView.search.registriesPlaceholder", installed: "pluginsView.search.installedPlaceholder", skills: "pluginsView.search.installedPlaceholder" } as const
 
 export function PluginsView(props: PluginsViewProps) {
@@ -70,7 +69,8 @@ export function PluginsView(props: PluginsViewProps) {
   const [registryError, setRegistryError] = useState<string | null>(null)
   const [install, setInstall] = useState({ open: false, source: "" })
   const [mcpForm, setMcpForm] = useState(EMPTY_MCP)
-  const [sched, setSched] = useState(EMPTY_SCHED)
+  const [schedModalOpen, setSchedModalOpen] = useState(false)
+  const automationClient = useMemo(() => createScheduleAutomationClientFromDaemon(client), [client])
   const [clock, setClock] = useState(() => ({ fetchedAt: Date.now(), now: Date.now() }))
   const servers = mcpGateway?.servers ?? []
   const schedules = harnessOverview?.schedules ?? []
@@ -175,7 +175,7 @@ export function PluginsView(props: PluginsViewProps) {
               <Button variant="ghost" size="sm" onClick={() => void onReload()}><RefreshCw className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.refresh")}</span></Button>
               <Button variant="outline" size="sm" onClick={() => setInstall((p) => ({ ...p, open: true }))}><Download className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.install")}</span></Button>
             </>}
-            {tab === "automation" && client && <Button variant="outline" size="sm" data-testid="capabilities-new-schedule-btn" onClick={() => setSched({ ...EMPTY_SCHED, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button>}
+            {tab === "automation" && client && <Button variant="outline" size="sm" data-testid="capabilities-new-schedule-btn" onClick={() => setSchedModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button>}
             {tab === "identities" && onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button>}
             <Button variant="primary" size="sm" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
           </div>
@@ -242,7 +242,7 @@ export function PluginsView(props: PluginsViewProps) {
               emptyText={t("capabilities.schedulesEmpty")}
               emptyDescription={t("capabilities.emptySchedulesDesc")}
               emptyTestId="capabilities-empty-schedules"
-              emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : client ? <Button variant="primary" size="sm" onClick={() => setSched({ ...EMPTY_SCHED, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button> : undefined}
+              emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : client ? <Button variant="primary" size="sm" onClick={() => setSchedModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button> : undefined}
             >
               {filtered.schedules.map((s) => <ListRow key={s.scheduleId}
                 title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{s.name}</span><Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span></>}
@@ -253,6 +253,7 @@ export function PluginsView(props: PluginsViewProps) {
                 </>} />)}
             </SectionList>
             <ScheduleProposalCard
+              automationClient={automationClient}
               availableHostIds={(harnessOverview?.fleetNodes ?? [])
                 .filter((n) => !n.status || n.status.toUpperCase() === "ONLINE")
                 .map((n) => n.nodeId)
@@ -274,8 +275,11 @@ export function PluginsView(props: PluginsViewProps) {
               } : undefined}
             />
             <CrossChannelEscalationPanel
+              automationClient={automationClient}
               quietNow={Boolean(ambient?.quietNow)}
               schedules={schedules.map((s) => ({ scheduleId: s.scheduleId, name: s.name, enabled: s.enabled }))}
+              onOpenDeepLink={(link) => onToast?.(`${t("harness.system.deepLinkOpenedToast")}：${link}`)}
+              onLifecycleApplied={async () => { await onRefreshHarnessOverview?.() }}
               onToast={onToast}
             />
           </div>
@@ -335,28 +339,31 @@ export function PluginsView(props: PluginsViewProps) {
           </div>
         </DialogContent>
       </Dialog>
-      <Dialog open={sched.open} onOpenChange={(open) => setSched((p) => ({ ...p, open }))}>
-        <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>{t("capabilities.newSchedule")}</DialogTitle></DialogHeader>
-          <div className="mt-3 space-y-3">
-            <Input value={sched.name} onChange={(e) => setSched((p) => ({ ...p, name: e.target.value }))} placeholder={t("capabilities.scheduleNamePlaceholder")} />
-            <div className="grid grid-cols-2 gap-2.5">
-              <SelectMenu value={sched.mode} onValueChange={(v) => setSched((p) => ({ ...p, mode: v as "DETECT" | "REMEDIATE" }))} options={[{ value: "DETECT", label: "DETECT" }, { value: "REMEDIATE", label: "REMEDIATE" }]} />
-              <Input value={sched.cron} onChange={(e) => setSched((p) => ({ ...p, cron: e.target.value }))} placeholder={t("capabilities.scheduleCronPlaceholder")} className="font-mono text-[12px]" />
-            </div>
-            <Input value={sched.detail} onChange={(e) => setSched((p) => ({ ...p, detail: e.target.value }))} placeholder={t("capabilities.schedulePromptPlaceholder")} />
-          </div>
-          <DialogFooter className="mt-4">
-            <ModalFooterButtons cancelLabel={t("common.cancel")} submitLabel={t("capabilities.newSchedule")} onCancel={() => setSched(EMPTY_SCHED)} submitDisabled={!sched.name.trim() || busy.main === "sched-create"} onSubmit={() => {
-              if (!client || !sched.name.trim()) return
-              void runHarness("sched-create", async () => {
-                await client.createHarnessSchedule({ name: sched.name.trim(), mode: sched.mode, cronExpression: sched.cron.trim() || "interval:1800", checkCommand: sched.mode === "DETECT" ? sched.detail.trim() || undefined : undefined, prompt: sched.mode === "REMEDIATE" ? sched.detail.trim() || undefined : undefined, enabled: true })
-                setSched(EMPTY_SCHED)
-              }, "capabilities.scheduleCreatedToast")
-            }} />
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {client && (
+        <CreateScheduleModal
+          open={schedModalOpen}
+          onOpenChange={setSchedModalOpen}
+          automationClient={automationClient}
+          ctx={{
+            overview: harnessOverview,
+            activeNodeId: "local",
+            client,
+            busyAction: busy.main,
+            runAction: (key, fn, toastMsg) =>
+              runBusy("main", key, async () => {
+                await fn()
+                await onRefreshHarnessOverview?.()
+                if (toastMsg) onToast?.(toastMsg)
+              }, (m) => onToast?.(m)),
+            onNavigate: () => {},
+            onSwitchNode: () => {},
+            onOpenNodeModal: () => {},
+            onOpenRuntimeModal: () => {},
+            onSwitchToHarnessChat: (prompt) => { if (prompt) onDispatchPrompt?.(prompt) },
+            onToast: (msg) => onToast?.(msg),
+          }}
+        />
+      )}
       <SmartMcpModal open={mcpForm.open} onOpenChange={(open) => patchMcp({ open })} editingServerName={mcpForm.editing} smartInput={mcpForm.input} onSmartInputChange={(input) => patchMcp({ input })} parsedSmart={parsedSmart} customOpen={mcpForm.customOpen} onToggleCustomOpen={() => patchMcp({ customOpen: !mcpForm.customOpen })} overrideName={mcpForm.overrideName} onOverrideNameChange={(overrideName) => patchMcp({ overrideName })} overrideTransport={mcpForm.overrideTransport} onOverrideTransportChange={(overrideTransport) => patchMcp({ overrideTransport })} mcpFormError={mcpForm.error} onClearError={() => patchMcp({ error: null })} saving={busy.mcp === "save"} onSave={handleSaveSmartMcp} />
     </div>
   )

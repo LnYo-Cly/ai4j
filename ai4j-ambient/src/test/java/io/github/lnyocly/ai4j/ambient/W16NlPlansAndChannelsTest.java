@@ -238,8 +238,10 @@ public class W16NlPlansAndChannelsTest {
                 .build());
 
         Instant quietInstant = ZonedDateTime.of(2026, 4, 18, 2, 30, 0, 0, ZoneId.of("Asia/Shanghai")).toInstant();
+        // N-01: null dateKey must derive targetDate from effectiveNow, not wall-clock LocalDate.now()
         CrossChannelEscalationCoordinator.DailyDigestReport digest =
-                coordinator.buildDailyDigest("2026-04-18", "Asia/Shanghai", quietHours, quietInstant);
+                coordinator.buildDailyDigest(null, "Asia/Shanghai", quietHours, quietInstant);
+        assertEquals("2026-04-18", digest.getDateKey());
         assertTrue(digest.isQuietNow());
         assertTrue(digest.isDeferredDuringQuietHours());
         assertEquals(2, digest.getSilentRoutinePassCount());
@@ -247,5 +249,83 @@ public class W16NlPlansAndChannelsTest {
         assertEquals(2, digest.getEntries().get(0).getOccurrenceCount());
         assertEquals("重试仍超时", digest.getEntries().get(0).getLatestSummary());
         assertEquals("ai4j://harness/schedules/sched-orders", digest.getEntries().get(0).getDeepLink());
+    }
+
+    @Test
+    public void channelGatewayEnforcesVersionCasCrossCardConflictAndDesktopSync() {
+        CrossChannelEscalationCoordinator shared = new CrossChannelEscalationCoordinator();
+        io.github.lnyocly.ai4j.ambient.channel.ChannelGateway gateway =
+                new io.github.lnyocly.ai4j.ambient.channel.ChannelGateway();
+        gateway.setEscalationCoordinator(shared);
+        gateway.authorizeOwner("owner-1");
+        gateway.registerEndpoint(io.github.lnyocly.ai4j.ambient.channel.ChannelEndpoint.builder()
+                .endpointId("ep-feishu")
+                .channelType(io.github.lnyocly.ai4j.ambient.channel.ChannelType.FEISHU)
+                .trustedOwnerIds(Collections.singleton("owner-1"))
+                .enabled(true)
+                .build());
+        gateway.registerEndpoint(io.github.lnyocly.ai4j.ambient.channel.ChannelEndpoint.builder()
+                .endpointId("ep-dingtalk")
+                .channelType(io.github.lnyocly.ai4j.ambient.channel.ChannelType.DINGTALK)
+                .trustedOwnerIds(Collections.singleton("owner-1"))
+                .enabled(true)
+                .build());
+
+        io.github.lnyocly.ai4j.ambient.channel.EscalationOptionCard.EscalationOption approveOpt =
+                io.github.lnyocly.ai4j.ambient.channel.EscalationOptionCard.EscalationOption.builder()
+                        .optionId("approve_once").label("仅批准本次修复").overrideScope("ONE_SHOT_FIX").build();
+        gateway.publishEscalationCard(io.github.lnyocly.ai4j.ambient.channel.EscalationOptionCard.builder()
+                .cardId("card-feishu-1").escalationId("esc-cross-card").expectedVersion(1L)
+                .title("跨卡片审批").question("批准本次修复？").options(Collections.singletonList(approveOpt)).build());
+        gateway.publishEscalationCard(io.github.lnyocly.ai4j.ambient.channel.EscalationOptionCard.builder()
+                .cardId("card-dingtalk-2").escalationId("esc-cross-card").expectedVersion(1L)
+                .title("跨卡片审批").question("批准本次修复？").options(Collections.singletonList(approveOpt)).build());
+
+        // 1. Stale expectedVersion=99 must be rejected with CONFLICT_STALE_VERSION
+        io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult wrongVer =
+                gateway.handleEscalationCallback(io.github.lnyocly.ai4j.ambient.channel.EscalationCallback.builder()
+                        .cardId("card-feishu-1").escalationId("esc-cross-card").expectedVersion(99L)
+                        .endpointId("ep-feishu").responderId("owner-1").selectedOptionId("approve_once").build());
+        assertEquals(io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult.Status.CONFLICT_STALE_VERSION, wrongVer.getStatus());
+        assertEquals(409, wrongVer.getHttpStatus());
+        assertEquals(CrossChannelEscalationCoordinator.Status.PENDING, shared.getEscalation("esc-cross-card").getStatus());
+
+        // 2. Valid resolve via Feishu succeeds and updates shared coordinator
+        io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult ok =
+                gateway.handleEscalationCallback(io.github.lnyocly.ai4j.ambient.channel.EscalationCallback.builder()
+                        .cardId("card-feishu-1").escalationId("esc-cross-card").expectedVersion(1L)
+                        .endpointId("ep-feishu").responderId("owner-1").selectedOptionId("approve_once").build());
+        assertEquals(io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult.Status.APPLIED, ok.getStatus());
+        assertEquals("feishu", ok.getResolvedChannel());
+        assertEquals(2L, shared.getEscalation("esc-cross-card").getVersion());
+
+        // 3. Different cardId on DingTalk targeting the SAME escalationId must fail with true Feishu attribution
+        io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult crossCard =
+                gateway.handleEscalationCallback(io.github.lnyocly.ai4j.ambient.channel.EscalationCallback.builder()
+                        .cardId("card-dingtalk-2").escalationId("esc-cross-card").expectedVersion(1L)
+                        .endpointId("ep-dingtalk").responderId("owner-1").selectedOptionId("approve_once").build());
+        assertEquals(io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE, crossCard.getStatus());
+        assertEquals("feishu", crossCard.getResolvedChannel());
+        assertTrue(crossCard.getLocalizedMessageZh().contains("已由飞书处理"));
+
+        // 4. Desktop <-> IM sync: Desktop resolves a new escalation first, IM callback gets 409 citing 桌面端
+        shared.registerEscalation("esc-desktop-first", "桌面优先", "测试", null, null,
+                CrossChannelEscalationCoordinator.OverrideScope.STANDARD, Arrays.asList("desktop", "feishu"));
+        gateway.publishEscalationCard(io.github.lnyocly.ai4j.ambient.channel.EscalationOptionCard.builder()
+                .cardId("card-feishu-df").escalationId("esc-desktop-first").expectedVersion(1L)
+                .title("桌面优先").question("批准？").options(Collections.singletonList(approveOpt)).build());
+        CrossChannelEscalationCoordinator.ResolutionResult deskRes = shared.resolve(
+                CrossChannelEscalationCoordinator.ResolveRequest.builder()
+                        .escalationId("esc-desktop-first").expectedVersion(1L)
+                        .action("approve").actorId("desktop-owner").channel("desktop").build());
+        assertTrue(deskRes.isAccepted());
+
+        io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult imLate =
+                gateway.handleEscalationCallback(io.github.lnyocly.ai4j.ambient.channel.EscalationCallback.builder()
+                        .cardId("card-feishu-df").escalationId("esc-desktop-first").expectedVersion(1L)
+                        .endpointId("ep-feishu").responderId("owner-1").selectedOptionId("approve_once").build());
+        assertEquals(io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE, imLate.getStatus());
+        assertEquals("desktop", imLate.getResolvedChannel());
+        assertTrue(imLate.getLocalizedMessageZh().contains("已由桌面端处理"));
     }
 }

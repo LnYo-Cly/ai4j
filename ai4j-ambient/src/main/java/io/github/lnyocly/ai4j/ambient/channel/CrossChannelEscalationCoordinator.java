@@ -435,7 +435,7 @@ public class CrossChannelEscalationCoordinator {
         ZoneId zone = resolveZone(zoneId, policy);
         String targetDate = AmbientSupport.trimToNull(dateKey);
         if (targetDate == null) {
-            targetDate = LocalDate.now(zone).toString();
+            targetDate = effectiveNow.atZone(zone).toLocalDate().toString();
         }
 
         int silentPasses = 0;

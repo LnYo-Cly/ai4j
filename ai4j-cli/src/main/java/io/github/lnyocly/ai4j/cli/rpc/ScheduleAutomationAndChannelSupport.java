@@ -7,12 +7,22 @@ import io.github.lnyocly.ai4j.ambient.heartbeat.QuietHoursPolicy;
 import io.github.lnyocly.ai4j.ambient.schedule.ExecutionOverrideGrant;
 import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
 import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.HarnessState;
+import io.github.lnyocly.ai4j.harness.HarnessStateMutation;
+import io.github.lnyocly.ai4j.harness.ScheduleRecord;
+import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
+import io.github.lnyocly.ai4j.harness.ScheduleRunStatus;
 
+import java.lang.reflect.Field;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -50,12 +60,17 @@ final class ScheduleAutomationAndChannelSupport {
     private final NaturalLanguageSchedulePlanner planner = new NaturalLanguageSchedulePlanner();
     private final SchedulePermissionGuard permissionGuard = new SchedulePermissionGuard();
     private final CrossChannelEscalationCoordinator escalationCoordinator;
-    private final Map<String, Map<String, Object>> lifecycleRecords =
-            new LinkedHashMap<String, Map<String, Object>>();
 
     ScheduleAutomationAndChannelSupport() {
         QuietHoursPolicy defaultQuiet = QuietHoursPolicy.ofHours(23, 8, ZoneId.of("Asia/Shanghai"));
         this.escalationCoordinator = new CrossChannelEscalationCoordinator(permissionGuard, defaultQuiet);
+    }
+
+    static ScheduleAutomationAndChannelSupport forWorkspace(Path workspacePath) {
+        String key = workspacePath == null
+                ? "default"
+                : workspacePath.toAbsolutePath().normalize().toString();
+        return getOrCreateByKey(key);
     }
 
     static ScheduleAutomationAndChannelSupport forOrchestrator(HarnessRuntimeOrchestrator orchestrator) {
@@ -63,11 +78,15 @@ final class ScheduleAutomationAndChannelSupport {
         if (orchestrator != null && orchestrator.getProjectPolicyStore() != null) {
             Object ws = orchestrator.getProjectPolicyStore().snapshot().get("workspacePath");
             if (ws != null && !String.valueOf(ws).trim().isEmpty()) {
-                key = String.valueOf(ws).trim();
+                key = Paths.get(String.valueOf(ws).trim()).toAbsolutePath().normalize().toString();
             } else {
                 key = "orch-" + System.identityHashCode(orchestrator);
             }
         }
+        return getOrCreateByKey(key);
+    }
+
+    private static ScheduleAutomationAndChannelSupport getOrCreateByKey(String key) {
         ScheduleAutomationAndChannelSupport existing = INSTANCES.get(key);
         if (existing != null) {
             return existing;
@@ -103,7 +122,7 @@ final class ScheduleAutomationAndChannelSupport {
         if (RPC_OVERRIDE_ONCE.equals(method)) return support.overrideOnce(params);
         if (RPC_RESOLVE_CROSS_CHANNEL.equals(method)) return support.resolveCrossChannel(params);
         if (RPC_DAILY_DIGEST.equals(method)) return support.dailyDigest(params);
-        if (RPC_DELETE_OR_PAUSE.equals(method)) return support.deleteOrPauseSchedule(params);
+        if (RPC_DELETE_OR_PAUSE.equals(method)) return support.deleteOrPauseSchedule(params, orchestrator);
         throw new IllegalArgumentException("Unsupported schedule/channel RPC method: " + method);
     }
 
@@ -367,50 +386,129 @@ final class ScheduleAutomationAndChannelSupport {
         return out;
     }
 
-    synchronized Map<String, Object> deleteOrPauseSchedule(ObjectNode params) {
-        String scheduleId = optStr(params, "scheduleId");
+    Map<String, Object> deleteOrPauseSchedule(ObjectNode params, HarnessRuntimeOrchestrator orchestrator) {
+        return deleteOrPauseSchedule(params, extractControlPlane(orchestrator));
+    }
+
+    synchronized Map<String, Object> deleteOrPauseSchedule(ObjectNode params, HarnessControlPlaneService controlPlane) {
+        final String scheduleId = optStr(params, "scheduleId");
         if (scheduleId == null) {
             throw new IllegalArgumentException("Missing required parameter: scheduleId");
         }
-        String action = firstNonBlank(optStr(params, "action"), ACTION_PAUSE_FUTURE).toUpperCase(Locale.ROOT);
+        final String action = firstNonBlank(optStr(params, "action"), ACTION_PAUSE_FUTURE).toUpperCase(Locale.ROOT);
         if (!ACTION_PAUSE_FUTURE.equals(action) && !ACTION_STOP_CURRENT.equals(action) && !ACTION_DELETE_SCHEDULE.equals(action)) {
             throw new IllegalArgumentException("Unsupported schedule lifecycle action: " + action);
         }
-        boolean keepHistory = !ACTION_DELETE_SCHEDULE.equals(action)
+        if (controlPlane == null || controlPlane.getStore() == null) {
+            throw new IllegalStateException("Harness control plane is unavailable to mutate schedule: " + scheduleId);
+        }
+        final boolean keepHistory = !ACTION_DELETE_SCHEDULE.equals(action)
                 || (params != null && params.path("keepHistory").asBoolean(false));
-        boolean futureTriggersEnabled = ACTION_STOP_CURRENT.equals(action);
-        boolean activeRunCancelled = ACTION_STOP_CURRENT.equals(action) || ACTION_DELETE_SCHEDULE.equals(action);
-        boolean deleted = ACTION_DELETE_SCHEDULE.equals(action);
+        final boolean[] futureEnabled = new boolean[]{false};
+        final int[] cancelledRuns = new int[]{0};
+        final boolean[] deleted = new boolean[]{false};
+        final long now = System.currentTimeMillis();
 
+        if (ACTION_PAUSE_FUTURE.equals(action)) {
+            ObjectNode toggleParams = CliJson.newObject();
+            toggleParams.put("scheduleId", scheduleId);
+            toggleParams.put("enabled", false);
+            controlPlane.toggleSchedule(toggleParams);
+            ScheduleRecord paused = controlPlane.getStore().load().getSchedules().get(scheduleId);
+            futureEnabled[0] = paused != null && paused.isEnabled();
+        } else {
+            controlPlane.getStore().update(new HarnessStateMutation() {
+                @Override
+                public HarnessState apply(HarnessState state) {
+                    ScheduleRecord existing = state.getSchedules().get(scheduleId);
+                    if (existing == null) {
+                        throw new IllegalArgumentException("Schedule not found: " + scheduleId);
+                    }
+                    int cancelled = 0;
+                    Iterator<Map.Entry<String, ScheduleRunRecord>> it = state.getScheduleRuns().entrySet().iterator();
+                    while (it.hasNext()) {
+                        ScheduleRunRecord run = it.next().getValue();
+                        if (run == null || !scheduleId.equals(run.getScheduleId())) continue;
+                        if (run.getStatus() == ScheduleRunStatus.CLAIMED) {
+                            run.setStatus(ScheduleRunStatus.FAILED);
+                            run.setError("Stopped by operator");
+                            run.setFinishedAtEpochMs(now);
+                            cancelled++;
+                        }
+                        if (ACTION_DELETE_SCHEDULE.equals(action) && !keepHistory) {
+                            it.remove();
+                        }
+                    }
+                    cancelledRuns[0] = cancelled;
+                    if (ACTION_DELETE_SCHEDULE.equals(action)) {
+                        existing.setEnabled(false);
+                        state.getSchedules().remove(scheduleId);
+                        deleted[0] = true;
+                        futureEnabled[0] = false;
+                    } else {
+                        futureEnabled[0] = existing.isEnabled();
+                    }
+                    return state;
+                }
+            });
+            notifyControlPlaneChanged(controlPlane);
+        }
+
+        boolean activeRunCancelled = cancelledRuns[0] > 0;
         String impactZh;
         String impactEn;
         if (ACTION_PAUSE_FUTURE.equals(action)) {
             impactZh = "已暂停未来定时触发，历史运行记录与证据已完整保留。";
             impactEn = "Future triggers paused; historical runs and evidence preserved.";
         } else if (ACTION_STOP_CURRENT.equals(action)) {
-            impactZh = "已停止当前正在执行的任务，后续周期计划仍按原设置保留。";
-            impactEn = "Active run stopped; future schedule triggers remain unchanged.";
+            impactZh = activeRunCancelled
+                    ? ("已停止当前正在执行的 " + cancelledRuns[0] + " 次运行，后续周期计划保持不变。")
+                    : "当前无正在执行的运行实例，后续周期计划保持不变。";
+            impactEn = activeRunCancelled
+                    ? ("Stopped " + cancelledRuns[0] + " active run(s); future schedule triggers remain unchanged.")
+                    : "No active run in progress; future schedule triggers remain unchanged.";
         } else {
-            impactZh = "已删除定时计划并停止后续触发。";
-            impactEn = "Schedule deleted and future triggers removed.";
+            impactZh = "已删除定时计划并取消所有未来触发。";
+            impactEn = "Schedule deleted and all future triggers removed.";
         }
 
         Map<String, Object> record = new LinkedHashMap<String, Object>();
         record.put("scheduleId", scheduleId);
         record.put("action", action);
         record.put("keepHistory", Boolean.valueOf(keepHistory));
-        record.put("futureTriggersEnabled", Boolean.valueOf(futureTriggersEnabled));
+        record.put("futureTriggersEnabled", Boolean.valueOf(futureEnabled[0]));
         record.put("activeRunCancelled", Boolean.valueOf(activeRunCancelled));
-        record.put("deleted", Boolean.valueOf(deleted));
+        record.put("cancelledRunCount", Integer.valueOf(cancelledRuns[0]));
+        record.put("deleted", Boolean.valueOf(deleted[0]));
         record.put("impactZh", impactZh);
         record.put("impactEn", impactEn);
-        record.put("updatedAtEpochMs", Long.valueOf(System.currentTimeMillis()));
-        lifecycleRecords.put(scheduleId, record);
+        record.put("updatedAtEpochMs", Long.valueOf(now));
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ok", Boolean.TRUE);
         out.put("result", record);
         return out;
+    }
+
+    private static HarnessControlPlaneService extractControlPlane(HarnessRuntimeOrchestrator orchestrator) {
+        if (orchestrator == null) return null;
+        try {
+            Field f = HarnessRuntimeOrchestrator.class.getDeclaredField("controlPlane");
+            f.setAccessible(true);
+            Object val = f.get(orchestrator);
+            return val instanceof HarnessControlPlaneService ? (HarnessControlPlaneService) val : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void notifyControlPlaneChanged(HarnessControlPlaneService controlPlane) {
+        try {
+            java.lang.reflect.Method m = HarnessControlPlaneService.class.getDeclaredMethod("notifyChanged");
+            m.setAccessible(true);
+            m.invoke(controlPlane);
+        } catch (Exception ignored) {
+        }
     }
 
     static Map<String, Object> buildDryRunPreview(String name, String projectId, String timeZone, String cron,
@@ -468,81 +566,47 @@ final class ScheduleAutomationAndChannelSupport {
 
     private static Map<String, Object> proposalToMap(NaturalLanguageSchedulePlanner.SchedulePlanProposal p) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("proposalId", p.getProposalId());
-        m.put("name", p.getName());
-        m.put("originalIntent", p.getOriginalIntent());
-        m.put("projectId", p.getProjectId());
-        m.put("timeZone", p.getTimeZone());
-        m.put("cronExpression", p.getCronExpression());
-        m.put("cadenceSummary", p.getCadenceSummary());
-        m.put("firstRunAt", p.getFirstRunAt());
-        m.put("firstRunAtEpochMs", Long.valueOf(p.getFirstRunAtEpochMs()));
-        m.put("nextRuns", p.getNextRuns());
-        m.put("mode", p.getMode());
-        m.put("allowedOperations", p.getAllowedOperations());
-        m.put("writeCapable", Boolean.valueOf(p.isWriteCapable()));
-        m.put("assignedHostId", p.getAssignedHostId());
-        m.put("canRun", Boolean.valueOf(p.isCanRun()));
-        m.put("hostWarning", p.getHostWarning());
-        m.put("maxRunsPerDay", Integer.valueOf(p.getMaxRunsPerDay()));
-        m.put("maxDurationSeconds", Integer.valueOf(p.getMaxDurationSeconds()));
-        m.put("maxConcurrency", Integer.valueOf(p.getMaxConcurrency()));
-        m.put("notifyTargets", p.getNotifyTargets());
-        m.put("stopConditions", p.getStopConditions());
-        m.put("checkCommand", p.getCheckCommand());
+        m.put("proposalId", p.getProposalId()); m.put("name", p.getName()); m.put("originalIntent", p.getOriginalIntent());
+        m.put("projectId", p.getProjectId()); m.put("timeZone", p.getTimeZone()); m.put("cronExpression", p.getCronExpression());
+        m.put("cadenceSummary", p.getCadenceSummary()); m.put("firstRunAt", p.getFirstRunAt());
+        m.put("firstRunAtEpochMs", Long.valueOf(p.getFirstRunAtEpochMs())); m.put("nextRuns", p.getNextRuns());
+        m.put("mode", p.getMode()); m.put("allowedOperations", p.getAllowedOperations());
+        m.put("writeCapable", Boolean.valueOf(p.isWriteCapable())); m.put("assignedHostId", p.getAssignedHostId());
+        m.put("canRun", Boolean.valueOf(p.isCanRun())); m.put("hostWarning", p.getHostWarning());
+        m.put("maxRunsPerDay", Integer.valueOf(p.getMaxRunsPerDay())); m.put("maxDurationSeconds", Integer.valueOf(p.getMaxDurationSeconds()));
+        m.put("maxConcurrency", Integer.valueOf(p.getMaxConcurrency())); m.put("notifyTargets", p.getNotifyTargets());
+        m.put("stopConditions", p.getStopConditions()); m.put("checkCommand", p.getCheckCommand());
         return m;
     }
 
     private static Map<String, Object> overrideToMap(ExecutionOverrideGrant g) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("overrideId", g.getOverrideId());
-        m.put("scheduleId", g.getScheduleId());
-        m.put("targetRunId", g.getTargetRunId());
-        m.put("scope", g.getScope());
-        m.put("grantedOperations", g.getGrantedOperations());
-        m.put("approvedBy", g.getApprovedBy());
-        m.put("approvedChannel", g.getApprovedChannel());
-        m.put("reason", g.getReason());
-        m.put("createdAtEpochMs", Long.valueOf(g.getCreatedAtEpochMs()));
-        m.put("expiresAtEpochMs", Long.valueOf(g.getExpiresAtEpochMs()));
-        m.put("consumed", Boolean.valueOf(g.isConsumed()));
-        m.put("consumedByRunId", g.getConsumedByRunId());
+        m.put("overrideId", g.getOverrideId()); m.put("scheduleId", g.getScheduleId()); m.put("targetRunId", g.getTargetRunId());
+        m.put("scope", g.getScope()); m.put("grantedOperations", g.getGrantedOperations()); m.put("approvedBy", g.getApprovedBy());
+        m.put("approvedChannel", g.getApprovedChannel()); m.put("reason", g.getReason());
+        m.put("createdAtEpochMs", Long.valueOf(g.getCreatedAtEpochMs())); m.put("expiresAtEpochMs", Long.valueOf(g.getExpiresAtEpochMs()));
+        m.put("consumed", Boolean.valueOf(g.isConsumed())); m.put("consumedByRunId", g.getConsumedByRunId());
         return m;
     }
 
     private static Map<String, Object> permissionToMap(SchedulePermissionGuard.EffectiveRunPermission p) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("scheduleId", p.getScheduleId());
-        m.put("runId", p.getRunId());
-        m.put("writeCapable", Boolean.valueOf(p.isWriteCapable()));
-        m.put("overrideConsumed", Boolean.valueOf(p.isOverrideConsumed()));
-        m.put("consumedOverrideId", p.getConsumedOverrideId());
-        m.put("approvedBy", p.getApprovedBy());
-        m.put("approvedChannel", p.getApprovedChannel());
-        m.put("baselineOperations", p.getBaselineOperations());
-        m.put("effectiveOperations", p.getEffectiveOperations());
+        m.put("scheduleId", p.getScheduleId()); m.put("runId", p.getRunId()); m.put("writeCapable", Boolean.valueOf(p.isWriteCapable()));
+        m.put("overrideConsumed", Boolean.valueOf(p.isOverrideConsumed())); m.put("consumedOverrideId", p.getConsumedOverrideId());
+        m.put("approvedBy", p.getApprovedBy()); m.put("approvedChannel", p.getApprovedChannel());
+        m.put("baselineOperations", p.getBaselineOperations()); m.put("effectiveOperations", p.getEffectiveOperations());
         m.put("baselineMutated", Boolean.valueOf(p.isBaselineMutated()));
         return m;
     }
 
     private static Map<String, Object> escalationToMap(CrossChannelEscalationCoordinator.EscalationState s) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("escalationId", s.getEscalationId());
-        m.put("version", Long.valueOf(s.getVersion()));
-        m.put("status", s.getStatus().name());
-        m.put("title", s.getTitle());
-        m.put("summary", s.getSummary());
-        m.put("scheduleId", s.getScheduleId());
-        m.put("runId", s.getRunId());
-        m.put("overrideScope", s.getOverrideScope().name());
-        m.put("resolvedBy", s.getResolvedBy());
-        m.put("resolvedChannel", s.getResolvedChannel());
-        m.put("resolutionAction", s.getResolutionAction());
-        m.put("resolvedAtEpochMs", Long.valueOf(s.getResolvedAtEpochMs()));
-        m.put("createdAtEpochMs", Long.valueOf(s.getCreatedAtEpochMs()));
-        m.put("consumedOverrideId", s.getConsumedOverrideId());
-        m.put("activeChannels", s.getActiveChannels());
-        m.put("deepLink", s.getDeepLink());
+        m.put("escalationId", s.getEscalationId()); m.put("version", Long.valueOf(s.getVersion())); m.put("status", s.getStatus().name());
+        m.put("title", s.getTitle()); m.put("summary", s.getSummary()); m.put("scheduleId", s.getScheduleId());
+        m.put("runId", s.getRunId()); m.put("overrideScope", s.getOverrideScope().name()); m.put("resolvedBy", s.getResolvedBy());
+        m.put("resolvedChannel", s.getResolvedChannel()); m.put("resolutionAction", s.getResolutionAction());
+        m.put("resolvedAtEpochMs", Long.valueOf(s.getResolvedAtEpochMs())); m.put("createdAtEpochMs", Long.valueOf(s.getCreatedAtEpochMs()));
+        m.put("consumedOverrideId", s.getConsumedOverrideId()); m.put("activeChannels", s.getActiveChannels()); m.put("deepLink", s.getDeepLink());
         return m;
     }
 

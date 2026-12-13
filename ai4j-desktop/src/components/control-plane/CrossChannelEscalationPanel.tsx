@@ -1,5 +1,5 @@
-import { AlertTriangle, Bell, Check, ExternalLink, Loader2, Moon, Pause, ShieldCheck, Square, Trash2, X } from "lucide-react"
-import { useRef, useState } from "react"
+import { AlertTriangle, Bell, Check, ExternalLink, Loader2, Moon, Pause, RefreshCw, ShieldCheck, Square, Trash2, X } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   createDefaultScheduleAutomationClient,
@@ -10,6 +10,7 @@ import {
 import type {
   CrossChannelEscalationRecord,
   CrossChannelResolveResponse,
+  DailyDigestEntry,
   DailyDigestReport,
   ScheduleLifecycleAction,
   ScheduleLifecycleResult,
@@ -32,7 +33,7 @@ export interface CrossChannelEscalationPanelProps {
   quietNow?: boolean
   schedules?: ManagedScheduleSummary[]
   onOpenDeepLink?: (deepLink: string) => void
-  onLifecycleApplied?: (result: ScheduleLifecycleResult) => void
+  onLifecycleApplied?: (result: ScheduleLifecycleResult) => Promise<void> | void
   onToast?: (message: string) => void
   className?: string
 }
@@ -44,6 +45,13 @@ const CHANNEL_KEY_MAP: Record<string, string> = {
   telegram: "harness.system.channelTelegram",
 }
 
+const DIGEST_CATEGORY_KEY: Record<DailyDigestEntry["category"], string> = {
+  ANOMALY: "harness.system.digestCatAnomaly",
+  LONG_RUN_COMPLETED: "harness.system.digestCatLongRun",
+  PENDING_DECISION: "harness.system.digestCatPending",
+  ROUTINE_PASS: "harness.system.digestCatPass",
+}
+
 const LIFECYCLE_OPTIONS: Array<{ action: ScheduleLifecycleAction; titleKey: string; impactKey: string; destructive: boolean }> = [
   { action: "PAUSE_FUTURE_TRIGGERS", titleKey: "harness.system.lifecyclePauseTitle", impactKey: "harness.system.lifecyclePauseImpact", destructive: false },
   { action: "STOP_CURRENT_RUN", titleKey: "harness.system.lifecycleStopTitle", impactKey: "harness.system.lifecycleStopImpact", destructive: false },
@@ -52,8 +60,8 @@ const LIFECYCLE_OPTIONS: Array<{ action: ScheduleLifecycleAction; titleKey: stri
 
 export function CrossChannelEscalationPanel({
   automationClient,
-  initialEscalations = [],
-  initialDigest = null,
+  initialEscalations,
+  initialDigest,
   quietNow,
   schedules = [],
   onOpenDeepLink,
@@ -63,6 +71,7 @@ export function CrossChannelEscalationPanel({
 }: CrossChannelEscalationPanelProps) {
   const { t, i18n } = useTranslation()
   const isEn = i18n.language?.startsWith("en")
+  const colon = isEn ? ": " : "："
   const clientRef = useRef<ScheduleAutomationClient | null>(automationClient ?? null)
   if (automationClient && clientRef.current !== automationClient) {
     clientRef.current = automationClient
@@ -74,14 +83,35 @@ export function CrossChannelEscalationPanel({
     return clientRef.current
   }
 
-  const [escalations, setEscalations] = useState<CrossChannelEscalationRecord[]>(initialEscalations)
+  const [escalations, setEscalations] = useState<CrossChannelEscalationRecord[]>(initialEscalations ?? [])
   const [staleNoticeById, setStaleNoticeById] = useState<Record<string, string>>({})
   const [busyEscId, setBusyEscId] = useState<string | null>(null)
-  const [digest, setDigest] = useState<DailyDigestReport | null>(initialDigest)
+  const [digest, setDigest] = useState<DailyDigestReport | null>(initialDigest ?? null)
+  const [refreshingDigest, setRefreshingDigest] = useState(false)
   const [lifecycleTarget, setLifecycleTarget] = useState<ManagedScheduleSummary | null>(null)
   const [selectedAction, setSelectedAction] = useState<ScheduleLifecycleAction>("PAUSE_FUTURE_TRIGGERS")
   const [lifecycleBusy, setLifecycleBusy] = useState(false)
   const [lifecycleBanner, setLifecycleBanner] = useState<string | null>(null)
+
+  const hasSeededEscalations = initialEscalations !== undefined
+  const hasSeededDigest = initialDigest !== undefined
+
+  useEffect(() => {
+    if (hasSeededEscalations && hasSeededDigest) return
+    let cancelled = false
+    const client = getClient()
+    if (!hasSeededEscalations) {
+      void client.listCrossChannelEscalations()
+        .then((res) => { if (!cancelled && Array.isArray(res?.escalations)) setEscalations(res.escalations) })
+        .catch(() => {})
+    }
+    if (!hasSeededDigest) {
+      void client.fetchDailyDigest({})
+        .then((res) => { if (!cancelled && res && typeof res === "object") setDigest(res) })
+        .catch(() => {})
+    }
+    return () => { cancelled = true }
+  }, [automationClient, hasSeededEscalations, hasSeededDigest])
 
   const effectiveQuiet = quietNow ?? digest?.quietNow ?? false
 
@@ -89,6 +119,9 @@ export function CrossChannelEscalationPanel({
     const key = CHANNEL_KEY_MAP[ch.toLowerCase()]
     return key ? t(key) : ch
   }
+
+  const formatScope = (scope: CrossChannelEscalationRecord["overrideScope"]) =>
+    scope === "ONE_SHOT_FIX" ? t("harness.system.scopeOneShotFix") : t("harness.system.scopeStandard")
 
   const applyResolveResult = (escId: string, resp: CrossChannelResolveResponse) => {
     if (resp.escalation) {
@@ -142,8 +175,8 @@ export function CrossChannelEscalationPanel({
         keepHistory: selectedAction === "PAUSE_FUTURE_TRIGGERS",
       })
       const impact = isEn ? resp.result.impactEn : resp.result.impactZh
-      setLifecycleBanner(`${lifecycleTarget.name}: ${impact}`)
-      onLifecycleApplied?.(resp.result)
+      setLifecycleBanner(`${lifecycleTarget.name}${colon}${impact}`)
+      await onLifecycleApplied?.(resp.result)
       onToast?.(impact)
       setLifecycleTarget(null)
     } catch (err) {
@@ -154,11 +187,20 @@ export function CrossChannelEscalationPanel({
   }
 
   const handleRefreshDigest = async () => {
+    setRefreshingDigest(true)
     try {
-      const next = await getClient().fetchDailyDigest({})
-      setDigest(next)
-    } catch {
-      // keep existing digest when daemon is offline
+      const [escRes, digRes] = await Promise.allSettled([
+        getClient().listCrossChannelEscalations(),
+        getClient().fetchDailyDigest({}),
+      ])
+      if (escRes.status === "fulfilled" && Array.isArray(escRes.value?.escalations)) {
+        setEscalations(escRes.value.escalations)
+      }
+      if (digRes.status === "fulfilled" && digRes.value) {
+        setDigest(digRes.value)
+      }
+    } finally {
+      setRefreshingDigest(false)
     }
   }
 
@@ -255,33 +297,14 @@ export function CrossChannelEscalationPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                   <div className="flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    <span className="font-mono">{esc.overrideScope}</span>
+                    <span>{formatScope(esc.overrideScope)}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      data-testid="escalation-reject-btn"
-                      disabled={locked || busyEscId === esc.escalationId}
-                      onClick={() => void handleResolve(esc, "reject")}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>{t("harness.system.escalationRejectBtn")}</span>
+                    <Button type="button" variant="ghost" size="sm" data-testid="escalation-reject-btn" disabled={locked || busyEscId === esc.escalationId} onClick={() => void handleResolve(esc, "reject")}>
+                      <X className="h-3.5 w-3.5" /><span>{t("harness.system.escalationRejectBtn")}</span>
                     </Button>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      data-testid="escalation-approve-once-btn"
-                      disabled={locked || busyEscId === esc.escalationId}
-                      onClick={() => void handleResolve(esc, "approve_once")}
-                    >
-                      {busyEscId === esc.escalationId ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
+                    <Button type="button" variant="primary" size="sm" data-testid="escalation-approve-once-btn" disabled={locked || busyEscId === esc.escalationId} onClick={() => void handleResolve(esc, "approve_once")}>
+                      {busyEscId === esc.escalationId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                       <span>{t("harness.system.escalationApproveOnceBtn")}</span>
                     </Button>
                   </div>
@@ -298,7 +321,7 @@ export function CrossChannelEscalationPanel({
         className="flex flex-col gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+          <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--ai4j-text-primary)]">
             <span>{t("harness.system.dailyDigestTitle")}</span>
             {digest && digest.silentRoutinePassCount > 0 && (
               <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
@@ -306,45 +329,27 @@ export function CrossChannelEscalationPanel({
               </span>
             )}
           </div>
-          {automationClient && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => void handleRefreshDigest()}>
-              {digest?.dateKey || t("harness.system.dailyDigestTitle")}
-            </Button>
-          )}
+          <Button type="button" variant="ghost" size="sm" data-testid="daily-digest-refresh-btn" disabled={refreshingDigest} onClick={() => void handleRefreshDigest()}>
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshingDigest && "animate-spin")} />
+            <span>{digest?.dateKey || t("harness.system.dailyDigestRefresh")}</span>
+          </Button>
         </div>
         {!digest || digest.entries.length === 0 ? (
           <div className="text-[12px] text-[var(--ai4j-text-muted)]">{t("harness.system.dailyDigestEmpty")}</div>
         ) : (
           <div className="flex flex-col gap-2">
             {digest.entries.map((entry) => (
-              <div
-                key={entry.dedupeKey}
-                data-testid={`digest-entry-${entry.entityId}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-surface-elevated)] px-3 py-2 text-[12px]"
-              >
+              <div key={entry.dedupeKey} data-testid={`digest-entry-${entry.entityId}`} className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-surface-elevated)] px-3 py-2 text-[12px]">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-[var(--ai4j-text-primary)]">{entry.title}</span>
-                    <Badge variant={entry.category === "ANOMALY" ? "amber" : "blue"}>{entry.category}</Badge>
-                    {entry.occurrenceCount > 1 && (
-                      <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">
-                        {entry.occurrenceCount} {t("harness.system.dailyDigestOccurrences")}
-                      </span>
-                    )}
+                    <Badge variant={entry.category === "ANOMALY" ? "amber" : "blue"}>{t(DIGEST_CATEGORY_KEY[entry.category] ?? "harness.system.digestCatAnomaly")}</Badge>
+                    {entry.occurrenceCount > 1 && <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">{entry.occurrenceCount} {t("harness.system.dailyDigestOccurrences")}</span>}
                   </div>
-                  {entry.latestSummary && (
-                    <div className="mt-0.5 truncate text-[var(--ai4j-text-secondary)]">{entry.latestSummary}</div>
-                  )}
+                  {entry.latestSummary && <div className="mt-0.5 truncate text-[var(--ai4j-text-secondary)]">{entry.latestSummary}</div>}
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid={`digest-deeplink-${entry.entityId}`}
-                  onClick={() => onOpenDeepLink?.(entry.deepLink)}
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  <span>{t("harness.system.dailyDigestDeepLink")}</span>
+                <Button type="button" variant="outline" size="sm" data-testid={`digest-deeplink-${entry.entityId}`} onClick={() => onOpenDeepLink ? onOpenDeepLink(entry.deepLink) : onToast?.(`${t("harness.system.deepLinkOpenedToast")}${colon}${entry.deepLink}`)}>
+                  <ExternalLink className="h-3 w-3" /><span>{t("harness.system.dailyDigestDeepLink")}</span>
                 </Button>
               </div>
             ))}
@@ -440,7 +445,7 @@ export function ScheduleLifecycleDialogBody({
                   : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] hover:border-[var(--ai4j-border-strong)]",
               )}
             >
-              <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+              <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--ai4j-text-primary)]">
                 {opt.action === "PAUSE_FUTURE_TRIGGERS" && <Pause className="h-3.5 w-3.5" />}
                 {opt.action === "STOP_CURRENT_RUN" && <Square className="h-3.5 w-3.5" />}
                 {opt.action === "DELETE_SCHEDULE" && <Trash2 className="h-3.5 w-3.5 text-[var(--ai4j-danger)]" />}
@@ -464,6 +469,10 @@ export function ScheduleLifecycleDialogBody({
           data-testid="schedule-lifecycle-confirm-btn"
           disabled={busy}
           onClick={onConfirm}
+          className={cn(
+            selectedAction === "DELETE_SCHEDULE" &&
+              "border-transparent bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]",
+          )}
         >
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           <span>{t("harness.system.lifecycleConfirmBtn")}</span>

@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import {
+  createScheduleAutomationClientFromDaemon,
   SCHEDULE_AUTOMATION_ERROR_CODES,
   ScheduleAutomationClient,
 } from "../src/api/scheduleAutomationClient"
@@ -747,6 +748,73 @@ describe("W16 Natural-Language Schedule Plans, Dry-Run & Cross-Channel Approvals
       expect(src, `${rel} must not use Sparkles`).not.toContain("Sparkles")
       expect(src, `${rel} must not use transition-all`).not.toContain("transition-all")
       expect(src, `${rel} must not use console.log`).not.toContain("console.log(")
+      expect(src, `${rel} must stay on 4-step type scale (no text-[13px])`).not.toContain("text-[13px]")
+    }
+
+    const panelSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/CrossChannelEscalationPanel.tsx"), "utf8")
+    expect(panelSrc).toContain("bg-[var(--radix-red-solid)] text-white")
+    const pluginsSrc = readFileSync(resolve(SRC_ROOT, "components/PluginsView.tsx"), "utf8")
+    expect(pluginsSrc).toContain("CreateScheduleModal")
+    expect(pluginsSrc).toContain("createScheduleAutomationClientFromDaemon")
+  })
+
+  test("F-03 live hydration: CrossChannelEscalationPanel mounts without pre-seeded props, fetches live escalations & daily digest, and always shows refresh CTA", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const dom = installMinimalDom()
+    const host = (dom.doc.createElement as (t: string) => unknown)("div") as HTMLElement
+    ;(dom.body.appendChild as (c: unknown) => void)(host)
+    const root = createRoot(host)
+
+    const fetched: string[] = []
+    const liveClient = new ScheduleAutomationClient({
+      baseUrl: "http://127.0.0.1:49999",
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        fetched.push(url.pathname)
+        if (url.pathname === "/harness/escalation/resolve-cross-channel") {
+          const parsed = JSON.parse(String(init?.body || "{}")) as { op?: string }
+          if (parsed.op === "list") {
+            return jsonResponse({ ok: true, escalations: [SAMPLE_ESCALATION] })
+          }
+        }
+        if (url.pathname === "/harness/digest/daily") {
+          return jsonResponse(SAMPLE_DIGEST)
+        }
+        return jsonResponse({ ok: true })
+      }) as typeof fetch,
+    })
+
+    // Also verify createScheduleAutomationClientFromDaemon derives baseUrl + token + workspace
+    const derived = createScheduleAutomationClientFromDaemon({
+      getTarget: () => ({ baseUrl: "http://127.0.0.1:41234", isLocal: false }),
+      getAuthToken: () => "tok-live-123",
+      getWorkspace: () => "ws-alpha",
+    })
+    expect(derived).toBeInstanceOf(ScheduleAutomationClient)
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <CrossChannelEscalationPanel automationClient={liveClient} />
+          </I18nextProvider>,
+        )
+      })
+      // Flush microtasks for useEffect fetch resolution
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15))
+      })
+
+      expect(fetched).toContain("/harness/escalation/resolve-cross-channel")
+      expect(fetched).toContain("/harness/digest/daily")
+      const text = String(dom.body.textContent ?? "")
+      expect(text).toContain("订单服务夜间巡检失败")
+      expect(text).toContain("重试 2 次仍超时")
+      expect(text).toContain("单次修复授权（次日恢复只读）")
+      expect(text).toContain("运行异常")
+      expect((dom.body.querySelector as (s: string) => unknown)('[data-testid="daily-digest-refresh-btn"]')).not.toBeNull()
+    } finally {
+      await act(async () => { root.unmount() })
     }
   })
 })

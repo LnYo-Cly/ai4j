@@ -5,10 +5,15 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
 import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.HarnessState;
+import io.github.lnyocly.ai4j.harness.HarnessStateMutation;
 import io.github.lnyocly.ai4j.harness.ScheduleMode;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
+import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
+import io.github.lnyocly.ai4j.harness.ScheduleRunStatus;
 import org.junit.Test;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
@@ -243,19 +248,131 @@ public class W16ScheduleDryRunAndOverrideTest {
         assertEquals(Boolean.TRUE, digResp.get("ok"));
         assertEquals(Integer.valueOf(1), digResp.get("deduplicatedEntryCount"));
 
-        // 6. Pause vs Stop vs Delete
-        ObjectNode pauseReq = CliJson.newObject();
-        pauseReq.put("scheduleId", "sched-route-1");
-        pauseReq.put("action", "PAUSE_FUTURE_TRIGGERS");
-        Map<String, Object> pauseRes = (Map<String, Object>) HarnessRuntimePoolRoutes.handleRpc("harness.schedule.delete_or_pause", pauseReq, null).get("result");
-        assertEquals(Boolean.TRUE, pauseRes.get("keepHistory"));
-        assertEquals(Boolean.FALSE, pauseRes.get("futureTriggersEnabled"));
-        assertEquals(Boolean.FALSE, pauseRes.get("deleted"));
+        // 6. Pause vs Stop vs Delete require real control plane (tested in full in deleteOrPauseMutatesRealScheduleStateAndHonestlyReportsActiveRuns)
+    }
 
-        ObjectNode delReq = CliJson.newObject();
-        delReq.put("scheduleId", "sched-route-1");
-        delReq.put("action", "DELETE_SCHEDULE");
-        Map<String, Object> delRes = (Map<String, Object>) HarnessRuntimePoolRoutes.handleRpc("harness.schedule.delete_or_pause", delReq, null).get("result");
-        assertEquals(Boolean.TRUE, delRes.get("deleted"));
+    @Test
+    public void defaultConstructedRunnerConsumesWorkspaceOverrideAndRevertsToReadOnly() throws Exception {
+        Path tempWs = Files.createTempDirectory("ai4j-w16-f01-");
+        final List<Map<String, String>> capturedEnvs = new java.util.ArrayList<Map<String, String>>();
+        // Default-constructed runner WITHOUT calling setPermissionGuard(...)
+        DoAnythingScheduleRunner runner = new DoAnythingScheduleRunner(
+                tempWs,
+                null,
+                new DoAnythingScheduleRunner.CommandExecutor() {
+                    @Override
+                    public DoAnythingScheduleRunner.CommandOutcome execute(List<String> command,
+                                                                           Path workDir,
+                                                                           Map<String, String> extraEnv,
+                                                                           int timeoutSeconds) {
+                        capturedEnvs.add(new LinkedHashMap<String, String>(extraEnv));
+                        return new DoAnythingScheduleRunner.CommandOutcome(0, "{\"ok\":true,\"cases\":1,\"passed\":1}", false);
+                    }
+                },
+                "da"
+        );
+
+        // Grant one-shot override through the workspace-scoped ScheduleAutomationAndChannelSupport route
+        ObjectNode grantParams = CliJson.newObject();
+        grantParams.put("scheduleId", "sched-f01-default");
+        grantParams.put("approvedBy", "alice");
+        grantParams.put("approvedChannel", "feishu");
+        ScheduleAutomationAndChannelSupport.forWorkspace(tempWs).overrideOnce(grantParams);
+
+        ScheduleRecord schedule = ScheduleRecord.builder()
+                .scheduleId("sched-f01-default")
+                .name("Order Nightly Check")
+                .mode(ScheduleMode.DETECT)
+                .cronExpression("0 2 * * *")
+                .build();
+        Map<String, Object> meta1 = new LinkedHashMap<String, Object>();
+        meta1.put(DoAnythingScheduleRunner.META_ACTION_TYPE, DoAnythingScheduleRunner.ACTION_TYPE);
+        meta1.put(DoAnythingScheduleRunner.META_TARGET, "cases/order.yaml");
+        meta1.put(DoAnythingScheduleRunner.META_GENERATE_REPORT, Boolean.FALSE);
+        meta1.put("runId", "run-f01-1");
+
+        DoAnythingScheduleRunner.RunOutcome r1 = runner.execute(schedule, meta1);
+        assertTrue(r1.isOverrideConsumed());
+        assertTrue(r1.isWriteCapable());
+        assertEquals("ONE_SHOT_OVERRIDE", capturedEnvs.get(0).get("AI4J_EXECUTION_MODE"));
+        assertEquals("true", capturedEnvs.get(0).get("AI4J_WRITE_CAPABLE"));
+        assertNotNull(capturedEnvs.get(0).get("AI4J_OVERRIDE_ID"));
+
+        Map<String, Object> meta2 = new LinkedHashMap<String, Object>(meta1);
+        meta2.put("runId", "run-f01-2");
+        DoAnythingScheduleRunner.RunOutcome r2 = runner.execute(schedule, meta2);
+        assertFalse(r2.isOverrideConsumed());
+        assertFalse(r2.isWriteCapable());
+        assertEquals("READ_ONLY", capturedEnvs.get(1).get("AI4J_EXECUTION_MODE"));
+        assertEquals("false", capturedEnvs.get(1).get("AI4J_WRITE_CAPABLE"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void deleteOrPauseMutatesRealScheduleStateAndHonestlyReportsActiveRuns() throws Exception {
+        Path tempWs = Files.createTempDirectory("ai4j-w16-f02-");
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(tempWs, () -> "sess-f02", () -> "agent:sol", null);
+        HarnessRuntimeOrchestrator orchestrator = new HarnessRuntimeOrchestrator(tempWs, cp, null, () -> "gpt-4o", null, null);
+        try {
+            ObjectNode createParams = CliJson.newObject();
+            createParams.put("scheduleId", "sched-real-1");
+            createParams.put("name", "Real Order Check");
+            createParams.put("mode", "DETECT");
+            createParams.put("cronExpression", "0 2 * * *");
+            createParams.put("enabled", true);
+            cp.createSchedule(createParams);
+            assertTrue(cp.getStore().load().getSchedules().get("sched-real-1").isEnabled());
+
+            // 1. PAUSE_FUTURE_TRIGGERS mutates real ScheduleRecord.enabled -> false
+            ObjectNode pauseReq = CliJson.newObject();
+            pauseReq.put("scheduleId", "sched-real-1");
+            pauseReq.put("action", "PAUSE_FUTURE_TRIGGERS");
+            Map<String, Object> pauseRes = (Map<String, Object>) HarnessRuntimePoolRoutes
+                    .handleRpc("harness.schedule.delete_or_pause", pauseReq, orchestrator).get("result");
+            assertEquals(Boolean.TRUE, pauseRes.get("keepHistory"));
+            assertEquals(Boolean.FALSE, pauseRes.get("futureTriggersEnabled"));
+            assertEquals(Boolean.FALSE, pauseRes.get("activeRunCancelled"));
+            assertEquals(Boolean.FALSE, pauseRes.get("deleted"));
+            assertFalse("Real schedule in store must be disabled", cp.getStore().load().getSchedules().get("sched-real-1").isEnabled());
+
+            // 2. STOP_CURRENT_RUN with NO active run honestly reports activeRunCancelled=false
+            ObjectNode stopReq = CliJson.newObject();
+            stopReq.put("scheduleId", "sched-real-1");
+            stopReq.put("action", "STOP_CURRENT_RUN");
+            Map<String, Object> stopIdleRes = (Map<String, Object>) HarnessRuntimePoolRoutes
+                    .handleRpc("harness.schedule.delete_or_pause", stopReq, orchestrator).get("result");
+            assertEquals(Boolean.FALSE, stopIdleRes.get("activeRunCancelled"));
+
+            // Seed a real CLAIMED run, then STOP_CURRENT_RUN cancels it and reports activeRunCancelled=true
+            cp.getStore().update(new HarnessStateMutation() {
+                @Override
+                public HarnessState apply(HarnessState state) {
+                    state.getScheduleRuns().put("srun-1", ScheduleRunRecord.builder()
+                            .scheduleRunId("srun-1")
+                            .scheduleId("sched-real-1")
+                            .status(ScheduleRunStatus.CLAIMED)
+                            .createdAtEpochMs(System.currentTimeMillis())
+                            .build());
+                    return state;
+                }
+            });
+            Map<String, Object> stopActiveRes = (Map<String, Object>) HarnessRuntimePoolRoutes
+                    .handleRpc("harness.schedule.delete_or_pause", stopReq, orchestrator).get("result");
+            assertEquals(Boolean.TRUE, stopActiveRes.get("activeRunCancelled"));
+            assertEquals(ScheduleRunStatus.FAILED, cp.getStore().load().getScheduleRuns().get("srun-1").getStatus());
+
+            // 3. DELETE_SCHEDULE actually removes the real ScheduleRecord from store
+            ObjectNode delReq = CliJson.newObject();
+            delReq.put("scheduleId", "sched-real-1");
+            delReq.put("action", "DELETE_SCHEDULE");
+            Map<String, Object> delRes = (Map<String, Object>) HarnessRuntimePoolRoutes
+                    .handleRpc("harness.schedule.delete_or_pause", delReq, orchestrator).get("result");
+            assertEquals(Boolean.TRUE, delRes.get("deleted"));
+            assertEquals(Boolean.FALSE, delRes.get("futureTriggersEnabled"));
+            assertEquals(null, cp.getStore().load().getSchedules().get("sched-real-1"));
+        } finally {
+            orchestrator.shutdown();
+            cp.close();
+        }
     }
 }

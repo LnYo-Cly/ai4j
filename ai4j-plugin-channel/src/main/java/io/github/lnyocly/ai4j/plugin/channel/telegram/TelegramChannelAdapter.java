@@ -317,9 +317,10 @@ public class TelegramChannelAdapter implements ChannelEndpointAdapter {
                         .respondedAtEpochMs(nowMs)
                         .build()
         );
-        boolean stale = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE;
+        boolean stale = CardCallbackCodec.isStaleOrConflict(result);
+        String resolvedChannel = ChannelHttpSupport.trimToNull(result.getResolvedChannel());
         String feedbackText = stale
-                ? CardCallbackCodec.resolveStaleFeedback(result, "desktop", java.util.Locale.CHINA)
+                ? CardCallbackCodec.resolveStaleFeedback(result, resolvedChannel, java.util.Locale.CHINA)
                 : firstNonBlank(result.getReason(),
                 result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.APPLIED ? "Recorded" : "Rejected");
         if (config.isAnswerCallbackQueries()) {
@@ -331,8 +332,11 @@ public class TelegramChannelAdapter implements ChannelEndpointAdapter {
         ObjectNode resp = JsonCodec.createObjectNode();
         resp.put("ok", !stale);
         if (stale) {
-            resp.put("errorCode", "ESCALATION_ALREADY_RESOLVED");
+            resp.put("errorCode", CardCallbackCodec.resolveConflictErrorCode(result));
             resp.put("cardInvalidated", true);
+            if (resolvedChannel != null) {
+                resp.put("resolvedChannel", resolvedChannel);
+            }
             resp.put("message", feedbackText);
         }
         return WebhookResponse.builder()

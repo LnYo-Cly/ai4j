@@ -203,10 +203,45 @@ public final class CardCallbackCodec {
         if (result == null) {
             return formatStaleCardFeedback(fallbackChannel, null, null, locale);
         }
-        if (result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE) {
-            return formatStaleCardFeedback(fallbackChannel, null, result.getSelectedOptionId(), locale);
+        boolean english = locale != null && Locale.ENGLISH.getLanguage().equalsIgnoreCase(locale.getLanguage());
+        String localized = english
+                ? ChannelHttpSupport.trimToNull(result.getLocalizedMessageEn())
+                : ChannelHttpSupport.trimToNull(result.getLocalizedMessageZh());
+        if (localized != null) {
+            return localized;
+        }
+        if (result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE
+                || result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.CONFLICT_STALE_VERSION) {
+            String channel = ChannelHttpSupport.trimToNull(result.getResolvedChannel());
+            if (channel == null) {
+                channel = ChannelHttpSupport.trimToNull(fallbackChannel);
+            }
+            if (channel == null) {
+                return english
+                        ? "Already resolved on another channel; this card is invalidated"
+                        : "已由其他通道处理，当前卡片已失效";
+            }
+            return formatStaleCardFeedback(channel, result.getResolvedBy(), result.getSelectedOptionId(), locale);
         }
         return ChannelHttpSupport.trimToNull(result.getReason());
+    }
+
+    public static boolean isStaleOrConflict(ChannelGateway.EscalationCallbackResult result) {
+        if (result == null) {
+            return false;
+        }
+        return result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE
+                || result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.CONFLICT_STALE_VERSION;
+    }
+
+    public static String resolveConflictErrorCode(ChannelGateway.EscalationCallbackResult result) {
+        if (result != null && ChannelHttpSupport.trimToNull(result.getErrorCode()) != null) {
+            return result.getErrorCode();
+        }
+        if (result != null && result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.CONFLICT_STALE_VERSION) {
+            return CrossChannelEscalationCoordinator.ERROR_VERSION_CONFLICT;
+        }
+        return CrossChannelEscalationCoordinator.ERROR_ALREADY_RESOLVED;
     }
 
     private String encodeIndexed(CardOptionBinding binding) {

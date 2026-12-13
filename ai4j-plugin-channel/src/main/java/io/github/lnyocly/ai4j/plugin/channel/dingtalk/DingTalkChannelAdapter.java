@@ -445,13 +445,17 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
     }
 
     private static WebhookResponse buildCallbackWebhookResponse(ChannelGateway.EscalationCallbackResult result) {
-        boolean stale = result != null && result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE;
+        boolean stale = CardCallbackCodec.isStaleOrConflict(result);
         ObjectNode resp = JsonCodec.createObjectNode();
         resp.put("success", !stale);
         if (stale) {
-            resp.put("errorCode", "ESCALATION_ALREADY_RESOLVED");
+            String resolvedChannel = result == null ? null : ChannelHttpSupport.trimToNull(result.getResolvedChannel());
+            resp.put("errorCode", CardCallbackCodec.resolveConflictErrorCode(result));
             resp.put("cardInvalidated", true);
-            resp.put("message", CardCallbackCodec.resolveStaleFeedback(result, "desktop", java.util.Locale.CHINA));
+            if (resolvedChannel != null) {
+                resp.put("resolvedChannel", resolvedChannel);
+            }
+            resp.put("message", CardCallbackCodec.resolveStaleFeedback(result, resolvedChannel, java.util.Locale.CHINA));
         }
         return WebhookResponse.builder()
                 .statusCode(200)

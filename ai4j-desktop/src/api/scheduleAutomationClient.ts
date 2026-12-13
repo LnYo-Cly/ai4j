@@ -12,6 +12,7 @@ import type {
   ScheduleOverrideScope,
   SchedulePlanProposal,
 } from "./scheduleTypes"
+import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
 
 export const SCHEDULE_AUTOMATION_ERROR_CODES = {
   ESCALATION_ALREADY_RESOLVED: "ESCALATION_ALREADY_RESOLVED",
@@ -36,27 +37,38 @@ export class ScheduleAutomationApiError extends Error {
 export interface ScheduleAutomationClientOptions {
   baseUrl?: string
   token?: string
+  workspace?: string | null
   fetchImpl?: typeof fetch
+}
+
+export interface DaemonClientTargetLike {
+  getTarget?: () => { baseUrl: string; isLocal?: boolean }
+  getAuthToken?: () => string
+  getWorkspace?: () => string | null
 }
 
 export class ScheduleAutomationClient {
   private readonly baseUrl: string
   private readonly token: string
+  private readonly workspace: string | null
   private readonly fetchImpl?: typeof fetch
 
   constructor(opts: ScheduleAutomationClientOptions = {}) {
     const defaults = readDefaultDaemonConfig()
     this.baseUrl = normalizeBaseUrl(opts.baseUrl ?? defaults.baseUrl, "/api")
     this.token = (opts.token ?? defaults.token).trim()
+    this.workspace = opts.workspace ?? null
     this.fetchImpl = opts.fetchImpl
   }
 
   private headers(): Record<string, string> {
-    return this.token ? { Authorization: `Bearer ${this.token}` } : {}
+    const base: Record<string, string> = this.token ? { Authorization: `Bearer ${this.token}` } : {}
+    return applyWorkspaceHeaders(base, this.workspace)
   }
 
   private post<T>(path: string, body: unknown): Promise<T> {
-    return requestJson<T>(`${this.baseUrl}${path}`, {
+    const url = appendWorkspaceQuery(`${this.baseUrl}${path}`, this.workspace)
+    return requestJson<T>(url, {
       method: "POST",
       headers: this.headers(),
       body,
@@ -163,6 +175,19 @@ export function createDefaultScheduleAutomationClient(opts?: ScheduleAutomationC
   return new ScheduleAutomationClient(opts)
 }
 
+export function createScheduleAutomationClientFromDaemon(
+  daemon?: DaemonClientTargetLike | null,
+): ScheduleAutomationClient {
+  const target = daemon?.getTarget?.()
+  const token = daemon?.getAuthToken?.()
+  const workspace = daemon?.getWorkspace?.() ?? null
+  return new ScheduleAutomationClient({
+    baseUrl: target?.baseUrl,
+    token,
+    workspace,
+  })
+}
+
 export function buildClientFallbackProposal(
   intent: string,
   opts?: { projectId?: string; timeZone?: string; availableHostIds?: string[] },
@@ -180,7 +205,7 @@ export function buildClientFallbackProposal(
   const nextRun = new Date(Date.now() + 3600_000).toISOString()
   return {
     proposalId: `prop_local_${Date.now().toString(36)}`,
-    name: `${projectId} 定时只读巡检 (${cadenceSummary})`,
+    name: `${projectId} 定时只读巡检（${cadenceSummary}）`,
     originalIntent: trimmed,
     projectId,
     timeZone: tz,
@@ -221,8 +246,8 @@ export function buildClientFallbackDryRun(proposal: SchedulePlanProposal): Sched
     hostWarning: hostReady ? null : "未分配可用宿主，保存后暂不会自动运行",
     nextTriggers: proposal.nextRuns.length > 0 ? proposal.nextRuns : [proposal.firstRunAt],
     simulatedSteps: [
-      `[1/4] 校验只读权限边界：${proposal.allowedOperations.join(", ")}（禁止写入与修改）`,
-      `[2/4] 检查目标宿主状态：${hostReady ? proposal.assignedHostId : "未分配可用宿主（UNASSIGNED_HOST）"}`,
+      `[1/4] 校验只读权限边界：${proposal.allowedOperations.join("、")}（禁止写入与修改）`,
+      `[2/4] 检查目标宿主状态：${hostReady ? proposal.assignedHostId : "未分配可用宿主"}`,
       `[3/4] 模拟检查目标：${proposal.checkCommand || "readonly-health-check"}（不执行真实命令、不修改工作区）`,
       `[4/4] 校验配额上限：每日最多 ${proposal.maxRunsPerDay} 次，单次上限 ${proposal.maxDurationSeconds} 秒`,
     ],

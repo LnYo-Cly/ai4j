@@ -4,6 +4,7 @@ import {
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { createScheduleAutomationClientFromDaemon } from "@/api/scheduleAutomationClient"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -189,6 +190,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const ambientEnabled = Boolean(ambient?.enabled)
 
   const [schedModalOpen, setSchedModalOpen] = useState(false)
+  const automationClient = useMemo(() => createScheduleAutomationClientFromDaemon(client), [client])
   const [chanModalOpen, setChanModalOpen] = useState(false)
   const [chan, setChan] = useState(INIT_CHAN)
   const [sys1ModalOpen, setSys1ModalOpen] = useState(false)
@@ -327,8 +329,13 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
       </SectionCard>
 
       <CrossChannelEscalationPanel
+        automationClient={automationClient}
         quietNow={Boolean(ambient?.quietNow)}
         schedules={schedules.map((s) => ({ scheduleId: s.scheduleId, name: s.name, enabled: s.enabled }))}
+        onOpenDeepLink={(link) => ctx.onSwitchToHarnessChat(link)}
+        onLifecycleApplied={async () => {
+          await runAction("sched-lifecycle-sync", async () => {})
+        }}
       />
 
       <SectionCard divide title={t("harness.system.nodesTitle")} icon={<Server className="h-4 w-4 text-[var(--ai4j-text-dim)]" />} actions={<Button size="sm" variant="outline" onClick={onOpenNodeModal}><Plus className="h-3.5 w-3.5" /><span>{t("harness.system.connectNode")}</span></Button>}>
@@ -356,7 +363,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
         ))}
       </SectionCard>
 
-      <CreateScheduleModal open={schedModalOpen} onOpenChange={setSchedModalOpen} ctx={ctx} />
+      <CreateScheduleModal open={schedModalOpen} onOpenChange={setSchedModalOpen} ctx={ctx} automationClient={automationClient} />
 
       <CompactModal
         open={chanModalOpen} onOpenChange={setChanModalOpen} title={t("harness.system.channelModalTitle")} description={t("harness.system.channelModalDesc")}
