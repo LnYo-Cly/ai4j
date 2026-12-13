@@ -8,16 +8,21 @@ import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
+import io.github.lnyocly.ai4j.harness.FileToJdbcHarnessMigrator;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
 import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
+import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
+import io.github.lnyocly.ai4j.harness.HarnessStoreException;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
+import io.github.lnyocly.ai4j.harness.SqliteHarnessDataSource;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.WorkRecord;
 import org.junit.After;
@@ -33,6 +38,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Properties;
@@ -41,6 +47,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /**
  * Verifies local {@code ai4j-cli} default embedded SQLite storage ({@code ~/.ai4j/workspaces/<wsId>/harness.db}),
@@ -249,6 +256,109 @@ public class LocalSqliteDefaultMigrationTest {
             }
         } finally {
             daemon.close();
+        }
+    }
+
+    @Test
+    public void failsClosedWithoutWritingReceiptWhenMigrationIsUnverifiedAndPreservesRetry() throws Exception {
+        // Part A: Real end-to-end FileToJdbcHarnessMigrator unverified report (duplicate seq in events.jsonl -> verified=false)
+        Path wsReal = tempFolder.newFolder("ws-unverified-real").toPath();
+        Path legacyDirReal = wsReal.resolve(".ai4j").resolve("harness");
+        String scopeReal = wsReal.toAbsolutePath().normalize().toString().replace('\\', '/');
+        String harnessIdReal = LocalSqliteStoreBootstrap.deriveWorkspaceId(scopeReal);
+        HarnessActor owner = HarnessActor.owner("owner-unver");
+
+        FileHarnessStore legacyStore = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(legacyDirReal).harnessId(harnessIdReal).build());
+        try (HarnessCommandGateway gw = new HarnessCommandGateway(legacyStore, HarnessContract.builder().build(), owner)) {
+            gw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(scopeReal).title("Task Before Corrupt Event").goal("Verify fail-closed").build(), owner);
+        } finally {
+            legacyStore.close();
+        }
+        // Append a duplicate seq=1 event line so FileToJdbcHarnessMigrator round-trip verification fails (verified=false)
+        Path eventsFile = legacyDirReal.resolve("events.jsonl");
+        HarnessEventRecord dupEvent = HarnessEventRecord.builder()
+                .seq(1L)
+                .harnessId(harnessIdReal)
+                .eventType("task.created")
+                .entityId("dup-entity")
+                .timestampEpochMs(System.currentTimeMillis())
+                .build();
+        Files.write(eventsFile, (HarnessJson.toJson(dupEvent) + "\n").getBytes(StandardCharsets.UTF_8),
+                StandardOpenOption.APPEND);
+
+        Path dbPathReal = LocalSqliteStoreBootstrap.resolveDatabasePath(scopeReal);
+        Path markerReal = dbPathReal.getParent().resolve(LocalSqliteStoreBootstrap.MIGRATION_MARKER_FILE);
+
+        try {
+            LocalSqliteStoreBootstrap.openLocalStore(legacyDirReal, scopeReal, null);
+            fail("Expected unverified migration to fail closed with HarnessStoreException");
+        } catch (HarnessStoreException expected) {
+            assertTrue("Error must explain verification failure: " + expected.getMessage(),
+                    expected.getMessage().contains("round-trip verification")
+                            && expected.getMessage().contains("events count mismatch"));
+        }
+        assertFalse("Unverified migration MUST NOT write sqlite-migration-receipt.json", Files.exists(markerReal));
+
+        // Second attempt MUST NOT silently open a partial unverified SQLite DB; it must retry & fail closed again
+        try {
+            LocalSqliteStoreBootstrap.openLocalStore(legacyDirReal, scopeReal, null);
+            fail("Expected retry against still-unverified source to keep failing closed");
+        } catch (HarnessStoreException expected) {
+            assertTrue(expected.getMessage().contains("round-trip verification"));
+        }
+        assertFalse("Receipt must still not exist after failed retry", Files.exists(markerReal));
+
+        // Part B: Stub unverified migration -> fails closed with no receipt -> subsequent verified retry succeeds
+        Path wsRetry = tempFolder.newFolder("ws-unverified-retry").toPath();
+        Path legacyDirRetry = wsRetry.resolve(".ai4j").resolve("harness");
+        String scopeRetry = wsRetry.toAbsolutePath().normalize().toString().replace('\\', '/');
+        String harnessIdRetry = LocalSqliteStoreBootstrap.deriveWorkspaceId(scopeRetry);
+        String taskIdRetry;
+        FileHarnessStore retrySource = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(legacyDirRetry).harnessId(harnessIdRetry).build());
+        try (HarnessCommandGateway gw = new HarnessCommandGateway(retrySource, HarnessContract.builder().build(), owner)) {
+            taskIdRetry = gw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(scopeRetry).title("Retryable Legacy Task").goal("Must survive retry").build(), owner)
+                    .getTaskId();
+        } finally {
+            retrySource.close();
+        }
+
+        Path dbPathRetry = LocalSqliteStoreBootstrap.resolveDatabasePath(scopeRetry);
+        Path markerRetry = dbPathRetry.getParent().resolve(LocalSqliteStoreBootstrap.MIGRATION_MARKER_FILE);
+
+        LocalSqliteStoreBootstrap.LegacyMigrator unverifiedMigrator = new LocalSqliteStoreBootstrap.LegacyMigrator() {
+            @Override
+            public FileToJdbcHarnessMigrator.MigrationReport migrate(Path dir, SqliteHarnessDataSource ds, String hid) {
+                return FileToJdbcHarnessMigrator.MigrationReport.builder()
+                        .sourceDirectory(dir.toString())
+                        .harnessId(hid)
+                        .dialect("SQLITE")
+                        .migrated(true)
+                        .verified(false)
+                        .verificationErrors(Collections.singletonList("missing tasks entry in target JDBC store: " + taskIdRetry))
+                        .build();
+            }
+        };
+
+        try {
+            LocalSqliteStoreBootstrap.openLocalStore(legacyDirRetry, scopeRetry, null, unverifiedMigrator);
+            fail("Expected unverified MigrationReport to fail closed");
+        } catch (HarnessStoreException expected) {
+            assertTrue(expected.getMessage().contains("missing tasks entry"));
+        }
+        assertFalse("Unverified migration MUST NOT write sqlite-migration-receipt.json", Files.exists(markerRetry));
+
+        // Retry with real default migrator now succeeds and writes verified receipt
+        try (LocalSqliteStoreBootstrap.BootstrapResult recovered =
+                     LocalSqliteStoreBootstrap.openLocalStore(legacyDirRetry, scopeRetry, null)) {
+            assertTrue(recovered.isMigratedOnThisOpen());
+            assertTrue(recovered.isMigratedFromLegacyFile());
+            assertTrue("Verified retry MUST write sqlite-migration-receipt.json", Files.isRegularFile(markerRetry));
+            assertEquals(Boolean.TRUE, recovered.getMigrationReceipt().get("verified"));
+            assertNotNull(recovered.harnessStore().load().getTasks().get(taskIdRetry));
         }
     }
 

@@ -10,6 +10,7 @@ import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
+import io.github.lnyocly.ai4j.harness.HarnessStoreException;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.SqliteHarnessDataSource;
 import io.github.lnyocly.ai4j.harness.SqliteHarnessStoreFactory;
@@ -46,6 +47,29 @@ public final class LocalSqliteStoreBootstrap {
     public static final String MODE_FILE = "file";
     public static final String MODE_CUSTOM = "custom";
     public static final String MIGRATION_MARKER_FILE = "sqlite-migration-receipt.json";
+
+    interface LegacyMigrator {
+        FileToJdbcHarnessMigrator.MigrationReport migrate(Path legacyStoreDir,
+                                                          SqliteHarnessDataSource dataSource,
+                                                          String harnessId);
+    }
+
+    private static final LegacyMigrator DEFAULT_MIGRATOR = new LegacyMigrator() {
+        @Override
+        public FileToJdbcHarnessMigrator.MigrationReport migrate(Path legacyStoreDir,
+                                                                 SqliteHarnessDataSource dataSource,
+                                                                 String harnessId) {
+            return FileToJdbcHarnessMigrator.migrate(
+                    legacyStoreDir,
+                    dataSource,
+                    HarnessSqlDialect.SQLITE,
+                    TenantContext.DEFAULT_TENANT_ID,
+                    harnessId,
+                    false,
+                    true
+            );
+        }
+    };
 
     private LocalSqliteStoreBootstrap() {
     }
@@ -124,6 +148,13 @@ public final class LocalSqliteStoreBootstrap {
     }
 
     public static BootstrapResult openLocalStore(Path legacyStoreDir, String scopeKey, HarnessStore customStore) {
+        return openLocalStore(legacyStoreDir, scopeKey, customStore, DEFAULT_MIGRATOR);
+    }
+
+    static BootstrapResult openLocalStore(Path legacyStoreDir,
+                                          String scopeKey,
+                                          HarnessStore customStore,
+                                          LegacyMigrator migrator) {
         String workspaceId = deriveWorkspaceId(scopeKey);
         String harnessId = workspaceId;
         if (customStore != null) {
@@ -139,6 +170,7 @@ public final class LocalSqliteStoreBootstrap {
                     false, false, null);
         }
 
+        LegacyMigrator effectiveMigrator = migrator == null ? DEFAULT_MIGRATOR : migrator;
         Path dbPath = resolveDatabasePath(scopeKey);
         Path parent = dbPath.getParent();
         Path markerPath = parent == null
@@ -146,6 +178,7 @@ public final class LocalSqliteStoreBootstrap {
                 : parent.resolve(MIGRATION_MARKER_FILE);
 
         SqliteHarnessDataSource dataSource = SqliteHarnessStoreFactory.createDataSource(dbPath);
+        boolean cleanupUnverifiedDb = false;
         try {
             JdbcHarnessStore sqliteStore = JdbcHarnessStore.builder()
                     .dataSource(dataSource)
@@ -160,18 +193,26 @@ public final class LocalSqliteStoreBootstrap {
             boolean migratedOnThisOpen = false;
             boolean migratedFromLegacy = false;
             Map<String, Object> receipt = readMigrationReceipt(markerPath);
+            if (receipt != null && Boolean.FALSE.equals(receipt.get("verified"))) {
+                receipt = null;
+            }
             if (receipt != null) {
                 migratedFromLegacy = Boolean.TRUE.equals(receipt.get("migrated"));
             } else if (hasLegacyFileLedger(legacyStoreDir) && isSqliteStoreEmpty(sqliteStore)) {
-                FileToJdbcHarnessMigrator.MigrationReport report = FileToJdbcHarnessMigrator.migrate(
-                        legacyStoreDir,
-                        dataSource,
-                        HarnessSqlDialect.SQLITE,
-                        TenantContext.DEFAULT_TENANT_ID,
-                        harnessId,
-                        false,
-                        true
-                );
+                cleanupUnverifiedDb = true;
+                FileToJdbcHarnessMigrator.MigrationReport report = effectiveMigrator.migrate(
+                        legacyStoreDir, dataSource, harnessId);
+                if (report == null || !report.isVerified()) {
+                    String details = (report == null || report.getVerificationErrors() == null
+                            || report.getVerificationErrors().isEmpty())
+                            ? "round-trip verification returned verified=false"
+                            : String.join("; ", report.getVerificationErrors());
+                    throw new HarnessStoreException(
+                            "Legacy File->SQLite migration failed round-trip verification for "
+                                    + legacyStoreDir + " -> " + dbPath
+                                    + " (migration receipt not written; retry remains enabled): " + details);
+                }
+                cleanupUnverifiedDb = false;
                 receipt = buildReceiptMap(legacyStoreDir, dbPath, report);
                 writeMigrationReceiptAtomically(markerPath, receipt);
                 migratedOnThisOpen = report.isMigrated();
@@ -182,7 +223,32 @@ public final class LocalSqliteStoreBootstrap {
                     MODE_SQLITE, migratedFromLegacy, migratedOnThisOpen, receipt);
         } catch (RuntimeException ex) {
             dataSource.close();
+            if (cleanupUnverifiedDb) {
+                deleteSqliteArtifactsQuietly(dbPath);
+            }
             throw ex;
+        }
+    }
+
+    private static void deleteSqliteArtifactsQuietly(Path dbPath) {
+        if (dbPath == null) {
+            return;
+        }
+        deleteQuietly(dbPath);
+        Path name = dbPath.getFileName();
+        if (name != null) {
+            deleteQuietly(dbPath.resolveSibling(name.toString() + "-wal"));
+            deleteQuietly(dbPath.resolveSibling(name.toString() + "-shm"));
+        }
+    }
+
+    private static void deleteQuietly(Path file) {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException ignored) {
         }
     }
 

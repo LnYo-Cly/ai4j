@@ -483,15 +483,26 @@ final class HarnessAmbientDaemon implements Closeable {
         return adapterOpt.get().handleWebhook(req, gw);
     }
 
-    Map<String, Object> triggerScheduleNow(ObjectNode params) {
+    Map<String, Object> triggerScheduleNow(ObjectNode params) { return triggerScheduleAt(params, Instant.now()); }
+
+    Map<String, Object> triggerScheduleAt(ObjectNode params, Instant now) {
         String scheduleId = params == null ? null : trimToNull(CliJson.getString(params, "scheduleId"));
-        if (scheduleId == null) {
-            throw new IllegalArgumentException("scheduleId is required.");
-        }
+        if (scheduleId == null) { throw new IllegalArgumentException("scheduleId is required."); }
+        Instant effectiveNow = now == null ? Instant.now() : now;
         String tickKey = params == null ? null : trimToNull(CliJson.getString(params, "tickKey"));
-        if (tickKey == null) { tickKey = "manual-" + System.currentTimeMillis(); }
-        dutyCircuitBreaker.assertAllowedOrThrow(scheduleId, scheduleId, Instant.now(), ScheduleAutomationAndChannelSupport.forWorkspace(workspacePath).getPermissionGuard());
-        ScheduleRunRecord run = executeSchedule(scheduleId, tickKey, true);
+        if (tickKey == null) { tickKey = "manual-" + effectiveNow.toEpochMilli() + "-" + UUID.randomUUID().toString().substring(0, 6); }
+        ScheduleRecord sched = findScheduleById(scheduleId);
+        String scheduleName = sched != null && trimToNull(sched.getName()) != null ? sched.getName().trim() : scheduleId;
+        dutyCircuitBreaker.assertAllowedOrThrow(scheduleId, scheduleName, effectiveNow, ScheduleAutomationAndChannelSupport.forWorkspace(workspacePath).getPermissionGuard());
+        boolean[] executed = new boolean[]{false};
+        ScheduleRunRecord run;
+        try {
+            run = executeSchedule(scheduleId, tickKey, true, effectiveNow, executed);
+        } catch (RuntimeException ex) {
+            if (executed[0]) { DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, scheduleId, scheduleName, null, ex, effectiveNow); }
+            throw ex;
+        }
+        if (executed[0]) { DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, scheduleId, scheduleName, run, null, effectiveNow); }
         notifyChanged();
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("run", run);
@@ -543,15 +554,16 @@ final class HarnessAmbientDaemon implements Closeable {
                     continue;
                 }
                 String tickKey = computeTickKey(sched, effectiveNow);
+                boolean[] executed = new boolean[]{false};
                 try {
-                    ScheduleRunRecord run = executeSchedule(sched.getScheduleId(), tickKey, false);
-                    DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, sched, run, null, effectiveNow);
+                    ScheduleRunRecord run = executeSchedule(sched.getScheduleId(), tickKey, false, effectiveNow, executed);
+                    if (executed[0]) { DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, sched, run, null, effectiveNow); }
                     if (run != null) {
                         schedulesTriggered++;
                         notes.add("Schedule " + sched.getName() + ": " + run.getStatus());
                     }
                 } catch (RuntimeException ex) {
-                    DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, sched, null, ex, effectiveNow);
+                    if (executed[0]) { DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, sched, null, ex, effectiveNow); }
                     notes.add("Schedule " + sched.getName() + " skipped/failed: " + ex.getMessage());
                 }
             }
@@ -681,7 +693,13 @@ final class HarnessAmbientDaemon implements Closeable {
         return proactiveSentinel.statusSnapshot();
     }
 
-    private ScheduleRunRecord executeSchedule(String scheduleId, String tickKey, final boolean manual) {
+    private ScheduleRecord findScheduleById(String scheduleId) {
+        if (controlPlane == null || scheduleId == null) { return null; }
+        for (ScheduleRecord s : controlPlane.listSchedulesInScope()) { if (s != null && scheduleId.equals(s.getScheduleId())) { return s; } }
+        return null;
+    }
+
+    private ScheduleRunRecord executeSchedule(String scheduleId, String tickKey, final boolean manual, final Instant effectiveNow, final boolean[] executed) {
         return controlPlane.getGateway().triggerSchedule(
                 scheduleId,
                 tickKey,
@@ -689,6 +707,7 @@ final class HarnessAmbientDaemon implements Closeable {
                 new ScheduleHandler() {
                     @Override
                     public String run(ScheduleContext context) {
+                        if (executed != null && executed.length > 0) { executed[0] = true; }
                         ScheduleRecord sched = context.getSchedule();
                         Map<String, Object> meta = sched == null || sched.getMetadata() == null
                                 ? Collections.<String, Object>emptyMap()
@@ -699,7 +718,7 @@ final class HarnessAmbientDaemon implements Closeable {
                         if (DoAnythingScheduleRunner.isDoAnythingSchedule(meta)) {
                             return doAnythingRunner.runForSchedule(
                                     context, sched, meta, scheduleId, controlPlane.getScopeKey(),
-                                    HarnessAmbientDaemon.this::sendAlertToChannels);
+                                    HarnessAmbientDaemon.this::sendAlertToChannels, effectiveNow, true);
                         }
 
                         if (sched != null && sched.getMode() == ScheduleMode.DETECT) {

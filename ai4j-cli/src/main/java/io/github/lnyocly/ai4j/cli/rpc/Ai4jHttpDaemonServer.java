@@ -240,7 +240,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
     void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
     void setHubRoutes(HarnessHubRoutes routes) { if (routes != null) { this.hubRoutes = routes; } }
-    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { this.hostLifecycleRoutes = routes; } }
+    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } HarnessHostLifecycleRoutes getHostLifecycleRoutes() { return hostLifecycleRoutes; } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { if (routes.getGovernance().getDutyCircuitBreaker() == null) { TuiBridgeService ws = workspaces.get(canonicalWorkspaceKey(defaultWorkspace)); if (ws != null) { routes.bindDutyCircuitBreaker(DaemonDutyRoutes.dutyServiceOf(ws)); } } this.hostLifecycleRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
     public DaemonAuthManager getAuthManager() { return authManager; }
@@ -263,8 +263,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.serverSocket = socket;
         this.boundPort = socket.getLocalPort();
 
-        // Pre-warm default workspace service
-        getOrCreateWorkspaceService(defaultWorkspace.toString());
+        // Pre-warm default workspace service and bind active duty guardrails to host lifecycle governance
+        hostLifecycleRoutes.bindDutyCircuitBreaker(DaemonDutyRoutes.dutyServiceOf(getOrCreateWorkspaceService(defaultWorkspace.toString())));
         writeDaemonInfoFile();
 
         // Start configured outbound IM long-connections cleanly (Feishu WS, DingTalk Stream, Telegram Long Polling)
@@ -505,8 +505,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 }
                 if (req.path.startsWith("/harness/host/") || "/harness/schedules".equals(req.path) || req.path.startsWith("/harness/schedules/")) {
                     ObjectNode hlBody = parseJsonBody(req.body);
-                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, hlBody, authCtx.isAgentOrWorker() ? getOrCreateWorkspaceService(preWsParam).getHarnessControlPlane() : null, authClock);
-                    HarnessHostLifecycleRoutes.Response hlr = hostLifecycleRoutes.handleHttp(req.method, req.path, req.query, hlBody);
+                    TuiBridgeService hlService = getOrCreateWorkspaceService(preWsParam);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, hlBody, authCtx.isAgentOrWorker() ? hlService.getHarnessControlPlane() : null, authClock);
+                    HarnessHostLifecycleRoutes.Response hlr = hostLifecycleRoutes.handleHttp(req.method, req.path, req.query, hlBody, DaemonDutyRoutes.dutyServiceOf(hlService));
                     writeJsonResponse(rawOut, hlr.status, hlr.statusText, hlr.payload, requestOrigin);
                     return;
                 }
