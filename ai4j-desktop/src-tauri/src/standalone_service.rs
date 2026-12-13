@@ -119,6 +119,8 @@ pub struct QuitImpactSummary {
 pub struct ServiceDescriptorSpec {
     pub java_path: String,
     pub jar_path: String,
+    #[serde(default)]
+    pub jvm_args: Vec<String>,
     pub workspace_dir: Option<String>,
     pub host: String,
     pub port: u16,
@@ -493,13 +495,18 @@ where
     }
 }
 
-/// Request a smooth graceful shutdown of a running standalone daemon before relaunching an upgraded version.
-pub fn request_graceful_shutdown_for_upgrade(port: u16, token: &str) -> Result<bool, String> {
+/// Request a smooth graceful shutdown of a running local daemon over HTTP with a bounded timeout.
+pub fn request_graceful_shutdown_with_timeout(
+    port: u16,
+    token: &str,
+    timeout: Duration,
+) -> Result<bool, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800))
-        .map_err(|err| format!("Failed to connect to standalone daemon on port {}: {}", port, err))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let connect_timeout = timeout.min(Duration::from_millis(800));
+    let mut stream = TcpStream::connect_timeout(&addr, connect_timeout)
+        .map_err(|err| format!("Failed to connect to daemon on port {}: {}", port, err))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
     let req = format!(
         "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         port,
@@ -512,6 +519,11 @@ pub fn request_graceful_shutdown_for_upgrade(port: u16, token: &str) -> Result<b
     let n = stream.read(&mut buf).unwrap_or(0);
     let head = String::from_utf8_lossy(&buf[..n]);
     Ok(head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200"))
+}
+
+/// Request a smooth graceful shutdown of a running standalone daemon before relaunching an upgraded version.
+pub fn request_graceful_shutdown_for_upgrade(port: u16, token: &str) -> Result<bool, String> {
+    request_graceful_shutdown_with_timeout(port, token, Duration::from_secs(2))
 }
 
 /// Build CLI arguments for spawning `ai4j-cli serve`.
@@ -675,8 +687,32 @@ fn ps_single_quote(input: &str) -> String {
     format!("'{}'", input.replace('\'', "''"))
 }
 
+fn quote_windows_arg(arg: &str) -> String {
+    if arg.chars().any(char::is_whitespace) || arg.contains('"') {
+        format!("\"{}\"", arg.replace('"', "\\\""))
+    } else {
+        arg.to_string()
+    }
+}
+
+fn quote_systemd_arg(arg: &str) -> String {
+    if arg.chars().any(char::is_whitespace) || arg.contains('"') || arg.contains('\\') {
+        let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{}\"", escaped)
+    } else {
+        arg.to_string()
+    }
+}
+
 pub fn render_windows_scheduled_task_xml(spec: &ServiceDescriptorSpec) -> String {
-    let mut arg_parts = vec![
+    let mut arg_parts: Vec<String> = spec
+        .jvm_args
+        .iter()
+        .map(|a| a.trim())
+        .filter(|a| !a.is_empty())
+        .map(quote_windows_arg)
+        .collect();
+    arg_parts.extend([
         format!("-jar \"{}\"", spec.jar_path),
         "serve".to_string(),
         "--standalone-service".to_string(),
@@ -684,7 +720,7 @@ pub fn render_windows_scheduled_task_xml(spec: &ServiceDescriptorSpec) -> String
         format!("--port {}", spec.port),
         format!("--token-file \"{}\"", spec.token_path),
         format!("--lock-file \"{}\"", spec.lock_path),
-    ];
+    ]);
     if let Some(ws) = spec.workspace_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         arg_parts.push(format!("--workspace \"{}\"", ws));
     }
@@ -752,8 +788,15 @@ Write-Host "Installed and started $taskName (authenticated via $tokenPath)."
 }
 
 pub fn render_macos_launch_agent_plist(spec: &ServiceDescriptorSpec) -> String {
-    let mut args = vec![
-        spec.java_path.clone(),
+    let mut args = vec![spec.java_path.clone()];
+    args.extend(
+        spec.jvm_args
+            .iter()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+            .map(str::to_string),
+    );
+    args.extend([
         "-jar".to_string(),
         spec.jar_path.clone(),
         "serve".to_string(),
@@ -766,7 +809,7 @@ pub fn render_macos_launch_agent_plist(spec: &ServiceDescriptorSpec) -> String {
         spec.token_path.clone(),
         "--lock-file".to_string(),
         spec.lock_path.clone(),
-    ];
+    ]);
     if let Some(ws) = spec.workspace_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         args.push("--workspace".to_string());
         args.push(ws.to_string());
@@ -807,8 +850,15 @@ pub fn render_macos_launch_agent_plist(spec: &ServiceDescriptorSpec) -> String {
 }
 
 pub fn render_linux_systemd_user_unit(spec: &ServiceDescriptorSpec) -> String {
-    let mut exec_parts = vec![
-        format!("\"{}\"", spec.java_path),
+    let mut exec_parts = vec![format!("\"{}\"", spec.java_path)];
+    exec_parts.extend(
+        spec.jvm_args
+            .iter()
+            .map(|a| a.trim())
+            .filter(|a| !a.is_empty())
+            .map(quote_systemd_arg),
+    );
+    exec_parts.extend([
         "-jar".to_string(),
         format!("\"{}\"", spec.jar_path),
         "serve".to_string(),
@@ -821,7 +871,7 @@ pub fn render_linux_systemd_user_unit(spec: &ServiceDescriptorSpec) -> String {
         format!("\"{}\"", spec.token_path),
         "--lock-file".to_string(),
         format!("\"{}\"", spec.lock_path),
-    ];
+    ]);
     if let Some(ws) = spec.workspace_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         exec_parts.push("--workspace".to_string());
         exec_parts.push(format!("\"{}\"", ws));
@@ -962,6 +1012,16 @@ mod tests {
         ServiceDescriptorSpec {
             java_path: dir.join("jre").join("bin").join("java").to_string_lossy().to_string(),
             jar_path: dir.join("runtime").join("ai4j-cli.jar").to_string_lossy().to_string(),
+            jvm_args: vec![
+                "-Dfile.encoding=UTF-8".to_string(),
+                "-XX:+UseCompactObjectHeaders".to_string(),
+                "-XX:G1PeriodicGCInterval=60000".to_string(),
+                "--enable-native-access=ALL-UNNAMED".to_string(),
+                format!(
+                    "-XX:AOTCache={}",
+                    dir.join("runtime").join("ai4j-cli.aot").display()
+                ),
+            ],
             workspace_dir: Some(dir.join("workspace").to_string_lossy().to_string()),
             host: "127.0.0.1".to_string(),
             port: DEFAULT_STANDALONE_PORT,
@@ -1144,6 +1204,59 @@ mod tests {
         assert_eq!(desktop_summary.recommended_action, "hide_to_tray");
         assert_eq!(desktop_summary.active_run_count, 1);
         assert_eq!(desktop_summary.enabled_schedule_count, 1);
+    }
+
+    #[test]
+    fn os_service_descriptors_propagate_jdk25_and_aot_flags_with_spaces() {
+        let dir = make_temp_dir("descriptors-aot");
+        let aot_with_spaces = dir.join("AI4J Studio").join("runtime").join("ai4j-cli.aot");
+        let mut spec = sample_spec(&dir);
+        spec.jvm_args = vec![
+            "-Dfile.encoding=UTF-8".to_string(),
+            "-XX:+UseCompactObjectHeaders".to_string(),
+            "-XX:G1PeriodicGCInterval=60000".to_string(),
+            "--enable-native-access=ALL-UNNAMED".to_string(),
+            format!("-XX:AOTCache={}", aot_with_spaces.display()),
+        ];
+
+        let win = render_windows_scheduled_task_xml(&spec);
+        assert!(win.contains("-Dfile.encoding=UTF-8"));
+        assert!(win.contains("-XX:+UseCompactObjectHeaders"));
+        assert!(win.contains("-XX:G1PeriodicGCInterval=60000"));
+        assert!(win.contains("--enable-native-access=ALL-UNNAMED"));
+        assert!(
+            win.contains(&xml_escape(&format!(
+                "\"-XX:AOTCache={}\"",
+                aot_with_spaces.display()
+            ))),
+            "Windows Scheduled Task XML must quote -XX:AOTCache when path contains spaces"
+        );
+        assert!(
+            win.find("-XX:+UseCompactObjectHeaders").unwrap()
+                < win.find("-jar").unwrap()
+        );
+
+        let mac = render_macos_launch_agent_plist(&spec);
+        assert!(mac.contains("<string>-XX:+UseCompactObjectHeaders</string>"));
+        assert!(mac.contains(&format!(
+            "<string>-XX:AOTCache={}</string>",
+            xml_escape(&aot_with_spaces.to_string_lossy())
+        )));
+        assert!(
+            mac.find("-XX:+UseCompactObjectHeaders").unwrap()
+                < mac.find("<string>-jar</string>").unwrap()
+        );
+
+        let linux = render_linux_systemd_user_unit(&spec);
+        assert!(linux.contains("-XX:+UseCompactObjectHeaders"));
+        assert!(linux.contains("--enable-native-access=ALL-UNNAMED"));
+        assert!(linux.contains("-XX:AOTCache="));
+        assert!(
+            linux.find("-XX:+UseCompactObjectHeaders").unwrap()
+                < linux.find(" -jar ").unwrap()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

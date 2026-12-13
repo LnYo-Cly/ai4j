@@ -186,8 +186,45 @@ if ($CopyCliJar -or -not [string]::IsNullOrWhiteSpace($CliJar)) {
     Write-Host "==> Copied CLI JAR -> $DestJar ($JarMB MB)"
 }
 
+function Align-FileMtimeEvenSecondUtc {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [switch]$Required
+    )
+
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+        if ($Required) {
+            throw "Required file missing for even-second UTC mtime alignment: $FilePath"
+        }
+        return
+    }
+
+    $item = Get-Item -LiteralPath $FilePath
+    if ($item.IsReadOnly) {
+        if ($Required) {
+            throw "Required file is read-only and cannot be mtime-aligned: $FilePath"
+        }
+        return
+    }
+
+    # NSIS/ZIP/DOS store timestamps at 2-second UTC granularity (FILETIME % 20,000,000 == 0).
+    # Snap mtime to an exact even UTC second (.0000000Z) before AOT creation so HotSpot's
+    # exact FILETIME validation succeeds after packaging and installation.
+    $ft = $item.LastWriteTimeUtc.ToFileTimeUtc()
+    $evenFt = $ft - ($ft % 20000000L)
+    $item.LastWriteTimeUtc = [DateTime]::FromFileTimeUtc($evenFt)
+
+    $verifiedFt = (Get-Item -LiteralPath $FilePath).LastWriteTimeUtc.ToFileTimeUtc()
+    if (($verifiedFt % 20000000L) -ne 0L) {
+        throw "Even-second UTC mtime alignment failed for $FilePath (FILETIME=$verifiedFt)."
+    }
+}
+
 if ($BuildAotCache) {
-    $RuntimeDir = Split-Path -Parent $OutputDir
+    $ResolvedOutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
+    $RuntimeDir = Split-Path -Parent $ResolvedOutputDir
+    $ResolvedJavaExe = Join-Path $ResolvedOutputDir 'bin\java.exe'
     $RuntimeJar = Join-Path $RuntimeDir 'ai4j-cli.jar'
     $AotCacheFile = Join-Path $RuntimeDir 'ai4j-cli.aot'
     if ($JdkMajor -lt 25) {
@@ -195,6 +232,15 @@ if ($BuildAotCache) {
     } elseif (-not (Test-Path -LiteralPath $RuntimeJar -PathType Leaf)) {
         Write-Host "==> Skipping AOT cache generation ($RuntimeJar not found)."
     } else {
+        Align-FileMtimeEvenSecondUtc -FilePath $RuntimeJar -Required
+        Get-ChildItem -LiteralPath $RuntimeDir -Filter '*.jar' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -ne $RuntimeJar } |
+            ForEach-Object { Align-FileMtimeEvenSecondUtc -FilePath $_.FullName }
+        $ModulesFile = Join-Path $ResolvedOutputDir 'lib\modules'
+        Align-FileMtimeEvenSecondUtc -FilePath $ModulesFile
+        $AlignedIso = (Get-Item -LiteralPath $RuntimeJar).LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
+        Write-Host "==> Aligned mtime to even UTC second: $RuntimeJar ($AlignedIso)"
+
         Write-Host "==> Generating JDK $JdkMajor Leyden AOT startup cache -> $AotCacheFile"
         if (Test-Path -LiteralPath $AotCacheFile) {
             Remove-Item -LiteralPath $AotCacheFile -Force
@@ -202,19 +248,56 @@ if ($BuildAotCache) {
         $WarmupWs = Join-Path ([System.IO.Path]::GetTempPath()) ("ai4j-aot-warmup-" + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $WarmupWs -Force | Out-Null
         try {
-            & $JavaExe `
-                '-Dfile.encoding=UTF-8' `
-                '-XX:+UseCompactObjectHeaders' `
-                '-XX:G1PeriodicGCInterval=60000' `
-                '--enable-native-access=ALL-UNNAMED' `
-                "-XX:AOTCacheOutput=$AotCacheFile" `
-                '-jar' $RuntimeJar `
-                'serve' '--host' '127.0.0.1' '--port' '0' '--no-auth' '--no-daemon-file' '--no-session' '--workspace' $WarmupWs '--warmup-exit' | Out-Null
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $AotCacheFile -PathType Leaf)) {
-                throw "AOT cache generation failed (exit code $LASTEXITCODE)."
+            # Keep an explicit directory prefix on -jar ($RuntimeJar) so HotSpot JDK 25 computes
+            # a non-empty dumptime Longest Common Prefix and relocates cleanly to any install path.
+            Push-Location -LiteralPath $RuntimeDir
+            try {
+                & $ResolvedJavaExe `
+                    '-Dfile.encoding=UTF-8' `
+                    '-XX:+UseCompactObjectHeaders' `
+                    '-XX:G1PeriodicGCInterval=60000' `
+                    '--enable-native-access=ALL-UNNAMED' `
+                    "-XX:AOTCacheOutput=$AotCacheFile" `
+                    '-jar' $RuntimeJar `
+                    'serve' '--host' '127.0.0.1' '--port' '0' '--no-auth' '--no-daemon-file' '--no-session' '--workspace' $WarmupWs '--warmup-exit' | Out-Null
+                if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $AotCacheFile -PathType Leaf)) {
+                    throw "AOT cache generation failed (exit code $LASTEXITCODE)."
+                }
+            } finally {
+                Pop-Location
             }
             $AotSizeMB = [Math]::Round((Get-Item -LiteralPath $AotCacheFile).Length / 1MB, 2)
             Write-Host "==> Generated AOT cache: $AotCacheFile ($AotSizeMB MB)"
+
+            # Verify from an external working directory that AOT cache maps with zero [error][aot] lines.
+            Write-Host "==> Smoke-checking AOT cache load -> $AotCacheFile"
+            Push-Location -LiteralPath $WarmupWs
+            $PrevEap = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $SmokeOutput = & $ResolvedJavaExe `
+                    '-Dfile.encoding=UTF-8' `
+                    '-XX:+UseCompactObjectHeaders' `
+                    '-XX:G1PeriodicGCInterval=60000' `
+                    '--enable-native-access=ALL-UNNAMED' `
+                    "-XX:AOTCache=$AotCacheFile" `
+                    '-Xlog:aot=error' `
+                    '-jar' $RuntimeJar `
+                    '--help' 2>&1
+                $SmokeExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $PrevEap
+                Pop-Location
+            }
+            $SmokeLines = @($SmokeOutput | ForEach-Object { $_.ToString() })
+            if ($SmokeExit -ne 0) {
+                throw "AOT cache smoke check failed (exit code $SmokeExit):`n$($SmokeLines -join "`n")"
+            }
+            $AotErrorLines = @($SmokeLines | Where-Object { $_ -match '\[error\s*\]\[aot' })
+            if ($AotErrorLines.Count -gt 0) {
+                throw "AOT cache smoke check reported [error][aot]:`n$($AotErrorLines -join "`n")"
+            }
+            Write-Host '==> AOT cache smoke check PASSED (0 [error][aot] lines).'
         } finally {
             Remove-Item -LiteralPath $WarmupWs -Recurse -Force -ErrorAction SilentlyContinue
         }
