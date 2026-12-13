@@ -34,6 +34,7 @@ export interface HarnessViewProps {
   providerConfig?: ProviderConfigSnapshot | null
   activeModel?: string
   theme?: "light" | "dark"
+  embeddedInPane?: boolean
   onToggleTheme?: () => void
   onOpenCommandPalette?: () => void
   onBackToChat?: () => void
@@ -198,9 +199,12 @@ export function HarnessView(props: HarnessViewProps) {
     />
   )
 
+  const showWindowChrome = !props.embeddedInPane
+  const overlayControlsInset = showWindowChrome && hasOverlayWindowControls()
+
   return (
     <div data-testid="harness-control-plane" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-      <header data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5", isMacTauriDesktop() ? "min-h-12 pb-1.5" : "h-12", isMacTauriDesktop() && "pt-9", hasOverlayWindowControls() && "pr-[148px]")}>
+      <header data-tauri-drag-region={showWindowChrome || undefined} onMouseDown={showWindowChrome ? handleTitlebarMouseDown : undefined} className={cn("flex shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5", showWindowChrome && isMacTauriDesktop() && "pt-9", showWindowChrome && isMacTauriDesktop() ? "min-h-12 pb-1.5" : "h-12", overlayControlsInset && "pr-[148px]")}>
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"

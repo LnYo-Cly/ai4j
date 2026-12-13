@@ -53,6 +53,7 @@ export interface KnowledgeTreeSidebarProps {
   onRequestDeleteDataset: (dataset: DatasetView) => void
   onRequestDeleteDocument: (dataset: DatasetView, doc: KnowledgeDocumentSummary) => void
   onBackToWorkbench?: () => void
+  embeddedInPane?: boolean
 }
 
 const SCOPE_ORDER: DatasetScope[] = ["PERSONAL", "WORKSPACE", "REMOTE"]
@@ -78,9 +79,11 @@ export function KnowledgeTreeSidebar({
   onRequestDeleteDataset,
   onRequestDeleteDocument,
   onBackToWorkbench,
+  embeddedInPane = false,
 }: KnowledgeTreeSidebarProps) {
   const { t } = useTranslation()
-  const isMacTauri = isMacTauriDesktop()
+  const showWindowChrome = !embeddedInPane
+  const isMacTauri = showWindowChrome && isMacTauriDesktop()
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [expandedDatasets, setExpandedDatasets] = useState<Record<string, boolean>>({})
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({})
@@ -219,9 +222,9 @@ export function KnowledgeTreeSidebar({
       {/* Single-track top bar with Back-to-App + Tauri Drag Region */}
       {onBackToWorkbench && (
         <div
-          data-window-chrome="true"
-          data-tauri-drag-region
-          onMouseDown={handleTitlebarMouseDown}
+          data-window-chrome={showWindowChrome ? "true" : undefined}
+          data-tauri-drag-region={showWindowChrome || undefined}
+          onMouseDown={showWindowChrome ? handleTitlebarMouseDown : undefined}
           className={cn(
             "flex shrink-0 select-none items-center gap-2 px-3",
             isMacTauri ? "h-10" : "h-12 border-b border-[var(--ai4j-border-subtle)]",

@@ -2,6 +2,7 @@ import { Loader2, Sparkles } from "lucide-react"
 import React, { useMemo } from "react"
 import { useTranslation } from "react-i18next"
 import { Shimmer } from "@/components/ai/Shimmer"
+import { useLiveElapsedSec } from "@/hooks/useLiveElapsedSec"
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
 import { deriveActiveTurnPhase, findActiveStreamingAssistantTurn, shouldShowActiveTurnStatusBar, type ActiveTurnPhase } from "@/lib/activeTurnPhase"
 import type { StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
@@ -45,5 +46,6 @@ export const ActiveTurnStatusBar = React.memo(function ActiveTurnStatusBar({ tur
     const target = (running.target || "").trim()
     return target ? t("tools.runningToolWithTarget", { verb, target: target.slice(0, 44) }) : t("tools.runningTool", { verb })
   }, [phase, activeTurn, t])
-  return <ActiveTurnStatusBarView phase={phase} busyElapsedSec={busyElapsedSec} activeToolLabel={activeToolLabel} />
+  const liveElapsedSec = useLiveElapsedSec(busy && !hasRetry, busyElapsedSec)
+  return <ActiveTurnStatusBarView phase={phase} busyElapsedSec={liveElapsedSec} activeToolLabel={activeToolLabel} />
 })

@@ -46,6 +46,7 @@ export interface KnowledgeViewProps {
   onBackToWorkbench?: () => void
   onOpenCommandPalette?: () => void
   isMac?: boolean
+  embeddedInPane?: boolean
   onToast: (msg: string) => void
   onZoomImage?: (img: { src: string; name: string }) => void
 }
@@ -55,7 +56,7 @@ export function KnowledgeView({
   isLocalTarget, connected = true, accessDenied = false, onReconnect, onRequestAccess,
   initialDatasetId, initialDocumentId, initialChunkId, initialRange, onConsumeInitialFocus,
   onRefreshDatasets, onRefreshSettings, onToggleMountDataset, onOpenRagModelsSettings, onAskInChat,
-  isMac = false, onToast, onZoomImage,
+  isMac = false, embeddedInPane = false, onToast, onZoomImage,
 }: KnowledgeViewProps) {
   const { t } = useTranslation()
   const treePane = useResizablePane("ai4j-kb-tree-width", 268, 210, 400)
@@ -467,7 +468,7 @@ export function KnowledgeView({
           <div className="flex h-full min-h-0 shrink-0 flex-col">
             <div className="min-h-0 flex-1 overflow-hidden">
               <KnowledgeTreeSidebar
-                width={treePane.size} datasets={datasets} activeDatasetId={activeDatasetId} activeDocumentId={activeDocumentId}
+                width={treePane.size} embeddedInPane={embeddedInPane} datasets={datasets} activeDatasetId={activeDatasetId} activeDocumentId={activeDocumentId}
                 documentsByDataset={documentsByDataset} syncingDatasetId={activeSyncId} syncingByDataset={syncManager.syncingByDataset}
                 uploadingDatasetId={uploadingDatasetId} onSelectDataset={handleSelectDataset}
                 onSelectDocument={(dsId, docId) => {
@@ -510,7 +511,7 @@ export function KnowledgeView({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         <KnowledgeHeaderBar
           activeDataset={activeDataset} isMounted={isMounted} rightDrawer={rightDrawer} syncingDatasetId={activeSyncId}
-          syncProgress={activeSyncProgress} syncingByDataset={syncManager.syncingByDataset} kbV3Client={kbV3Client} isMac={isMac}
+          syncProgress={activeSyncProgress} syncingByDataset={syncManager.syncingByDataset} kbV3Client={kbV3Client} isMac={isMac} embeddedInPane={embeddedInPane}
           onToggleMount={(id) => void onToggleMountDataset(id)} onToggleAutoMountWorkspace={(ds) => void v3Actions.handleToggleAutoMountWorkspace(ds)}
           onRequestReindex={(ds) => reindexManager.requestReindex(ds.profile)} onCancelSync={syncManager.cancelSync}
           onRefreshDatasets={onRefreshDatasets} onRefreshSettings={onRefreshSettings} onOpenRagModelsSettings={onOpenRagModelsSettings}

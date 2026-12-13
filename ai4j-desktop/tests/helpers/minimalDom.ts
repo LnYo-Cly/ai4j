@@ -27,9 +27,12 @@ export interface FakeNode {
   textContent: string
   readonly firstChild: FakeNode | null
   readonly lastChild: FakeNode | null
+  readonly children: FakeNode[]
+  readonly firstElementChild: FakeNode | null
   readonly nextSibling: FakeNode | null
   appendChild: (child: FakeNode) => FakeNode
   insertBefore: (child: FakeNode, ref: FakeNode | null) => FakeNode
+  insertAdjacentElement: (pos: string, el: FakeNode) => FakeNode
   removeChild: (child: FakeNode) => FakeNode
   remove: () => void
   contains: (other: FakeNode | null) => boolean
@@ -62,6 +65,7 @@ export interface FakeDocument {
   createElementNS: (ns: string, tag: string) => FakeNode
   createTextNode: (text: string) => FakeNode
   createComment: (text: string) => FakeNode
+  createTreeWalker: () => { nextNode: () => FakeNode | null; currentNode: FakeNode | null }
   addEventListener: (type: string, fn: (ev: unknown) => void) => void
   removeEventListener: (type: string, fn: (ev: unknown) => void) => void
   dispatchEvent: (ev: Record<string, unknown>) => boolean
@@ -102,6 +106,8 @@ export function createMinimalDom() {
       },
       get firstChild() { return this.childNodes[0] ?? null },
       get lastChild() { return this.childNodes[this.childNodes.length - 1] ?? null },
+      get children() { return this.childNodes.filter((c) => c.nodeType === 1) },
+      get firstElementChild() { return this.childNodes.find((c) => c.nodeType === 1) ?? null },
       get nextSibling() {
         if (!this.parentNode) return null
         const idx = this.parentNode.childNodes.indexOf(this)
@@ -117,6 +123,10 @@ export function createMinimalDom() {
         const idx = this.childNodes.indexOf(ref)
         if (idx < 0) return this.appendChild(child)
         child.parentNode = this; this.childNodes.splice(idx, 0, child); return child
+      },
+      insertAdjacentElement(pos: string, el: FakeNode) {
+        if (pos === "afterbegin") return this.insertBefore(el, this.firstChild)
+        return this.appendChild(el)
       },
       removeChild(child) {
         const idx = this.childNodes.indexOf(child)
@@ -141,19 +151,21 @@ export function createMinimalDom() {
       },
       removeEventListener(type, fn) { listeners.get(type)?.delete(fn) },
       dispatchEvent(ev) {
-        ev.target = ev.target ?? this
-        ev.preventDefault = ev.preventDefault ?? (() => { ev.defaultPrevented = true })
-        ev.stopPropagation = ev.stopPropagation ?? (() => { ev.cancelBubble = true })
+        try {
+          ev.target = ev.target ?? this
+          ev.preventDefault = ev.preventDefault ?? (() => { ev.defaultPrevented = true })
+          ev.stopPropagation = ev.stopPropagation ?? (() => { ev.cancelBubble = true })
+        } catch { /* readonly native Event */ }
         const path: FakeNode[] = []
         let cur: FakeNode | null = this
         while (cur) { path.push(cur); cur = cur.parentNode }
         for (const n of path) {
-          ev.currentTarget = n
+          try { ev.currentTarget = n } catch { /* readonly */ }
           for (const fn of n.listeners.get(String(ev.type)) ?? []) fn(ev)
           if (ev.cancelBubble) break
         }
         if (!ev.cancelBubble) {
-          ev.currentTarget = ownerDocument
+          try { ev.currentTarget = ownerDocument } catch { /* readonly */ }
           for (const fn of docListeners.get(String(ev.type)) ?? []) fn(ev)
         }
         return !ev.defaultPrevented
@@ -191,6 +203,7 @@ export function createMinimalDom() {
     createElementNS: (ns, tag) => makeNode(1, tag.toUpperCase(), doc, ns),
     createTextNode: (text) => { const n = makeNode(3, "#text", doc); n.nodeValue = String(text ?? ""); return n },
     createComment: (text) => { const n = makeNode(8, "#comment", doc); n.nodeValue = String(text ?? ""); return n },
+    createTreeWalker: () => ({ nextNode: () => null, currentNode: null }),
     addEventListener: (type, fn) => {
       let set = docListeners.get(type)
       if (!set) { set = new Set(); docListeners.set(type, set) }
@@ -198,7 +211,7 @@ export function createMinimalDom() {
     },
     removeEventListener: (type, fn) => { docListeners.get(type)?.delete(fn) },
     dispatchEvent: (ev) => {
-      ev.target = ev.target ?? doc; ev.currentTarget = doc
+      try { ev.target = ev.target ?? doc; ev.currentTarget = doc } catch { /* readonly native Event */ }
       for (const fn of docListeners.get(String(ev.type)) ?? []) fn(ev)
       return !ev.defaultPrevented
     },
@@ -268,7 +281,11 @@ export function createMinimalDom() {
     setInterval: trackInterval, clearInterval: untrackInterval,
     requestAnimationFrame: (cb: (t: number) => void) => trackTimeout(() => cb(Date.now()), 0),
     cancelAnimationFrame: (id: number) => untrackTimeout(id),
-    getComputedStyle: () => ({ getPropertyValue: () => "" }),
+    getComputedStyle: () => ({
+      animationName: "none", position: "static", overflow: "visible", overflowX: "visible", overflowY: "visible", display: "block",
+      getPropertyValue: () => "",
+    }),
+    NodeFilter: { SHOW_ELEMENT: 1, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 },
     getSelection: () => null,
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
   }
@@ -277,27 +294,27 @@ export function createMinimalDom() {
   return { doc, win, clipboardWrites, clearAllTimers }
 }
 
-export function installTestDom(cleanups: Array<() => Promise<void>>): {
+export function installTestDom(cleanups: Array<() => Promise<void> | void>): {
   doc: FakeDocument; container: FakeNode; root: Root; clipboardWrites: string[]
 } {
   const { doc, win, clipboardWrites, clearAllTimers } = createMinimalDom()
   const g = globalThis as Record<string, unknown>
   const keys = [
-    "window", "document", "navigator", "localStorage", "sessionStorage", "Node",
+    "window", "document", "navigator", "localStorage", "sessionStorage", "Node", "NodeFilter",
     "HTMLElement", "HTMLIFrameElement", "HTMLInputElement", "HTMLTextAreaElement",
     "Element", "SVGElement", "Event", "MouseEvent", "KeyboardEvent",
-    "MutationObserver", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT",
+    "MutationObserver", "ResizeObserver", "getComputedStyle", "IS_REACT_ACT_ENVIRONMENT",
   ]
   const saved = new Map<string, unknown>()
   for (const k of keys) saved.set(k, g[k])
   Object.assign(g, {
     window: win, document: doc, navigator: win.navigator, localStorage: win.localStorage,
-    sessionStorage: win.sessionStorage, Node: win.Node, HTMLElement: win.HTMLElement,
+    sessionStorage: win.sessionStorage, Node: win.Node, NodeFilter: win.NodeFilter, HTMLElement: win.HTMLElement,
     HTMLIFrameElement: win.HTMLIFrameElement, HTMLInputElement: win.HTMLInputElement,
     HTMLTextAreaElement: win.HTMLTextAreaElement, Element: win.Element, SVGElement: win.SVGElement,
     Event: win.Event, MouseEvent: win.MouseEvent, KeyboardEvent: win.KeyboardEvent,
     MutationObserver: win.MutationObserver, ResizeObserver: win.ResizeObserver,
-    IS_REACT_ACT_ENVIRONMENT: true,
+    getComputedStyle: win.getComputedStyle, IS_REACT_ACT_ENVIRONMENT: true,
   })
   const container = doc.createElement("div")
   doc.body.appendChild(container)

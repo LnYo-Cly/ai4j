@@ -22,6 +22,10 @@ interface ModelOpt { key: string; group: string; displayName: string; sourceLabe
 
 const KNOWN_EFFORTS = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
 const DEFAULT_EFFORTS = ["low", "medium", "high", "max"] as const
+const isPlaceholderModelId = (raw?: string | null): boolean => {
+  const clean = (raw || "").trim().toLowerCase()
+  return !clean || clean === "not configured" || clean === "unconfigured" || clean === "none"
+}
 const formatCtx = (n?: number) => (!n || n <= 0 ? null : n >= 1000 ? formatWindow(n) : String(n))
 const formatEffort = (e: string | null) => {
   const c = (e || "").trim().toLowerCase()
@@ -91,6 +95,8 @@ export function ModelConfigPopover({
     return () => window.clearTimeout(timer)
   }, [open, config?.baseUrl, config?.provider, config?.protocol, protocol, effectiveCatalog.length, onFetchModels, onCatalogSynced])
 
+  const isUnconfigured = Boolean(config && config.configured !== true) || isPlaceholderModelId(model)
+
   const groupedOptions = useMemo(() => {
     const items: ModelOpt[] = []
     const seen = new Set<string>()
@@ -99,18 +105,24 @@ export function ModelConfigPopover({
     const curGroup = groupTitle(activeProv, protocol)
     for (const p of config?.profiles ?? []) {
       const key = `profile:${p.name}:${p.model}`
-      if (p.model && !seen.has(key)) {
+      if (p.model && !isPlaceholderModelId(p.model) && !seen.has(key)) {
         seen.add(key)
         items.push({ key, group: groupTitle(p.provider, p.protocol), displayName: p.model, sourceLabel: p.name, provider: p.provider, protocol: p.protocol || "chat", model: p.model, baseUrl: p.baseUrl, profileName: p.name, contextWindow: lookupMeta(p.model)?.contextWindow })
       }
     }
-    if (model && !items.some((i) => i.model === model && i.protocol === protocol)) items.push({ key: `active:${activeProv}:${model}`, group: curGroup, displayName: model, sourceLabel: activeLabel, provider: activeProv, protocol: protocol || "chat", model, baseUrl: config?.baseUrl || undefined, profileName: config?.activeProfile || undefined, contextWindow: (resolvedMeta ?? lookupMeta(model))?.contextWindow })
-    for (const m of effectiveCatalog) if (!items.some((i) => i.model === m.id && i.provider === activeProv)) items.push({ key: `cat:${m.id}`, group: m.group?.trim() || curGroup, displayName: m.displayName || m.id, sourceLabel: m.ownedBy || activeLabel, provider: activeProv, protocol: m.recommendedProtocol || protocol || "chat", model: m.id, baseUrl: config?.baseUrl || undefined, profileName: config?.activeProfile || undefined, contextWindow: m.contextWindow })
+    if (!isUnconfigured && model && !isPlaceholderModelId(model) && !items.some((i) => i.model === model && i.protocol === protocol)) {
+      items.push({ key: `active:${activeProv}:${model}`, group: curGroup, displayName: model, sourceLabel: activeLabel, provider: activeProv, protocol: protocol || "chat", model, baseUrl: config?.baseUrl || undefined, profileName: config?.activeProfile || undefined, contextWindow: (resolvedMeta ?? lookupMeta(model))?.contextWindow })
+    }
+    for (const m of effectiveCatalog) {
+      if (!isPlaceholderModelId(m.id) && !items.some((i) => i.model === m.id && i.provider === activeProv)) {
+        items.push({ key: `cat:${m.id}`, group: m.group?.trim() || curGroup, displayName: m.displayName || m.id, sourceLabel: m.ownedBy || activeLabel, provider: activeProv, protocol: m.recommendedProtocol || protocol || "chat", model: m.id, baseUrl: config?.baseUrl || undefined, profileName: config?.activeProfile || undefined, contextWindow: m.contextWindow })
+      }
+    }
     const q = search.trim().toLowerCase()
     const map = new Map<string, ModelOpt[]>()
     for (const item of q ? items.filter((i) => `${i.displayName} ${i.model} ${i.sourceLabel} ${i.group}`.toLowerCase().includes(q)) : items) (map.get(item.group) ?? map.set(item.group, []).get(item.group)!).push(item)
     return Array.from(map.entries())
-  }, [config, model, protocol, effectiveCatalog, lookupMeta, resolvedMeta, search])
+  }, [config, model, protocol, effectiveCatalog, isUnconfigured, lookupMeta, resolvedMeta, search])
 
   const handlePickModel = async (opt: ModelOpt) => {
     setSwitchingKey(opt.key)
@@ -124,7 +136,6 @@ export function ModelConfigPopover({
     onOpenModelsPage()
   }
 
-  const isUnconfigured = Boolean(config && config.configured !== true)
   const triggerLabel = isUnconfigured ? t("modelsView.unconfiguredModel") : model
 
   return (
@@ -148,7 +159,20 @@ export function ModelConfigPopover({
               <Tip content={t("modelConfig.manageModelsAndKeys")}><button type="button" aria-label={t("modelConfig.manageModelsAndKeys")} onClick={openModelsSettings} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><Settings2 className="h-3.5 w-3.5" /></button></Tip>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-              {groupedOptions.length === 0 ? <div className="px-3 py-6 text-center text-[12px] text-[var(--ai4j-text-dim)]">{t("modelConfig.noMatchingModels")}</div> : groupedOptions.map(([group, opts]) => (
+              {groupedOptions.length === 0 ? (
+                <div className="flex flex-col items-center gap-2.5 px-3 py-5 text-center text-xs text-[var(--ai4j-text-dim)]">
+                  <span>{isUnconfigured ? t("modelsView.unconfiguredModel") : t("modelConfig.noMatchingModels")}</span>
+                  <button
+                    type="button"
+                    data-testid="model-config-configure-provider-btn"
+                    onClick={openModelsSettings}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 text-xs font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-colors hover:bg-[var(--ai4j-accent-hover)]"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    <span>{t("modelConfig.configureProviderCta")}</span>
+                  </button>
+                </div>
+              ) : groupedOptions.map(([group, opts]) => (
                 <div key={group} className="mb-1.5 last:mb-0">
                   <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{group}</div>
                   <div className="space-y-0.5">
@@ -165,6 +189,19 @@ export function ModelConfigPopover({
                   </div>
                 </div>
               ))}
+              {isUnconfigured && groupedOptions.length > 0 && (
+                <div className="mt-1 border-t border-[var(--ai4j-border-subtle)] pt-1.5">
+                  <button
+                    type="button"
+                    data-testid="model-config-configure-provider-btn"
+                    onClick={openModelsSettings}
+                    className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 text-xs font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-colors hover:bg-[var(--ai4j-accent-hover)]"
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    <span>{t("modelConfig.configureProviderCta")}</span>
+                  </button>
+                </div>
+              )}
             </div>
             {!reasoningUnsupported && effortOptions.length > 0 && (
               <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">

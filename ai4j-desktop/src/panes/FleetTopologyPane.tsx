@@ -25,6 +25,24 @@ export interface FleetTopologyPaneProps {
   onToast?: (msg: string) => void
 }
 
+export function buildFleetEdgeJoinCommand(opts: {
+  centerUrl?: string | null
+  token?: string | null
+  nodeId?: string | null
+}): string {
+  const rawUrl = (opts.centerUrl || "").trim().replace(/\/+$/, "")
+  const center =
+    rawUrl && /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : typeof window !== "undefined" && window.location?.origin && /^https?:\/\//i.test(window.location.origin)
+        ? window.location.origin
+        : "http://127.0.0.1:18080"
+  const token = (opts.token || "").trim() || "<FLEET_TOKEN>"
+  const rawNodeId = (opts.nodeId || "").trim().replace(/[^a-zA-Z0-9._-]+/g, "-")
+  const nodeId = rawNodeId || "edge-node-1"
+  return `ai4j-cli serve --fleet-center ${center} --fleet-token ${token} --fleet-node-id ${nodeId}`
+}
+
 function statusDotFill(status?: string | null): string {
   const s = (status || "").toUpperCase()
   if (s === "READY" || s === "ONLINE" || s === "ACTIVE") return "var(--ai4j-success-solid)"
@@ -76,7 +94,7 @@ export function FleetTopologyPane({
   const [loading, setLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [pairToken, setPairToken] = useState<string | null>(null)
+  const [joinCommand, setJoinCommand] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   const [form, setForm] = useState({
@@ -168,13 +186,15 @@ export function FleetTopologyPane({
     }
   }
 
-  const handleGeneratePairing = async () => {
+  const handleGenerateJoinCommand = async () => {
     if (!client || submitting) return
     setSubmitting(true)
     setError(null)
     try {
-      const res = await client.createRemotePairing({ ttlSeconds: 600 })
-      setPairToken(res.pairingToken || res.pairUrl || null)
+      const remote = await client.getRemoteStatus?.().catch(() => null)
+      const centerUrl = remote?.publicUrl || remote?.lanUrls?.[0] || client.getTarget?.().baseUrl
+      const token = client.getAuthToken?.()?.trim() || ""
+      setJoinCommand(buildFleetEdgeJoinCommand({ centerUrl, token, nodeId: form.displayName }))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -183,9 +203,8 @@ export function FleetTopologyPane({
   }
 
   const copyJoinCommand = () => {
-    if (!pairToken) return
-    const cmd = `ai4j fleet join --token ${pairToken}`
-    void navigator.clipboard?.writeText(cmd)
+    if (!joinCommand) return
+    void navigator.clipboard?.writeText(joinCommand)
     setCopied(true)
     onToast?.(t("ade.fleetCopiedToast"))
     window.setTimeout(() => setCopied(false), 1800)
@@ -352,17 +371,17 @@ export function FleetTopologyPane({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[13px] font-semibold">{t("ade.fleetPairingTitle")}</span>
             {client && (
-              <Button size="sm" variant="outline" data-testid="fleet-generate-pair-btn" disabled={submitting} onClick={() => void handleGeneratePairing()}>
+              <Button size="sm" variant="outline" data-testid="fleet-generate-pair-btn" disabled={submitting} onClick={() => void handleGenerateJoinCommand()}>
                 <KeyRound className="h-3.5 w-3.5" />
                 <span>{t("ade.fleetCreatePairToken")}</span>
               </Button>
             )}
           </div>
 
-          {pairToken && (
+          {joinCommand && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)]/60 px-3 py-2 font-mono">
-              <span className="min-w-0 flex-1 truncate text-[var(--ai4j-accent-text)]">ai4j fleet join --token {pairToken}</span>
-              <Button size="sm" variant="ghost" onClick={copyJoinCommand}>
+              <code data-testid="fleet-join-command" className="min-w-0 flex-1 truncate text-[var(--ai4j-accent-text)]">{joinCommand}</code>
+              <Button size="sm" variant="ghost" data-testid="fleet-copy-join-cmd-btn" onClick={copyJoinCommand}>
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 <span>{t("ade.fleetCopyJoinCmd")}</span>
               </Button>

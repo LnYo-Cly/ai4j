@@ -13,15 +13,10 @@ import {
   type NormalizedDeliverableView,
 } from "@/lib/deliverableHonesty"
 import { downloadFileUrl } from "@/lib/externalLinks"
-import { cn } from "@/lib/utils"
+import { cn, formatFileSize } from "@/lib/utils"
 import type { DeliverableAvailabilityScope, DeliverableItem, TurnMediaItem } from "@/types"
 
-export function formatFileSize(bytes?: number): string {
-  if (bytes === undefined || bytes === null || bytes < 0) return ""
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
+export { formatFileSize }
 
 const KIND_SPECS: Record<string, [string, string, ReactNode, string, string]> = {
   pdf: ["text-[var(--radix-red-11)] bg-[var(--radix-red-3)] border-[var(--radix-red-6)]", "bg-[var(--radix-red-3)] text-[var(--radix-red-11)]", <FileText className="h-4 w-4" />, "PDF", "pdf"],

@@ -138,6 +138,7 @@ export const { zh: settingsModelsZh, en: settingsModelsEn } = expandDotNamespace
     triggerTooltip: ["切换模型、推理等级与智能体团队协作", "Switch model, reasoning effort, and agent team collaboration"],
     reasoningEffortLabel: ["推理等级", "Reasoning Effort"],
     manageModelsAndKeys: ["管理模型配置与网关密钥", "Manage models & gateway keys"],
+    configureProviderCta: ["配置模型供应商 / API Key", "Configure Provider / API Key"],
     searchModelsPlaceholder: ["搜索模型…", "Search models…"],
     noMatchingModels: ["未找到匹配的模型", "No matching models found"],
   },

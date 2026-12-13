@@ -15,6 +15,7 @@ import { ResizeHandle } from "@/components/ui/resize-handle"
 import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
 import { AppModalsHost, type AppModalsState, type LightboxImageTarget } from "@/components/workbench/AppModalsHost"
 import { AppSecondaryViews } from "@/components/workbench/AppSecondaryViews"
+import { DaemonAuthMismatchBanner } from "@/components/workbench/DaemonAuthMismatchBanner"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
 import { PrimaryChatPane } from "@/components/workbench/PrimaryChatPane"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
@@ -434,9 +435,9 @@ export default function App() {
       switchingWorkspacePath={actions.switchingWorkspacePath} workspaces={session.workspaces} sessions={session.sessions} sessionsLoading={session.sessionsLoading}
       activeSessionId={session.activeSessionId} activeSessionBusy={session.busy} activePendingApprovalCount={session.approvals.length}
       activePendingQuestionCount={session.questions.length} harnessOverview={session.harnessOverview} agentsSnapshot={session.agentsSnapshot}
-      pendingDecisions={overviewPendingItems} workspaceInboxSummaries={iceberg.globalInbox.workspaceSummaries} daemonClient={client} connected={daemon.connected}
+      pendingDecisions={overviewPendingItems} workspaceInboxSummaries={iceberg.globalInbox.workspaceSummaries} daemonClient={client} connected={daemon.connected} authMismatch={Boolean(daemon.authMismatch)} onRecoverAuthMismatch={() => void daemon.recoverTokenHandshake()}
       theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onNewSession={afterMobile(() => void actions.handleNewSession())}
-      onRefresh={() => void daemon.connectDaemon()} onSwitchWorkspace={afterMobile((wsPath: string) => void actions.handleSwitchWorkspace(wsPath))}
+      onRefresh={() => void daemon.connectDaemon({ allowRestart: true })} onSwitchWorkspace={afterMobile((wsPath: string) => void actions.handleSwitchWorkspace(wsPath))}
       onOpenCreateWorkspace={afterMobile(() => setModal("createWs", true))} onEditWorkspace={afterMobile((ws: SessionSnapshot) => setEditingWorkspace(ws))}
       onRemoveWorkspace={(wsPath) => runToast(async () => session.set.setWorkspaces(await client.removeWorkspace(wsPath)), t("appWave3.workspaceRemoved"))}
       onResumeSession={afterMobile((sid: string) => void actions.handleResumeSession(sid))}
@@ -511,10 +512,11 @@ export default function App() {
               onOpenComputePool={() => navigateTo("settings", () => setSettingsInitialSection(SETTINGS_MODELS_ID))} onOpenControlPlane={openControlPlane}
               onOpenMobileDrawer={() => chrome.setMobileDrawerOpen(true)} onSelectNavPage={setNavPage} onSelectWorkbenchTab={setWorkbenchTab} onOpenRightDockTab={openDock}
               onToggleRightDock={() => setRightDockOpen((v) => !v)} onSetOverviewPopoverOpen={(v) => setModal("overview", v)}
-              onReconnectDaemon={() => void daemon.connectDaemon()} onExportMarkdown={() => void conv.exportConversationMarkdown()}
+              onReconnectDaemon={() => void daemon.connectDaemon({ allowRestart: true })} onExportMarkdown={() => void conv.exportConversationMarkdown()}
               onOpenDistillKnowledge={() => setModal("distill", true)} onOpenCommandPalette={() => setModal("palette", true)} onUndo={() => void actions.handleUndo()}
               onSelectDeliverable={session.set.setSelectedDeliverable} onFocusGoal={() => goToChat(() => setGoalUi({ editing: true, draft: session.activeGoal?.title ?? "" }))}
             />
+            {daemon.authMismatch && <DaemonAuthMismatchBanner authMismatch={daemon.authMismatch} isLocalTarget={client.getTarget().isLocal} onRecoverTokenHandshake={daemon.recoverTokenHandshake} />}
 
             <AppSecondaryViews
               client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
@@ -568,7 +570,7 @@ export default function App() {
           )}
 
           <AppModalsHost
-            client={client} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} composerDrop={composerDrop}
+            client={client} hostLifecycleMode={daemon.hostLifecycleMode} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} composerDrop={composerDrop}
             knowledge={knowledge} iceberg={iceberg} isMac={isMac} isMobileViewport={isMobile} sidebarOpen={sidebarOpen} rightDockOpen={rightDockOpen}
             modals={modals} setModal={setModal} lightboxImage={lightboxImage} setLightboxImage={setLightboxImage} editingWorkspace={editingWorkspace}
             setEditingWorkspace={setEditingWorkspace} secretVaultOpen={iceberg.showSecretEntryCard}

@@ -170,6 +170,16 @@ export interface DossierSlotRecord {
   metadata?: Record<string, unknown>
 }
 
+export interface DossierSourcePage {
+  scopeKey?: string | null
+  sinceWatermark?: number
+  nextWatermark?: number
+  totalMatching?: number
+  hasMore?: boolean
+  nextCursor?: string | null
+  items: unknown[]
+}
+
 export interface WorktreeMaterializationSpec {
   enabled: boolean
   targetWorktreePath?: string | null

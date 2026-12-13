@@ -1,6 +1,8 @@
 import { ArrowUp, CheckCircle2, ExternalLink, FolderOpen, Info, Loader2, RefreshCw, RotateCcw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { getActiveDesktopDaemonClient, type DesktopDaemonClient } from "@/api/client"
+import type { TauriDaemonHandshakeInfo } from "@/api/hostLifecycleClient"
 import { SETTINGS_BTN_CLS, SETTINGS_CARD_CLS, SettingsAlert, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { consumeTrayUpdateCheck, useAppUpdate, useTrayCheckUpdateListener } from "@/hooks/useAppUpdate"
 import { openExternalUrl } from "@/lib/externalLinks"
@@ -13,7 +15,14 @@ export type { UpdateCheckResult }
 
 const RELEASES_URL = "https://github.com/LnYo-Cly/ai4j/releases"
 
-export function AboutUpdatesPanel({ autoCheckToken = 0, onToast }: { autoCheckToken?: number; onToast?: (message: string) => void }) {
+export interface AboutUpdatesPanelProps {
+  autoCheckToken?: number
+  client?: Pick<DesktopDaemonClient, "setTauriSessionAuth" | "setTarget">
+  onReconnectDaemon?: () => Promise<void> | void
+  onToast?: (message: string) => void
+}
+
+export function AboutUpdatesPanel({ autoCheckToken = 0, client, onReconnectDaemon, onToast }: AboutUpdatesPanelProps) {
   const { i18n } = useTranslation()
   const locale = i18n.language || "zh-CN"
   const isEn = locale.toLowerCase().startsWith("en")
@@ -36,12 +45,30 @@ export function AboutUpdatesPanel({ autoCheckToken = 0, onToast }: { autoCheckTo
     [locale, res?.latestVersion, res?.releaseNotes, res?.releases],
   )
 
-  const runTauri = async (cmd: string, onOk: (val: unknown) => void, withRestart = false) => {
+  const runTauri = async (cmd: string, onOk: (val: unknown) => Promise<void> | void, withRestart = false) => {
     const invoke = getTauriInvoke()
     if (!invoke) return
     if (withRestart) setRestarting(true)
-    try { onOk(await invoke(cmd)) } catch (err) { onToast?.(toErrMsg(err)) } finally { if (withRestart) setRestarting(false) }
+    try { await onOk(await invoke(cmd)) } catch (err) { onToast?.(toErrMsg(err)) } finally { if (withRestart) setRestarting(false) }
   }
+
+  const handleRestartDaemon = () =>
+    void runTauri(
+      "restart_daemon",
+      async (raw) => {
+        const info = raw && typeof raw === "object" ? (raw as TauriDaemonHandshakeInfo) : null
+        const targetClient = client ?? getActiveDesktopDaemonClient()
+        const url = typeof info?.url === "string" ? info.url.trim() : ""
+        const authToken = typeof info?.authToken === "string" ? info.authToken.trim() : ""
+        if (targetClient && url) {
+          if (typeof targetClient.setTauriSessionAuth === "function") targetClient.setTauriSessionAuth(url, authToken)
+          else targetClient.setTarget?.(url, authToken)
+        }
+        await onReconnectDaemon?.()
+        onToast?.(L("Local service restarted", "本地服务已重启"))
+      },
+      true,
+    )
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -87,7 +114,7 @@ export function AboutUpdatesPanel({ autoCheckToken = 0, onToast }: { autoCheckTo
           {isDesktopApp && (
             <>
               <button type="button" onClick={() => void runTauri("open_logs_dir", (dir) => onToast?.(L(`Opened logs: ${String(dir)}`, `已打开日志目录：${String(dir)}`)))} className={SETTINGS_BTN_CLS}><FolderOpen className="h-3.5 w-3.5" /><span>{L("Open Logs Folder", "打开日志目录")}</span></button>
-              <button type="button" disabled={restarting} onClick={() => void runTauri("restart_daemon", () => onToast?.(L("Local service restarted", "本地服务已重启")), true)} className={SETTINGS_BTN_CLS}><RotateCcw className={cn("h-3.5 w-3.5", restarting && "animate-spin")} /><span>{L("Restart Local Service", "重启本地服务")}</span></button>
+              <button type="button" data-testid="about-restart-daemon-btn" disabled={restarting} onClick={handleRestartDaemon} className={SETTINGS_BTN_CLS}><RotateCcw className={cn("h-3.5 w-3.5", restarting && "animate-spin")} /><span>{L("Restart Local Service", "重启本地服务")}</span></button>
             </>
           )}
           <button type="button" onClick={() => void openExternalUrl(RELEASES_URL)} className={SETTINGS_BTN_CLS}><ExternalLink className="h-3.5 w-3.5" /><span>{L("Release Notes", "查看发版记录")}</span></button>

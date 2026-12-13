@@ -1,0 +1,394 @@
+import { afterEach, describe, expect, mock, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import React, { act, useState } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { I18nextProvider } from "react-i18next"
+
+mock.module("@radix-ui/react-use-layout-effect", () => ({
+  useLayoutEffect: React.useEffect,
+}))
+import type { DesktopDaemonClient } from "../src/api/client"
+import { HttpStatusError, type HttpTransport } from "../src/api/http"
+import { createNativeHaClient } from "../src/api/nativeHaClient"
+import { createScheduleAutomationClientFromDaemon } from "../src/api/scheduleAutomationClient"
+import { HarnessView } from "../src/components/HarnessView"
+import { LeftSidebar } from "../src/components/LeftSidebar"
+import { ModelConfigPopover } from "../src/components/ModelConfigPopover"
+import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
+import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
+import { TooltipProvider } from "../src/components/ui/tooltip"
+import { AppSecondaryViews } from "../src/components/workbench/AppSecondaryViews"
+import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
+import i18n from "../src/i18n"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
+import { formatFileSize } from "../src/lib/utils"
+import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
+import { buildFleetEdgeJoinCommand, FleetTopologyPane } from "../src/panes/FleetTopologyPane"
+import { createPaneStore } from "../src/panes/paneStore"
+import type { DeliverableItem } from "../src/types"
+import { installTestDom, makeMockSession, makeSecondaryProps, waitForSelector } from "./helpers/minimalDom"
+
+const SRC_ROOT = resolve(import.meta.dir, "../src")
+const cleanups: Array<() => Promise<void> | void> = []
+const defaultLang = i18n.language
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()
+    if (fn) await fn()
+  }
+  resetTauriBridgeForTests()
+  if (i18n.language !== defaultLang) await i18n.changeLanguage(defaultLang)
+})
+
+describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chrome insets, onboarding, and perf", () => {
+  test("DeliverablePackPane switches deliverables inside PaneManager and disables Verify Offline without task/certificate", async () => {
+    await i18n.changeLanguage("en")
+    const { container, root } = installTestDom(cleanups)
+    const paneStore = createPaneStore("Chat")
+    const delA: DeliverableItem = {
+      id: "del_1",
+      title: "First Report",
+      kind: "report",
+      content: "Alpha body content",
+      createdAtMs: 1_000,
+    }
+    const delB: DeliverableItem = {
+      id: "del_2",
+      title: "Second Report",
+      kind: "report",
+      content: "Beta body content",
+      createdAtMs: 2_000,
+    }
+
+    paneStore.openPane({
+      id: "deliverable:del_1",
+      kind: "deliverable",
+      title: delA.title,
+      workspacePath: "/ws/orders",
+      resourceId: "del_1",
+    })
+
+    function Host() {
+      const [selected, setSelected] = useState<DeliverableItem | null>(delA)
+      const session = makeMockSession({
+        deliverables: [delA, delB],
+        selectedDeliverable: selected,
+        set: { ...makeMockSession().set, setSelectedDeliverable: setSelected },
+      })
+      return (
+        <I18nextProvider i18n={i18n}>
+          <AppSecondaryViews {...makeSecondaryProps(paneStore, { session: session as never })} />
+        </I18nextProvider>
+      )
+    }
+
+    await act(async () => { root.render(<Host />) })
+    const tabB = await waitForSelector(container, '[data-testid="deliverable-pack-tab-del_2"]')
+    expect(tabB).toBeTruthy()
+    expect(container.textContent).toContain("Alpha body content")
+
+    // Clicking another deliverable tab must update pane.resourceId and switch preview immediately
+    await act(async () => {
+      tabB!.click()
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    const activeTab = paneStore.getLayoutSnapshot().tabs.find((t) => t.id === "deliverable:del_1")
+    expect(activeTab?.resourceId).toBe("del_2")
+    expect(activeTab?.title).toBe("Second Report")
+    expect(container.textContent).toContain("Beta body content")
+
+    // Verify Offline button is disabled with helpful tooltip when neither certificate nor taskId exists
+    const verifyCalls: unknown[] = []
+    const transport: HttpTransport = {
+      request: async <R,>(method: string, path: string, body?: unknown): Promise<R> => {
+        if (method === "GET" && path.startsWith("/harness/audit/certificates")) return { certificates: [] } as R
+        if (method === "POST" && path === "/harness/audit/verify") {
+          verifyCalls.push(body)
+          return { verification: { valid: true, verifiedSliceCount: 0, verifiedEntryCount: 0, certificateVerified: false, failures: [] } } as R
+        }
+        throw new HttpStatusError(404, `Unhandled ${method} ${path}`)
+      },
+    }
+    const haClient = createNativeHaClient(transport)
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <DeliverablePackPane
+            haClient={haClient}
+            deliverables={[delA]}
+            selectedDeliverable={delA}
+            onSelectDeliverable={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      await Promise.resolve()
+    })
+
+    const verifyBtn = container.querySelector('[data-testid="deliverable-audit-verify-btn"]')
+    expect(verifyBtn).toBeTruthy()
+    expect(verifyBtn?.hasAttribute("disabled") || verifyBtn?.getAttribute("disabled") !== null).toBe(true)
+    expect(verifyBtn?.getAttribute("title")).toContain("certificate")
+    await act(async () => { verifyBtn!.click() })
+    expect(verifyCalls).toHaveLength(0)
+  })
+
+  test("nativeHaClient.getDossier unwraps DossierSourcePage { items } and preserves pagination metadata", async () => {
+    const pagedTransport: HttpTransport = {
+      request: async <R,>() => ({
+        slots: [{ slotId: "slot_1", title: "Architecture", watermark: 12, contentMarkdown: "Stable" }],
+        sources: {
+          scopeKey: "/ws/orders",
+          sinceWatermark: 0,
+          nextWatermark: 12,
+          totalMatching: 2,
+          hasMore: true,
+          items: [
+            { entityRef: "fact:f1", summary: "SQLite WAL enabled" },
+            { entityRef: "decision:d1", summary: "Use PaneStore" },
+          ],
+        },
+      }) as R,
+    }
+    const haPaged = createNativeHaClient(pagedTransport)
+    const pagedRes = await haPaged.getDossier({ scope: "/ws/orders", limit: 2 })
+    expect(pagedRes.slots).toHaveLength(1)
+    expect(pagedRes.sources).toHaveLength(2)
+    expect(pagedRes.nextWatermark).toBe(12)
+    expect(pagedRes.totalMatching).toBe(2)
+    expect(pagedRes.hasMore).toBe(true)
+    expect(pagedRes.sourcesPage?.items).toHaveLength(2)
+
+    // Plain array fallback remains supported
+    const arrayTransport: HttpTransport = {
+      request: async <R,>() => ({ slots: [], sources: [{ entityRef: "fact:legacy" }] }) as R,
+    }
+    const arrayRes = await createNativeHaClient(arrayTransport).getDossier()
+    expect(arrayRes.sources).toEqual([{ entityRef: "fact:legacy" }])
+  })
+
+  test("FleetTopologyPane generates real ai4j-cli serve --fleet-center command (never bogus ai4j fleet join)", async () => {
+    await i18n.changeLanguage("en")
+    const { container, root, clipboardWrites } = installTestDom(cleanups)
+
+    const built = buildFleetEdgeJoinCommand({
+      centerUrl: "https://center.ai4j.internal/",
+      token: "fleet-secret-123",
+      nodeId: "gpu worker 01",
+    })
+    expect(built).toBe("ai4j-cli serve --fleet-center https://center.ai4j.internal --fleet-token fleet-secret-123 --fleet-node-id gpu-worker-01")
+    expect(built).not.toContain("ai4j fleet join")
+
+    const stubClient = {
+      getTarget: () => ({ baseUrl: "http://127.0.0.1:18080", isLocal: true }),
+      getAuthToken: () => "live-bearer-token-abc",
+      getRemoteStatus: async () => ({ enabled: true, bindHost: "0.0.0.0", port: 18080, publicUrl: "https://hub.example.com", lanUrls: [], allowedHosts: [], pairingActive: false, pairedDeviceCount: 0 }),
+    } as unknown as DesktopDaemonClient
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <FleetTopologyPane client={stubClient} initialFleet={null} initialInstances={[]} />
+        </I18nextProvider>,
+      )
+    })
+
+    const genBtn = container.querySelector('[data-testid="fleet-generate-pair-btn"]')
+    expect(genBtn).toBeTruthy()
+    await act(async () => {
+      genBtn!.click()
+      await new Promise((r) => setTimeout(r, 20))
+    })
+
+    const cmdEl = container.querySelector('[data-testid="fleet-join-command"]')
+    expect(cmdEl?.textContent).toBe("ai4j-cli serve --fleet-center https://hub.example.com --fleet-token live-bearer-token-abc --fleet-node-id edge-node-1")
+    expect(container.textContent).not.toContain("ai4j fleet join")
+
+    const copyBtn = container.querySelector('[data-testid="fleet-copy-join-cmd-btn"]')
+    await act(async () => { copyBtn!.click() })
+    expect(clipboardWrites[0]).toBe("ai4j-cli serve --fleet-center https://hub.example.com --fleet-token live-bearer-token-abc --fleet-node-id edge-node-1")
+  })
+
+  test("ScheduleAutomationClient dynamically resolves baseUrl, auth token, and workspace per request", async () => {
+    let curBaseUrl = "http://127.0.0.1:18080"
+    let curToken = "tok-v1"
+    let curWorkspace: string | null = "/ws/alpha"
+    const seen: Array<{ url: string; auth: string; workspaceHeader: string }> = []
+
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      seen.push({
+        url: String(input),
+        auth: headers.Authorization || "",
+        workspaceHeader: headers["x-ai4j-workspace"] || headers["X-AI4J-Workspace"] || "",
+      })
+      return new Response(JSON.stringify({ ok: true, escalations: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    }) as typeof fetch
+
+    const client = createScheduleAutomationClientFromDaemon(
+      {
+        getTarget: () => ({ baseUrl: curBaseUrl, isLocal: true }),
+        getAuthToken: () => curToken,
+        getWorkspace: () => curWorkspace,
+      },
+      { fetchImpl: fakeFetch },
+    )
+
+    await client.listCrossChannelEscalations()
+    // Mutate daemon target/token/workspace after construction (simulates daemon restart + workspace switch)
+    curBaseUrl = "http://127.0.0.1:54321"
+    curToken = "tok-v2"
+    curWorkspace = "/ws/beta"
+    await client.listCrossChannelEscalations()
+
+    expect(seen).toHaveLength(2)
+    expect(seen[0].url).toContain("http://127.0.0.1:18080/harness/escalation/resolve-cross-channel")
+    expect(seen[0].url).toContain("workspace=%2Fws%2Falpha")
+    expect(seen[0].auth).toBe("Bearer tok-v1")
+    expect(seen[0].workspaceHeader).toBe("/ws/alpha")
+
+    expect(seen[1].url).toContain("http://127.0.0.1:54321/harness/escalation/resolve-cross-channel")
+    expect(seen[1].url).toContain("workspace=%2Fws%2Fbeta")
+    expect(seen[1].auth).toBe("Bearer tok-v2")
+    expect(seen[1].workspaceHeader).toBe("/ws/beta")
+  })
+
+  test("ModelConfigPopover omits placeholder 'not configured' rows and renders Configure Provider CTA calling onOpenModelsPage", async () => {
+    await i18n.changeLanguage("en")
+    const { doc, root } = installTestDom(cleanups)
+    let openedModels = 0
+    let closedCount = 0
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelConfigPopover
+              open
+              onToggle={() => {}}
+              onClose={() => { closedCount += 1 }}
+              model="not configured"
+              protocol="chat"
+              reasoningEffort="medium"
+              config={{ configured: false, provider: "openai", protocol: "chat", model: "not configured", baseUrl: "" }}
+              onSetReasoning={() => {}}
+              onSelectModel={async () => {}}
+              onFetchModels={async () => ({ models: [] })}
+              onOpenModelsPage={() => { openedModels += 1 }}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 30))
+    })
+
+    const ctaBtn = await waitForSelector(doc.body, '[data-testid="model-config-configure-provider-btn"]')
+    expect(ctaBtn).toBeTruthy()
+    expect(ctaBtn?.textContent).toContain("Configure Provider / API Key")
+    expect(doc.body.textContent).not.toContain("not configured")
+
+    await act(async () => { ctaBtn!.click() })
+    expect(closedCount).toBe(1)
+    expect(openedModels).toBe(1)
+  })
+
+  test("PaneManager embedded views suppress Tauri window-chrome drag regions and insets; Settings CenterMeshCard, polish & perf guards hold", () => {
+    const prevWin = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    setTauriBridgeForTests({ isTauri: () => true, invoke: async () => null as never })
+    Object.defineProperty(globalThis, "window", { value: { innerWidth: 1440, addEventListener: () => {}, removeEventListener: () => {} }, configurable: true, writable: true })
+
+    try {
+      // Windows Tauri embedded checks: no pr-[148px] or data-tauri-drag-region
+      Object.defineProperty(globalThis, "navigator", { value: { platform: "Win32", userAgent: "Windows" }, configurable: true, writable: true })
+      const winHarnessEmbedded = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <HarnessView
+              client={{} as DesktopDaemonClient} overview={null} activeNodeId="local" embeddedInPane
+              onRefresh={() => {}} onSwitchNode={() => {}} onSwitchToHarnessChat={() => {}} onToast={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(winHarnessEmbedded).not.toContain("pr-[148px]")
+      expect(winHarnessEmbedded).not.toContain("data-tauri-drag-region")
+
+      const winKbHeaderEmbedded = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <KnowledgeHeaderBar
+              activeDataset={null} isMounted={false} rightDrawer="none" syncingDatasetId={null}
+              syncProgress={null} embeddedInPane onToggleMount={() => {}} onRequestReindex={() => {}} onToggleDrawer={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(winKbHeaderEmbedded).not.toContain("pr-[148px]")
+      expect(winKbHeaderEmbedded).not.toContain("data-tauri-drag-region")
+      expect(winKbHeaderEmbedded).not.toContain('data-window-controls-inset="true"')
+
+      // macOS Tauri embedded checks: no pt-9 or h-9 macOS titlebar spacer
+      Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel", userAgent: "Macintosh" }, configurable: true, writable: true })
+      const macHarnessEmbedded = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <HarnessView
+              client={{} as DesktopDaemonClient} overview={null} activeNodeId="local" embeddedInPane
+              onRefresh={() => {}} onSwitchNode={() => {}} onSwitchToHarnessChat={() => {}} onToast={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(macHarnessEmbedded).not.toContain("pt-9")
+
+      const macKbSidebarEmbedded = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <KnowledgeTreeSidebar
+              width={268} embeddedInPane datasets={[]} activeDatasetId={null} activeDocumentId={null}
+              documentsByDataset={{}} syncingDatasetId={null} uploadingDatasetId={null}
+              onSelectDataset={() => {}} onSelectDocument={() => {}} onOpenCreateDataset={() => {}}
+              onOpenLinkFolder={() => {}} onOpenCreateNote={() => {}} onOpenConnectRemote={() => {}}
+              onUploadFiles={() => {}} onSyncDataset={() => {}} onRequestDeleteDataset={() => {}}
+              onRequestDeleteDocument={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(macKbSidebarEmbedded).not.toContain('data-macos-titlebar-inset="true"')
+      expect(macKbSidebarEmbedded).not.toContain("data-tauri-drag-region")
+    } finally {
+      if (prevWin) Object.defineProperty(globalThis, "window", prevWin)
+      else delete (globalThis as Record<string, unknown>).window
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav)
+      else delete (globalThis as Record<string, unknown>).navigator
+    }
+
+    // SettingsView passes transport={client} to CenterMeshCard; polish & perf invariants
+    const settingsSrc = readFileSync(resolve(SRC_ROOT, "components/SettingsView.tsx"), "utf8")
+    expect(settingsSrc).toContain("<CenterMeshCard transport={client}")
+
+    const secondarySrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
+    expect(secondarySrc).not.toContain("settings6.title")
+    expect(secondarySrc).toContain('t("settings.title")')
+
+    const catalogSrc = readFileSync(resolve(SRC_ROOT, "components/a2ui/studioCatalog.tsx"), "utf8")
+    expect(catalogSrc).not.toContain("--ai4j-surface-code")
+    expect(catalogSrc).toContain("var(--ai4j-surface-0)")
+
+    const traySrc = readFileSync(resolve(SRC_ROOT, "components/ai/ComposerContextTray.tsx"), "utf8")
+    expect(traySrc).not.toContain("@/components/ai/DeliverableCard")
+    expect(formatFileSize(2048)).toBe("2.0 KB")
+
+    // LeftSidebar & WorkbenchHeader are React.memo wrapped; root session hook has no 1s busyElapsedSec interval
+    expect((LeftSidebar as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for("react.memo"))
+    expect((WorkbenchHeader as { $$typeof?: symbol }).$$typeof).toBe(Symbol.for("react.memo"))
+    const sessionStateSrc = readFileSync(resolve(SRC_ROOT, "hooks/useAppSessionState.ts"), "utf8")
+    expect(sessionStateSrc).not.toContain("setInterval")
+  })
+})

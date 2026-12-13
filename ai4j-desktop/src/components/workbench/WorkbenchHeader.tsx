@@ -1,6 +1,5 @@
 import { AlertTriangle, ArrowLeft, BookOpen, Download, FileText, GitCommitHorizontal, Menu, MoreVertical, PanelRight, Puzzle, RefreshCw, ShieldCheck, Undo2 } from "lucide-react"
-import type React from "react"
-import { useState } from "react"
+import React, { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -35,7 +34,7 @@ const PAGE_TITLES: Record<string, string> = { memory: "memory.title", plugins: "
 const MENU_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
 const iconBtn = (active?: boolean) => cn("relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors", active ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")
 
-export function WorkbenchHeader(p: WorkbenchHeaderProps) {
+export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchHeaderProps) {
   const { t } = useTranslation()
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const { navPage, workbenchTab, isEmptyLanding, isMobileViewport, workspaceName, turnsCount, onOpenDistillKnowledge, onOpenControlPlane } = p
@@ -158,4 +157,4 @@ export function WorkbenchHeader(p: WorkbenchHeaderProps) {
       {isMobileViewport && navPage === "workbench" && p.overviewCardSlot && <MobileOverviewSheet open={Boolean(p.overviewPopoverOpen)} onClose={() => p.onSetOverviewPopoverOpen?.(false)}>{p.overviewCardSlot}</MobileOverviewSheet>}
     </>
   )
-}
+})

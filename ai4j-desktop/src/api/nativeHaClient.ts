@@ -14,6 +14,7 @@ import type {
   DocSyncResult,
   DocSyncStatusResponse,
   DossierSlotRecord,
+  DossierSourcePage,
   DutyGuardrailPolicy,
   DutyStatusSnapshot,
   EvidenceViewModel,
@@ -83,7 +84,16 @@ export interface NativeHaClient {
   getProjectedFleet(scope?: string): Promise<FleetViewModel | null>
   getProjectedEvidence(opts?: { scope?: string; taskId?: string }): Promise<EvidenceViewModel[]>
   getAttention(scope?: string): Promise<{ summary: AttentionSummary | null; needsYou: NeedsYouItem[] }>
-  getDossier(opts?: { scope?: string; cursor?: string; limit?: number }): Promise<{ slots: DossierSlotRecord[]; sources: unknown[] }>
+  getDossier(opts?: { scope?: string; cursor?: string; limit?: number }): Promise<{
+    slots: DossierSlotRecord[]
+    sources: unknown[]
+    sourcesPage?: DossierSourcePage | null
+    sinceWatermark?: number
+    nextWatermark?: number
+    totalMatching?: number
+    hasMore?: boolean
+    nextCursor?: string | null
+  }>
   upsertDossierSlot(input: {
     slotId?: string
     scopeKey?: string
@@ -261,14 +271,31 @@ export function createNativeHaClient(transport: HttpTransport): NativeHaClient {
       }
     },
     getDossier: async (opts) => {
-      const res = await getOrFallback<{ slots?: DossierSlotRecord[]; sources?: unknown[] }>(
+      const res = await getOrFallback<{ slots?: DossierSlotRecord[]; sources?: unknown[] | DossierSourcePage }>(
         "/harness/dossier",
         { scope: opts?.scope, cursor: opts?.cursor, limit: opts?.limit },
         {},
       )
+      const rawSources = res.sources
+      const sourcePage = rawSources && !Array.isArray(rawSources) && typeof rawSources === "object" ? rawSources : null
+      const sources = Array.isArray(rawSources)
+        ? rawSources
+        : Array.isArray(sourcePage?.items)
+          ? sourcePage.items
+          : []
       return {
         slots: Array.isArray(res.slots) ? res.slots : [],
-        sources: Array.isArray(res.sources) ? res.sources : [],
+        sources,
+        ...(sourcePage
+          ? {
+              sourcesPage: sourcePage,
+              ...(typeof sourcePage.sinceWatermark === "number" ? { sinceWatermark: sourcePage.sinceWatermark } : {}),
+              ...(typeof sourcePage.nextWatermark === "number" ? { nextWatermark: sourcePage.nextWatermark } : {}),
+              ...(typeof sourcePage.totalMatching === "number" ? { totalMatching: sourcePage.totalMatching } : {}),
+              ...(typeof sourcePage.hasMore === "boolean" ? { hasMore: sourcePage.hasMore } : {}),
+              ...(sourcePage.nextCursor !== undefined ? { nextCursor: sourcePage.nextCursor } : {}),
+            }
+          : {}),
       }
     },
     upsertDossierSlot: (input) => post("/harness/dossier/slot", input),

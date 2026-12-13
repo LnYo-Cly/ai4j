@@ -1,11 +1,20 @@
 import { CheckCircle2, KeyRound, Loader2, Lock } from "lucide-react"
-import { lazy, Suspense, useEffect, useState, type Dispatch, type SetStateAction } from "react"
+import { lazy, Suspense, useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react"
 import { useTranslation } from "react-i18next"
 import { Toaster } from "sonner"
 import type { DesktopDaemonClient } from "@/api/client"
+import {
+  fetchQuitImpactSummary,
+  hasTauriIpc,
+  invokeConfirmFullQuit,
+  invokeHideMainWindowToTray,
+  type HostLifecycleMode,
+  type QuitImpactSummary,
+} from "@/api/hostLifecycleClient"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { QuitImpactDialog, useTrayRequestQuitListener } from "@/components/workbench/QuitImpactDialog"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { useAppUpdate } from "@/hooks/useAppUpdate"
 import type { useComposerController } from "@/hooks/useComposerController"
@@ -32,7 +41,7 @@ export interface LightboxImageTarget { src: string; name: string; path?: string;
 export interface AppModalsState { createWs: boolean; palette: boolean; shortcuts: boolean; distill: boolean; teamDisable: boolean; effort: boolean; overview: boolean }
 
 export interface AppModalsHostProps {
-  client: DesktopDaemonClient; session: AppSessionState; actions: ReturnType<typeof useSessionActions>
+  client: DesktopDaemonClient; hostLifecycleMode?: HostLifecycleMode; session: AppSessionState; actions: ReturnType<typeof useSessionActions>
   chrome: ReturnType<typeof useShellChrome>; conv: ReturnType<typeof useConversationUtils>; composer: ReturnType<typeof useComposerController>
   composerDrop: ReturnType<typeof useComposerKnowledgeDrop>; knowledge: ReturnType<typeof useKnowledgeState>; iceberg: ReturnType<typeof useIcebergWorkbench>
   isMac: boolean; isMobileViewport: boolean; sidebarOpen: boolean; rightDockOpen: boolean; modals: AppModalsState
@@ -50,8 +59,9 @@ const EMPTY_SECRET = { target: "runtime" as "runtime" | "provider", name: "", ba
 const normPath = (p?: string | null) => (p || "").replace(/\\/g, "/").toLowerCase()
 
 export function AppModalsHost(p: AppModalsHostProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { client, session, actions, chrome, conv, composer, composerDrop, knowledge, iceberg, modals, setModal, showToast } = p
+  const activeLocale = i18n.language?.toLowerCase().startsWith("en") ? "en" : "zh-CN"
   const { set, applySnapshot } = session
   const secretVaultOpen = p.secretVaultOpen ?? false
   const appUpdate = useAppUpdate()
@@ -59,6 +69,32 @@ export function AppModalsHost(p: AppModalsHostProps) {
   const showDropDialog = Boolean(composerDrop.pendingDropFiles?.length || composerDrop.pendingLocalItems?.length)
   const [secret, setSecret] = useState(EMPTY_SECRET)
   const [secretUi, setSecretUi] = useState<{ saving: boolean; saved: boolean; err: string | null }>({ saving: false, saved: false, err: null })
+  const [trayQuitOpen, setTrayQuitOpen] = useState(false)
+  const [trayQuitSummary, setTrayQuitSummary] = useState<QuitImpactSummary | null>(null)
+
+  const handleTrayRequestQuit = useCallback((payload?: Partial<QuitImpactSummary> | null) => {
+    const mode = p.hostLifecycleMode ?? "desktop_managed"
+    if (payload && typeof payload.activeRunCount === "number" && typeof payload.willKillDaemon === "boolean") {
+      setTrayQuitSummary({
+        mode: payload.mode ?? mode,
+        willKillDaemon: payload.willKillDaemon,
+        daemonRunning: payload.daemonRunning ?? true,
+        activeRunCount: payload.activeRunCount,
+        enabledScheduleCount: typeof payload.enabledScheduleCount === "number" ? payload.enabledScheduleCount : (payload.impactedSchedules?.length ?? 0),
+        impactedSchedules: Array.isArray(payload.impactedSchedules) ? payload.impactedSchedules : [],
+        recommendedAction: payload.recommendedAction ?? (payload.willKillDaemon ? "hide_to_tray" : "safe_quit_detached"),
+        summaryMessage: payload.summaryMessage ?? "",
+      })
+      setTrayQuitOpen(true)
+      return
+    }
+    void fetchQuitImpactSummary(client, mode, activeLocale).then((summary) => {
+      setTrayQuitSummary(summary)
+      setTrayQuitOpen(true)
+    }).catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+  }, [activeLocale, client, p.hostLifecycleMode, showToast])
+
+  useTrayRequestQuitListener(handleTrayRequestQuit)
 
   useEffect(() => {
     setSecret((prev) => ({ ...EMPTY_SECRET, target: prev.target }))
@@ -205,6 +241,22 @@ export function AppModalsHost(p: AppModalsHostProps) {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      )}
+      {trayQuitOpen && (
+        <QuitImpactDialog
+          open={trayQuitOpen}
+          onOpenChange={setTrayQuitOpen}
+          summary={trayQuitSummary}
+          activeLocale={activeLocale}
+          onHideToTray={() => {
+            setTrayQuitOpen(false)
+            if (hasTauriIpc()) void invokeHideMainWindowToTray().catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+          }}
+          onConfirmQuit={() => {
+            setTrayQuitOpen(false)
+            if (hasTauriIpc()) void invokeConfirmFullQuit().catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+          }}
+        />
       )}
       <Toaster position="bottom-right" theme={chrome.theme} richColors toastOptions={{ className: "text-[12px] font-sans" }} />
     </>
