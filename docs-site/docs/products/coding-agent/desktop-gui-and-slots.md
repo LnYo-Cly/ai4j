@@ -19,6 +19,17 @@ tags: [concept, desktop, gui, plugins, slots]
 | **中间核心区** | 轻量状态头（当前预设 + 智能体/后台任务计数 + 导出 Markdown + `Ctrl K` 键帽入口 + 右侧栏开关）、视图 Tab（`对话` / `轨迹` / `统计` + 插件视图）、左侧极简对话小地图（`ConversationMinimap`）、居中阅读流与底部浮层输入卡片。 | 过程折叠保持低噪阅读体验；Trajectory 提供 **5 泳道时间轴**（输入 / 上下文 / 青蓝思考 / 紫回复 / 工具）、TTFT、`请求 #N` 与 Forked-Prefix `compact-checkpoint` 检查。 |
 | **右侧 DockKit** | 可拖拽调宽的按会话停靠区，内置 `文件`（工作区目录树 + 已修改文件审阅清单）、`预览 (Preview)`（实时 Web `http://127.0.0.1:PORT` 与工作区 `.html` / `da report` 离线报告预览 + 源码 / Diff / `exit_plan_mode` 计划书 / `present` 交付卡片）、`任务`（基于窄栏自适应 `<GroupedTable />` 的后台异步 Shell 分组日志与终止）、`智能体`（`MultiAgentDrawer` 只读观察：`SubAgent / Team / Worker` 三栏分类、状态筛选、搜索与「在对话中跟进」），以及**所有插件注册的自定义 Tab**。 | 看文件、审计划、预览本地页面或报告、盯后台命令与智能体编队时，不打断主对话流；Dock 标签栏与内容区均带纯 CSS `scroll-fade` 边缘渐隐遮罩。 |
 
+### 1.1 纯三栏受控 ADE 与多面板工作台（`PaneManager`）
+
+在三栏 AppFrame 基础上，中间主区由 **`PaneManager`** 统一承接多标签页与左右分屏（`SplitPaneLayout`，默认分屏比例 `0.56`，可拖拽范围 `0.32`–`0.72` 并持久化到 `localStorage`），实现纯三栏受控 ADE（Agentic Development Environment）工作流：
+
+- **按面板独立订阅隔离（`IsolatedPaneHost`）**：每个非对话面板仅订阅自身 `paneId` 在 `PaneStore` 中的增量状态（`usePaneState(store, pane.id)`），单一面板高频流式刷新时，相邻面板零重渲染。
+- **按需懒加载受控 ADE 面板**：核心非首屏 ADE 面板均通过 `React.lazy` 代码拆分按需加载，不拖慢首屏启动：
+  - **交付包（`DeliverablePackPane`）**：集中查看交付物与离线 HTML 导出，HTML 预览采用零脚本只读沙箱（`sandbox=""`），支持签发 `DeliveryCertificateRecord` 并直接触发纯离线审计验签（`POST /harness/audit/verify`）；
+  - **文档同步与冲突合并（`DocSyncConflictPane`）**：执行双向 Markdown 同步（`Materialize` / `Sync` / `Dry run`）、感知 `.git/index.lock` 自动暂停态、在 `Base / Local / Center` 三方视图中解决文档冲突（`resolve` / `discard_local` / `overwrite_center`），并一键导出或导入脱敏开源公开账本（`.harness-public/`）；
+  - **节点与实例拓扑（`FleetTopologyPane`）**：展示实时节点与运行实例槽位占用（`acp` / `ai4j-sdk` / `a2a`）、四维收据切片（`Accepted` / `Durable` / `Projected` / `Verified`）及单屏运行实例注册与配对令牌生成；
+  - **24/7 值守护栏与授权（`DutyGovernancePane`）**：集中展示今日运行次数/Token/费用、静默时段状态、全局一键紧急暂停/恢复开关、按计划熔断器重置、预算上限编辑、活动委托令牌（`DelegatedExecutionToken`）撤销与嵌入式 SQLite 存储状态。
+
 ---
 
 ## 2. 全局命令面板、快捷键与高频 Chat UX
@@ -50,6 +61,8 @@ tags: [concept, desktop, gui, plugins, slots]
   - **Inline Citation & Sources**：支持行内引用胶囊（`[1]`、`[1, 2]`）悬停预览卡片与回合底部可折叠 `来源 (N)` 来源栏；
   - **Shimmer / Scroll-Fade / Kbd / Marker**：推理、工具执行与上下文压缩态采用低噪 `Shimmer` 流光文案；滚动容器具备纯 CSS `mask-image` 边缘渐隐；全站统一立体 `<Kbd>` 键帽与 `<Marker>` 荧光高亮（支持 Markdown `==重点==` 语法与命令面板/侧边栏搜索命中高亮）；
   - **增强 Markdown 表格**：圆角卡片表头 + 悬停右上角 `⋮` 表格选项菜单，支持一键 **复制为 Markdown**、**复制为 CSV** 与 **展开全宽视图**。
+- **强刷草稿与滚动位置恢复（`WorkbenchPersistenceStore`）**：按 `workspacePath::sessionId` 维度自动持久化未发送草稿（`ai4j:workbench:drafts:v1`，最多保留 80 个作用域、单条上限 120,000 字符）与阅读滚动状态（`ai4j:workbench:scroll:v1`，双写 `localStorage` 与 `sessionStorage` 兜底），在硬刷新页面或切回历史会话后无损恢复草稿与阅读位置。
+- **长对话虚拟化渲染（`chatVirtualization`）**：当单会话回合数超过 `40`（`VIRTUALIZATION_TURN_THRESHOLD`）时自动启用窗口化渲染（默认 `640px` 上下 overscan，贴底时至少保留末尾 `14` 个回合挂载），避免长会话 DOM 膨胀，并支持 `ConversationMinimap` 估算偏移精准跳转。
 
 ---
 
@@ -65,6 +78,13 @@ tags: [concept, desktop, gui, plugins, slots]
 - 通过 `/plan`、`/plan <任务>` 或输入框左下角 `+` 菜单开启；未开启时工具栏零占位。
 - 开启后在预设选择器右侧出现蓝色 **`计划 ×`** 胶囊并切换输入框占位提示；点击即可 `/plan off` 退出。
 - 模型调用 `exit_plan_mode(plan=...)` 时，完整 Markdown 计划会**自动在右侧 DockKit 的「预览」Tab 展开**，并弹出审批条供你选择「批准执行」或「继续规划（带反馈）」。
+
+### 直连执行（Direct）与 1 步受控任务（Governed Work）
+
+Composer 内置 **`ExecutionModeToggle`**，用于在两种执行方式间按需切换：
+
+- **直连执行（`Direct`）**：直接向当前会话 / ACP 运行时发送对话输入，零额外确认步骤，适合快速问答、探索分析与小步改动。
+- **受控任务（`Governed Work`）**：面向长程可审计交付，采用严格 **最多 1 步确认** 的冻结契约流（`GovernedContractConfirmBar`）——首次发送时仅将草稿暂存为包含目标与作用域标签的冻结契约确认条（编辑草稿时自动重新暂存），点击「确认并启动」或再次发送即刻创建受控 Work 并启动执行，全程无需填写重型工单表单。
 
 ---
 
@@ -84,7 +104,7 @@ tags: [concept, desktop, gui, plugins, slots]
 | **`StatsView`（8 维预算 + `<DataGrid />` 水位表）** | 内置 **Context Window 可视化进度条** 与 8 维上下文预算拆解；近期多会话上下文水位升级为 Attio 风格 **`<DataGrid />`**（固定首列 + 搜索高亮 + 工作区/模型标签 + 底部 Token 合计与均占汇总），支持一键 **`/compact`** 与 **Jump to Trajectory**。 |
 | **`TrajectoryView`（5 泳道检查器）** | 提供 **输入 / 上下文 / 思考（青蓝）/ 回复（紫）/ 工具** 5 泳道时间轴与紧贴聚焦高亮，支持 **`↑` / `↓`** 键盘高速浏览每条执行事件并一键 **Copy Raw JSON**。 |
 
-> **前端打包与首屏优化**：Desktop 构建启用了 **Vite Vendor Chunk Splitting**，将第三方框架与渲染依赖拆分为独立 vendor chunk，保持主入口 Bundle 轻量，显著提升冷启动加载与静态资源缓存命中率。
+> **前端首屏体积预算（First-Paint Bundle Budget）**：Desktop 构建启用了 **Vite Vendor Chunk Splitting** 与非首屏视图 / ADE 面板的 `React.lazy` 懒加载，并在 CI（`studio-ci.yml`）中强制门控主入口 chunk（`dist/assets/index-*.js`）不得超过 **`<= 680 kB` raw / `<= 210 kB` gzip**，确保冷启动加载轻量与静态资源缓存高命中率。
 
 ---
 
@@ -144,7 +164,21 @@ export default function register(ctx) {
 
 ---
 
-## 7. 相关功能
+## 7. Desktop 安全模型与插件供应链护栏
+
+AI4J Studio Desktop 面向本地高权限研发与插件扩展场景，采用纵深防御（fail-closed）安全边界：
+
+| 安全层 | 实现机制 | 防护目标 |
+| :--- | :--- | :--- |
+| **Tauri 原生壳收口** | `src-tauri/tauri.conf.json` 强制 `"withGlobalTauri": false`，配合严格 CSP（`script-src 'self'`、`object-src 'none'`、`base-uri 'self'`）。 | 禁止任意页面脚本通过全局 `window.__TAURI__` 触达 Tauri 原生 IPC。 |
+| **会话凭证隔离** | **Web 托管模式**使用同源 **`HttpOnly`** Cookie（`ai4j_session`，默认 24h TTL）+ `credentials: "include"`；**Tauri 模式**通过 IPC（`get_daemon_session_token`）获取的令牌仅保存在模块私有 **`WeakMap<DesktopDaemonClient, ClientSecretSlot>`** 中，绝不写入 `window` 或公开属性。 | 防止 XSS 或第三方 UI 代码读取长效守护进程 Bearer 令牌。 |
+| **短效单次/限定票据** | **SSE 订阅**通过 `POST /events/ticket` 申请 15–30 秒（默认 20 秒）**单次消费**票据（`ai4j_sse_*`，服务端仅存 SHA-256 哈希并绑定 `DaemonAuthContext`）用于 `GET /event?ticket=...`；**插件静态资源**通过 `POST /plugins/<pluginId>/asset-ticket` 申请短效（默认 60 秒、上限 120 秒）单插件只读 **`assetTicket`**（`ai4j_pat_*`），仅限读取该插件 `GET /plugins/<pluginId>/assets/*`。 | 彻底消除 URL 查询串中的长效令牌泄漏，且 `assetTicket` 绝不能访问 `/api/*`、`/rpc`、`/harness/*` 或其他插件资源。 |
+| **沙箱 iframe 隔离** | 插件自定义视图（`SandboxPluginFrame`）运行在 `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">` 中，**明确禁止 `allow-same-origin`**（不透明 `null` 源），仅通过 `ai4j.plugin.sandbox.v1` 白名单 `postMessage` 协议（`theme.read` / `session.read` / `ui.notify` / `ui.resize` / `shortcut.forward` / `plugin.action`）交互并封禁 `tauri.*` / `host.token` / `shell.exec` / `fs.*`；交付包静态 HTML 预览使用更严格的零脚本 `sandbox=""`。 | 防止插件或交付物 HTML 窃取宿主 DOM、Cookie、存储或伪造特权操作。 |
+| **插件供应链护栏（`PluginSupplyChainGuard`）** | 远端插件与 Registry 强制 **`https://`**（封禁明文 `http://`、嵌套 `jar:` 与 HTTPS→HTTP 重定向降级）；下载与 `URLClassLoader` 加载前强制校验 **SHA-256** 摘要；记录声明权限（`jvm.classload`、`process.exec` 等），对含 Java 代码或脚本的第三方插件强制要求 **`trustConfirmed=true`** 后方可安装加载。 | 阻断传输篡改、未签名/不匹配制品执行与未经用户确认的第三方原生代码加载。 |
+
+---
+
+## 8. 相关功能
 
 - [AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）](/docs/products/coding-agent/studio-distributed-ops) — 连接 Harness Center PostgreSQL 控制面的统一登录壳、`O(Active)` 游标分页、SSE 实时同步、Fleet 节点审批与 EasyTier Mesh 组网开关。
 - [AI4J Studio 知识库（V1–V3）](/docs/products/coding-agent/knowledge-base) — Desktop 零摩擦拖放建库与对话框分流、Knowledge Wiki 工作台与 Obsidian 双向镜像、通俗模式徽章与一键语义升级、Pipeline X-Ray 透视、`#dataset` 会话挂载、`[S1]` 右侧 Dock 溯源跳转、AI Auto-Tune 一键体检、支持 `mergeToWiki` 的会话蒸馏弹窗与 7 工具只读 MCP 接入配置。

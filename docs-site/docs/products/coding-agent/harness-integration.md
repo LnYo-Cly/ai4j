@@ -135,6 +135,23 @@ HarnessPersistence.jdbc(dataSource, "repository-coding");
 
 `harnessId` 是共享 ledger 的逻辑名称，不是一次 CLI session 的名称。每个客户端仍然可以有自己的 Agent Session；Task 不会因此被绑定到某一个客户端。
 
+### 5.1 嵌入式 SQLite 默认本地账本、自动迁移与维护
+
+在 `ai4j-cli` / AI4J Studio 本地守护进程运行态中（`LocalSqliteStoreBootstrap`），**嵌入式 SQLite** 已成为默认本地权威 Harness 账本，默认路径为 `~/.ai4j/workspaces/<ws>/harness.db`（`<ws>` 由工作区规范路径确定性派生，可通过 `ai4j.harness.sqlite.path` / `AI4J_HARNESS_SQLITE_PATH` 或 `ai4j.harness.sqlite.dir` / `AI4J_HARNESS_SQLITE_DIR` 覆盖；如需回退旧版纯文件模式，可显式设置 `ai4j.harness.store.mode=file` / `AI4J_HARNESS_STORE_MODE=file`）：
+
+- **WAL + FULL 持久化与读写并发**：底层 `SqliteHarnessDataSource` 在建库及每条连接上强制启用 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=FULL`、`PRAGMA foreign_keys=ON`、`PRAGMA busy_timeout=5000` 与 `PRAGMA auto_vacuum=INCREMENTAL`；写入使用单写 `Semaphore` + `BEGIN IMMEDIATE` 串行化，读取使用独立并发连接（`PRAGMA query_only=ON`），避免 `SQLITE_BUSY` 锁升级死锁；同时将 `org.sqlite.tmpdir` 固定到 `~/.ai4j/native/`（可通过 `-Dai4j.sqlite.tmpdir=...` 覆盖）以规避 Windows 临时目录锁冲突。
+- **启动时自动无损 File → SQLite 迁移**：当工作区仍存在旧版 `.ai4j/harness/` 文件账本且对应 SQLite 账本为空时，启动阶段自动调用 `FileToJdbcHarnessMigrator`（`HarnessSqlDialect.SQLITE`）执行只读源、事务内 `ON CONFLICT DO NOTHING` 幂等迁移与强制往返校验（round-trip verification）；校验通过后原子写入 `sqlite-migration-receipt.json`（保留原文件只读不动），校验失败则清理未验证数据库文件以确保后续重试安全。
+- **空闲期 WAL 回收（`checkpointAndVacuum()`）**：`HarnessAmbientDaemon` 空闲周期（默认最小间隔 15 分钟）自动触发 `SqliteHarnessDataSource.checkpointAndVacuum()`（执行 `PRAGMA wal_checkpoint(TRUNCATE)` 与 `PRAGMA incremental_vacuum`），并通过只读端点 `GET /harness/storage/status` 暴露当前库文件大小、WAL 大小、迁移收据与维护计数。
+- **冻结 Schema 演进（`HarnessSchemaMigrator` v1 → v2）**：通过版本表 `ai4j_harness_schema_migrations` 与 SHA-256 校验和统一管理 `v1_core_harness_schema` 到 `v2_indexed_queries_and_column_evolution`（补充 `legacy_migrated_at`、`ref_id` 列及实体/事件/租约复合查询索引），并在 SQLite、H2 与 PostgreSQL 上保持一致。
+
+### 5.2 开源公开账本同步与敏感信息脱敏（`PublicLedgerSyncService`）
+
+对于希望把决策、规则、事实与任务摘要随开源 Git 仓库公开共享、同时严防私密运行时状态外泄的项目，`PublicLedgerSyncService` 与 `PublicLedgerSanitizer` 提供严格白名单的按 ID Markdown/JSON 双向同步（默认目录 `.harness-public/`）：
+
+- **严格白名单导出**：仅导出 `decisions/dec_<id>.md`、`rules/rule_<id>.md`、`facts/fact_<id>.md`、`works/work_<id>/summary.md` 与 `certificates/cert_<id>.json`；**绝不导出**租约、会话、心跳、Wait、Escalation、Fleet 节点、委托令牌或运行时凭证。
+- **三种同步模式与 fail-closed 脱敏**：支持 `PRIVATE_LOCAL_ONLY`、`PUBLIC_EXPORT_REDACT`（默认：自动将 API Key、Bearer Token、PEM 私钥与敏感键值脱敏为 `[REDACTED_SECRET]`，将 Windows/POSIX 本机绝对路径脱敏为 `[REDACTED_LOCAL_PATH]`，并在写出前执行二次残留扫描，若仍有敏感标记则直接拒绝写入）以及 `PUBLIC_EXPORT_STRICT_REJECT`（检测到任意敏感信息或本机路径直接拒绝导出）。检测到 `.git/index.lock` 时由 `DocSyncGuard` 自动暂停同步。
+- **控制面入口**：通过本地 Owner 专属端点 `POST /harness/public-ledger/export` 与 `POST /harness/public-ledger/import` 触发，也可在 Desktop 的 `DocSyncConflictPane` 中一键操作。
+
 ## 6. Coding Agent 的自主性和治理
 
 Coding 项目可以选择尽量少的约束：
@@ -159,6 +176,20 @@ HarnessContract contract = HarnessContract.builder()
 | **Human Owner（治理侧）** | 只读审计任务全生命周期，处理待办审批、裁决提议决策、回复 Escalation、切换治理严格度，以及维护执行节点/运行时资源。 | **Desktop `HarnessView`**：Owner Action Inbox、5 阶段只读生命周期轨（`规划 → 执行 → 提交 → 评审 → 完成`）、Memory Ledger 直接 `Accept / Reject`、Execution Resources。<br />**TUI `HarnessModal`**（`Ctrl+H` / `Ctrl+G`）：顶部 Owner Action Banner、`1:Tasks` 5 阶段审计详情、`2:Reviews`（`y` 批准 / `x` 拒绝）、`3:Ledger`（`a` 接受 / `d` 拒绝决策）、`4:Fleet`（`p`）、`5:Runtimes`（`p`）、`s` 切换 `Standard / Strict`。 |
 
 因此，无论在 Desktop GUI 还是 TUI 中，Harness 控制面**都不提供手工建单表单**——人类只需在对话中下达目标，由 Agent 自主建单与推进，人类 Owner 在需要拍板的治理节点介入即可。
+
+### 6.2 原生 HA 控制面路由与服务端 Actor 栅栏（`DaemonAuthContext`）
+
+`ai4j-cli` 本地守护进程将核心治理、文档同步、离线审计与 24/7 值守能力暴露为统一原生 HTTP 控制面路由：
+
+| 路由族 | 核心端点 | 权限边界 |
+| :--- | :--- | :--- |
+| **双向 Markdown 文档同步（`/harness/docsync/*`）** | `GET /harness/docsync/status`、`POST /harness/docsync/materialize`、`POST /harness/docsync/sync`（支持 `dryRun`）、`GET /harness/docsync/conflicts`、`POST /harness/docsync/conflicts/resolve` | `status`/`conflicts` 需认证；`materialize`/`sync` 为 `OWNER_ONLY`；`conflicts/resolve` 为 Human-Sovereign Owner 专属。 |
+| **开源公开账本（`/harness/public-ledger/*`）** | `POST /harness/public-ledger/export`、`POST /harness/public-ledger/import` | 严格 `OWNER_ONLY`；工作区路径越界一律 `400` 拒绝。 |
+| **审计导出与纯离线验签（`/harness/audit/*`）** | `GET /harness/audit/certificates`、`POST /harness/audit/certificate`、`POST /harness/audit/export`、`POST /harness/audit/verify` | `export`/`certificate` 为 `OWNER_ONLY`；**`/harness/audit/verify` 为纯离线校验，零数据库 / Gateway 访问**。 |
+| **24/7 值守护栏与存储状态（`/harness/duty/*`）** | `GET /harness/duty/status`、`POST /harness/duty/pause-all`、`POST /harness/duty/resume-all`、`POST /harness/duty/policy`、`POST /harness/duty/circuit/reset`（另附只读 `GET /harness/storage/status`） | 全部 `/harness/duty/*` 端点严格 `OWNER_ONLY`（Agent/Worker 与移动端配对设备一律 `403`）。 |
+| **投影、同伴交接与委托令牌** | `/harness/projections/*`、`/harness/attention`、`/harness/dossier`、`/harness/runtime-instances*`、`/harness/peer/*`、`/harness/delegations*` | `peer/takeover`、`delegations` 签发/撤销为 Human-Sovereign 专属；受委托门控动作需携带有效 `X-AI4J-Delegation-Token`。 |
+
+**服务端派生 `DaemonAuthContext` Actor 栅栏**：所有变更与特权路由**绝不信任**请求体中的 `params.actor`，而是严格由服务端基于已认证凭据（本地 Owner Bearer 或同源 `HttpOnly` `ai4j_session` Cookie、作用域受限的 `AGENT`/`WORKER` 凭据、或已配对的 `MOBILE_DEVICE` 凭据）派生不可变 `DaemonAuthContext` 与 `HarnessActor`，并由 `DaemonDelegationRoutes.enforceRouteAuthorization` 集中执行 `OWNER_ONLY_ACTIONS`、`HUMAN_SOVEREIGN_ACTIONS`（永不可委托给 Agent/Worker）与 `DELEGATION_GATED_ACTIONS` 三级 fail-closed 拦截。
 
 ## 7. 与 Harness Anything 的关系
 
