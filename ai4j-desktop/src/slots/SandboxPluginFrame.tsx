@@ -1,11 +1,15 @@
 import { AlertTriangle, PauseCircle, Play, Shield } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { getActiveDesktopDaemonClient, type DesktopDaemonClient } from "@/api/client"
 import { cn } from "@/lib/utils"
 import {
+  appendSandboxAssetTicket,
   buildHostInitMessage,
   buildThemeSyncMessage,
   collectHostThemePayload,
   handleSandboxBridgeMessage,
+  hasSandboxAssetTicket,
+  isPluginAssetUrl,
   resolveAllowedCapabilities,
   SANDBOX_IFRAME_ATTR,
   sanitizeSandboxPluginUrl,
@@ -15,6 +19,20 @@ import {
 } from "@/slots/sandboxBridge"
 import { sandboxIframeLru, type SandboxIframeLruManager } from "@/slots/sandboxLru"
 import type { SessionSnapshot } from "@/types"
+
+function deriveAssetTicketEndpoint(safeUrl: string, pluginId: string): string | null {
+  const pid = (pluginId || "").trim()
+  if (!pid) return null
+  const isRelative = safeUrl.startsWith("/")
+  try {
+    const parsed = isRelative ? new URL(safeUrl, "http://127.0.0.1") : new URL(safeUrl)
+    const prefix = parsed.pathname.startsWith("/api/") ? "/api" : ""
+    const path = `${prefix}/plugins/${encodeURIComponent(pid)}/asset-ticket`
+    return isRelative ? path : `${parsed.origin}${path}`
+  } catch {
+    return null
+  }
+}
 
 export interface SandboxPluginFrameProps {
   pluginId: string
@@ -26,6 +44,8 @@ export interface SandboxPluginFrameProps {
   allowedCapabilities?: readonly string[]
   session?: SessionSnapshot | null
   lruManager?: SandboxIframeLruManager
+  daemonClient?: Pick<DesktopDaemonClient, "issuePluginAssetTicket"> | null
+  issueAssetTicket?: (pluginId: string, signal?: AbortSignal) => Promise<string | { assetTicket: string; expiresAtEpochMs?: number } | null>
   initialHeight?: number
   onNotify?: (message: string) => void
   onAction?: (action: string, payload?: Record<string, unknown>) => unknown
@@ -44,6 +64,8 @@ export function SandboxPluginFrame({
   allowedCapabilities,
   session,
   lruManager = sandboxIframeLru,
+  daemonClient,
+  issueAssetTicket,
   initialHeight = 360,
   onNotify,
   onAction,
@@ -56,6 +78,10 @@ export function SandboxPluginFrame({
   const [frameHeight, setFrameHeight] = useState(initialHeight)
 
   const safeUrl = useMemo(() => sanitizeSandboxPluginUrl(entryUrl, updatedAt), [entryUrl, updatedAt])
+  const needsAssetTicket = Boolean(safeUrl && isPluginAssetUrl(safeUrl) && !hasSandboxAssetTicket(safeUrl))
+  const [ticketedSrc, setTicketedSrc] = useState<string | null>(() => (safeUrl && !needsAssetTicket ? safeUrl : null))
+  const [ticketError, setTicketError] = useState<string | null>(null)
+  const [ticketAttempt, setTicketAttempt] = useState(0)
   const resolvedCaps = useMemo<SandboxCapability[]>(
     () => resolveAllowedCapabilities(allowedCapabilities),
     [allowedCapabilities],
@@ -73,8 +99,74 @@ export function SandboxPluginFrame({
     }
   }, [effectiveKey, lruManager, pluginId, safeUrl, title])
 
-  const latestRef = useRef({ session, onNotify, onAction, onShortcut, allowedSet })
-  latestRef.current = { session, onNotify, onAction, onShortcut, allowedSet }
+  const latestRef = useRef({ session, onNotify, onAction, onShortcut, allowedSet, daemonClient, issueAssetTicket })
+  latestRef.current = { session, onNotify, onAction, onShortcut, allowedSet, daemonClient, issueAssetTicket }
+
+  useEffect(() => {
+    if (!safeUrl || isHibernated) {
+      setTicketedSrc(null)
+      setTicketError(null)
+      return
+    }
+    if (!needsAssetTicket) {
+      setTicketedSrc(safeUrl)
+      setTicketError(null)
+      return
+    }
+    let cancelled = false
+    const controller = new AbortController()
+    setTicketedSrc(null)
+    setTicketError(null)
+    const acquireTicket = async (): Promise<string | null> => {
+      const customIssuer = latestRef.current.issueAssetTicket
+      if (customIssuer) {
+        const res = await customIssuer(pluginId, controller.signal)
+        if (typeof res === "string") return res.trim() || null
+        return res && typeof res.assetTicket === "string" ? res.assetTicket.trim() || null : null
+      }
+      const client = latestRef.current.daemonClient ?? getActiveDesktopDaemonClient()
+      if (client) {
+        const res = await client.issuePluginAssetTicket(pluginId, undefined, controller.signal)
+        return res?.assetTicket?.trim() || null
+      }
+      const endpoint = deriveAssetTicketEndpoint(safeUrl, pluginId)
+      if (!endpoint) return null
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        credentials: "include",
+        signal: controller.signal,
+      })
+      if (!res.ok) return null
+      const parsed = (await res.json().catch(() => null)) as { assetTicket?: unknown; ticket?: unknown } | null
+      const tok = typeof parsed?.assetTicket === "string" ? parsed.assetTicket.trim()
+        : typeof parsed?.ticket === "string" ? parsed.ticket.trim() : ""
+      return tok || null
+    }
+    void acquireTicket()
+      .then((ticket) => {
+        if (cancelled) return
+        const nextUrl = ticket ? appendSandboxAssetTicket(safeUrl, ticket) : null
+        if (nextUrl) {
+          setTicketedSrc(nextUrl)
+          setTicketError(null)
+        } else {
+          setTicketedSrc(null)
+          setTicketError("Unable to authorize plugin asset view")
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTicketedSrc(null)
+          setTicketError("Unable to authorize plugin asset view")
+        }
+      })
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [isHibernated, needsAssetTicket, pluginId, safeUrl, ticketAttempt])
 
   const postToFrame = useCallback((message: HostToSandboxMessage) => {
     const win = iframeRef.current?.contentWindow
@@ -221,20 +313,39 @@ export function SandboxPluginFrame({
           休眠
         </button>
       </div>
-      <iframe
-        ref={iframeRef}
-        data-testid="sandbox-plugin-iframe"
-        data-plugin-id={pluginId}
-        data-slot-id={slotId}
-        title={title}
-        src={safeUrl}
-        sandbox={SANDBOX_IFRAME_ATTR}
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        style={{ height: `${frameHeight}px` }}
-        className="w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)]"
-        onLoad={pushInitAndTheme}
-      />
+      {ticketError ? (
+        <div
+          data-testid="sandbox-plugin-ticket-error"
+          data-plugin-id={pluginId}
+          className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/70 dark:bg-amber-500/12 dark:text-amber-200"
+        >
+          <span className="truncate">{ticketError}</span>
+          <button
+            type="button"
+            data-testid="sandbox-plugin-retry-btn"
+            onClick={() => setTicketAttempt((n) => n + 1)}
+            className="shrink-0 cursor-pointer rounded-md border border-amber-300/80 px-2 py-0.5 text-xs font-medium hover:bg-amber-100/70 dark:border-amber-700 dark:hover:bg-amber-500/20"
+          >
+            重试
+          </button>
+        </div>
+      ) : (
+        <iframe
+          ref={iframeRef}
+          data-testid="sandbox-plugin-iframe"
+          data-plugin-id={pluginId}
+          data-slot-id={slotId}
+          data-plugin-entry-url={safeUrl}
+          title={title}
+          src={ticketedSrc ?? undefined}
+          sandbox={SANDBOX_IFRAME_ATTR}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          style={{ height: `${frameHeight}px` }}
+          className="w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)]"
+          onLoad={() => { if (ticketedSrc) pushInitAndTheme() }}
+        />
+      )}
     </div>
   )
 }

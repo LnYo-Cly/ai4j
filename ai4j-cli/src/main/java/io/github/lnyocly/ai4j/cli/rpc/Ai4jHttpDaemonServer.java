@@ -99,6 +99,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private final MobileRemoteAccessService mobileRemoteAccessService;
     private volatile java.util.function.LongSupplier authClock = System::currentTimeMillis;
     private final DaemonSseTicketStore sseTicketStore;
+    private final DaemonPluginAssetTicketStore pluginAssetTicketStore;
     private final DaemonAuthManager authManager;
     private final ChannelLongConnectionManager channelLongConnectionManager;
     private final Ai4jDoctorService doctorService;
@@ -216,6 +217,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.mobileRemoteAccessService = new MobileRemoteAccessService(ai4jHome);
         java.util.function.LongSupplier clockRef = () -> this.authClock.getAsLong();
         this.sseTicketStore = new DaemonSseTicketStore(clockRef);
+        this.pluginAssetTicketStore = new DaemonPluginAssetTicketStore(clockRef);
         this.authManager = new DaemonAuthManager(this.authToken, this.env, this.mobileRemoteAccessService, this.sseTicketStore, clockRef);
         ChannelPluginConfig channelPluginConfig = MobileRemoteAccessService.buildChannelPluginConfig(
                 this.env, ai4jHome.resolve("ambient-config.json"));
@@ -243,6 +245,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
     public DaemonAuthManager getAuthManager() { return authManager; }
     public DaemonSseTicketStore getSseTicketStore() { return sseTicketStore; }
+    public DaemonPluginAssetTicketStore getPluginAssetTicketStore() { return pluginAssetTicketStore; }
     public DaemonAuthManager.IssuedScopedCredential issueAgentCredential(String agentId, String runtimeSessionId, long ttlMillis) { return authManager.issueScopedCredential(io.github.lnyocly.ai4j.harness.ActorKind.AGENT, agentId, runtimeSessionId, ttlMillis); }
     public DaemonAuthManager.IssuedScopedCredential issueWorkerCredential(String workerId, String runtimeSessionId, long ttlMillis) { return authManager.issueScopedCredential(io.github.lnyocly.ai4j.harness.ActorKind.WORKER, workerId, runtimeSessionId, ttlMillis); }
     void setAuthClock(java.util.function.LongSupplier clock) { if (clock != null) this.authClock = clock; }
@@ -452,6 +455,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 }
                 return;
             }
+            if ("GET".equalsIgnoreCase(req.method) && req.path.startsWith("/plugins/") && req.path.contains("/assets/")) {
+                if (handlePluginAssetTicketFastPath(rawOut, req, requestOrigin)) { return; }
+            }
             String preWsParam = resolveWorkspaceParam(req);
             Path wsHint = isBlank(preWsParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(preWsParam));
             DaemonAuthContext authCtx = authManager.authenticateRequest(
@@ -466,6 +472,14 @@ public class Ai4jHttpDaemonServer implements Closeable {
                     long reqTtl = tb != null && tb.has("ttlMillis") ? tb.path("ttlMillis").asLong(0L) : (tb != null && tb.has("ttlSeconds") ? tb.path("ttlSeconds").asLong(0L) * 1000L : 0L);
                     String ticketWs = tb != null && !isBlank(CliJson.getString(tb, "workspace")) ? CliJson.getString(tb, "workspace") : preWsParam;
                     writeJsonResponse(rawOut, 200, "OK", sseTicketStore.issue(authCtx, ticketWs, reqTtl).toResponseMap(), requestOrigin);
+                    return;
+                }
+                String assetTicketPluginId = "POST".equalsIgnoreCase(req.method) ? DaemonPluginAssetTicketStore.extractAssetTicketIssuePluginId(req.path) : null;
+                if (assetTicketPluginId != null) {
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, null, null, authClock);
+                    ObjectNode tb = parseJsonBody(req.body);
+                    long reqTtl = tb != null && tb.has("ttlMillis") ? tb.path("ttlMillis").asLong(0L) : (tb != null && tb.has("ttlSeconds") ? tb.path("ttlSeconds").asLong(0L) * 1000L : 0L);
+                    writeJsonResponse(rawOut, 200, "OK", pluginAssetTicketStore.issue(assetTicketPluginId, reqTtl).toResponseMap(), requestOrigin);
                     return;
                 }
                 if (req.path.startsWith("/mesh/")) {
@@ -501,7 +515,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                     DaemonDelegationRoutes.Response remResp = authManager.handleRemoteHttp(req.method, req.path, parseJsonBody(req.body), host, boundPort, channelLongConnectionManager);
                     if (remResp != null) { writeJsonResponse(rawOut, remResp.status, remResp.statusText, remResp.payload, requestOrigin); return; }
                 }
-                if ("POST".equalsIgnoreCase(req.method) && "/shutdown".equals(req.path)) {
+                if ("POST".equalsIgnoreCase(req.method) && ("/shutdown".equals(req.path) || "/doctor/export".equals(req.path) || "/fs/mkdir".equals(req.path))) {
                     DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, null, null, authClock);
                 }
             if ("GET".equalsIgnoreCase(req.method) && "/doctor".equals(req.path)) {
@@ -1139,7 +1153,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         if ("GET".equals(method) && path.startsWith("/plugins/") && path.contains("/assets/")) {
-            servePluginStaticAsset(out, path, origin);
+            servePluginStaticAsset(out, path, origin, null);
             return;
         }
         // ---- Harness 2.0 Control Plane REST API ----
@@ -1814,14 +1828,38 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || path.startsWith("/github/") || path.startsWith("/channels/") || "/network".equals(path) || path.startsWith("/network/");
     }
 
-    private void servePluginStaticAsset(OutputStream out, String path, String origin) throws IOException {
+    private boolean handlePluginAssetTicketFastPath(OutputStream out, HttpRequest req, String origin) throws IOException {
+        if (!isBlank(req.query.get("token"))) {
+            writeJsonError(out, 401, "Unauthorized", "Long-lived query token is not permitted on plugin assets", origin);
+            return true;
+        }
+        String pluginId = DaemonPluginAssetTicketStore.extractPluginAssetPluginId(req.path);
+        String rawTicket = trimToNull(req.query.get(DaemonPluginAssetTicketStore.QUERY_PARAM));
+        if (rawTicket == null && pluginId != null) {
+            rawTicket = DaemonPluginAssetTicketStore.extractTicketFromSamePluginReferer(req.headers.get("referer"), pluginId);
+        }
+        if (rawTicket == null) { return false; }
+        DaemonPluginAssetTicketStore.VerifyStatus status = pluginAssetTicketStore.verify(rawTicket, pluginId);
+        if (status == DaemonPluginAssetTicketStore.VerifyStatus.VALID) {
+            servePluginStaticAsset(out, req.path, origin, rawTicket);
+            return true;
+        }
+        if (status == DaemonPluginAssetTicketStore.VerifyStatus.WRONG_PLUGIN) {
+            writeJsonError(out, 403, "Forbidden", "Plugin asset ticket is not scoped to plugin: " + pluginId, origin);
+            return true;
+        }
+        writeJsonError(out, 401, "Unauthorized", "Invalid or expired plugin asset ticket", origin);
+        return true;
+    }
+
+    private void servePluginStaticAsset(OutputStream out, String path, String origin, String assetTicket) throws IOException {
         String rest = path.substring("/plugins/".length());
         int marker = rest.indexOf("/assets/");
-        if (marker <= 0) {
+        String pluginId = DaemonPluginAssetTicketStore.extractPluginAssetPluginId(path);
+        if (marker <= 0 || pluginId == null) {
             writeJsonError(out, 404, "Not Found", "Invalid plugin asset path", origin);
             return;
         }
-        String pluginId = rest.substring(0, marker);
         String relAsset = rest.substring(marker + "/assets/".length());
         Path file = sharedPluginManager.resolvePluginAsset(pluginId, relAsset);
         if (file == null || !Files.isRegularFile(file)) {
@@ -1831,11 +1869,17 @@ public class Ai4jHttpDaemonServer implements Closeable {
         byte[] bytes = Files.readAllBytes(file);
         Path assetFileName = file.getFileName();
         String contentType = detectPluginAssetMime(assetFileName == null ? "" : assetFileName.toString());
+        if (assetTicket != null && contentType.startsWith("text/html")) {
+            bytes = DaemonPluginAssetTicketStore.rewriteHtmlAssetTicketRefs(bytes, pluginId, assetTicket);
+        }
         StringBuilder headers = new StringBuilder();
         headers.append("HTTP/1.1 200 OK\r\n");
         headers.append("Content-Type: ").append(contentType).append("\r\n");
         headers.append("Content-Length: ").append(bytes.length).append("\r\n");
-        headers.append("Cache-Control: no-cache\r\n");
+        headers.append("Cache-Control: no-cache, no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
+        if (allowCors && assetTicket != null && "null".equalsIgnoreCase(trimToNull(origin))) {
+            headers.append("Access-Control-Allow-Origin: *\r\n");
+        }
         appendCorsHeaders(headers, origin);
         headers.append("Connection: close\r\n\r\n");
         out.write(headers.toString().getBytes(StandardCharsets.UTF_8));

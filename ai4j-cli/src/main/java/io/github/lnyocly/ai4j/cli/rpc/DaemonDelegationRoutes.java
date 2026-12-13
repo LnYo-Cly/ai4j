@@ -55,14 +55,27 @@ final class DaemonDelegationRoutes {
             "mcp.gateway.reset",
             "harness.channel.save",
             "harness.channel.remove",
+            "harness.channel.test",
             "harness.ambient.update",
+            "harness.ambient.tick",
             "harness.runtime.create",
             "harness.runtime.remove",
             "harness.runtime.update",
             "harness.runtime.whitelist.toggle",
             "harness.runtime.pool.policy",
+            "harness.runtime.circuit.reset",
+            "harness.autoclaim.configure",
+            "harness.autoclaim.trigger",
+            "harness.memory.policy",
+            "harness.center.connectivity",
+            "harness.center.purge_cache",
             "a2a.server.start",
             "a2a.server.stop",
+            "fs.mkdir",
+            "doctor.export",
+            "files.openInApp",
+            "knowledge.models.apply",
+            "memory.importClaude",
             "network.proxy.update",
             "mesh.toggle",
             "mesh.a2a.route_policy",
@@ -81,6 +94,7 @@ final class DaemonDelegationRoutes {
             "harness.task.complete",
             "harness.review.submit",
             "harness.dream.proposal.adopt",
+            "harness.dream.proposal.dismiss",
             "harness.lesson.promote",
             "harness.decision.reckon",
             "harness.delegation.issue",
@@ -92,7 +106,8 @@ final class DaemonDelegationRoutes {
             "harness.escalation.resolve_cross_channel",
             "harness.escalation.answer",
             "harness.steer",
-            "session.approve"
+            "session.approve",
+            "plugins.asset.ticket"
     )));
 
     /**
@@ -122,6 +137,7 @@ final class DaemonDelegationRoutes {
             "harness.fleet.join",
             "harness.fleet.unregister",
             "harness.host.register",
+            "harness.host.heartbeat",
             "harness.host.offline",
             "harness.center.bind",
             "harness.center.unbind"
@@ -311,6 +327,16 @@ final class DaemonDelegationRoutes {
             rawAction = "remote.devices.revoke";
         } else if ("POST".equals(m) && "/shutdown".equals(path)) {
             rawAction = "daemon.shutdown";
+        } else if ("POST".equals(m) && "/fs/mkdir".equals(path)) {
+            rawAction = "fs.mkdir";
+        } else if ("POST".equals(m) && "/doctor/export".equals(path)) {
+            rawAction = "doctor.export";
+        } else if ("POST".equals(m) && "/files/open-in-app".equals(path)) {
+            rawAction = "files.openInApp";
+        } else if ("POST".equals(m) && "/memory/import-claude".equals(path)) {
+            rawAction = "memory.importClaude";
+        } else if ("POST".equals(m) && "/knowledge/models/apply".equals(path)) {
+            rawAction = "knowledge.models.apply";
         } else if ("POST".equals(m) && "/session/approve".equals(path)) {
             rawAction = "session.approve";
         } else if ("POST".equals(m) && "/session/approvalMode".equals(path)) {
@@ -331,6 +357,8 @@ final class DaemonDelegationRoutes {
             rawAction = "plugins.update";
         } else if ("POST".equals(m) && "/plugins/remove".equals(path)) {
             rawAction = "plugins.remove";
+        } else if ("POST".equals(m) && DaemonPluginAssetTicketStore.extractAssetTicketIssuePluginId(path) != null) {
+            rawAction = "plugins.asset.ticket";
         } else if ("POST".equals(m) && "/mcp/save".equals(path)) {
             rawAction = "mcp.save";
         } else if ("POST".equals(m) && "/mcp/delete".equals(path)) {
@@ -373,12 +401,18 @@ final class DaemonDelegationRoutes {
             rawAction = "harness.decisions.providers.delete";
         } else if ("POST".equals(m) && "/harness/host/register".equals(path)) {
             rawAction = "harness.host.register";
+        } else if ("POST".equals(m) && "/harness/host/heartbeat".equals(path)) {
+            rawAction = "harness.host.heartbeat";
         } else if ("POST".equals(m) && "/harness/host/offline".equals(path)) {
             rawAction = "harness.host.offline";
+        } else if ("POST".equals(m) && "/harness/center/connectivity".equals(path)) {
+            rawAction = "harness.center.connectivity";
         } else if ("POST".equals(m) && "/harness/center/bindings/bind".equals(path)) {
             rawAction = "harness.center.bind";
         } else if ("POST".equals(m) && "/harness/center/bindings/unbind".equals(path)) {
             rawAction = "harness.center.unbind";
+        } else if ("POST".equals(m) && "/harness/center/bindings/purge-cache".equals(path)) {
+            rawAction = "harness.center.purge_cache";
         } else if ("POST".equals(m) && "/harness/schedules".equals(path)) {
             rawAction = "harness.schedule.create";
         } else if ("POST".equals(m) && path.startsWith("/harness/schedules/")) {
@@ -390,7 +424,23 @@ final class DaemonDelegationRoutes {
         } else if ("POST".equals(m) && path.startsWith("/harness/")) {
             rawAction = Ai4jHttpDaemonServer.mapHarnessPostPathToRpc(path);
         }
-        return refineSubOperationAction(rawAction, path, body);
+        return refineSubOperationAction(canonicalizeActionAlias(rawAction), path, body);
+    }
+
+    private static String canonicalizeActionAlias(String rawAction) {
+        if (rawAction == null) {
+            return null;
+        }
+        if ("shutdown".equals(rawAction)) {
+            return "daemon.shutdown";
+        }
+        if ("harness.a2a.server.start".equals(rawAction)) {
+            return "a2a.server.start";
+        }
+        if ("harness.a2a.server.stop".equals(rawAction)) {
+            return "a2a.server.stop";
+        }
+        return rawAction;
     }
 
     private static String refineSubOperationAction(String rawAction, String path, ObjectNode body) {
