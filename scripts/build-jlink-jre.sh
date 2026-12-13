@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-MODULES="java.base,java.logging,java.naming,java.net.http,java.sql,java.xml,java.management,java.instrument,java.desktop,jdk.crypto.ec,jdk.unsupported,jdk.zipfs"
+MODULES="java.base,java.logging,java.naming,java.net.http,java.sql,java.xml,java.management,java.instrument,java.desktop,jdk.crypto.ec,jdk.httpserver,jdk.unsupported,jdk.zipfs"
 OUTPUT_DIR="${REPO_ROOT}/ai4j-desktop/src-tauri/runtime/jre"
 JDK_HOME="${JAVA_HOME:-}"
 CLI_JAR=""

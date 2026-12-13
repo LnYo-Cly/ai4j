@@ -47,7 +47,7 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $RepoRoot 'ai4j-desktop\src-tauri\runtime\jre'
 }
 
-$Modules = 'java.base,java.logging,java.naming,java.net.http,java.sql,java.xml,java.management,java.instrument,java.desktop,jdk.crypto.ec,jdk.unsupported,jdk.zipfs'
+$Modules = 'java.base,java.logging,java.naming,java.net.http,java.sql,java.xml,java.management,java.instrument,java.desktop,jdk.crypto.ec,jdk.httpserver,jdk.unsupported,jdk.zipfs'
 
 function Resolve-JlinkBinary {
     param([string]$ExplicitJdkHome)
