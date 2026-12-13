@@ -363,7 +363,17 @@ jobs:
 
       - name: Run ai4j-tui deterministic unit test suite
         working-directory: ai4j-tui
-        run: bun test
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Discover all deterministic unit/render test files while excluding live fat-JAR E2E (src/client/daemonClient.test.ts)
+          mapfile -t TUI_TESTS < <(find src -type f \( -name '*.test.ts' -o -name '*.test.tsx' \) ! -path 'src/client/daemonClient.test.ts' | sort)
+          if [[ "${#TUI_TESTS[@]}" -eq 0 ]]; then
+            echo "No deterministic ai4j-tui test files discovered under src/" >&2
+            exit 1
+          fi
+          echo "Running ${#TUI_TESTS[@]} deterministic ai4j-tui test files (excluding live fat-JAR src/client/daemonClient.test.ts)"
+          bun test "${TUI_TESTS[@]}"
 
   tauri-rust-check:
     name: tauri-rust-check
