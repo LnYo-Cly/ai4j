@@ -12,8 +12,12 @@ import type {
   ContinuationPacketItem,
   DeliveryCertificateSnapshot,
   DeregisterRuntimeInstanceInput,
+  DocConflictResolutionResultSnapshot,
+  DocMaterializeResultSnapshot,
   DocStatusReportSnapshot,
+  DocSyncPlanSnapshot,
   DocSyncRecordItem,
+  DocSyncResultSnapshot,
   DossierSlotItem,
   DossierSourcePage,
   EvidenceProjectionItem,
@@ -26,6 +30,8 @@ import type {
   PeerHandoffInput,
   PeerTakeoverInput,
   PublicLedgerExportInput,
+  PublicLedgerExportResultSnapshot,
+  PublicLedgerImportResultSnapshot,
   RegisterRuntimeInstanceInput,
   ResolveDocSyncConflictInput,
   RuntimeInstanceItem,
@@ -74,18 +80,18 @@ export interface DocSyncStatusPayload {
   docsDir: string
   pausedByGitLock: boolean
 }
-export interface DocSyncMaterializePayload { ok: boolean; result: Record<string, unknown>; docsDir: string }
+export interface DocSyncMaterializePayload { ok: boolean; result: DocMaterializeResultSnapshot; docsDir: string }
 export interface DocSyncRunPayload {
   ok: boolean
   dryRun: boolean
-  plan?: Record<string, unknown>
-  result?: Record<string, unknown>
+  plan?: DocSyncPlanSnapshot
+  result?: DocSyncResultSnapshot
   docsDir: string
 }
 export interface DocSyncConflictsPayload { ok: boolean; conflicts: DocSyncRecordItem[]; count: number }
-export interface DocSyncConflictResolvePayload { ok: boolean; result: Record<string, unknown> }
-export interface PublicLedgerExportPayload { ok: boolean; result: Record<string, unknown>; publicDir: string }
-export interface PublicLedgerImportPayload { ok: boolean; result: Record<string, unknown>; publicDir: string }
+export interface DocSyncConflictResolvePayload { ok: boolean; result: DocConflictResolutionResultSnapshot }
+export interface PublicLedgerExportPayload { ok: boolean; result: PublicLedgerExportResultSnapshot; publicDir: string }
+export interface PublicLedgerImportPayload { ok: boolean; result: PublicLedgerImportResultSnapshot; publicDir: string }
 
 export interface NativeHaApiClient {
   listTaskProjections(opts?: { scope?: string }): Promise<TaskProjectionsPayload>

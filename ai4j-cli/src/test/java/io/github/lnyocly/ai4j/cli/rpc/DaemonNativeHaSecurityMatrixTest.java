@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.ApprovalMode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import org.junit.After;
@@ -20,6 +21,7 @@ import java.util.Collections;
 import java.util.Properties;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Fail-closed security and path-confinement negative matrix for Wave 3-B native Harness routes:
@@ -86,12 +88,19 @@ public class DaemonNativeHaSecurityMatrixTest {
             // Issue a delegation token attempting to grant privileged native HA actions -> MUST STILL BE 403!
             HttpRes delIssue = request("POST", baseUrl + "/harness/delegations", ownerToken, null,
                     "{\"runtimeSessionId\":\"sess-sec-a1\",\"allowedActions\":["
-                            + "\"harness.peer.takeover\",\"harness.docsync.materialize\",\"harness.docsync.sync\","
+                            + "\"harness.peer.takeover\",\"harness.audit.export\",\"harness.audit.certificate\","
+                            + "\"harness.docsync.materialize\",\"harness.docsync.sync\","
                             + "\"harness.docsync.conflicts.resolve\",\"harness.public_ledger.export\","
                             + "\"harness.public_ledger.import\",\"harness.runtime_instances.register\","
                             + "\"harness.runtime_instances.deregister\"],\"ttlSeconds\":600}");
             assertEquals(200, delIssue.status);
             String delTokenId = CliJson.parseObject(delIssue.body).path("tokenId").asText();
+
+            // Register a live runtime instance as owner so heartbeat DEREGISTERED bypass attempts can be verified
+            HttpRes regActive = request("POST", baseUrl + "/harness/runtime-instances/register", ownerToken, null,
+                    "{\"instanceId\":\"rti_active_guard\",\"runtimeKind\":\"local-cli\",\"maxConcurrentExecutions\":2}");
+            assertEquals(200, regActive.status);
+            assertEquals("READY", CliJson.parseObject(regActive.body).path("instance").path("status").asText());
 
             // 1. Unauthenticated -> HTTP 401 across read & write routes
             String[] unauthGetPaths = new String[]{
@@ -115,20 +124,26 @@ public class DaemonNativeHaSecurityMatrixTest {
             }
             String[][] privilegedPosts = new String[][]{
                     {"/harness/peer/takeover", "{\"executionId\":\"exec_1\",\"humanConfirmed\":true,\"reason\":\"spoof\",\"actor\":\"human:owner\"}"},
+                    {"/harness/audit/export", "{\"afterSeq\":0,\"limit\":50,\"actor\":\"human:owner\"}"},
+                    {"/harness/audit/certificate", "{\"taskId\":\"task_1\",\"actor\":\"human:owner\"}"},
                     {"/harness/docsync/materialize", "{\"actor\":\"human:owner\"}"},
                     {"/harness/docsync/sync", "{\"dryRun\":false,\"actor\":\"human:owner\"}"},
                     {"/harness/docsync/conflicts/resolve", "{\"docId\":\"doc_1\",\"strategy\":\"discard_local\",\"actor\":\"human:owner\"}"},
                     {"/harness/public-ledger/export", "{\"actor\":\"human:owner\"}"},
                     {"/harness/public-ledger/import", "{\"actor\":\"human:owner\"}"},
                     {"/harness/runtime-instances/register", "{\"instanceId\":\"rti_rogue\",\"runtimeKind\":\"local-cli\",\"actor\":\"human:owner\"}"},
-                    {"/harness/runtime-instances/deregister", "{\"instanceId\":\"rti_rogue\",\"reason\":\"spoof\",\"actor\":\"human:owner\"}"}
+                    {"/harness/runtime-instances/deregister", "{\"instanceId\":\"rti_active_guard\",\"reason\":\"spoof\",\"actor\":\"human:owner\"}"},
+                    {"/harness/runtime-instances/heartbeat", "{\"instanceId\":\"rti_active_guard\",\"status\":\"DEREGISTERED\",\"actor\":\"human:owner\"}"},
+                    {"/harness/runtime-instances/heartbeat", "{\"instanceId\":\"rti_active_guard\",\"status\":\"deregistered\",\"actor\":\"human:owner\"}"},
+                    {"/harness/runtime-instances/heartbeat", "{\"instanceId\":\"rti_active_guard\",\"statusOverride\":\"DEREGISTERED\",\"actor\":\"human:owner\"}"}
             };
             for (String[] route : privilegedPosts) {
                 assertEquals("Expected 401 for unauth POST " + route[0],
                         401, request("POST", baseUrl + route[0], null, null, route[1]).status);
             }
 
-            // 2. Agent, Agent+Delegation, Worker, Mobile -> HTTP 403 on ALL 8 OWNER_ONLY & HUMAN_SOVEREIGN routes
+            // 2. Agent, Agent+Delegation, Worker, Mobile -> HTTP 403 on ALL OWNER_ONLY, HUMAN_SOVEREIGN,
+            //    audit export/certificate, and heartbeat status=DEREGISTERED bypass attempts
             String[][] forbiddenCallers = new String[][]{
                     {agentCred.getToken(), null},
                     {agentCred.getToken(), delTokenId},
@@ -138,9 +153,38 @@ public class DaemonNativeHaSecurityMatrixTest {
             for (String[] caller : forbiddenCallers) {
                 for (String[] route : privilegedPosts) {
                     HttpRes res = request("POST", baseUrl + route[0], caller[0], caller[1], route[1]);
-                    assertEquals("Expected 403 for POST " + route[0] + " body=" + res.body, 403, res.status);
+                    assertEquals("Expected 403 for POST " + route[0] + " payload=" + route[1] + " body=" + res.body, 403, res.status);
                 }
             }
+
+            // Even owner must use /deregister rather than heartbeat status=DEREGISTERED (HTTP 400),
+            // and rti_active_guard MUST remain active (READY) after all rejected deregister attempts.
+            HttpRes ownerHbDereg = request("POST", baseUrl + "/harness/runtime-instances/heartbeat", ownerToken, null,
+                    "{\"instanceId\":\"rti_active_guard\",\"status\":\"DEREGISTERED\"}");
+            assertEquals("Expected 400 for owner heartbeat status=DEREGISTERED", 400, ownerHbDereg.status);
+
+            HttpRes stillActive = request("GET", baseUrl + "/harness/runtime-instances?status=READY", ownerToken, null, null);
+            assertEquals(200, stillActive.status);
+            ObjectNode activeJson = CliJson.parseObject(stillActive.body);
+            assertEquals(1, activeJson.path("count").asInt());
+            assertEquals("rti_active_guard", activeJson.path("instances").get(0).path("instanceId").asText());
+            assertEquals("READY", activeJson.path("instances").get(0).path("status").asText());
+
+            // Read-only audit endpoints (GET /harness/audit/certificates & POST /harness/audit/verify)
+            // remain accessible to authenticated non-owner callers (e.g. worker / agent).
+            HttpRes ownerExport = request("POST", baseUrl + "/harness/audit/export", ownerToken, null,
+                    "{\"afterSeq\":0,\"limit\":100}");
+            assertEquals(200, ownerExport.status);
+            ObjectNode exportJson = CliJson.parseObject(ownerExport.body);
+            String manifestFile = exportJson.path("manifestFile").asText();
+            String entriesFile = exportJson.path("entriesFile").asText();
+
+            HttpRes workerListCerts = request("GET", baseUrl + "/harness/audit/certificates", workerCred.getToken(), null, null);
+            assertEquals("GET /harness/audit/certificates must stay accessible to authenticated callers", 200, workerListCerts.status);
+            HttpRes workerVerify = request("POST", baseUrl + "/harness/audit/verify", workerCred.getToken(), null,
+                    "{\"manifestFile\":" + CliJson.toJson(manifestFile) + ",\"entriesFile\":" + CliJson.toJson(entriesFile) + "}");
+            assertEquals("POST /harness/audit/verify must stay accessible to authenticated callers", 200, workerVerify.status);
+            assertTrue(CliJson.parseObject(workerVerify.body).path("verification").path("valid").asBoolean());
 
             // 3. Path traversal & out-of-workspace absolute path -> HTTP 400 (even for Owner!)
             String outsideStr = outsideDir.toAbsolutePath().normalize().toString();

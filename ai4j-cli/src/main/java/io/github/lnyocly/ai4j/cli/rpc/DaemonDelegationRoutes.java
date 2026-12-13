@@ -92,6 +92,8 @@ final class DaemonDelegationRoutes {
             "harness.runtime_instances.register",
             "harness.runtime_instances.deregister",
             "harness.peer.takeover",
+            "harness.audit.export",
+            "harness.audit.certificate",
             "harness.docsync.materialize",
             "harness.docsync.sync",
             "harness.docsync.conflicts.resolve",
@@ -446,10 +448,11 @@ final class DaemonDelegationRoutes {
             else if (path.endsWith("/pause")) rawAction = "harness.schedule.pause";
             else if (path.endsWith("/resume")) rawAction = "harness.schedule.resume";
             else if (path.endsWith("/stop-run")) rawAction = "harness.schedule.stop_run";
-        } else if (DaemonNativeHaRoutes.resolveCanonicalAction(m, path) != null) {
-            rawAction = DaemonNativeHaRoutes.resolveCanonicalAction(m, path);
-        } else if ("POST".equals(m) && path.startsWith("/harness/")) {
-            rawAction = Ai4jHttpDaemonServer.mapHarnessPostPathToRpc(path);
+        } else if (path.startsWith("/harness/")) {
+            rawAction = DaemonNativeHaRoutes.resolveCanonicalAction(m, path, body);
+            if (rawAction == null && "POST".equals(m)) {
+                rawAction = Ai4jHttpDaemonServer.mapHarnessPostPathToRpc(path);
+            }
         }
         return refineSubOperationAction(canonicalizeActionAlias(rawAction), path, body);
     }

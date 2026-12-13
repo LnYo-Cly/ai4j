@@ -1,3 +1,5 @@
+export * from "./nativeHaWorkflowTypes.js"
+
 export interface NativeHaConnectionInfo {
   baseUrl: string
   workspace: string
@@ -18,6 +20,21 @@ export interface CapabilityAvailabilityItem {
   nextStep?: string | null
 }
 
+export interface ReceiptFacetsSnapshot {
+  accepted: boolean
+  durable: boolean
+  projected: boolean
+  centerConfirmed: boolean
+  replicaCaughtUp: boolean
+  revision: number
+  cutDigest?: string | null
+}
+
+export type RuntimePermissionMode = "BYPASS" | "WORKSPACE_WRITE" | "READ_ONLY"
+export type RuntimeIsolationMode = "ENFORCED" | "OPERATOR_ENVIRONMENT"
+export type RuntimeInstanceStatus = "READY" | "BUSY" | "DRAINING" | "OFFLINE" | "DEREGISTERED"
+export type RuntimeInstanceHeartbeatStatus = Exclude<RuntimeInstanceStatus, "DEREGISTERED">
+
 export interface TaskProjectionItem {
   taskId: string
   workId?: string | null
@@ -26,24 +43,24 @@ export interface TaskProjectionItem {
   goal?: string | null
   status: string
   presetId?: string | null
-  frozenContractPinned?: boolean
+  frozenContractPinned: boolean
   activeExecutionId?: string | null
   activeExecutionStatus?: string | null
   activeWorkerId?: string | null
   latestSubmissionId?: string | null
   latestSubmissionDigest?: string | null
-  reviewApproved?: boolean
-  consentSatisfied?: boolean
-  blocked?: boolean
+  reviewApproved: boolean
+  consentSatisfied: boolean
+  blocked: boolean
   blockedSummary?: string | null
-  evidenceCount?: number
-  openEscalationCount?: number
-  pendingGateCount?: number
-  pendingWitnessGates?: string[]
-  capabilities?: CapabilityAvailabilityItem[]
-  version?: number
-  createdAtEpochMs?: number
-  updatedAtEpochMs?: number
+  evidenceCount: number
+  openEscalationCount: number
+  pendingGateCount: number
+  version: number
+  createdAtEpochMs: number
+  updatedAtEpochMs: number
+  pendingWitnessGates: string[]
+  capabilities: CapabilityAvailabilityItem[]
 }
 
 export interface WorkProjectionItem {
@@ -52,6 +69,7 @@ export interface WorkProjectionItem {
   title: string
   goal?: string | null
   status: string
+  version: number
   totalTasks: number
   completedTasks: number
   runningTasks: number
@@ -59,37 +77,46 @@ export interface WorkProjectionItem {
   failedTasks: number
   openEscalations: number
   progressRatio: number
-  taskIds?: string[]
-  blockerSummaries?: string[]
-  capabilities?: CapabilityAvailabilityItem[]
-  version?: number
-  createdAtEpochMs?: number
-  updatedAtEpochMs?: number
+  createdAtEpochMs: number
+  updatedAtEpochMs: number
+  taskIds: string[]
+  blockerSummaries: string[]
+  capabilities: CapabilityAvailabilityItem[]
 }
 
 export interface WorkerProjectionItem {
-  workerId?: string
-  instanceId?: string
+  workerId: string
+  instanceId?: string | null
   nodeId?: string | null
-  status?: string
+  scopeKey?: string | null
+  displayName?: string | null
   runtimeKind?: string | null
-  activeExecutionId?: string | null
-  activeTaskId?: string | null
-  activeExecutions?: number
-  maxConcurrentExecutions?: number
-  lastHeartbeatEpochMs?: number
-  [key: string]: unknown
+  model?: string | null
+  status?: string | null
+  permissionMode?: RuntimePermissionMode | string | null
+  isolationMode?: RuntimeIsolationMode | string | null
+  activeExecutions: number
+  maxConcurrentExecutions: number
+  lastHeartbeatEpochMs: number
+  stale: boolean
+  activeExecutionIds: string[]
+  tags: string[]
 }
 
 export interface FleetProjectionSnapshot {
   scopeKey?: string | null
-  totalNodes?: number
-  onlineNodes?: number
-  offlineNodes?: number
-  totalRuntimeInstances?: number
-  readyRuntimeInstances?: number
-  activeExecutions?: number
-  [key: string]: unknown
+  totalNodes: number
+  activeNodes: number
+  pendingApprovalNodes: number
+  drainingNodes: number
+  revokedNodes: number
+  totalRuntimeInstances: number
+  readyRuntimeInstances: number
+  busyRuntimeInstances: number
+  totalCapacitySlots: number
+  usedCapacitySlots: number
+  projectedAtEpochMs: number
+  workers: WorkerProjectionItem[]
 }
 
 export interface EvidenceProjectionItem {
@@ -102,30 +129,51 @@ export interface EvidenceProjectionItem {
   summary?: string | null
   contentRef?: string | null
   producerActorId?: string | null
-  createdAtEpochMs?: number
+  createdAtEpochMs: number
+}
+
+export type NeedsYouItemKind =
+  | "ESCALATION"
+  | "PENDING_CONSENT"
+  | "PENDING_REVIEW"
+  | "PENDING_HANDOFF"
+  | "BLOCKED_TASK"
+  | "FALSIFIED_DECISION"
+  | "PENDING_NODE_APPROVAL"
+
+export type NeedsYouItemUrgency = "CRITICAL" | "HIGH" | "NORMAL" | "LOW"
+
+export interface NeedsYouProjectionItem {
+  itemId: string
+  kind: NeedsYouItemKind | string
+  urgency: NeedsYouItemUrgency | string
+  scopeKey?: string | null
+  workId?: string | null
+  taskId?: string | null
+  executionId?: string | null
+  entityRef?: string | null
+  title: string
+  reason?: string | null
+  recommendedAction?: string | null
+  waitingSinceEpochMs: number
+  waitAgeMs: number
 }
 
 export interface AttentionSummarySnapshot {
   scopeKey?: string | null
-  totalNeedsYou?: number
-  openEscalations?: number
-  pendingReviews?: number
-  pendingConsents?: number
-  blockedTasks?: number
-  [key: string]: unknown
-}
-
-export interface NeedsYouProjectionItem {
-  itemId?: string
-  kind?: string
-  severity?: string
-  title?: string
-  summary?: string
-  entityType?: string
-  entityId?: string
-  taskId?: string | null
-  actionHint?: string | null
-  [key: string]: unknown
+  totalNeedsYouCount: number
+  openEscalationCount: number
+  openHumanWaitCount: number
+  pendingConsentCount: number
+  pendingReviewCount: number
+  pendingHandoffCount: number
+  blockedTaskCount: number
+  oldestOpenWaitAgeMs: number
+  answeredEscalationCount: number
+  averageResponseLatencyMs: number
+  p95ResponseLatencyMs: number
+  computedAtEpochMs: number
+  topUrgentItems: NeedsYouProjectionItem[]
 }
 
 export interface DossierSlotItem {
@@ -137,12 +185,13 @@ export interface DossierSlotItem {
   title: string
   watermark: number
   contentMarkdown: string
-  contentSha256?: string
+  contentSha256?: string | null
   updatedBy?: NativeHaActor | null
-  sourceRefs?: string[]
-  version?: number
-  createdAtEpochMs?: number
-  updatedAtEpochMs?: number
+  createdAtEpochMs: number
+  updatedAtEpochMs: number
+  version: number
+  sourceRefs: string[]
+  metadata?: Record<string, unknown>
 }
 
 export interface DossierSourceItem {
@@ -167,49 +216,52 @@ export interface DossierSourcePage {
 export interface UpsertDossierSlotInput {
   slotId?: string
   scopeKey?: string
+  scope?: string
   workId?: string
   taskId?: string
   slotKey?: string
   title: string
-  summary: string
+  summary?: string
   contentMarkdown?: string
   citations?: string[]
   sourceEntityRefs?: string[]
   sourceRefs?: string[]
   expectedWatermark?: number
   newWatermark?: number
+  watermark?: number
 }
 
 export interface BlockerNodeItem {
-  code?: string
-  entityType?: string
-  entityId?: string
+  code?: string | null
+  entityType?: string | null
+  entityId?: string | null
   status?: string | null
-  message?: string
+  message?: string | null
   remediationHint?: string | null
+  details?: Record<string, unknown>
   children?: BlockerNodeItem[]
 }
 
 export interface BlockerExplanationSnapshot {
   entityRef: string
-  entityType?: string
-  entityId?: string
+  entityType?: string | null
+  entityId?: string | null
   status?: string | null
   blocked: boolean
   summary: string
-  explainedAtEpochMs?: number
-  root?: BlockerNodeItem
-  blockers?: BlockerNodeItem[]
+  explainedAtEpochMs: number
+  root?: BlockerNodeItem | null
+  blockers: BlockerNodeItem[]
 }
 
-export type RuntimeInstanceStatus = "READY" | "BUSY" | "DRAINING" | "OFFLINE" | "DEREGISTERED"
-
 export interface HostingCredentialRefSpec {
-  credentialRefId?: string
-  provider?: string
-  alias?: string
-  envVarName?: string
-  secretStoreKey?: string
+  credentialRefId?: string | null
+  provider?: string | null
+  alias?: string | null
+  envVarName?: string | null
+  secretStoreKey?: string | null
+  expiresAtEpochMs?: number
+  scopes?: string[]
 }
 
 export interface RuntimeInstanceItem {
@@ -221,16 +273,18 @@ export interface RuntimeInstanceItem {
   model?: string | null
   endpointUrl?: string | null
   status: RuntimeInstanceStatus | string
-  permissionMode?: string
-  isolationMode?: string
+  permissionMode?: RuntimePermissionMode | string | null
+  isolationMode?: RuntimeIsolationMode | string | null
   hostingCredential?: HostingCredentialRefSpec | null
   maxConcurrentExecutions: number
   activeExecutions: number
-  lastHeartbeatEpochMs?: number
-  tags?: string[]
-  allowedAgents?: string[]
+  lastHeartbeatEpochMs: number
+  createdAtEpochMs: number
+  updatedAtEpochMs: number
+  version: number
+  tags: string[]
+  allowedAgents: string[]
   metadata?: Record<string, unknown>
-  version?: number
 }
 
 export interface RegisterRuntimeInstanceInput {
@@ -242,8 +296,8 @@ export interface RegisterRuntimeInstanceInput {
   model?: string
   endpointUrl?: string
   status?: RuntimeInstanceStatus
-  permissionMode?: string
-  isolationMode?: string
+  permissionMode?: RuntimePermissionMode | string
+  isolationMode?: RuntimeIsolationMode | string
   hostingCredential?: HostingCredentialRefSpec
   maxConcurrentExecutions?: number
   tags?: string[]
@@ -254,199 +308,10 @@ export interface RegisterRuntimeInstanceInput {
 export interface HeartbeatRuntimeInstanceInput {
   instanceId: string
   activeExecutions?: number
-  status?: RuntimeInstanceStatus | string
+  status?: RuntimeInstanceHeartbeatStatus | string
 }
 
 export interface DeregisterRuntimeInstanceInput {
   instanceId: string
   reason?: string
-}
-
-export interface ContinuationPacketItem {
-  packetId: string
-  scopeKey?: string | null
-  taskId?: string | null
-  executionId: string
-  checkpointId?: string | null
-  previousPacketId?: string | null
-  stewardshipEpoch: number
-  status: "CHECKPOINTED" | "HANDOFF_PENDING" | "ACCEPTED" | "TAKEN_OVER" | "SUPERSEDED" | "REVOKED" | string
-  fromActor?: NativeHaActor | null
-  toActor?: NativeHaActor | null
-  stewardActor?: NativeHaActor | null
-  confirmedByHuman?: NativeHaActor | null
-  fromNodeId?: string | null
-  toNodeId?: string | null
-  workerId?: string | null
-  leaseId?: string | null
-  fencingToken?: number
-  branchName?: string | null
-  baseCommitSha?: string | null
-  wipCommitSha?: string | null
-  bundlePath?: string | null
-  summary?: string | null
-  reason?: string | null
-  packetDigest?: string | null
-  receiptRefs?: string[]
-  evidenceIds?: string[]
-  artifactIds?: string[]
-  version?: number
-}
-
-export interface PeerCheckpointInput {
-  packetId?: string
-  executionId: string
-  checkpointId?: string
-  expectedStewardshipEpoch?: number
-  nodeId?: string
-  branchName?: string
-  baseCommitSha?: string
-  wipCommitSha?: string
-  bundlePath?: string
-  summary?: string
-  receiptRefs?: string[]
-  evidenceIds?: string[]
-  artifactIds?: string[]
-  metadata?: Record<string, unknown>
-}
-
-export interface PeerHandoffInput {
-  packetId?: string
-  executionId: string
-  checkpointId?: string
-  expectedStewardshipEpoch?: number
-  toActor?: NativeHaActor | string
-  fromNodeId?: string
-  toNodeId?: string
-  branchName?: string
-  baseCommitSha?: string
-  wipCommitSha?: string
-  bundlePath?: string
-  summary?: string
-  reason?: string
-  receiptRefs?: string[]
-  evidenceIds?: string[]
-  artifactIds?: string[]
-}
-
-export interface PeerAcceptInput {
-  packetId: string
-  expectedStewardshipEpoch?: number
-  workerId?: string
-  targetNodeId?: string
-  leaseDurationMillis?: number
-}
-
-export interface PeerTakeoverInput {
-  packetId?: string
-  executionId: string
-  expectedStewardshipEpoch?: number
-  humanConfirmed: boolean
-  reason: string
-  newStewardActor?: NativeHaActor | string
-  newWorkerId?: string
-  targetNodeId?: string
-  leaseDurationMillis?: number
-  branchName?: string
-  wipCommitSha?: string
-  bundlePath?: string
-  receiptRefs?: string[]
-}
-
-export interface AuditManifestSnapshot {
-  schemaVersion?: string
-  sliceId: string
-  harnessId?: string
-  tenantId?: string
-  entriesFileName: string
-  firstSeq: number
-  lastSeq: number
-  entryCount: number
-  prevRootHash: string
-  firstPrevChainHash: string
-  lastChainHash: string
-  entriesDigest: string
-  exportedAtEpochMs?: number
-  exportedBy?: string
-  rootHash: string
-}
-
-export interface DeliveryCertificateSnapshot {
-  schemaVersion?: string
-  certificateId: string
-  harnessId?: string
-  scopeKey?: string | null
-  workId?: string | null
-  taskId: string
-  taskTitle?: string | null
-  taskStatus: string
-  executionId?: string | null
-  submissionId: string
-  submissionVersion?: number
-  submissionDigest: string
-  allGatesPassed: boolean
-  auditSliceId?: string | null
-  auditRootHash?: string | null
-  auditChainTipHash?: string | null
-  issuedAtEpochMs?: number
-  issuedBy?: string | null
-  completionDigest: string
-}
-
-export interface AuditVerificationSnapshot {
-  valid: boolean
-  verifiedSliceCount: number
-  verifiedEntryCount: number
-  certificateVerified: boolean
-  chainTipHash?: string | null
-  latestRootHash?: string | null
-  failures: string[]
-}
-
-export interface DocSyncRecordItem {
-  docId: string
-  entityType: string
-  entityId: string
-  scopeKey?: string | null
-  relativePath: string
-  status: string
-  conflictSummary?: string | null
-  conflictBaseBody?: string | null
-  conflictLocalBody?: string | null
-  conflictCenterBody?: string | null
-  version?: number
-}
-
-export interface DocStatusReportSnapshot {
-  scopeKey?: string | null
-  gitLocked: boolean
-  cleanCount: number
-  localModifiedCount: number
-  centerModifiedCount: number
-  conflictCount: number
-  frontmatterViolationCount: number
-  missingLocalCount: number
-  entries: Array<{
-    docId: string
-    entityType: string
-    entityId: string
-    relativePath: string
-    status: string
-    detail?: string | null
-  }>
-}
-
-export type DocConflictStrategy = "resolve" | "discard_local" | "overwrite_center"
-
-export interface ResolveDocSyncConflictInput {
-  docId: string
-  strategy: DocConflictStrategy
-  resolvedBody?: string
-  docsDir?: string
-}
-
-export interface PublicLedgerExportInput {
-  scope?: string
-  publicDir?: string
-  mode?: "PRIVATE_LOCAL_ONLY" | "PUBLIC_EXPORT_REDACT" | "PUBLIC_EXPORT_STRICT_REJECT"
 }
