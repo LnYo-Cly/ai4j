@@ -13,7 +13,7 @@
  *        - draft + reading scroll position restored after reload
  *
  * Usage:
- *   node scripts/perf/run-t30-studio-perf-regression.mjs [--out /tmp/t30-report.json]
+ *   node scripts/perf/run-studio-perf-regression.mjs [--out /tmp/studio-perf-report.json]
  */
 
 import { spawn } from "node:child_process"

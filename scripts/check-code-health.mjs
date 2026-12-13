@@ -9,6 +9,8 @@
  * 4. Desktop `text-[12px]` density ratchet in `ai4j-desktop/src/` TS/TSX files (never grows!)
  * 5. Frontend layering boundaries (`src/lib`, `src/api` & `src/a2ui` cannot import `@/components` or `@/App`)
  * 6. Hygiene rules (no hardcoded developer local paths, no hardcoded API secrets, no console.log spam)
+ * 7. Domain-only filename hygiene (no temporary plan/wave/work-package/milestone/priority/test-ID tags
+ *    under all ai4j module `src/` trees, `ai4j-desktop/tests/`, `e2e/`, and `scripts/`)
  *
  * Usage:
  *   node scripts/check-code-health.mjs                  # Verify (CI / pre-commit gate)
@@ -69,6 +71,38 @@ const LOCAL_PATH_PATTERNS = [
   { name: "Windows developer home path", re: /[A-Za-z]:\\Users\\[^\\/\s"']+\\/ },
   { name: "Hardcoded local repo path", re: /[A-Za-z]:\\My_Project\\/ },
 ]
+
+// Domain-only filename hygiene patterns:
+// 1. Separator-bounded (case-insensitive): start of segment or after `-`, `_`, `.`
+// 2. CamelCase-bounded (uppercase token start after lowercase/digit)
+// Avoids false positives on legitimate domain identifiers like `FeishuPbbp2Frame.java`,
+// `Bm25Retriever.java`, `knowledgeLayout80x24.test.tsx`, `a2uiDataHelpers.ts`, `v2`, `Mcp`, `S3`, `Sha256`, `Http2`, `Rfc`.
+const FORBIDDEN_FILENAME_TAG_PATTERNS = [
+  /(^|[-_.])(?:[wW]\d{1,2}[a-zA-Z]?|[wW]ave\d+|[pP][0-3]|[mM][1-4]|[tT]\d{2}|[pP]hase\d+|[sS]print\d+)(?=$|[-_.A-Z])/,
+  /(?<=[a-z0-9])(?:W\d{1,2}[a-zA-Z]?|Wave\d+|P[0-3]|M[1-4]|T\d{2}|Phase\d+|Sprint\d+)(?=$|[-_.A-Z])/,
+]
+
+export function isFilenameHygieneTarget(rel) {
+  return (
+    /^ai4j[^/]*\/src\//.test(rel) ||
+    rel.startsWith("ai4j-desktop/tests/") ||
+    rel.startsWith("e2e/") ||
+    rel.startsWith("scripts/")
+  )
+}
+
+export function findForbiddenFilenameTag(rel) {
+  for (const segment of rel.split("/")) {
+    for (const pattern of FORBIDDEN_FILENAME_TAG_PATTERNS) {
+      const match = pattern.exec(segment)
+      if (match) {
+        const token = match[0].replace(/^[-_.]/, "")
+        return { segment, token }
+      }
+    }
+  }
+  return null
+}
 
 function walkFiles(dir, out = [], isRoot = true) {
   if (!fs.existsSync(dir)) return out
@@ -137,9 +171,23 @@ function main() {
   const allFiles = walkFiles(REPO_ROOT)
   let checkedTs = 0
   let checkedJava = 0
+  let checkedFilenames = 0
 
   for (const fullPath of allFiles) {
     const rel = toRel(fullPath)
+
+    // 0. Domain-only filename hygiene guard across source, test, E2E, and script paths
+    if (isFilenameHygieneTarget(rel)) {
+      checkedFilenames++
+      const badTag = findForbiddenFilenameTag(rel)
+      if (badTag) {
+        violations.push({
+          file: rel,
+          message: `Forbidden temporary plan/wave/milestone/priority/test-ID tag \`${badTag.token}\` in path segment \`${badTag.segment}\`. Use a clear domain-descriptive filename (AGENTS.md Hard Rule 9).`,
+        })
+      }
+    }
+
     const isDesktopSrcTs =
       rel.startsWith("ai4j-desktop/src/") &&
       (rel.endsWith(".ts") || rel.endsWith(".tsx")) &&
@@ -343,7 +391,7 @@ function main() {
 
   const totalGetStore = Object.values(currentGetStoreCalls).reduce((a, b) => a + b, 0)
   console.log(
-    `[code-health] Checked ${checkedTs} TS/TSX files (limit <= ${LIMITS.ts}), ${checkedJava} Java main files (limit <= ${LIMITS.java}), ${totalGetStore} .getStore() calls (${Object.keys(currentGetStoreCalls).length} files), and ${currentDesktopText12Count} desktop text-[12px].`,
+    `[code-health] Checked ${checkedTs} TS/TSX files (limit <= ${LIMITS.ts}), ${checkedJava} Java main files (limit <= ${LIMITS.java}), ${checkedFilenames} filename-hygiene paths, ${totalGetStore} .getStore() calls (${Object.keys(currentGetStoreCalls).length} files), and ${currentDesktopText12Count} desktop text-[12px].`,
   )
 
   if (ratchetTips.length > 0) {
@@ -366,4 +414,9 @@ function main() {
   )
 }
 
-main()
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)
+
+if (isDirectExecution) {
+  main()
+}
