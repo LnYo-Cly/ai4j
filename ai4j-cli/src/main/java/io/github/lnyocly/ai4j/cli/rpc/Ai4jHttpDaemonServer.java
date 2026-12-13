@@ -469,12 +469,16 @@ public class Ai4jHttpDaemonServer implements Closeable {
                     return;
                 }
                 if (req.path.startsWith("/mesh/")) {
-                    HarnessMeshRoutes.Response meshResp = meshRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
+                    ObjectNode meshBody = parseJsonBody(req.body);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, meshBody, null, authClock);
+                    HarnessMeshRoutes.Response meshResp = meshRoutes.handleHttp(req.method, req.path, meshBody);
                     writeJsonResponse(rawOut, meshResp.status, meshResp.statusText, meshResp.payload, requestOrigin);
                     return;
                 }
                 if (req.path.startsWith("/hub/")) {
-                    HarnessHubRoutes.Response hubResp = hubRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
+                    ObjectNode hubBody = parseJsonBody(req.body);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, hubBody, null, authClock);
+                    HarnessHubRoutes.Response hubResp = hubRoutes.handleHttp(req.method, req.path, hubBody);
                     writeJsonResponse(rawOut, hubResp.status, hubResp.statusText, hubResp.payload, requestOrigin);
                     return;
                 }
@@ -544,6 +548,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
             if ("GET".equalsIgnoreCase(req.method) && "/workspaces/ssh/presets".equals(req.path)) {
                 writeJsonResponse(rawOut, 200, "OK", workspaceProvisioner.discoverSshPresets(), requestOrigin);
                 return;
+            }
+            if (req.path.startsWith("/workspaces/") && !"GET".equalsIgnoreCase(req.method)) {
+                DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, null, null, authClock);
             }
             if ("POST".equalsIgnoreCase(req.method) && "/workspaces/ssh/test".equals(req.path)) {
                 ObjectNode sshBody = parseJsonBody(req.body);

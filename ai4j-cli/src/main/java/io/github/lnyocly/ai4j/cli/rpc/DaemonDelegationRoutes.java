@@ -38,7 +38,39 @@ final class DaemonDelegationRoutes {
             "remote.pair.create",
             "remote.devices.revoke",
             "daemon.shutdown",
-            "harness.settings.update"
+            "harness.settings.update",
+            "session.setApprovalMode",
+            "settings.update",
+            "config.saveProvider",
+            "plugins.registries",
+            "plugins.install",
+            "plugins.toggle",
+            "plugins.reload",
+            "plugins.update",
+            "plugins.remove",
+            "mcp.save",
+            "mcp.delete",
+            "mcp.toggle",
+            "mcp.mode",
+            "mcp.gateway.reset",
+            "harness.channel.save",
+            "harness.channel.remove",
+            "harness.ambient.update",
+            "harness.runtime.create",
+            "harness.runtime.remove",
+            "harness.runtime.update",
+            "harness.runtime.whitelist.toggle",
+            "harness.runtime.pool.policy",
+            "a2a.server.start",
+            "a2a.server.stop",
+            "network.proxy.update",
+            "mesh.toggle",
+            "mesh.a2a.route_policy",
+            "mesh.mutate",
+            "hub.start",
+            "hub.stop",
+            "hub.mutate",
+            "workspaces.mutate"
     )));
 
     /**
@@ -56,6 +88,10 @@ final class DaemonDelegationRoutes {
             "harness.decisions.settings.update",
             "harness.decisions.providers.save",
             "harness.decisions.providers.delete",
+            "harness.schedule.override_once",
+            "harness.escalation.resolve_cross_channel",
+            "harness.escalation.answer",
+            "harness.steer",
             "session.approve"
     )));
 
@@ -78,6 +114,7 @@ final class DaemonDelegationRoutes {
             "harness.schedule.resume",
             "harness.schedule.migrate",
             "harness.schedule.stop_run",
+            "harness.schedule.delete_or_pause",
             "harness.blueprint.register",
             "harness.blueprint.rollback",
             "harness.node.add",
@@ -240,7 +277,11 @@ final class DaemonDelegationRoutes {
                     "Cannot verify delegation token without control plane"
             );
         }
-        String bodySessionId = firstNonBlank(optStr(body, "runtimeSessionId"), optStr(body, "sessionId"));
+        ObjectNode actionParams = extractActionParams(path, body);
+        String bodySessionId = firstNonBlank(optStr(actionParams, "runtimeSessionId"), optStr(actionParams, "sessionId"));
+        if (bodySessionId == null && actionParams != body) {
+            bodySessionId = firstNonBlank(optStr(body, "runtimeSessionId"), optStr(body, "sessionId"));
+        }
         String runtimeSessionId = authCtx.resolveRuntimeSessionId(bodySessionId);
         if (runtimeSessionId == null) {
             throw new HarnessAuthorizationException(
@@ -258,36 +299,132 @@ final class DaemonDelegationRoutes {
             return null;
         }
         String m = method == null ? "" : method.trim().toUpperCase(Locale.ROOT);
+        boolean mutating = !"GET".equals(m) && !"HEAD".equals(m) && !"OPTIONS".equals(m);
+        String rawAction = null;
         if ("POST".equals(m) && "/rpc".equals(path)) {
-            return optStr(body, "method");
+            rawAction = optStr(body, "method");
+        } else if ("POST".equals(m) && "/remote/config".equals(path)) {
+            rawAction = "remote.config";
+        } else if ("POST".equals(m) && "/remote/pair/create".equals(path)) {
+            rawAction = "remote.pair.create";
+        } else if ("POST".equals(m) && "/remote/devices/revoke".equals(path)) {
+            rawAction = "remote.devices.revoke";
+        } else if ("POST".equals(m) && "/shutdown".equals(path)) {
+            rawAction = "daemon.shutdown";
+        } else if ("POST".equals(m) && "/session/approve".equals(path)) {
+            rawAction = "session.approve";
+        } else if ("POST".equals(m) && "/session/approvalMode".equals(path)) {
+            rawAction = "session.setApprovalMode";
+        } else if ("POST".equals(m) && "/settings".equals(path)) {
+            rawAction = "settings.update";
+        } else if ("POST".equals(m) && "/config/provider".equals(path)) {
+            rawAction = "config.saveProvider";
+        } else if ("POST".equals(m) && "/plugins/registries".equals(path)) {
+            rawAction = "plugins.registries";
+        } else if ("POST".equals(m) && "/plugins/install".equals(path)) {
+            rawAction = "plugins.install";
+        } else if ("POST".equals(m) && "/plugins/toggle".equals(path)) {
+            rawAction = "plugins.toggle";
+        } else if ("POST".equals(m) && "/plugins/reload".equals(path)) {
+            rawAction = "plugins.reload";
+        } else if ("POST".equals(m) && "/plugins/update".equals(path)) {
+            rawAction = "plugins.update";
+        } else if ("POST".equals(m) && "/plugins/remove".equals(path)) {
+            rawAction = "plugins.remove";
+        } else if ("POST".equals(m) && "/mcp/save".equals(path)) {
+            rawAction = "mcp.save";
+        } else if ("POST".equals(m) && "/mcp/delete".equals(path)) {
+            rawAction = "mcp.delete";
+        } else if ("POST".equals(m) && "/mcp/toggle".equals(path)) {
+            rawAction = "mcp.toggle";
+        } else if ("POST".equals(m) && "/mcp/mode".equals(path)) {
+            rawAction = "mcp.mode";
+        } else if ("POST".equals(m) && "/mcp/gateway/reset".equals(path)) {
+            rawAction = "mcp.gateway.reset";
+        } else if ("POST".equals(m) && ("/a2a/server/start".equals(path) || "/harness/a2a/server/start".equals(path))) {
+            rawAction = "a2a.server.start";
+        } else if ("POST".equals(m) && ("/a2a/server/stop".equals(path) || "/harness/a2a/server/stop".equals(path))) {
+            rawAction = "a2a.server.stop";
+        } else if (mutating && path.startsWith("/network/proxy/")) {
+            rawAction = "network.proxy.update";
+        } else if (mutating && path.startsWith("/mesh/")) {
+            if ("/mesh/toggle".equals(path)) rawAction = "mesh.toggle";
+            else if ("/mesh/a2a/route-policy".equals(path)) rawAction = "mesh.a2a.route_policy";
+            else rawAction = "mesh.mutate";
+        } else if (mutating && path.startsWith("/hub/")) {
+            if ("/hub/start".equals(path)) rawAction = "hub.start";
+            else if ("/hub/stop".equals(path)) rawAction = "hub.stop";
+            else rawAction = "hub.mutate";
+        } else if (mutating && path.startsWith("/workspaces/")) {
+            rawAction = "workspaces.mutate";
+        } else if ("POST".equals(m) && PATH_DELEGATIONS.equals(path)) {
+            rawAction = "harness.delegation.issue";
+        } else if ("POST".equals(m) && PATH_DELEGATIONS_REVOKE.equals(path)) {
+            rawAction = "harness.delegation.revoke";
+        } else if ("POST".equals(m) && "/harness/conflict/resolve".equals(path)) {
+            rawAction = "harness.conflict.resolve";
+        } else if ("POST".equals(m) && "/harness/evidence/record".equals(path)) {
+            rawAction = "harness.evidence.record";
+        } else if ("POST".equals(m) && "/harness/decisions/settings/update".equals(path)) {
+            rawAction = "harness.decisions.settings.update";
+        } else if ("POST".equals(m) && "/harness/decisions/providers/save".equals(path)) {
+            rawAction = "harness.decisions.providers.save";
+        } else if ("POST".equals(m) && "/harness/decisions/providers/delete".equals(path)) {
+            rawAction = "harness.decisions.providers.delete";
+        } else if ("POST".equals(m) && "/harness/host/register".equals(path)) {
+            rawAction = "harness.host.register";
+        } else if ("POST".equals(m) && "/harness/host/offline".equals(path)) {
+            rawAction = "harness.host.offline";
+        } else if ("POST".equals(m) && "/harness/center/bindings/bind".equals(path)) {
+            rawAction = "harness.center.bind";
+        } else if ("POST".equals(m) && "/harness/center/bindings/unbind".equals(path)) {
+            rawAction = "harness.center.unbind";
+        } else if ("POST".equals(m) && "/harness/schedules".equals(path)) {
+            rawAction = "harness.schedule.create";
+        } else if ("POST".equals(m) && path.startsWith("/harness/schedules/")) {
+            if (path.endsWith("/reconcile")) rawAction = "harness.schedule.reconcile";
+            else if (path.endsWith("/migrate")) rawAction = "harness.schedule.migrate";
+            else if (path.endsWith("/pause")) rawAction = "harness.schedule.pause";
+            else if (path.endsWith("/resume")) rawAction = "harness.schedule.resume";
+            else if (path.endsWith("/stop-run")) rawAction = "harness.schedule.stop_run";
+        } else if ("POST".equals(m) && path.startsWith("/harness/")) {
+            rawAction = Ai4jHttpDaemonServer.mapHarnessPostPathToRpc(path);
         }
-        if ("POST".equals(m) && "/remote/config".equals(path)) return "remote.config";
-        if ("POST".equals(m) && "/remote/pair/create".equals(path)) return "remote.pair.create";
-        if ("POST".equals(m) && "/remote/devices/revoke".equals(path)) return "remote.devices.revoke";
-        if ("POST".equals(m) && "/shutdown".equals(path)) return "daemon.shutdown";
-        if ("POST".equals(m) && "/session/approve".equals(path)) return "session.approve";
-        if ("POST".equals(m) && PATH_DELEGATIONS.equals(path)) return "harness.delegation.issue";
-        if ("POST".equals(m) && PATH_DELEGATIONS_REVOKE.equals(path)) return "harness.delegation.revoke";
-        if ("POST".equals(m) && "/harness/conflict/resolve".equals(path)) return "harness.conflict.resolve";
-        if ("POST".equals(m) && "/harness/evidence/record".equals(path)) return "harness.evidence.record";
-        if ("POST".equals(m) && "/harness/decisions/settings/update".equals(path)) return "harness.decisions.settings.update";
-        if ("POST".equals(m) && "/harness/decisions/providers/save".equals(path)) return "harness.decisions.providers.save";
-        if ("POST".equals(m) && "/harness/decisions/providers/delete".equals(path)) return "harness.decisions.providers.delete";
-        if ("POST".equals(m) && "/harness/host/register".equals(path)) return "harness.host.register";
-        if ("POST".equals(m) && "/harness/host/offline".equals(path)) return "harness.host.offline";
-        if ("POST".equals(m) && "/harness/center/bindings/bind".equals(path)) return "harness.center.bind";
-        if ("POST".equals(m) && "/harness/center/bindings/unbind".equals(path)) return "harness.center.unbind";
-        if ("POST".equals(m) && path.startsWith("/harness/schedules/")) {
-            if (path.endsWith("/reconcile")) return "harness.schedule.reconcile";
-            if (path.endsWith("/migrate")) return "harness.schedule.migrate";
-            if (path.endsWith("/pause")) return "harness.schedule.pause";
-            if (path.endsWith("/resume")) return "harness.schedule.resume";
-            if (path.endsWith("/stop-run")) return "harness.schedule.stop_run";
+        return refineSubOperationAction(rawAction, path, body);
+    }
+
+    private static String refineSubOperationAction(String rawAction, String path, ObjectNode body) {
+        if (rawAction == null) {
+            return null;
         }
-        if ("POST".equals(m) && path.startsWith("/harness/")) {
-            return Ai4jHttpDaemonServer.mapHarnessPostPathToRpc(path);
+        if ("harness.schedule.override_once".equals(rawAction)) {
+            ObjectNode params = extractActionParams(path, body);
+            String mode = optStr(params, "mode");
+            // Only runtime-invoked single-use consumption is allowed for Agent/Worker;
+            // absent mode, "grant", or any other value fails closed as human-sovereign.
+            if ("consume".equalsIgnoreCase(mode)) {
+                return "harness.schedule.override_consume";
+            }
+            return "harness.schedule.override_once";
         }
-        return null;
+        if ("harness.escalation.resolve_cross_channel".equals(rawAction)) {
+            ObjectNode params = extractActionParams(path, body);
+            String op = optStr(params, "op");
+            // Only read-only list or agent-initiated register/seed are non-sovereign;
+            // absent op, "resolve", or any other value fails closed as human-sovereign.
+            if ("list".equalsIgnoreCase(op) || "register".equalsIgnoreCase(op) || "seed".equalsIgnoreCase(op)) {
+                return "harness.escalation.read_or_register";
+            }
+            return "harness.escalation.resolve_cross_channel";
+        }
+        return rawAction;
+    }
+
+    private static ObjectNode extractActionParams(String path, ObjectNode body) {
+        if ("/rpc".equals(path)) {
+            return body == null ? null : CliJson.getObject(body, "params");
+        }
+        return body;
     }
 
     static int mapAuthErrorStatus(Throwable ex) {

