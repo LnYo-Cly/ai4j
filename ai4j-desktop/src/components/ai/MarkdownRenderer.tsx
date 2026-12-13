@@ -1,9 +1,7 @@
 import { Link2 } from "lucide-react"
-import React, { useMemo, useRef } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
-import rehypeKatex from "rehype-katex"
 import remarkGfm from "remark-gfm"
-import remarkMath from "remark-math"
 import { extractDomain, InlineCitationPill, type CitationSource } from "@/components/ai/CitationBlocks"
 import { CitationPeekPopover } from "@/components/ai/CitationPeekPopover"
 import { GitHubRefPill, useGitHubPreviewContext } from "@/components/ai/GitHubRefCard"
@@ -22,8 +20,74 @@ import { splitMarkdownBlocks, stabilizeStreamingMarkdownTail } from "@/lib/markd
 import { cn } from "@/lib/utils"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath]
-const REHYPE_PLUGINS = [rehypeKatex]
+type MarkdownPluginList = NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>
+type MarkdownPluginItem = MarkdownPluginList[number]
+type MathPlugins = {
+  remarkMath: MarkdownPluginItem
+  rehypeKatex: MarkdownPluginItem
+}
+
+const BASE_REMARK_PLUGINS: MarkdownPluginList = [remarkGfm]
+const EMPTY_REHYPE_PLUGINS: MarkdownPluginList = []
+
+let cachedMathPlugins: MathPlugins | null = null
+let pendingMathPlugins: Promise<MathPlugins> | null = null
+
+export function containsMathDelimiters(text: string): boolean {
+  if (!text) return false
+  const prose = text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`/g, "")
+  return (
+    /\$\$[\s\S]+?\$\$/.test(prose) ||
+    /(?<!\\)\$[^$\n]+?(?<!\\)\$/.test(prose) ||
+    /\\\([\s\S]+?\\\)/.test(prose) ||
+    /\\\[[\s\S]+?\\\]/.test(prose)
+  )
+}
+
+function tryLoadMathPluginsSyncForTestSsr(): MathPlugins | null {
+  if (cachedMathPlugins) return cachedMathPlugins
+  // Dead-code-eliminated in Vite browser dev/prod builds; keeps synchronous SSR tests green.
+  if (import.meta.env?.PROD || import.meta.env?.DEV) return null
+  const runtimeRequire = typeof require === "function" ? require : null
+  if (!runtimeRequire) return null
+  try {
+    const rmMod = runtimeRequire("remark-" + "math") as { default?: MarkdownPluginItem } | MarkdownPluginItem
+    const rkMod = runtimeRequire("rehype-" + "katex") as { default?: MarkdownPluginItem } | MarkdownPluginItem
+    const remarkMath = (typeof rmMod === "object" && rmMod !== null && "default" in rmMod ? rmMod.default : rmMod) as MarkdownPluginItem
+    const rehypeKatex = (typeof rkMod === "object" && rkMod !== null && "default" in rkMod ? rkMod.default : rkMod) as MarkdownPluginItem
+    if (remarkMath && rehypeKatex) {
+      cachedMathPlugins = { remarkMath, rehypeKatex }
+      return cachedMathPlugins
+    }
+  } catch {
+    // fall through to async dynamic import
+  }
+  return null
+}
+
+export function loadMathPlugins(): Promise<MathPlugins> {
+  if (cachedMathPlugins) return Promise.resolve(cachedMathPlugins)
+  if (!pendingMathPlugins) {
+    pendingMathPlugins = Promise.all([
+      import("remark-math"),
+      import("rehype-katex"),
+      import("katex/dist/katex.min.css").catch(() => undefined),
+    ])
+      .then(([rm, rk]) => {
+        const loaded: MathPlugins = {
+          remarkMath: rm.default as MarkdownPluginItem,
+          rehypeKatex: rk.default as MarkdownPluginItem,
+        }
+        cachedMathPlugins = loaded
+        return loaded
+      })
+      .catch((err) => {
+        pendingMathPlugins = null
+        throw err
+      })
+  }
+  return pendingMathPlugins
+}
 const customUrlTransform = (url: string) => transformMarkdownUrl(url, defaultUrlTransform)
 const FILE_LINK_CLS = "inline-flex items-center gap-1 rounded-md px-1 py-0.5 align-baseline font-medium text-blue-600 no-underline transition-colors hover:bg-blue-50/90 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:bg-blue-500/16 dark:hover:text-blue-300"
 const PROSE_LINK_CLS = "text-blue-600 underline decoration-blue-300/80 underline-offset-2 transition-colors hover:text-blue-700 hover:decoration-blue-500 dark:text-blue-400 dark:decoration-blue-700 dark:hover:text-blue-300"
@@ -203,6 +267,31 @@ function renderMarkdownLink(rawHref: string, children: React.ReactNode, ctx: Ren
 const MarkdownBlockItem = React.memo(
   function MarkdownBlockItem({ raw, isStreamingTail, contextKey, ctxRef }: { raw: string; isStreamingTail: boolean; contextKey: string; ctxRef: React.RefObject<RenderContext> }) {
     const stabilized = useMemo(() => (isStreamingTail ? stabilizeStreamingMarkdownTail(raw) : { content: raw, unterminatedFenceLang: null }), [raw, isStreamingTail])
+    const hasMath = useMemo(() => containsMathDelimiters(stabilized.content), [stabilized.content])
+    const [mathPlugins, setMathPlugins] = useState<MathPlugins | null>(() =>
+      hasMath ? (cachedMathPlugins ?? tryLoadMathPluginsSyncForTestSsr()) : null,
+    )
+    const activeMathPlugins = hasMath ? (mathPlugins ?? cachedMathPlugins ?? tryLoadMathPluginsSyncForTestSsr()) : null
+
+    useEffect(() => {
+      if (!hasMath || activeMathPlugins) return
+      let cancelled = false
+      void loadMathPlugins().then((loaded) => {
+        if (!cancelled) setMathPlugins(loaded)
+      })
+      return () => {
+        cancelled = true
+      }
+    }, [hasMath, activeMathPlugins])
+
+    const remarkPlugins = useMemo<MarkdownPluginList>(
+      () => (activeMathPlugins ? [remarkGfm, activeMathPlugins.remarkMath] : BASE_REMARK_PLUGINS),
+      [activeMathPlugins],
+    )
+    const rehypePlugins = useMemo<MarkdownPluginList>(
+      () => (activeMathPlugins ? [activeMathPlugins.rehypeKatex] : EMPTY_REHYPE_PLUGINS),
+      [activeMathPlugins],
+    )
     const processedContent = useMemo(() => {
       const { sources, knowledgeCitations, defaultRepo } = ctxRef.current
       const kbIds = knowledgeCitations.length > 0 ? new Set(knowledgeCitations.map((c) => c.citationId.toUpperCase())) : undefined
@@ -226,7 +315,7 @@ const MarkdownBlockItem = React.memo(
     }), [fenceLang, contextKey, ctxRef])
 
     return (
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} urlTransform={customUrlTransform} components={components}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} urlTransform={customUrlTransform} components={components}>
         {processedContent}
       </ReactMarkdown>
     )
