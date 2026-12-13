@@ -1,10 +1,11 @@
-import { Edit3, FileText, Layers, Loader2, Lock, Save, Upload, WifiOff } from "lucide-react"
+import { Edit3, FileText, GitCompare, Layers, Loader2, Lock, Save, ShieldOff, Upload, WifiOff } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import type { KnowledgeApiClient, VersionedDocumentDetail } from "@/api/knowledgeClient"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { KnowledgeDocAssetsTab } from "@/components/knowledge/KnowledgeDocAssetsTab"
+import { KnowledgeIndexStatusBadge } from "@/components/knowledge/KnowledgeIndexStatusBadge"
 import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarterChipsBar"
 import { KnowledgeUnsavedConfirmDialog } from "@/components/knowledge/KnowledgeUnsavedConfirmDialog"
 import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
@@ -57,6 +58,7 @@ export interface KnowledgeDocCanvasProps {
   onTestStarterQuestion?: (question: string) => void; onAskStarterInChat?: (question: string) => void
   onRefreshDatasets?: () => Promise<void>; onDirtyChange?: (dirty: boolean) => void
   onToast?: (msg: string) => void; onZoomImage?: (img: { src: string; name: string }) => void
+  onOpenVersionCompare?: (datasetId: string, documentId: string, pinnedVersion: number) => void
 }
 
 export function KnowledgeDocCanvas({
@@ -73,7 +75,7 @@ export function KnowledgeDocCanvas({
   connected = true, accessDenied = false, onReconnect, onRequestAccess, onOpenSearchTest,
   resolveMediaUrl, onSaveInlineNote, onOpenCreateNote, onTriggerUpload, onOpenCreateDataset,
   onOpenLinkFolder, onDropAutoCreate, onNativeLocalDrop, onJumpToWikiSource,
-  onTestStarterQuestion, onAskStarterInChat, onRefreshDatasets, onDirtyChange, onToast, onZoomImage,
+  onTestStarterQuestion, onAskStarterInChat, onRefreshDatasets, onDirtyChange, onToast, onZoomImage, onOpenVersionCompare,
 }: KnowledgeDocCanvasProps) {
   const { t } = useTranslation()
   const ime = useImeGuard()
@@ -185,7 +187,18 @@ export function KnowledgeDocCanvas({
 
   if (accessDenied) {
     return (
-      <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-4 bg-[var(--ai4j-surface-0)] p-8">
+        <div
+          role="alert"
+          data-testid="w11-revoked-403-banner"
+          className="flex w-full max-w-md items-start gap-3 rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] p-4 text-[14px] leading-relaxed text-[var(--ai4j-danger)]"
+        >
+          <ShieldOff className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex flex-col gap-1">
+            <div className="font-semibold">{t("knowledgeV3.w11.revoked.title")}</div>
+            <div className="text-[12px] text-[var(--ai4j-text-secondary)]">{t("knowledgeV3.w11.revoked.desc")}</div>
+          </div>
+        </div>
         <StructuredEmptyState kind="no-permission" testId="kb-empty-no-permission" className="w-full max-w-md" icon={<Lock className="h-5 w-5" />} title={t("knowledge.empty.noPermTitle")} description={t("knowledge.empty.noPermDesc")} primaryAction={<Button variant="primary" size="sm" data-testid="kb-empty-request-access-btn" onClick={() => onRequestAccess?.()}>{t("knowledge.empty.noPermCta")}</Button>} />
       </div>
     )
@@ -238,9 +251,27 @@ export function KnowledgeDocCanvas({
                   : document?.title || document?.sourceName || document?.documentId}
               </span>
               {activeTab !== "wiki" && (
-                <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
-                  {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
-                </span>
+                <>
+                  {(document as VersionedDocumentDetail | null)?.indexStatus && (
+                    <KnowledgeIndexStatusBadge status={(document as VersionedDocumentDetail).indexStatus!} compact />
+                  )}
+                  {document && onOpenVersionCompare && (
+                    <button
+                      type="button"
+                      data-testid="w11-citation-version-badge"
+                      title={t("knowledgeV3.w11.versionCompare.compareBtn")}
+                      aria-label={t("knowledgeV3.w11.versionCompare.compareBtn")}
+                      onClick={() => onOpenVersionCompare(dataset.id, document.documentId, (document as VersionedDocumentDetail).version ?? 1)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-surface-2)] cursor-pointer"
+                    >
+                      <GitCompare className="h-3 w-3" />
+                      <span>v{(document as VersionedDocumentDetail).version ?? 1}</span>
+                    </button>
+                  )}
+                  <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
+                    {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
+                  </span>
+                </>
               )}
             </div>
 

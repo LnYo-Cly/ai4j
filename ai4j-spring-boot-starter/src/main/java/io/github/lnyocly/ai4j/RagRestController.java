@@ -178,9 +178,7 @@ public class RagRestController {
 
     @ExceptionHandler(RagRestSecuritySupport.RagAccessDeniedException.class)
     public ResponseEntity<Map<String, Object>> handleAccessDenied(RagRestSecuritySupport.RagAccessDeniedException ex) {
-        Map<String, Object> body = new LinkedHashMap<String, Object>();
-        body.put("error", ex.getMessage() == null ? "Forbidden" : ex.getMessage());
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
+        return RagRestSecuritySupport.forbiddenResponse(ex);
     }
 
     @PostMapping("/search")
@@ -188,6 +186,7 @@ public class RagRestController {
         if (query == null) {
             throw new IllegalArgumentException("query must not be null");
         }
+        RagRestSecuritySupport.authorizeRead(webRequestAuthorizer, "search", resolveEffectiveDataset(query.getDataset()), null);
         return ragPipeline.search(applyServerAcl(query));
     }
 
@@ -196,6 +195,7 @@ public class RagRestController {
         if (request == null) {
             throw new IllegalArgumentException("request must not be null");
         }
+        RagRestSecuritySupport.authorizeRead(webRequestAuthorizer, "ask", resolveEffectiveDataset(request.getDataset()), null);
         return ragPipeline.ask(applyServerAcl(applyDefaultTopK(request)));
     }
 

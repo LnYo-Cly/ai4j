@@ -5,8 +5,11 @@ import io.github.lnyocly.ai4j.rag.RagChunk;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAsset;
 import io.github.lnyocly.ai4j.rag.pipeline.RagPipeline;
+import io.github.lnyocly.ai4j.rag.version.KnowledgeIndexStatus;
 import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
 import io.github.lnyocly.ai4j.vector.store.FilterExpression;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
 import java.io.File;
 import java.io.IOException;
@@ -16,14 +19,19 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Package-private security, ACL, and source-location validation helpers for {@link RagRestController}.
  */
 final class RagRestSecuritySupport {
+
+    static final String CODE_KNOWLEDGE_ACCESS_DENIED = "KNOWLEDGE_ACCESS_DENIED";
+    static final String CODE_CONFIRMATION_REQUIRED = "CONFIRMATION_REQUIRED";
 
     private static final String CLOUD_METADATA_IP = "169.254.169.254";
     private static final Set<String> PLAIN_TEXT_EXTENSIONS = Collections.unmodifiableSet(
@@ -35,9 +43,19 @@ final class RagRestSecuritySupport {
 
     static final class RagAccessDeniedException extends RuntimeException {
         private static final long serialVersionUID = 1L;
+        private final String code;
 
         RagAccessDeniedException(String message) {
+            this(CODE_KNOWLEDGE_ACCESS_DENIED, message);
+        }
+
+        RagAccessDeniedException(String code, String message) {
             super(message);
+            this.code = trimToNull(code) == null ? CODE_KNOWLEDGE_ACCESS_DENIED : code.trim();
+        }
+
+        String getCode() {
+            return code;
         }
     }
 
@@ -46,8 +64,61 @@ final class RagRestSecuritySupport {
                                   String dataset,
                                   String resourceId) {
         if (authorizer != null && !authorizer.canMutate(operation, trimToNull(dataset), trimToNull(resourceId))) {
-            throw new RagAccessDeniedException("Access denied for operation: " + operation);
+            throw new RagAccessDeniedException(CODE_KNOWLEDGE_ACCESS_DENIED, "Access denied for operation: " + operation);
         }
+    }
+
+    static void authorizeRead(RagWebRequestAuthorizer authorizer,
+                              String operation,
+                              String dataset,
+                              String resourceId) {
+        if (authorizer != null && !authorizer.canRead(operation, trimToNull(dataset), trimToNull(resourceId))) {
+            throw new RagAccessDeniedException(CODE_KNOWLEDGE_ACCESS_DENIED, "Knowledge access denied");
+        }
+    }
+
+    static boolean isReadAuthorized(RagWebRequestAuthorizer authorizer,
+                                    RagHarnessRbacBridge rbacBridge,
+                                    String operation,
+                                    String dataset,
+                                    String resourceId) {
+        if (authorizer != null && !authorizer.canRead(operation, trimToNull(dataset), trimToNull(resourceId))) {
+            return false;
+        }
+        return rbacBridge == null || rbacBridge.isAuthorized(operation, trimToNull(dataset), trimToNull(resourceId), false);
+    }
+
+    static void authorizeRead(RagWebRequestAuthorizer authorizer,
+                              RagHarnessRbacBridge rbacBridge,
+                              String operation,
+                              String dataset,
+                              String resourceId) {
+        if (!isReadAuthorized(authorizer, rbacBridge, operation, dataset, resourceId)) {
+            throw new RagAccessDeniedException(CODE_KNOWLEDGE_ACCESS_DENIED, "Knowledge access denied");
+        }
+    }
+
+    static void authorizeWrite(RagWebRequestAuthorizer authorizer,
+                               RagHarnessRbacBridge rbacBridge,
+                               String operation,
+                               String dataset,
+                               String resourceId) {
+        authorizeMutation(authorizer, operation, dataset, resourceId);
+        if (rbacBridge != null) {
+            rbacBridge.enforceAuthorized(operation, trimToNull(dataset), trimToNull(resourceId), true);
+        }
+    }
+
+    /**
+     * Zero-leakage HTTP 403 response containing strictly code, status, and generic error message.
+     * Guarantees no document titles, snippets, or cached excerpts are ever returned.
+     */
+    static ResponseEntity<Map<String, Object>> forbiddenResponse(RagAccessDeniedException ex) {
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("code", ex == null ? CODE_KNOWLEDGE_ACCESS_DENIED : ex.getCode());
+        body.put("status", KnowledgeIndexStatus.ACCESS_DENIED.getWireValue());
+        body.put("error", ex == null || trimToNull(ex.getMessage()) == null ? "Forbidden" : ex.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
     }
 
     /**

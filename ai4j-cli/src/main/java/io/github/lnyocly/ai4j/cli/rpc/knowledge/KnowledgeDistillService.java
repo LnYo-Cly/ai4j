@@ -118,6 +118,9 @@ public final class KnowledgeDistillService {
         resp.analyzedTurnCount = exchanges.size();
         resp.usedLlm = usedLlm;
         resp.modelUsed = usedLlm && llm != null ? llm.modelName : null;
+        resp.redactedItems = KnowledgeDistillGovernanceSupport.desensitizePreviewCandidates(candidateViews);
+        resp.autoActivateDecision = false;
+        resp.effectType = io.github.lnyocly.ai4j.rag.distill.KnowledgeDistillDesensitizer.EFFECT_TYPE_REFERENCE_ONLY;
         resp.candidates = candidateViews;
         resp.generatedAt = System.currentTimeMillis();
         return resp;
@@ -131,6 +134,9 @@ public final class KnowledgeDistillService {
         if (request.candidates == null || request.candidates.isEmpty()) {
             throw new IllegalArgumentException("At least one approved knowledge candidate is required to commit.");
         }
+        KnowledgeDistillGovernanceSupport.ResolvedDistillGovernance gov =
+                KnowledgeDistillGovernanceSupport.validateCommit(
+                        request, ds, knowledgeService.getStorage().getWorkspacePath());
 
         String approvedBy = isBlank(request.approvedBy) ? "user" : request.approvedBy.trim();
         long now = System.currentTimeMillis();
@@ -171,6 +177,9 @@ public final class KnowledgeDistillService {
             extraMeta.put("distilledAt", Long.valueOf(now));
             extraMeta.put("candidateId", candId);
             extraMeta.put(RagMetadataKeys.APPROVED_BY, approvedBy);
+            extraMeta.put("targetScope", gov.targetScope);
+            extraMeta.put("autoActivateDecision", Boolean.FALSE);
+            extraMeta.put("effectType", gov.effectType);
             if (!isBlank(sessionId)) {
                 extraMeta.put(RagMetadataKeys.SOURCE_SESSION_ID, sessionId);
             }
@@ -222,6 +231,10 @@ public final class KnowledgeDistillService {
             if (skippedUnselected > 0) {
                 KnowledgeDistillModels.DistillCommitResponse skippedResp = new KnowledgeDistillModels.DistillCommitResponse();
                 skippedResp.datasetId = ds.id;
+                skippedResp.targetScope = gov.targetScope;
+                skippedResp.autoActivateDecision = false;
+                skippedResp.decisionCreated = false;
+                skippedResp.effectType = gov.effectType;
                 skippedResp.committedCount = 0;
                 skippedResp.skippedCount = skippedUnselected;
                 skippedResp.documents = committed;
@@ -232,6 +245,10 @@ public final class KnowledgeDistillService {
 
         KnowledgeDistillModels.DistillCommitResponse resp = new KnowledgeDistillModels.DistillCommitResponse();
         resp.datasetId = ds.id;
+        resp.targetScope = gov.targetScope;
+        resp.autoActivateDecision = false;
+        resp.decisionCreated = false;
+        resp.effectType = gov.effectType;
         resp.committedCount = committed.size();
         resp.skippedCount = skippedUnselected;
         resp.documents = committed;

@@ -20,7 +20,9 @@ import {
 import { useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { handleTitlebarMouseDown, isMacTauriDesktop } from "@/components/WindowControls"
+import { KnowledgeIndexStatusBadge } from "@/components/knowledge/KnowledgeIndexStatusBadge"
 import { Tip } from "@/components/ui/tooltip"
+import type { VersionedDocumentSummary } from "@/api/knowledgeClient"
 import {
   buildDocumentFolderTree,
   canMutateDataset,
@@ -133,9 +135,10 @@ export function KnowledgeTreeSidebar({
         )
       }
 
-      const doc = node.document!
+      const doc = node.document! as VersionedDocumentSummary
       const isSelected = activeDatasetId === dataset.id && activeDocumentId === doc.documentId
       const isNote = isInlineNoteDocument(doc)
+      const isDenied = doc.indexStatus === "access_denied"
       return (
         <div
           key={doc.documentId}
@@ -157,10 +160,15 @@ export function KnowledgeTreeSidebar({
             ) : (
               <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
             )}
-            <span className="min-w-0 flex-1 truncate">{node.name}</span>
-            <span className="shrink-0 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
-              {doc.chunkCount}
-            </span>
+            <span className="min-w-0 flex-1 truncate">{isDenied ? doc.documentId : node.name}</span>
+            {doc.indexStatus && (
+              <KnowledgeIndexStatusBadge status={doc.indexStatus} compact errorMessage={doc.errorMessage} />
+            )}
+            {!isDenied && (
+              <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">
+                {doc.chunkCount}
+              </span>
+            )}
           </button>
           {writable && (
             <button

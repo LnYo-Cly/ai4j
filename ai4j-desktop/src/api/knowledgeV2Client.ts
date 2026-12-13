@@ -4,6 +4,34 @@ import { buildQuery, enc } from "./http"
 import type { KnowledgeHttpClient } from "./knowledgeClient"
 import { runCancellableSsePost } from "./knowledgeSse"
 
+export type DistillTargetScope = "PERSONAL" | "PROJECT" | "TEAM"
+
+export interface DistillRedactedItem {
+  category: string
+  originalMasked: string
+  replacement: string
+  field: string
+}
+
+export type W11DistillPreviewResponse = V2.DistillPreviewResponse & {
+  redactedItems?: DistillRedactedItem[]
+  autoActivateDecision?: boolean
+  effectType?: "REFERENCE_EVIDENCE_ONLY" | string
+}
+
+export type W11DistillCommitRequest = V2.DistillCommitRequest & {
+  targetScope?: DistillTargetScope
+  sourceScope?: string
+  confirmed?: boolean
+}
+
+export type W11DistillCommitResponse = V2.DistillCommitResponse & {
+  targetScope?: DistillTargetScope | string
+  autoActivateDecision?: boolean
+  decisionCreated?: boolean
+  effectType?: "REFERENCE_EVIDENCE_ONLY" | string
+}
+
 export class KnowledgeV2ApiClient {
   private readonly client: KnowledgeHttpClient
 
@@ -47,9 +75,9 @@ export class KnowledgeV2ApiClient {
     this.client.request("POST", `/knowledge/datasets/${enc(datasetId)}/auto-tune/${enc(runId)}/cancel`, {})
   applyAutoTune = (datasetId: string, req: V2.ApplyTuneRequest = {}): Promise<V2.ApplyTuneResponse> =>
     this.client.request("POST", `/knowledge/datasets/${enc(datasetId)}/auto-tune/apply`, req)
-  previewDistill = (req: V2.DistillPreviewRequest): Promise<V2.DistillPreviewResponse> =>
+  previewDistill = (req: V2.DistillPreviewRequest): Promise<W11DistillPreviewResponse> =>
     this.client.request("POST", "/knowledge/distill/preview", req)
-  commitDistill = (req: V2.DistillCommitRequest): Promise<V2.DistillCommitResponse> =>
+  commitDistill = (req: W11DistillCommitRequest): Promise<W11DistillCommitResponse> =>
     this.client.request("POST", "/knowledge/distill/commit", req)
   getMcpConfig = (sessionId?: string | null): Promise<V2.McpClientConfigPayload> =>
     this.client.request("GET", `/knowledge/mcp/config${buildQuery({ sessionId: sessionId?.trim() || undefined })}`)

@@ -91,6 +91,37 @@ public final class ProjectScopedMemoryProvenanceGate extends MemoryProvenanceGat
         return super.promoteQuarantined(quarantineId, promoterTrust, targetLayer, subjectKeyOverride);
     }
 
+    /**
+     * Evaluates an experience distillation commit targeting {@code targetScope} from {@code sourceScope}.
+     * When {@code forbidGlobalMemory} is enabled for the current project, promoting PROJECT/WORKSPACE
+     * experience into PERSONAL/GLOBAL scope is deterministically rejected with zero mutation.
+     */
+    public synchronized ProvenanceDecision evaluateKnowledgeDistillPromotion(String sourceScope,
+                                                                             String targetScope,
+                                                                             String candidateId) {
+        String normSource = sourceScope == null ? "" : sourceScope.trim().toUpperCase(Locale.ROOT);
+        String normTarget = targetScope == null ? "" : targetScope.trim().toUpperCase(Locale.ROOT);
+        boolean fromProject = "PROJECT".equals(normSource) || "WORKSPACE".equals(normSource);
+        boolean toGlobal = isGlobalScope(targetScope) || "PERSONAL".equals(normTarget);
+        MemoryObservation obs = MemoryObservation.builder()
+                .scopeKey(normTarget.isEmpty() ? "PROJECT" : normTarget)
+                .subjectKey(candidateId == null || candidateId.trim().isEmpty() ? "knowledge-distill" : candidateId.trim())
+                .statement("distill:" + (candidateId == null ? "candidate" : candidateId))
+                .trustLevel(TrustLevel.OWNER_DIRECT)
+                .targetLayer(MemoryTargetLayer.QUARANTINE_REFERENCE)
+                .build();
+        if (isForbidGlobalMemory() && (fromProject || normSource.isEmpty()) && toGlobal) {
+            return recordGlobalRejection(obs, REJECT_GLOBAL_REASON);
+        }
+        return ProvenanceDecision.builder()
+                .outcome(ProvenanceDecision.Outcome.ALLOWED)
+                .effectiveLayer(MemoryTargetLayer.QUARANTINE_REFERENCE)
+                .reason("Distilled knowledge accepted as reference-only evidence")
+                .compositeKey(obs.getScopeKey() + "::" + obs.getSubjectKey())
+                .observation(obs)
+                .build();
+    }
+
     public static boolean isGlobalScope(String scopeKey) {
         if (scopeKey == null) {
             return false;

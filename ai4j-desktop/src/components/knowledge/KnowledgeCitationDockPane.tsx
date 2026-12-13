@@ -4,18 +4,24 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
+  GitCompare,
   Image as ImageIcon,
   Loader2,
+  ShieldOff,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import {
+  isKnowledgeAccessDeniedError,
+  type KnowledgeApiClient,
+  type VersionedDocumentDetail,
+} from "@/api/knowledgeClient"
+import { KnowledgeVersionCompareDialog } from "@/components/knowledge/KnowledgeVersionCompareDialog"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type {
   KnowledgeCitationFocusTarget,
   KnowledgeCitationItem,
-  KnowledgeDocumentDetail,
 } from "@/types/knowledge"
 
 function citationMatchKey(item: KnowledgeCitationItem): string {
@@ -71,8 +77,10 @@ export function KnowledgeCitationDockPane({
   onZoomImage,
 }: KnowledgeCitationDockPaneProps) {
   const { t } = useTranslation()
-  const [detail, setDetail] = useState<KnowledgeDocumentDetail | null>(null)
+  const [detail, setDetail] = useState<VersionedDocumentDetail | null>(null)
   const [loading, setLoading] = useState(false)
+  const [accessRevoked, setAccessRevoked] = useState(false)
+  const [compareOpen, setCompareOpen] = useState(false)
   const highlightRef = useRef<HTMLDivElement | null>(null)
 
   const { batch, initialIndex } = useMemo(() => buildCitationBatch(target), [target])
@@ -96,20 +104,32 @@ export function KnowledgeCitationDockPane({
   }
 
   useEffect(() => {
+    setCompareOpen(false)
     if (!citation || !citation.datasetId || !citation.documentId || citation.scope === "REMOTE") {
       setDetail(null)
+      setAccessRevoked(false)
       setLoading(false)
       return
     }
     let cancelled = false
     setLoading(true)
+    setAccessRevoked(false)
     void kbClient
       .getDocumentDetail(citation.datasetId, citation.documentId)
       .then((res) => {
-        if (!cancelled) setDetail(res)
+        if (!cancelled) {
+          setAccessRevoked(false)
+          setDetail(res)
+        }
       })
-      .catch(() => {
-        if (!cancelled) setDetail(null)
+      .catch((err) => {
+        if (!cancelled) {
+          setDetail(null)
+          if (isKnowledgeAccessDeniedError(err)) {
+            kbClient.purgeCachedContent(citation.datasetId, citation.documentId)
+            setAccessRevoked(true)
+          }
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -118,6 +138,13 @@ export function KnowledgeCitationDockPane({
       cancelled = true
     }
   }, [citation, kbClient])
+
+  const pinnedVersion = useMemo(() => {
+    const raw = (citation as KnowledgeCitationItem & { documentVersion?: number } | null)?.documentVersion
+    if (typeof raw === "number" && raw >= 1) return raw
+    if (typeof detail?.version === "number" && detail.version >= 1) return detail.version
+    return 1
+  }, [citation, detail])
 
   const splitText = useMemo(() => {
     const full = detail?.normalizedContent || ""
@@ -255,12 +282,23 @@ export function KnowledgeCitationDockPane({
 
         <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
           <span>{citation.datasetName || citation.datasetId}</span>
+          <button
+            type="button"
+            data-testid="w11-citation-version-badge"
+            title={t("knowledgeV3.w11.versionCompare.compareBtn")}
+            aria-label={t("knowledgeV3.w11.versionCompare.compareBtn")}
+            onClick={() => setCompareOpen(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-surface-2)] cursor-pointer"
+          >
+            <GitCompare className="h-3 w-3" />
+            <span>v{pinnedVersion}</span>
+          </button>
           {citation.sectionTitle && <span> {citation.sectionTitle}</span>}
           {citation.pageNumber != null && (
             <span> {t("knowledge.chat.citationPage", { page: citation.pageNumber })}</span>
           )}
           {typeof citation.score === "number" && (
-            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-accent)]">
+            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] tabular-nums text-[var(--ai4j-accent)]">
               {t("knowledge.chat.citationScore", { score: citation.score.toFixed(3) })}
             </span>
           )}
@@ -268,63 +306,93 @@ export function KnowledgeCitationDockPane({
       </div>
 
       {/* Document Passage Highlight & Media Assets */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
-        {citation.mediaRefs && citation.mediaRefs.length > 0 && (
-          <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
-              <ImageIcon className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
-              <span>
-                {t("knowledge.canvas.imagesHeading", { count: citation.mediaRefs.length })}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 gap-2">
-              {citation.mediaRefs.map((ref) => {
-                const src = kbClient.resolveMediaUrl(ref.url || ref.thumbnailUrl || "")
-                const label = ref.caption || ref.assetId
-                return (
-                  <button
-                    key={ref.assetId}
-                    type="button"
-                    onClick={() => src && onZoomImage?.({ src, name: label })}
-                    className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2 text-left cursor-zoom-in"
-                  >
-                    {src && <img src={src} alt={label} className="mx-auto max-h-56 object-contain" />}
-                    <div className="mt-1.5 text-[12px] text-[var(--ai4j-text-muted)]">{label}</div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="flex items-center justify-center py-8 text-[12px] text-[var(--ai4j-text-muted)]">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
-            <span>{t("common.loading")}</span>
-          </div>
-        ) : splitText ? (
-          <div className="whitespace-pre-wrap break-words rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]">
-            {splitText.before}
-            {splitText.match && (
-              <div
-                ref={highlightRef}
-                data-testid="kb-dock-highlighted-passage"
-                className="my-2 rounded-lg border-l-[3px] border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-2 text-[var(--ai4j-text-primary)]"
-              >
-                <div className="mb-1 text-[12px] font-medium text-[var(--ai4j-accent)]">
-                  {t("knowledge.chat.citationHighlightBadge")} {citation.citationId}
-                </div>
-                {splitText.match}
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+        {accessRevoked ? (
+          <div
+            role="alert"
+            data-testid="w11-revoked-403-banner"
+            className="flex items-start gap-3 rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] p-4 text-[14px] leading-relaxed text-[var(--ai4j-danger)]"
+          >
+            <ShieldOff className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="flex flex-col gap-1">
+              <div className="font-semibold">{t("knowledgeV3.w11.revoked.title")}</div>
+              <div className="text-[12px] text-[var(--ai4j-text-secondary)]">
+                {t("knowledgeV3.w11.revoked.desc")}
               </div>
-            )}
-            {splitText.after}
+            </div>
           </div>
         ) : (
-          <div className="rounded-xl border-l-[3px] border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] p-3.5 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]">
-            {citation.snippet || t("common.empty")}
-          </div>
+          <>
+            {citation.mediaRefs && citation.mediaRefs.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-secondary)]">
+                  <ImageIcon className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                  <span>
+                    {t("knowledge.canvas.imagesHeading", { count: citation.mediaRefs.length })}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {citation.mediaRefs.map((ref) => {
+                    const src = kbClient.resolveMediaUrl(ref.url || ref.thumbnailUrl || "")
+                    const label = ref.caption || ref.assetId
+                    return (
+                      <button
+                        key={ref.assetId}
+                        type="button"
+                        onClick={() => src && onZoomImage?.({ src, name: label })}
+                        className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2 text-left cursor-zoom-in"
+                      >
+                        {src && <img src={src} alt={label} className="mx-auto max-h-56 object-contain" />}
+                        <div className="mt-1.5 text-[12px] text-[var(--ai4j-text-muted)]">{label}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {loading ? (
+              <div className="flex items-center justify-center py-8 text-[12px] text-[var(--ai4j-text-muted)]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
+                <span>{t("common.loading")}</span>
+              </div>
+            ) : splitText ? (
+              <div className="whitespace-pre-wrap break-words rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]">
+                {splitText.before}
+                {splitText.match && (
+                  <div
+                    ref={highlightRef}
+                    data-testid="kb-dock-highlighted-passage"
+                    className="my-2 rounded-lg border-l-[3px] border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-2 text-[var(--ai4j-text-primary)]"
+                  >
+                    <div className="mb-1 text-[12px] font-medium text-[var(--ai4j-accent)]">
+                      {t("knowledge.chat.citationHighlightBadge")} {citation.citationId}
+                    </div>
+                    {splitText.match}
+                  </div>
+                )}
+                {splitText.after}
+              </div>
+            ) : (
+              <div className="rounded-xl border-l-[3px] border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] p-3.5 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]">
+                {citation.snippet || t("common.empty")}
+              </div>
+            )}
+          </>
         )}
       </div>
+
+      <KnowledgeVersionCompareDialog
+        open={compareOpen}
+        onOpenChange={setCompareOpen}
+        kbClient={kbClient}
+        datasetId={citation.datasetId}
+        documentId={citation.documentId}
+        pinnedVersion={pinnedVersion}
+        passageId={citation.chunkId ?? null}
+        highlightedSnippet={accessRevoked ? null : citation.snippet ?? null}
+        initialRevoked={accessRevoked}
+      />
     </div>
   )
 }

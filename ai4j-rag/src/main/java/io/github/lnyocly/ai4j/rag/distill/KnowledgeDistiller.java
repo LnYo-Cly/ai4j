@@ -401,6 +401,9 @@ public class KnowledgeDistiller {
         metadata.put(RagMetadataKeys.APPROVED_BY, reviewer);
         metadata.put("candidateId", candidateId);
         metadata.put("approvedAtEpochMs", candidate.getApprovedAtEpochMs());
+        // Non-Decision invariant (T19): distilled knowledge is reference evidence ONLY and NEVER auto-activates a Decision.
+        metadata.put("autoActivateDecision", Boolean.FALSE);
+        metadata.put("effectType", KnowledgeDistillDesensitizer.EFFECT_TYPE_REFERENCE_ONLY);
         if (trimToNull(candidate.getSourceSessionId()) != null) {
             metadata.put(RagMetadataKeys.SOURCE_SESSION_ID, candidate.getSourceSessionId().trim());
         }
