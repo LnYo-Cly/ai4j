@@ -9,6 +9,7 @@ import io.github.lnyocly.ai4j.agent.a2a.A2ASkill;
 import io.github.lnyocly.ai4j.agent.a2a.AgentCard;
 import io.github.lnyocly.ai4j.agent.a2a.TaskState;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.peer.A2aPayloadIntegrityGuard;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -17,6 +18,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -162,6 +164,78 @@ final class A2aRuntimeBridge {
 
         // Legacy pre-1.0 fallback (only when peer lacks A2A 1.0 JSON-RPC support)
         return invokeLegacyRootJsonRpc(runtime, baseUrl, promptText, streamEnabled, stepRecorder);
+    }
+
+    /**
+     * Sends exact frozen payload bytes with SHA-256 digest header and scoped Bearer token
+     * to a single-expert A2A service endpoint (loopback {@code 127.0.0.1}, Hub {@code /peers/a2a/*},
+     * or authenticated mesh tunnel).
+     */
+    static ObjectNode invokeFrozenExpertService(String serviceInvokeUrl,
+                                                String scopedBearerToken,
+                                                byte[] exactFrozenBytes,
+                                                String expectedDigest,
+                                                boolean meshActive) throws IOException {
+        String url = safeTrim(serviceInvokeUrl);
+        if (url == null) {
+            throw new IllegalArgumentException("serviceInvokeUrl is required");
+        }
+        if (!isPermittedExpertEndpoint(url, meshActive)) {
+            throw new IllegalArgumentException(
+                    "DIRECT_A2A_EXPOSURE_FORBIDDEN: cross-machine A2A must route via Hub /peers/a2a/* or active mesh tunnel");
+        }
+        byte[] payload = exactFrozenBytes == null ? new byte[0] : exactFrozenBytes;
+        if (!A2aPayloadIntegrityGuard.verifyPayloadDigest(payload, expectedDigest)) {
+            throw new IllegalArgumentException(
+                    A2aPayloadIntegrityGuard.ERROR_PAYLOAD_DIGEST_MISMATCH
+                            + ": expectedDigest does not match frozen payload bytes");
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(DEFAULT_CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(DEFAULT_READ_TIMEOUT_MS);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty(InboundA2aServerManager.HEADER_PAYLOAD_DIGEST, expectedDigest);
+            if (safeTrim(scopedBearerToken) != null) {
+                conn.setRequestProperty("Authorization", "Bearer " + scopedBearerToken.trim());
+            }
+            conn.setDoOutput(true);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(payload);
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String resp = readUtf8(stream);
+            if (code >= 400) {
+                throw new IOException("HTTP " + code + " from " + url + ": " + clip(resp, 300));
+            }
+            ObjectNode parsed = CliJson.parseObject(resp);
+            return parsed != null ? parsed : CliJson.newObject().put("raw", resp);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    static boolean isPermittedExpertEndpoint(String rawUrl, boolean meshActive) {
+        try {
+            URI uri = new URI(rawUrl);
+            String host = uri.getHost();
+            String path = uri.getPath() == null ? "" : uri.getPath();
+            if (A2aPayloadIntegrityGuard.isLoopbackHost(host)) {
+                return true;
+            }
+            if (path.contains("/peers/a2a/") || path.contains("/api/harness/a2a/")) {
+                return true;
+            }
+            return meshActive && host != null && (host.startsWith("10.") || host.endsWith(".mesh") || host.endsWith(".easytier"));
+        } catch (Exception ex) {
+            return false;
+        }
     }
 
     private static String invokeStandardBlocking(A2AClient client,

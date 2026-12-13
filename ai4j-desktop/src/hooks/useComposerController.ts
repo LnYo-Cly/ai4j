@@ -1,6 +1,7 @@
 import type React from "react"
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
+import type { A2aExpertServiceRecord } from "@/api/a2aDirectoryClient"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { SelectedSkillChip, SlashCmdItem } from "@/components/ai/ComposerParts"
 import type { InlineTokenComposerHandle, InlineTokenData } from "@/components/ai/InlineTokenComposer"
@@ -29,6 +30,7 @@ export interface ComposerSlashActions {
 }
 export interface UseComposerControllerParams {
   client: DesktopDaemonClient, t: TFunction, connected: boolean, session: AppSessionState, datasets: DatasetView[]
+  expertServices?: A2aExpertServiceRecord[]
   composerRef: MutableRefObject<InlineTokenComposerHandle | null>, isNearBottomRef: MutableRefObject<boolean>
   slashActionsRef: MutableRefObject<ComposerSlashActions>, ensureDatasetMounted: (datasetId: string) => Promise<void> | void
   maybeRequestNotificationPermission: () => void, showToast: (msg: string) => void
@@ -48,6 +50,39 @@ const OFFLINE_PREVIEW_REPLY =
 const findPrecedingUserTurnId = (turns: ReadonlyArray<{ id: string; role: string }>, assistantId: string): string | undefined => {
   const idx = turns.findIndex((it) => it.id === assistantId)
   return idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1].id : undefined
+}
+
+export interface ComposerExpertMentionItem {
+  group: "experts"
+  groupLabel: string
+  serviceId: string
+  name: string
+  executionHost: string
+  status: A2aExpertServiceRecord["status"]
+  shareMode: A2aExpertServiceRecord["shareMode"]
+  allowedTools: string[]
+  mentionValue: string
+}
+
+export function filterExpertMentions(
+  services: ReadonlyArray<A2aExpertServiceRecord> | undefined,
+  query: string,
+  groupLabel = "专家",
+): ComposerExpertMentionItem[] {
+  const q = query.trim().toLowerCase()
+  return (services ?? [])
+    .filter((svc) => !q || svc.name.toLowerCase().includes(q) || svc.serviceId.toLowerCase().includes(q) || `expert:${svc.serviceId.toLowerCase()}`.includes(q))
+    .map((svc) => ({
+      group: "experts",
+      groupLabel,
+      serviceId: svc.serviceId,
+      name: svc.name,
+      executionHost: svc.executionHost,
+      status: svc.status,
+      shareMode: svc.shareMode,
+      allowedTools: svc.allowedTools,
+      mentionValue: `expert:${svc.serviceId}`,
+    }))
 }
 
 const filterMcpServers = (servers: McpGatewaySnapshot["servers"] | undefined, q: string) =>
@@ -128,6 +163,7 @@ export function useComposerController(p: UseComposerControllerParams) {
   const hashMatch = useMemo(() => (slashQuery !== null || atToken !== null || !datasets.length ? null : matchHashKnowledgeTrigger(textBeforeCaret)), [textBeforeCaret, slashQuery, atToken, datasets.length])
   const hashDatasets = useMemo(() => (hashMatch !== null ? filterDatasetsByHashQuery(datasets, hashMatch.query) : []), [hashMatch, datasets])
   const atMcpResources = useMemo(() => (atToken === null ? [] : filterMcpServers(session.mcpGateway?.servers, atToken.trim().toLowerCase()).map((s) => ({ name: s.name, description: s.desc }))), [atToken, session.mcpGateway?.servers])
+  const atExperts = useMemo(() => (atToken === null ? [] : filterExpertMentions(p.expertServices, atToken, t("a2aExperts.mentionSectionExperts"))), [atToken, p.expertServices, t])
 
   useEffect(() => {
     setPopupIndex(0)
@@ -508,9 +544,12 @@ export function useComposerController(p: UseComposerControllerParams) {
   }
   const pickMentionedFile = (filePath: string) => {
     const isMcp = filePath.startsWith("mcp:")
-    composerRef.current?.insertTokenAtCaret({ id: makeId("file"), kind: isMcp ? "mcp" : "file", label: isMcp ? filePath : filePath.replace(/\\/g, "/").split("/").pop() || filePath, value: `@${filePath}`, path: isMcp ? undefined : filePath }, "@")
+    const isExpert = filePath.startsWith("expert:")
+    const label = isExpert ? filePath : isMcp ? filePath : filePath.replace(/\\/g, "/").split("/").pop() || filePath
+    composerRef.current?.insertTokenAtCaret({ id: makeId(isExpert ? "expert" : "file"), kind: isMcp || isExpert ? "mcp" : "file", label, value: `@${filePath}`, path: isMcp || isExpert ? undefined : filePath }, "@")
     setAtFiles([])
   }
+  const pickExpertMention = (expert: ComposerExpertMentionItem) => pickMentionedFile(expert.mentionValue)
   const pickSlashCommand = (item: SlashCmdItem) => {
     if (item.source === "builtin") {
       if (item.cmd.endsWith(" ")) return setComposerText(item.cmd, "end")
@@ -543,8 +582,8 @@ export function useComposerController(p: UseComposerControllerParams) {
     input, setInput, attachments, setAttachments, pastedTexts, setPastedTexts, mentionedFiles, setMentionedFiles,
     selectedSkills, setSelectedSkills, quotedSnippets, setQuotedSnippets, setTextBeforeCaret, inlineTokens, setInlineTokens,
     atFiles, setAtFiles, atLoading, popupIndex, setPopupIndex, queuedTrayExpanded, setQueuedTrayExpanded,
-    slashQuery, filteredSlashCmds, atToken, hashMatch, hashDatasets, atMcpResources, hasComposerPayload,
+    slashQuery, filteredSlashCmds, atToken, hashMatch, hashDatasets, atMcpResources, atExperts, hasComposerPayload,
     setComposerText, clearComposer, handleSend, handleFillSuggestion, handleRetrySnapshot, handleReconcileTurn, handleFilePick, ...queueAndEditActions,
-    pickKnowledgeDataset, pickMentionedFile, pickSlashCommand, handleComposerPaste,
+    pickKnowledgeDataset, pickMentionedFile, pickExpertMention, pickSlashCommand, handleComposerPaste,
   }
 }

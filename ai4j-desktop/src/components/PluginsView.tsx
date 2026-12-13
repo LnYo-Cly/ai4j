@@ -1,7 +1,15 @@
 import { Bot, Clock, Download, Lock, Play, Plus, RefreshCw, Users, WifiOff, Wrench } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import type {
+  A2aExpertGrantRecord,
+  A2aExpertServiceRecord,
+  A2aRevokeGrantResponse,
+  CreateA2aGrantRequest,
+  PublishA2aServiceRequest,
+} from "@/api/a2aDirectoryClient"
 import type { DesktopDaemonClient } from "@/api/client"
+import { ExpertSharePanel } from "@/components/a2a/ExpertSharePanel"
 import { ListRow, ModalCloseButton, ModalFooterButtons, PillTabBar, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
 import { PluginsInstalledTab } from "@/components/plugins/PluginsInstalledTab"
 import { PluginsMarketplaceTab, PluginsRegistriesTab } from "@/components/plugins/PluginsMarketTabs"
@@ -33,6 +41,14 @@ export interface PluginsViewProps {
   onSaveMcpServer?: (payload: { name?: string; type?: "stdio" | "sse" | "streamable_http"; url?: string; command?: string; args?: string[]; enabled?: boolean; json?: string }) => Promise<void>
   onDeleteMcpServer?: (server: string) => Promise<void>; onRefreshMcpGateway?: () => Promise<void>
   onDispatchPrompt?: (prompt: string) => void; onEnterCreatorMode: () => void; onToast?: (msg: string) => void
+  expertServices?: A2aExpertServiceRecord[]
+  expertGrantsByService?: Record<string, A2aExpertGrantRecord[]>
+  onPublishExpertService?: (req: PublishA2aServiceRequest) => Promise<void>
+  onPauseExpertService?: (serviceId: string) => Promise<void>
+  onOfflineExpertService?: (serviceId: string) => Promise<void>
+  onResumeExpertService?: (serviceId: string) => Promise<void>
+  onCreateExpertGrant?: (serviceId: string, req: CreateA2aGrantRequest) => Promise<void>
+  onRevokeExpertGrant?: (serviceId: string, grantId: string, reason?: string) => Promise<A2aRevokeGrantResponse | void>
 }
 
 const EMPTY_MCP = { open: false, editing: null as string | null, input: "", customOpen: false, overrideName: "", overrideTransport: "auto" as "auto" | "stdio" | "streamable_http" | "sse", error: null as string | null }
@@ -40,7 +56,7 @@ const EMPTY_SCHED = { open: false, name: "", mode: "DETECT" as "DETECT" | "REMED
 const SEARCH_KEY = { mcp: "pluginsView.search.mcpPlaceholder", automation: "capabilities.automationSearchPlaceholder", identities: "capabilities.identitiesSearchPlaceholder", market: "pluginsView.search.marketPlaceholder", registries: "pluginsView.search.registriesPlaceholder", installed: "pluginsView.search.installedPlaceholder", skills: "pluginsView.search.installedPlaceholder" } as const
 
 export function PluginsView(props: PluginsViewProps) {
-  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast } = props
+  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast, expertServices = [], expertGrantsByService = {}, onPublishExpertService, onPauseExpertService, onOfflineExpertService, onResumeExpertService, onCreateExpertGrant, onRevokeExpertGrant } = props
   const { t } = useTranslation()
   const [tab, setTab] = useState<CapabilitiesTabId>(initialTab)
   useEffect(() => { setTab(initialTab) }, [initialTab])
@@ -255,6 +271,17 @@ export function PluginsView(props: PluginsViewProps) {
                 {filtered.squads.map((sq) => <ListRow key={sq.squadRunId} title={<><Users className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span></>} sub={<p className="mt-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>} />)}
               </SectionList>
             )}
+            <ExpertSharePanel
+              services={expertServices}
+              grantsByService={expertGrantsByService}
+              busyAction={busy.main}
+              onPublishService={onPublishExpertService}
+              onPauseService={onPauseExpertService}
+              onOfflineService={onOfflineExpertService}
+              onResumeService={onResumeExpertService}
+              onCreateGrant={onCreateExpertGrant}
+              onRevokeGrant={onRevokeExpertGrant}
+            />
           </div>
         )}
         </>
