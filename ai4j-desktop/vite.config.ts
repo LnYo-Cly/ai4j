@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
+import { build as esbuildBundle } from "esbuild"
 import { defineConfig, type Plugin } from "vite"
 
 interface DaemonDiscovery {
@@ -302,8 +303,239 @@ function ai4jDaemonProxyPlugin(): Plugin {
   }
 }
 
+const CURATED_SHIKI_LANGS: ReadonlyArray<readonly [id: string, aliases: readonly string[]]> = [
+  ["javascript", ["js", "cjs", "mjs"]],
+  ["typescript", ["ts", "cts", "mts"]],
+  ["tsx", []],
+  ["jsx", []],
+  ["java", []],
+  ["python", ["py"]],
+  ["rust", ["rs"]],
+  ["go", []],
+  ["json", []],
+  ["jsonc", []],
+  ["yaml", ["yml"]],
+  ["toml", []],
+  ["markdown", ["md"]],
+  ["html", []],
+  ["css", []],
+  ["sql", []],
+  ["shellscript", ["bash", "sh", "shell", "zsh"]],
+  ["powershell", ["ps", "ps1", "pwsh"]],
+  ["docker", ["dockerfile"]],
+  ["xml", []],
+  ["diff", []],
+  ["c", []],
+  ["cpp", ["c++"]],
+  ["kotlin", ["kt", "kts"]],
+  ["swift", []],
+  ["ruby", ["rb"]],
+  ["php", []],
+  ["graphql", ["gql"]],
+  ["ini", ["properties"]],
+  ["csharp", ["c#", "cs"]],
+  ["bat", ["batch", "cmd"]],
+]
+
+const SHIKI_DIET_VIRTUAL_IDS = {
+  langs: "\0ai4j:shiki-langs",
+  themingThemes: "\0ai4j:pierre-theming-themes",
+  highlightsThemesLoader: "\0ai4j:pierre-highlights-themes-loader",
+  highlightsCore: "\0ai4j:pierre-highlights-stub",
+  oniguruma: "\0ai4j:shiki-oniguruma-stub",
+  wasm: "\0ai4j:shiki-wasm-stub",
+} as const
+
+function buildCuratedShikiLangsModule(): string {
+  const baseEntries = CURATED_SHIKI_LANGS.map(
+    ([id]) => `  ${JSON.stringify(id)}: () => import(${JSON.stringify(`@shikijs/langs/${id}`)}),`,
+  ).join("\n")
+  const aliasEntries = CURATED_SHIKI_LANGS.flatMap(([id, aliases]) =>
+    aliases.map((alias) => `  ${JSON.stringify(alias)}: bundledLanguagesBase[${JSON.stringify(id)}],`),
+  ).join("\n")
+  const infoEntries = CURATED_SHIKI_LANGS.map(
+    ([id, aliases]) =>
+      `  { id: ${JSON.stringify(id)}, name: ${JSON.stringify(id)}, aliases: ${JSON.stringify(aliases)}, import: bundledLanguagesBase[${JSON.stringify(id)}] },`,
+  ).join("\n")
+  return `export const bundledLanguagesBase = {
+${baseEntries}
+};
+export const bundledLanguagesAlias = {
+${aliasEntries}
+};
+export const bundledLanguagesInfo = [
+${infoEntries}
+];
+const knownLanguages = { ...bundledLanguagesBase, ...bundledLanguagesAlias };
+const IGNORED_KEYS = new Set([
+  "__esModule", "then", "default", "prototype", "constructor",
+  "toString", "valueOf", "toJSON", "hasOwnProperty", "isPrototypeOf",
+  "propertyIsEnumerable", "toLocaleString", "__proto__",
+]);
+const isFallbackLangKey = (prop) => typeof prop === "string" && prop.length > 0 && !IGNORED_KEYS.has(prop);
+const createPlainTextGrammarLoader = (lang) => async () => ({
+  default: [{ name: lang, scopeName: "text." + lang, patterns: [], repository: {} }],
+});
+export const bundledLanguages = new Proxy(knownLanguages, {
+  has(target, prop) {
+    return Object.prototype.hasOwnProperty.call(target, prop) || isFallbackLangKey(prop);
+  },
+  getOwnPropertyDescriptor(target, prop) {
+    if (Object.prototype.hasOwnProperty.call(target, prop)) {
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    }
+    if (!isFallbackLangKey(prop)) return undefined;
+    return { configurable: true, enumerable: true, writable: false, value: createPlainTextGrammarLoader(prop) };
+  },
+  get(target, prop, receiver) {
+    if (Object.prototype.hasOwnProperty.call(target, prop)) {
+      return Reflect.get(target, prop, receiver);
+    }
+    if (!isFallbackLangKey(prop)) return Reflect.get(target, prop, receiver);
+    return createPlainTextGrammarLoader(prop);
+  },
+});
+`
+}
+
+function buildCuratedPierreThemesModule(): string {
+  return `import { createThemeCollection } from "@pierre/theming";
+export const createTheme = (descriptor) => descriptor;
+export const shikiThemes = createThemeCollection({
+  themes: [
+    { name: "github-light", collection: "shiki", colorScheme: "light", load: () => import("@shikijs/themes/github-light") },
+    { name: "github-dark", collection: "shiki", colorScheme: "dark", load: () => import("@shikijs/themes/github-dark") },
+  ],
+});
+export const pierreThemes = createThemeCollection({
+  themes: [
+    { name: "pierre-light", collection: "pierre", colorScheme: "light", load: () => import("@pierre/theme/pierre-light") },
+    { name: "pierre-dark", collection: "pierre", colorScheme: "dark", load: () => import("@pierre/theme/pierre-dark") },
+  ],
+});
+export const themes = createThemeCollection({ themes: [pierreThemes, shikiThemes] });
+`
+}
+
+/**
+ * Restricts `@pierre/diffs` Shiki grammars and themes to Studio's curated software-engineering set
+ * and prunes unused Highlights/WASM backends, falling back gracefully to plain text for unknown languages.
+ */
+function ai4jShikiDietPlugin(): Plugin {
+  const langsCode = buildCuratedShikiLangsModule()
+  const themesCode = buildCuratedPierreThemesModule()
+  return {
+    name: "ai4j-shiki-diet",
+    enforce: "pre",
+    resolveId(source) {
+      if (source === "shiki/langs") return SHIKI_DIET_VIRTUAL_IDS.langs
+      if (source === "@pierre/theming/themes") return SHIKI_DIET_VIRTUAL_IDS.themingThemes
+      if (source === "@pierre/highlights/themes/loader") return SHIKI_DIET_VIRTUAL_IDS.highlightsThemesLoader
+      if (source === "@pierre/highlights") return SHIKI_DIET_VIRTUAL_IDS.highlightsCore
+      if (source === "shiki/engine/oniguruma") return SHIKI_DIET_VIRTUAL_IDS.oniguruma
+      if (source === "shiki/wasm") return SHIKI_DIET_VIRTUAL_IDS.wasm
+      return null
+    },
+    load(id) {
+      if (id === SHIKI_DIET_VIRTUAL_IDS.langs) return langsCode
+      if (id === SHIKI_DIET_VIRTUAL_IDS.themingThemes) return themesCode
+      if (id === SHIKI_DIET_VIRTUAL_IDS.highlightsThemesLoader) return "export const themes = {};\n"
+      if (id === SHIKI_DIET_VIRTUAL_IDS.highlightsCore) {
+        return `export const isSupportedLanguage = () => false;
+export const registerLanguages = () => {};
+export const codeToTokens = () => { throw new Error("Highlights backend is not bundled; use shiki-js."); };
+export class LiveTokenizer { constructor() { throw new Error("Highlights backend is not bundled; use shiki-js."); } }
+`
+      }
+      if (id === SHIKI_DIET_VIRTUAL_IDS.oniguruma) {
+        return `export const createOnigurumaEngine = () => { throw new Error("Oniguruma WASM backend is not bundled; use shiki-js."); };\n`
+      }
+      if (id === SHIKI_DIET_VIRTUAL_IDS.wasm) return "export default null;\n"
+      return null
+    },
+  }
+}
+
+/**
+ * Removes eager `katex.min.css` import from `src/styles.css` during Vite dev/build so KaTeX CSS
+ * is emitted as a lazy chunk loaded by `MarkdownRenderer.tsx` only when math delimiters appear,
+ * and drops legacy `.woff`/`.ttf` font fallbacks where `.woff2` is already declared (ES2022 WebViews).
+ */
+function ai4jKatexCssDietPlugin(): Plugin {
+  const stylesPath = resolve(HERE, "src/styles.css").replace(/\\/g, "/")
+  return {
+    name: "ai4j-katex-css-diet",
+    enforce: "pre",
+    transform(code, id) {
+      const normalized = id.split("?")[0].replace(/\\/g, "/")
+      if (normalized === stylesPath) {
+        const next = code.replace(/^\s*@import\s+["']katex\/dist\/katex\.min\.css["'];?\s*$/m, "")
+        return next === code ? null : { code: next, map: null }
+      }
+      if (normalized.endsWith("/katex/dist/katex.min.css")) {
+        const next = code.replace(
+          /(url\([^)]+\.woff2\)\s*format\(["']woff2["']\))(?:,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\))+/g,
+          "$1",
+        )
+        return next === code ? null : { code: next, map: null }
+      }
+      return null
+    },
+  }
+}
+
+/**
+ * Pre-expands `zhLocaleBundle.ts` and `enLocaleBundle.ts` at production build time so paired
+ * `[zh, en]` source modules never leak inactive-locale strings into the eager entry chunk.
+ */
+function ai4jLocaleSplitPlugin(): Plugin {
+  const zhPath = resolve(HERE, "src/i18n/zhLocaleBundle.ts").replace(/\\/g, "/")
+  const enPath = resolve(HERE, "src/i18n/enLocaleBundle.ts").replace(/\\/g, "/")
+  const tsconfigPath = resolve(HERE, "tsconfig.json")
+
+  async function evaluateLocaleBundle(entryPath: string, exportName: string): Promise<string> {
+    const result = await esbuildBundle({
+      entryPoints: [entryPath],
+      bundle: true,
+      write: false,
+      format: "cjs",
+      platform: "node",
+      tsconfig: tsconfigPath,
+      logLevel: "silent",
+    })
+    const compiled = result.outputFiles[0]?.text ?? ""
+    const mod: { exports: Record<string, unknown> } = { exports: {} }
+    const runner = new Function("exports", "module", compiled)
+    runner(mod.exports, mod)
+    const payload = mod.exports[exportName]
+    if (!payload || typeof payload !== "object") {
+      throw new Error(`[ai4j-locale-split] Expected object export "${exportName}" from ${entryPath}`)
+    }
+    return `export const ${exportName} = ${JSON.stringify(payload)};\n`
+  }
+
+  return {
+    name: "ai4j-locale-split",
+    apply: "build",
+    enforce: "pre",
+    async load(id) {
+      const normalized = id.split("?")[0].replace(/\\/g, "/")
+      if (normalized === zhPath) return evaluateLocaleBundle(zhPath, "zhLocaleBundle")
+      if (normalized === enPath) return evaluateLocaleBundle(enPath, "enLocaleBundle")
+      return null
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), ai4jDaemonProxyPlugin()],
+  plugins: [
+    ai4jShikiDietPlugin(),
+    ai4jKatexCssDietPlugin(),
+    ai4jLocaleSplitPlugin(),
+    react(),
+    tailwindcss(),
+    ai4jDaemonProxyPlugin(),
+  ],
   resolve: {
     alias: {
       "@": resolve(HERE, "src"),

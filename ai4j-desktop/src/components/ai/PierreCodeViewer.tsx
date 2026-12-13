@@ -4,10 +4,31 @@ import { cn } from "@/lib/utils"
 
 const LazyPierreFile = lazy(() => import("@pierre/diffs/react").then((m) => ({ default: m.File })))
 const LazyPierrePatchDiff = lazy(() => import("@pierre/diffs/react").then((m) => ({ default: m.PatchDiff })))
+
+/** Curated software-engineering Shiki languages bundled by Vite (`ai4jShikiDietPlugin`). */
+export const CURATED_PIERRE_LANGS = new Set<string>([
+  "javascript", "typescript", "tsx", "jsx", "java", "python", "rust", "go",
+  "json", "jsonc", "yaml", "toml", "markdown", "html", "css", "sql",
+  "bash", "shellscript", "powershell", "docker", "xml", "diff", "c", "cpp",
+  "kotlin", "swift", "ruby", "php", "graphql", "ini", "properties", "csharp", "bat",
+  "text",
+])
+
 const LANG_ALIAS_MAP: Record<string, string> = {
-  sh: "bash", shell: "bash", zsh: "bash", ps1: "powershell", pwsh: "powershell",
-  yml: "yaml", py: "python", js: "javascript", ts: "typescript", md: "markdown",
-  rs: "rust", kt: "kotlin", cs: "csharp", dockerfile: "docker", txt: "text", plain: "text", plaintext: "text",
+  sh: "bash", shell: "bash", zsh: "bash",
+  ps: "powershell", ps1: "powershell", psm1: "powershell", psd1: "powershell", pwsh: "powershell",
+  yml: "yaml", py: "python", pyi: "python",
+  js: "javascript", mjs: "javascript", cjs: "javascript",
+  ts: "typescript", mts: "typescript", cts: "typescript",
+  md: "markdown", rs: "rust", kt: "kotlin", kts: "kotlin",
+  cs: "csharp", "c#": "csharp",
+  "c++": "cpp", cc: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp", h: "c",
+  rb: "ruby", gql: "graphql",
+  htm: "html", cfg: "ini", conf: "ini",
+  patch: "diff",
+  batch: "bat", cmd: "bat",
+  dockerfile: "docker",
+  txt: "text", plain: "text", plaintext: "text",
 }
 
 export const PIERRE_UNSAFE_CSS = `
@@ -32,11 +53,22 @@ export function useIsDarkTheme(): boolean {
   return dark
 }
 
+function resolveCuratedLang(candidate: string): SupportedLanguages {
+  const mapped = LANG_ALIAS_MAP[candidate] || candidate
+  return (CURATED_PIERRE_LANGS.has(mapped) ? mapped : "text") as SupportedLanguages
+}
+
 export function inferPierreLang(fileName?: string, explicitLang?: string): SupportedLanguages {
   const raw = (explicitLang || "").trim().toLowerCase()
-  if (raw) return (LANG_ALIAS_MAP[raw] || raw) as SupportedLanguages
-  const ext = fileName?.split(".").pop()?.toLowerCase() || ""
-  if (fileName && ext && ext !== fileName.toLowerCase()) return (LANG_ALIAS_MAP[ext] || ext) as SupportedLanguages
+  if (raw) return resolveCuratedLang(raw)
+  if (fileName) {
+    const baseName = fileName.split(/[/\\]/).pop()?.toLowerCase() || ""
+    if (baseName === "dockerfile" || baseName.startsWith("dockerfile.")) return "docker" as SupportedLanguages
+    const dotIdx = baseName.lastIndexOf(".")
+    if (dotIdx > 0 && dotIdx < baseName.length - 1) {
+      return resolveCuratedLang(baseName.slice(dotIdx + 1))
+    }
+  }
   return "text"
 }
 
