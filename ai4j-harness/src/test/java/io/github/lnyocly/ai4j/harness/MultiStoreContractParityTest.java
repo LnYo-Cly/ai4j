@@ -13,6 +13,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -187,6 +188,126 @@ public class MultiStoreContractParityTest {
             Assert.assertEquals(32, gateway.listTasks().size());
             Assert.assertEquals(32, gateway.listExecutions().size());
             Assert.assertFalse(gateway.eventsSince(0L, 100).isEmpty());
+        }
+    }
+
+    @Test
+    public void nonIncrementalAdapterShouldEvictOnCloseAndReclaimOnGc() {
+        // 1. FileHarnessStore.close() immediately evicts adapter cache entry
+        FileHarnessStore fileStore1 = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(tempDir.resolve("evict-file-close"))
+                .harnessId("evict-1")
+                .build());
+        HarnessIncrementalStore inc1 = HarnessIncrementalAccess.of(fileStore1);
+        Assert.assertNotNull(inc1);
+        Assert.assertTrue(HarnessIncrementalAccess.isCached(fileStore1));
+        fileStore1.close();
+        Assert.assertFalse("FileHarnessStore.close() must evict adapter entry",
+                HarnessIncrementalAccess.isCached(fileStore1));
+
+        // 2. HarnessCommandGateway.close() immediately evicts adapter cache entry
+        FileHarnessStore fileStore2 = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(tempDir.resolve("evict-gateway-close"))
+                .harnessId("evict-2")
+                .build());
+        HarnessCommandGateway gateway = new HarnessCommandGateway(
+                fileStore2, HarnessContract.builder().build(), HarnessActor.human("owner-close"));
+        gateway.listTasks();
+        Assert.assertTrue(HarnessIncrementalAccess.isCached(fileStore2));
+        gateway.close();
+        Assert.assertFalse("HarnessCommandGateway.close() must evict adapter entry",
+                HarnessIncrementalAccess.isCached(fileStore2));
+
+        // 3. Unclosed custom non-incremental HarnessStore must still be GC-reclaimable (no value->key cycle)
+        HarnessStore unclosed = new SimpleMemoryHarnessStore("gc-test");
+        HarnessBlobRecord blob = HarnessBlobRecord.builder()
+                .blobId("blob-gc-1").entityType("TASK").entityId("task-gc-1")
+                .sha256("sha-gc-1").contentType("text/plain").sizeBytes(4L).build();
+        HarnessIncrementalAccess.of(unclosed).putBlob(blob);
+        Assert.assertNotNull("AdapterState must persist across repeated of() calls while store is reachable",
+                HarnessIncrementalAccess.of(unclosed).getBlob("blob-gc-1"));
+        Assert.assertTrue(HarnessIncrementalAccess.isCached(unclosed));
+
+        WeakReference<HarnessStore> weakRef = new WeakReference<HarnessStore>(unclosed);
+        unclosed = null;
+        for (int attempt = 0; attempt < 30 && weakRef.get() != null; attempt++) {
+            System.gc();
+            HarnessIncrementalAccess.cachedAdapterCount();
+            try {
+                Thread.sleep(20L);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        Assert.assertNull("Unclosed non-incremental HarnessStore must be reclaimed by GC without leaking in ADAPTERS",
+                weakRef.get());
+    }
+
+    @Test
+    public void stateWriteContextShouldSeeStagedBlobsAndAvoidPrematureBootstrapOnRollback() {
+        final boolean[] failNextUpdate = new boolean[]{false};
+        HarnessStore store = new SimpleMemoryHarnessStore("staging-test") {
+            @Override
+            public HarnessState update(HarnessStateMutation mutation) {
+                if (failNextUpdate[0]) {
+                    throw new HarnessStoreException("simulated persistence failure");
+                }
+                return super.update(mutation);
+            }
+        };
+        try {
+            HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+            // 1. Staged blobs are visible via getBlob, findBlobBySha256, and listBlobsByEntity within same tx
+            inc.inWriteTransaction(ctx -> {
+                HarnessBlobRecord staged = HarnessBlobRecord.builder()
+                        .blobId("blob-staged-1").entityType("TASK").entityId("t-1")
+                        .sha256("deadbeef01").contentType("text/plain").sizeBytes(12L).build();
+                ctx.putBlob(staged);
+                Assert.assertNotNull(ctx.getBlob("blob-staged-1"));
+                Assert.assertNotNull("findBlobBySha256 must see staged blob in same write tx",
+                        ctx.findBlobBySha256("deadbeef01"));
+                Assert.assertEquals("listBlobsByEntity must see staged blob in same write tx",
+                        1, ctx.listBlobsByEntity("TASK", "t-1").size());
+                return null;
+            });
+
+            // 2. Aborted tx does not commit staged blobs
+            try {
+                inc.inWriteTransaction(ctx -> {
+                    ctx.putBlob(HarnessBlobRecord.builder()
+                            .blobId("blob-aborted").entityType("TASK").entityId("t-1")
+                            .sha256("deadbeef02").contentType("text/plain").sizeBytes(5L).build());
+                    throw new IllegalStateException("abort");
+                });
+                Assert.fail("Expected abort exception");
+            } catch (IllegalStateException expected) {
+                // expected
+            }
+            Assert.assertNull(inc.getBlob("blob-aborted"));
+
+            // 3. Seed a READY execution directly in state (simulating pre-existing unbootstrapped READY execution),
+            //    fail the first claimNextReadyLease persistence write, then verify next claim succeeds!
+            store.update(state -> {
+                state.getExecutions().put("exe-boot-1", ExecutionRecord.builder()
+                        .executionId("exe-boot-1").taskId("task-boot-1")
+                        .status(ExecutionStatus.READY).priority(5)
+                        .createdAtEpochMs(1000L).updatedAtEpochMs(1000L).build());
+                return state;
+            });
+            failNextUpdate[0] = true;
+            try {
+                inc.claimNextReadyLease(LeaseClaimRequest.builder().workerId("w-1").build());
+                Assert.fail("Expected simulated persistence failure");
+            } catch (HarnessStoreException expected) {
+                // expected
+            }
+            failNextUpdate[0] = false;
+            ClaimedLeaseSlot claimed = inc.claimNextReadyLease(LeaseClaimRequest.builder().workerId("w-2").build());
+            Assert.assertNotNull("Rolled-back claimNextReadyLease must not lose READY execution bootstrap", claimed);
+            Assert.assertEquals("exe-boot-1", claimed.getExecutionId());
+        } finally {
+            HarnessIncrementalAccess.evict(store);
         }
     }
 
@@ -492,5 +613,29 @@ public class MultiStoreContractParityTest {
         @Override public int rebuildEntitiesFromEvents() { return delegate.rebuildEntitiesFromEvents(); }
         @Override public WriterEpochFence claimWriterEpoch(String nodeId, long expectedEpoch) { return delegate.claimWriterEpoch(nodeId, expectedEpoch); }
         @Override public WriterEpochFence currentWriterEpoch() { return delegate.currentWriterEpoch(); }
+    }
+
+    private static class SimpleMemoryHarnessStore implements HarnessStore {
+        private HarnessState state;
+
+        SimpleMemoryHarnessStore(String harnessId) {
+            this.state = HarnessState.empty(harnessId);
+            this.state.ensureCollections();
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public synchronized HarnessState load() {
+            return state.copy();
+        }
+
+        @Override
+        public synchronized HarnessState update(HarnessStateMutation mutation) {
+            HarnessState next = mutation.apply(state.copy());
+            next.ensureCollections();
+            next.setVersion(state.getVersion() + 1L);
+            this.state = next.copy();
+            return this.state.copy();
+        }
     }
 }

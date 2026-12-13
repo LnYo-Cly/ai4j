@@ -5,6 +5,7 @@ import io.github.lnyocly.ai4j.harness.StateBackedTxContexts.StateReadContext;
 import io.github.lnyocly.ai4j.harness.StateBackedTxContexts.StateWriteContext;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -26,20 +27,49 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 final class StateBackedIncrementalStore implements HarnessIncrementalStore {
 
+    /**
+     * Per-store adapter side state cached in {@link HarnessIncrementalAccess}.
+     * Holds <em>no</em> strong reference to {@link HarnessStore} or
+     * {@link StateBackedIncrementalStore} so {@link java.util.WeakHashMap} entries
+     * reclaim cleanly once the underlying store becomes unreachable.
+     */
+    static final class AdapterState {
+        final ReentrantLock txLock = new ReentrantLock();
+        final Map<String, Long> entityVersionOverrides = new HashMap<String, Long>();
+        final Map<String, HarnessBlobRecord> blobsById = new LinkedHashMap<String, HarnessBlobRecord>();
+        final Map<String, ReadySlot> readySlots = new LinkedHashMap<String, ReadySlot>();
+        final Set<String> bootstrappedReadyExecIds = new HashSet<String>();
+        volatile WriterEpochFence fallbackEpoch = new WriterEpochFence(0L, null, 0L);
+        volatile String cachedHarnessId;
+        WeakReference<StateBackedIncrementalStore> wrapperRef;
+    }
+
     private final HarnessStore delegate;
-    private final ReentrantLock txLock = new ReentrantLock();
-    private final Map<String, Long> entityVersionOverrides = new HashMap<String, Long>();
-    private final Map<String, HarnessBlobRecord> blobsById = new LinkedHashMap<String, HarnessBlobRecord>();
-    private final Map<String, ReadySlot> readySlots = new LinkedHashMap<String, ReadySlot>();
-    private final Set<String> bootstrappedReadyExecIds = new HashSet<String>();
-    private volatile WriterEpochFence fallbackEpoch = new WriterEpochFence(0L, null, 0L);
-    private volatile String cachedHarnessId;
+    private final AdapterState adapterState;
+    private final ReentrantLock txLock;
+    private final Map<String, Long> entityVersionOverrides;
+    private final Map<String, HarnessBlobRecord> blobsById;
+    private final Map<String, ReadySlot> readySlots;
+    private final Set<String> bootstrappedReadyExecIds;
 
     StateBackedIncrementalStore(HarnessStore delegate) {
+        this(delegate, new AdapterState());
+    }
+
+    StateBackedIncrementalStore(HarnessStore delegate, AdapterState adapterState) {
         if (delegate == null) {
             throw new IllegalArgumentException("HarnessStore delegate is required");
         }
+        if (adapterState == null) {
+            throw new IllegalArgumentException("AdapterState is required");
+        }
         this.delegate = delegate;
+        this.adapterState = adapterState;
+        this.txLock = adapterState.txLock;
+        this.entityVersionOverrides = adapterState.entityVersionOverrides;
+        this.blobsById = adapterState.blobsById;
+        this.readySlots = adapterState.readySlots;
+        this.bootstrappedReadyExecIds = adapterState.bootstrappedReadyExecIds;
     }
 
     @Override public String resolveTenantId() {
@@ -56,13 +86,13 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
 
     @Override
     public String getHarnessId() {
-        String id = cachedHarnessId;
+        String id = adapterState.cachedHarnessId;
         if (id != null) {
             return id;
         }
         String resolved = HarnessSupport.trimToNull(loadSnapshot().getHarnessId());
-        cachedHarnessId = resolved == null ? "default" : resolved;
-        return cachedHarnessId;
+        adapterState.cachedHarnessId = resolved == null ? "default" : resolved;
+        return adapterState.cachedHarnessId;
     }
 
     @Override
@@ -217,17 +247,12 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
 
         return inWriteTransaction(ctx -> {
             StateWriteContext wctx = (StateWriteContext) ctx;
-            bootstrapMissingReadySlots(wctx.state);
+            Map<String, ReadySlot> pendingBootstraps = computeMissingReadySlots(wctx.state);
             List<ReadySlot> candidates = new ArrayList<ReadySlot>();
-            for (ReadySlot slot : readySlots.values()) {
-                if (slot == null) continue;
-                if (scopeKey != null && !scopeKey.equals(HarnessSupport.normalizeScope(slot.scopeKey))) continue;
-                if (slot.targetNodeId != null && !slot.targetNodeId.equals(nodeId)) continue;
-                if (!tagsSatisfied(slot.requiredTags, workerTagSet)) continue;
-                ExecutionRecord exec = wctx.state.getExecutions().get(slot.executionId);
-                if (ExecutionExclusionMatcher.isExcluded(exec, nodeId, worker, actorId)) continue;
-                candidates.add(slot);
-            }
+            collectCandidateSlots(readySlots.values(), scopeKey, nodeId, worker, actorId,
+                    workerTagSet, wctx.state, candidates);
+            collectCandidateSlots(pendingBootstraps.values(), scopeKey, nodeId, worker, actorId,
+                    workerTagSet, wctx.state, candidates);
             if (candidates.isEmpty()) {
                 return null;
             }
@@ -247,7 +272,16 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
                     .fencingToken(token).acquiredAtEpochMs(now).expiresAtEpochMs(expiresAt)
                     .releasedAtEpochMs(0L).build();
             wctx.state.getLeases().put(chosen.leaseId, lease);
-            wctx.stagedReadyOps.add(() -> readySlots.remove(chosen.leaseId));
+            final Map<String, ReadySlot> committedBootstraps = pendingBootstraps;
+            wctx.stagedReadyOps.add(() -> {
+                for (ReadySlot bootstrapped : committedBootstraps.values()) {
+                    bootstrappedReadyExecIds.add(bootstrapped.executionId);
+                    if (!chosen.leaseId.equals(bootstrapped.leaseId)) {
+                        readySlots.put(bootstrapped.leaseId, bootstrapped);
+                    }
+                }
+                readySlots.remove(chosen.leaseId);
+            });
             wctx.wroteAnything = true;
             return new ClaimedLeaseSlot(chosen.leaseId, chosen.executionId, chosen.taskId, chosen.scopeKey,
                     worker, effectiveNode, chosen.targetNodeId, token,
@@ -433,12 +467,12 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
         if (expectedEpoch < 0L) throw new HarnessValidationException("expected writer epoch must be >= 0");
         txLock.lock();
         try {
-            if (fallbackEpoch.getEpoch() != expectedEpoch) {
+            if (adapterState.fallbackEpoch.getEpoch() != expectedEpoch) {
                 throw new HarnessConflictException("writer epoch mismatch: expected "
-                        + expectedEpoch + ", current " + fallbackEpoch.getEpoch());
+                        + expectedEpoch + ", current " + adapterState.fallbackEpoch.getEpoch());
             }
-            fallbackEpoch = new WriterEpochFence(expectedEpoch + 1L, holder, System.currentTimeMillis());
-            return fallbackEpoch.copy();
+            adapterState.fallbackEpoch = new WriterEpochFence(expectedEpoch + 1L, holder, System.currentTimeMillis());
+            return adapterState.fallbackEpoch.copy();
         } finally {
             txLock.unlock();
         }
@@ -448,7 +482,7 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
     public WriterEpochFence currentWriterEpoch() {
         return delegate instanceof HarnessEventStore
                 ? ((HarnessEventStore) delegate).currentWriterEpoch()
-                : fallbackEpoch.copy();
+                : adapterState.fallbackEpoch.copy();
     }
 
     @SuppressWarnings("deprecation")
@@ -461,8 +495,8 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
 
     private String resolveHarnessId(HarnessState state) {
         String id = HarnessSupport.trimToNull(state.getHarnessId());
-        if (id == null) id = cachedHarnessId != null ? cachedHarnessId : "default";
-        cachedHarnessId = id;
+        if (id == null) id = adapterState.cachedHarnessId != null ? adapterState.cachedHarnessId : "default";
+        adapterState.cachedHarnessId = id;
         return id;
     }
 
@@ -474,7 +508,7 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
         for (Runnable op : stagedReadyOps) op.run();
     }
 
-    private void bootstrapMissingReadySlots(HarnessState state) {
+    private Map<String, ReadySlot> computeMissingReadySlots(HarnessState state) {
         Set<String> activeLeaseExecs = new HashSet<String>();
         for (LeaseRecord lease : state.getLeases().values()) {
             if (lease != null && lease.getReleasedAtEpochMs() <= 0L && lease.getExecutionId() != null) {
@@ -485,6 +519,7 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
         for (ReadySlot slot : readySlots.values()) {
             if (slot != null) queuedExecs.add(slot.executionId);
         }
+        Map<String, ReadySlot> pending = new LinkedHashMap<String, ReadySlot>();
         for (ExecutionRecord exec : state.getExecutions().values()) {
             if (exec == null || !ExecutionStatus.READY.equals(exec.getStatus()) || exec.getExecutionId() == null) {
                 continue;
@@ -494,12 +529,31 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
                     || activeLeaseExecs.contains(execId)) {
                 continue;
             }
-            bootstrappedReadyExecIds.add(execId);
             String leaseId = HarnessSupport.valueOrGenerated(null, "lease_");
-            readySlots.put(leaseId, new ReadySlot(
+            pending.put(leaseId, new ReadySlot(
                     leaseId, execId, exec.getTaskId(), HarnessSupport.normalizeScope(exec.getScopeKey()),
                     HarnessSupport.trimToNull(exec.getTargetNodeId()), exec.getPriority(),
                     exec.getRequiredTags(), exec.getUpdatedAtEpochMs()));
+        }
+        return pending;
+    }
+
+    private static void collectCandidateSlots(Iterable<ReadySlot> source,
+                                              String scopeKey,
+                                              String nodeId,
+                                              String worker,
+                                              String actorId,
+                                              Set<String> workerTagSet,
+                                              HarnessState state,
+                                              List<ReadySlot> out) {
+        for (ReadySlot slot : source) {
+            if (slot == null) continue;
+            if (scopeKey != null && !scopeKey.equals(HarnessSupport.normalizeScope(slot.scopeKey))) continue;
+            if (slot.targetNodeId != null && !slot.targetNodeId.equals(nodeId)) continue;
+            if (!tagsSatisfied(slot.requiredTags, workerTagSet)) continue;
+            ExecutionRecord exec = state.getExecutions().get(slot.executionId);
+            if (ExecutionExclusionMatcher.isExcluded(exec, nodeId, worker, actorId)) continue;
+            out.add(slot);
         }
     }
 

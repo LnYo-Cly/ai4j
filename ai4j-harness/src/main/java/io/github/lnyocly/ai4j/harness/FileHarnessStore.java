@@ -65,6 +65,8 @@ public final class FileHarnessStore implements HarnessEventStore {
         }
     }
 
+    @Override public void close() { HarnessIncrementalAccess.evict(this); }
+
     @Override
     public HarnessState load() {
         jvmLock.lock();
@@ -791,7 +793,5 @@ public final class FileHarnessStore implements HarnessEventStore {
         private List<HarnessEntityRecord> entities = new ArrayList<HarnessEntityRecord>();
     }
 
-    private interface LockedOperation<T> {
-        T run() throws IOException;
-    }
+    private interface LockedOperation<T> { T run() throws IOException; }
 }

@@ -33,6 +33,7 @@ import org.junit.Assume;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.sqlite.SQLiteConfig;
 
 import javax.sql.DataSource;
 import java.io.BufferedReader;
@@ -233,6 +234,115 @@ public class SqliteToPostgresMigratorTest {
             } catch (IllegalArgumentException expected) {
                 Assert.assertTrue(expected.getMessage().contains("not both"));
             }
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    @Test
+    public void missingOrDirectorySqliteSourceShouldFailClosedWithoutCreatingFiles() throws Exception {
+        Path tempDir = Files.createTempDirectory("ai4j-sqlite-missing-src-");
+        try {
+            Path missingParent = tempDir.resolve("nonexistent-subdir");
+            Path missingDb = missingParent.resolve("typo-harness.db");
+            SqliteToPostgresMigrator sqliteMigrator = new SqliteToPostgresMigrator();
+            JdbcToPostgresMigrator jdbcMigrator = new JdbcToPostgresMigrator();
+
+            // 1. inspectFile on missing path must throw IllegalArgumentException and create nothing on disk
+            try {
+                sqliteMigrator.inspectFile(missingDb);
+                Assert.fail("Expected missing SQLite file to fail inspectFile");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("does not exist"));
+            }
+            Assert.assertFalse("Missing parent dir must not be created by inspectFile", Files.exists(missingParent));
+            Assert.assertFalse("Missing db file must not be created by inspectFile", Files.exists(missingDb));
+
+            // 2. SqliteToPostgresMigrator.migrate on missing path must throw IllegalArgumentException and create nothing
+            try {
+                sqliteMigrator.migrate(missingDb, "jdbc:postgresql://127.0.0.1:5432/unused", "u", "p", true);
+                Assert.fail("Expected missing SQLite file to fail SqliteToPostgresMigrator.migrate");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("does not exist"));
+            }
+            Assert.assertFalse("Missing parent dir must not be created by migrate", Files.exists(missingParent));
+            Assert.assertFalse("Missing db file must not be created by migrate", Files.exists(missingDb));
+
+            // 3. JdbcToPostgresMigrator (--from-sqlite jdbc:sqlite:...) on missing path must fail closed
+            try {
+                jdbcMigrator.migrate(H2ToPostgresMigrationOptions.builder()
+                        .fromSqlite("jdbc:sqlite:" + missingDb.toString().replace('\\', '/'))
+                        .toPostgres("jdbc:postgresql://127.0.0.1:5432/unused")
+                        .dryRun(true)
+                        .build());
+                Assert.fail("Expected missing --from-sqlite path to fail JdbcToPostgresMigrator.migrate");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("does not exist"));
+            }
+            Assert.assertFalse("Missing parent dir must not be created by JdbcToPostgresMigrator",
+                    Files.exists(missingParent));
+            Assert.assertFalse("Missing db file must not be created by JdbcToPostgresMigrator",
+                    Files.exists(missingDb));
+
+            // 4. Directory path must be rejected for both inspectFile and migrate
+            try {
+                sqliteMigrator.inspectFile(tempDir);
+                Assert.fail("Expected directory path to fail inspectFile");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("regular file"));
+            }
+            try {
+                sqliteMigrator.migrate(tempDir, "jdbc:postgresql://127.0.0.1:5432/unused", "u", "p", true);
+                Assert.fail("Expected directory path to fail migrate");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("regular file"));
+            }
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    @Test
+    public void inspectFileShouldNotMutateNonWalSqliteJournalMode() throws Exception {
+        Path tempDir = Files.createTempDirectory("ai4j-sqlite-nonwal-inspect-");
+        try {
+            Path dbFile = tempDir.resolve("nonwal.db");
+            String rawUrl = "jdbc:sqlite:" + dbFile.toString().replace('\\', '/');
+            SQLiteConfig rawCfg = new SQLiteConfig();
+            try (Connection conn = rawCfg.createConnection(rawUrl); Statement st = conn.createStatement()) {
+                st.execute("PRAGMA journal_mode=DELETE");
+                st.execute("CREATE TABLE ai4j_harness_heads ("
+                        + "tenant_id VARCHAR(128) NOT NULL, harness_id VARCHAR(255) NOT NULL, "
+                        + "schema_version INTEGER NOT NULL DEFAULT 2, state_version BIGINT NOT NULL DEFAULT 0, "
+                        + "head_seq BIGINT NOT NULL DEFAULT 0, writer_epoch BIGINT NOT NULL DEFAULT 0, "
+                        + "holder_node_id VARCHAR(255), epoch_acquired_at BIGINT NOT NULL DEFAULT 0, "
+                        + "legacy_migrated_at BIGINT, updated_at BIGINT NOT NULL DEFAULT 0, "
+                        + "PRIMARY KEY (tenant_id, harness_id))");
+                st.execute("INSERT INTO ai4j_harness_heads (tenant_id, harness_id, schema_version, state_version, "
+                        + "head_seq, writer_epoch, epoch_acquired_at, updated_at) "
+                        + "VALUES ('tenant-delete', 'default', 2, 1, 0, 0, 0, 1000)");
+                try (ResultSet rs = st.executeQuery("PRAGMA journal_mode")) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals("delete", rs.getString(1).toLowerCase());
+                }
+            }
+
+            SqliteToPostgresMigrator migrator = new SqliteToPostgresMigrator();
+            JdbcToPostgresMigrator.SourceInspection inspection = migrator.inspectFile(dbFile);
+            Assert.assertEquals(HarnessSqlDialect.SQLITE, inspection.getSourceDialect());
+            Assert.assertEquals(Collections.singletonList("tenant-delete"), inspection.getTenants());
+            Assert.assertEquals(1L, inspection.getTotalRows());
+
+            // Verify journal_mode stayed DELETE and no -wal/-shm sidecars were created
+            try (Connection conn = rawCfg.createConnection(rawUrl); Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery("PRAGMA journal_mode")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertEquals("delete", rs.getString(1).toLowerCase());
+            }
+            Assert.assertFalse("WAL sidecar must not be created by inspectFile",
+                    Files.exists(tempDir.resolve("nonwal.db-wal")));
+            Assert.assertFalse("SHM sidecar must not be created by inspectFile",
+                    Files.exists(tempDir.resolve("nonwal.db-shm")));
         } finally {
             deleteRecursively(tempDir);
         }

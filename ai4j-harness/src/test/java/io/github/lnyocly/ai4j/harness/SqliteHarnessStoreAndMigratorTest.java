@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.harness;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.Assert;
 import org.junit.Test;
+import org.sqlite.SQLiteConfig;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -86,6 +87,75 @@ public class SqliteHarnessStoreAndMigratorTest {
             Assert.assertEquals("wal", maint.getJournalMode().toLowerCase());
             Assert.assertEquals(2, maint.getAutoVacuumMode());
             Assert.assertEquals(0, maint.getCheckpointBusy());
+        } finally {
+            deleteQuietly(tmpRoot);
+        }
+    }
+
+    @Test
+    public void readOnlySqliteDataSourceFailsClosedOnMissingPathAndNeverMutatesNonWalFile() throws Exception {
+        Path tmpRoot = Files.createTempDirectory("ai4j-sqlite-ro-test-");
+        Path nativeTmp = tmpRoot.resolve("native-tmp");
+        try {
+            // 1. Missing nested path must throw IllegalArgumentException and create zero directories/files
+            Path missingParent = tmpRoot.resolve("never-created-dir");
+            Path missingDb = missingParent.resolve("missing.db");
+            try {
+                SqliteHarnessDataSource.openReadOnly(missingDb, nativeTmp);
+                Assert.fail("Expected missing SQLite file to be rejected");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("does not exist"));
+            }
+            Assert.assertFalse("Missing parent directory must not be created", Files.exists(missingParent));
+            Assert.assertFalse("Missing db file must not be created", Files.exists(missingDb));
+
+            // 2. Directory path must also fail closed
+            try {
+                SqliteHarnessDataSource.openReadOnly(tmpRoot, nativeTmp);
+                Assert.fail("Expected directory path to be rejected");
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("regular file"));
+            }
+
+            // 3. Create a non-WAL (journal_mode=delete) SQLite DB and verify openReadOnly does NOT mutate it
+            Path nonWalDb = tmpRoot.resolve("plain-delete.db");
+            String rawUrl = "jdbc:sqlite:" + nonWalDb.toString().replace('\\', '/');
+            SQLiteConfig rawCfg = new SQLiteConfig();
+            try (Connection c = rawCfg.createConnection(rawUrl); Statement st = c.createStatement()) {
+                st.execute("PRAGMA journal_mode=DELETE");
+                st.execute("CREATE TABLE probe (id INTEGER PRIMARY KEY, val TEXT)");
+                st.execute("INSERT INTO probe (id, val) VALUES (1, 'ok')");
+                Assert.assertEquals("delete", queryString(st, "PRAGMA journal_mode").toLowerCase());
+            }
+
+            try (SqliteHarnessDataSource roDs = SqliteHarnessDataSource.openReadOnly(nonWalDb, nativeTmp)) {
+                Assert.assertTrue(roDs.isReadOnly());
+                try (Connection c = roDs.openReadConnection(); Statement st = c.createStatement()) {
+                    Assert.assertEquals("ok", queryString(st, "SELECT val FROM probe WHERE id = 1"));
+                    Assert.assertEquals(1, queryInt(st, "PRAGMA query_only"));
+                }
+                try {
+                    roDs.openWriteConnection();
+                    Assert.fail("Read-only DataSource must reject openWriteConnection");
+                } catch (SQLException expected) {
+                    Assert.assertTrue(expected.getMessage().contains("read-only"));
+                }
+                try {
+                    roDs.checkpointAndVacuum();
+                    Assert.fail("Read-only DataSource must reject checkpointAndVacuum");
+                } catch (HarnessStoreException expected) {
+                    Assert.assertTrue(expected.getMessage().contains("read-only"));
+                }
+            }
+
+            // Re-inspect with raw driver: journal_mode must remain DELETE and no WAL sidecars created
+            try (Connection c = rawCfg.createConnection(rawUrl); Statement st = c.createStatement()) {
+                Assert.assertEquals("delete", queryString(st, "PRAGMA journal_mode").toLowerCase());
+            }
+            Assert.assertFalse("WAL file must not be created for read-only inspection",
+                    Files.exists(tmpRoot.resolve("plain-delete.db-wal")));
+            Assert.assertFalse("SHM file must not be created for read-only inspection",
+                    Files.exists(tmpRoot.resolve("plain-delete.db-shm")));
         } finally {
             deleteQuietly(tmpRoot);
         }

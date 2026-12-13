@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  *   <li>Applies per-connection PRAGMAs on EVERY opened connection:
  *       {@code PRAGMA busy_timeout=5000}, {@code PRAGMA foreign_keys=ON}, and
  *       {@code PRAGMA synchronous=FULL}.</li>
- *   <li>Enforces single-writer serialization ({@link ReentrantLock}) with
+ *   <li>Enforces single-writer serialization ({@link Semaphore}) with
  *       {@code BEGIN IMMEDIATE} for write transactions while opening separate concurrent
  *       read connections ({@code PRAGMA query_only=ON}) so readers and writers never hit
  *       {@code SQLITE_BUSY} lock-upgrade deadlocks.</li>
@@ -70,31 +70,68 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
     private final Path nativeTmpDir;
     private final String jdbcUrl;
     private final int busyTimeoutMillis;
+    private final boolean readOnlyOnly;
     private final Semaphore writePermit = new Semaphore(1, true);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private volatile PrintWriter logWriter;
     private volatile int loginTimeoutSeconds;
 
     public SqliteHarnessDataSource(Path databasePath) {
-        this(databasePath, null, DEFAULT_BUSY_TIMEOUT_MILLIS);
+        this(databasePath, null, DEFAULT_BUSY_TIMEOUT_MILLIS, false);
     }
 
     public SqliteHarnessDataSource(Path databasePath, Path nativeTmpDir) {
-        this(databasePath, nativeTmpDir, DEFAULT_BUSY_TIMEOUT_MILLIS);
+        this(databasePath, nativeTmpDir, DEFAULT_BUSY_TIMEOUT_MILLIS, false);
     }
 
     public SqliteHarnessDataSource(Path databasePath, Path nativeTmpDir, int busyTimeoutMillis) {
+        this(databasePath, nativeTmpDir, busyTimeoutMillis, false);
+    }
+
+    /**
+     * Opens an existing SQLite database file strictly read-only without creating files,
+     * creating parent directories, or mutating journal/auto-vacuum PRAGMAs on disk.
+     *
+     * @throws IllegalArgumentException if {@code databasePath} is null, missing, or not a regular file
+     */
+    public static SqliteHarnessDataSource openReadOnly(Path databasePath) {
+        return openReadOnly(databasePath, null, DEFAULT_BUSY_TIMEOUT_MILLIS);
+    }
+
+    /** Opens an existing SQLite database file strictly read-only with an explicit native tmpdir override. */
+    public static SqliteHarnessDataSource openReadOnly(Path databasePath, Path nativeTmpDir) {
+        return openReadOnly(databasePath, nativeTmpDir, DEFAULT_BUSY_TIMEOUT_MILLIS);
+    }
+
+    /** Opens an existing SQLite database file strictly read-only with explicit native tmpdir and busy timeout. */
+    public static SqliteHarnessDataSource openReadOnly(Path databasePath, Path nativeTmpDir, int busyTimeoutMillis) {
+        return new SqliteHarnessDataSource(databasePath, nativeTmpDir, busyTimeoutMillis, true);
+    }
+
+    private SqliteHarnessDataSource(Path databasePath,
+                                    Path nativeTmpDir,
+                                    int busyTimeoutMillis,
+                                    boolean readOnlyOnly) {
         if (databasePath == null) {
             throw new IllegalArgumentException("SQLite database path is required");
         }
         this.databasePath = databasePath.toAbsolutePath().normalize();
         this.nativeTmpDir = resolveNativeTmpDir(nativeTmpDir);
         this.busyTimeoutMillis = busyTimeoutMillis <= 0 ? DEFAULT_BUSY_TIMEOUT_MILLIS : busyTimeoutMillis;
+        this.readOnlyOnly = readOnlyOnly;
         this.jdbcUrl = "jdbc:sqlite:" + this.databasePath.toString().replace('\\', '/');
 
-        configureNativeTmpDir(this.nativeTmpDir);
-        ensureParentDirectory(this.databasePath);
-        initializeDatabasePragmas();
+        if (readOnlyOnly) {
+            if (!Files.isRegularFile(this.databasePath)) {
+                throw new IllegalArgumentException(
+                        "SQLite database file does not exist or is not a regular file: " + this.databasePath);
+            }
+            configureNativeTmpDir(this.nativeTmpDir);
+        } else {
+            configureNativeTmpDir(this.nativeTmpDir);
+            ensureParentDirectory(this.databasePath);
+            initializeDatabasePragmas();
+        }
     }
 
     /** Returns the default SQLite native library extraction directory ({@code ~/.ai4j/native}). */
@@ -144,6 +181,10 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
         return closed.get();
     }
 
+    public boolean isReadOnly() {
+        return readOnlyOnly;
+    }
+
     /**
      * Opens a concurrent read connection with all mandatory per-connection PRAGMAs
      * ({@code busy_timeout}, {@code foreign_keys=ON}, {@code synchronous=FULL}, {@code query_only=ON})
@@ -161,20 +202,21 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
      */
     public Connection openWriteConnection() throws SQLException {
         ensureOpen();
+        ensureWritable();
         writePermit.acquireUninterruptibly();
         Connection raw = null;
+        boolean handedOff = false;
         try {
             ensureOpen();
             raw = openConfiguredConnection(SQLiteConfig.TransactionMode.IMMEDIATE, false);
-            return wrapSerializedWriteConnection(raw);
-        } catch (SQLException error) {
-            closeQuietly(raw);
-            writePermit.release();
-            throw error;
-        } catch (RuntimeException error) {
-            closeQuietly(raw);
-            writePermit.release();
-            throw error;
+            Connection wrapped = wrapSerializedWriteConnection(raw);
+            handedOff = true;
+            return wrapped;
+        } finally {
+            if (!handedOff) {
+                closeQuietly(raw);
+                writePermit.release();
+            }
         }
     }
 
@@ -184,6 +226,9 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
      */
     public MaintenanceReport checkpointAndVacuum() {
         ensureOpenUnchecked();
+        if (readOnlyOnly) {
+            throw new HarnessStoreException("SqliteHarnessDataSource is opened read-only: " + databasePath);
+        }
         writePermit.acquireUninterruptibly();
         try (Connection conn = openConfiguredConnection(SQLiteConfig.TransactionMode.IMMEDIATE, false);
              Statement st = conn.createStatement()) {
@@ -211,6 +256,9 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
     @Override
     public Connection getConnection() throws SQLException {
         ensureOpen();
+        if (readOnlyOnly) {
+            return openReadConnection();
+        }
         return openConfiguredConnection(SQLiteConfig.TransactionMode.IMMEDIATE, false);
     }
 
@@ -284,29 +332,41 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
 
     private Connection openConfiguredConnection(SQLiteConfig.TransactionMode txMode,
                                                 boolean readOnly) throws SQLException {
-        Connection conn = openRawConnection(txMode);
+        boolean sqlReadOnly = readOnly && readOnlyOnly;
+        Connection conn = openRawConnection(txMode, sqlReadOnly);
+        boolean ok = false;
         try (Statement st = conn.createStatement()) {
             applyBusyTimeout(conn, st);
             st.execute(PRAGMA_FOREIGN_KEYS_ON);
-            st.execute(PRAGMA_SYNCHRONOUS_FULL);
+            if (!sqlReadOnly) {
+                st.execute(PRAGMA_SYNCHRONOUS_FULL);
+            }
             if (readOnly) {
                 st.execute(PRAGMA_QUERY_ONLY_ON);
             }
+            ok = true;
             return conn;
-        } catch (SQLException error) {
-            closeQuietly(conn);
-            throw error;
-        } catch (RuntimeException error) {
-            closeQuietly(conn);
-            throw error;
+        } finally {
+            if (!ok) {
+                closeQuietly(conn);
+            }
         }
     }
 
     private Connection openRawConnection(SQLiteConfig.TransactionMode txMode) throws SQLException {
+        return openRawConnection(txMode, false);
+    }
+
+    private Connection openRawConnection(SQLiteConfig.TransactionMode txMode,
+                                         boolean sqlReadOnly) throws SQLException {
         SQLiteConfig config = new SQLiteConfig();
         config.setBusyTimeout(busyTimeoutMillis);
         config.enforceForeignKeys(true);
-        config.setSynchronous(SQLiteConfig.SynchronousMode.FULL);
+        if (sqlReadOnly) {
+            config.setReadOnly(true);
+        } else {
+            config.setSynchronous(SQLiteConfig.SynchronousMode.FULL);
+        }
         config.setTransactionMode(txMode);
         return config.createConnection(jdbcUrl);
     }
@@ -367,6 +427,12 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
     private void ensureOpen() throws SQLException {
         if (closed.get()) {
             throw new SQLException("SqliteHarnessDataSource is closed: " + databasePath);
+        }
+    }
+
+    private void ensureWritable() throws SQLException {
+        if (readOnlyOnly) {
+            throw new SQLException("SqliteHarnessDataSource is opened read-only: " + databasePath);
         }
     }
 
