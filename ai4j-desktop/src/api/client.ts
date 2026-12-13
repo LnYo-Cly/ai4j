@@ -5,7 +5,7 @@ import type { StartInboundA2aRequest } from "./a2aClient"
 import {
   DEVICE_TOKEN_STORAGE_KEY, buildQuery, drainSseBuffer, enc, extractErrorMessage,
   normalizeBaseUrl, readStoredDeviceToken, readWindowBootstrap, requestJson,
-  writeStoredDeviceToken, type QueryParams,
+  writeStoredDeviceToken, type DaemonAuthMode, type QueryParams,
 } from "./http"
 import { consumeSseResponseBody } from "./knowledgeSse"
 import type { CreateHarnessScheduleInput } from "./scheduleTypes"
@@ -31,20 +31,41 @@ const EMPTY_REMOTE_STATUS: T.RemoteAccessStatus = {
   enabled: false, bindHost: "127.0.0.1", port: 0, lanUrls: [], allowedHosts: [], pairingActive: false, pairedDeviceCount: 0,
 }
 
+interface ClientSecretSlot { current: string; defaultToken: string }
+const clientSecretVault = new WeakMap<DesktopDaemonClient, ClientSecretSlot>()
+
 export class DesktopDaemonClient {
   private baseUrl: string
-  private token: string
   private workspace: string | null
   private defaultBaseUrl: string
-  private defaultToken: string
+  private authMode: DaemonAuthMode
 
   constructor(baseUrl?: string, token?: string, workspace?: string | null) {
     const boot = readWindowBootstrap()
     this.defaultBaseUrl = normalizeBaseUrl(baseUrl ?? boot.baseUrl, "/api")
-    this.defaultToken = token ?? boot.token ?? readStoredDeviceToken() ?? ""
+    const explicitToken = (token ?? "").trim()
+    const initialToken = explicitToken || readStoredDeviceToken().trim()
+    clientSecretVault.set(this, { current: initialToken, defaultToken: initialToken })
+    this.authMode = initialToken ? "bearer" : (boot.authMode ?? "cookie")
     this.baseUrl = this.defaultBaseUrl
-    this.token = this.defaultToken
     this.workspace = workspace !== undefined ? workspace : (boot.workspace ?? null)
+  }
+
+  private readSecretSlot(): ClientSecretSlot {
+    let slot = clientSecretVault.get(this)
+    if (!slot) {
+      slot = { current: "", defaultToken: "" }
+      clientSecretVault.set(this, slot)
+    }
+    return slot
+  }
+
+  private fetchCredentials(): RequestCredentials | undefined {
+    const isLocal = this.baseUrl === this.defaultBaseUrl
+    if (isLocal && this.authMode === "cookie" && !this.readSecretSlot().current) {
+      return "include"
+    }
+    return undefined
   }
 
   async ensureTauriDaemonReady(timeoutMs = 20000): Promise<string | null> {
@@ -54,14 +75,24 @@ export class DesktopDaemonClient {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       try {
-        const info = await invoke<{ url?: string; port?: number; running?: boolean; ready?: boolean }>("get_daemon_info")
+        let info: { url?: string; port?: number; running?: boolean; ready?: boolean; authToken?: string | null } | null = null
+        try {
+          info = await invoke<{ url?: string; port?: number; running?: boolean; ready?: boolean; authToken?: string | null }>("get_daemon_session_token")
+        } catch {
+          info = await invoke<{ url?: string; port?: number; running?: boolean; ready?: boolean; authToken?: string | null }>("get_daemon_info")
+        }
         const url = normalizeBaseUrl(info?.url, "")
         if (url && (info?.ready || info?.running)) {
           const isReady = info?.ready ? true : await fetch(`${url}/health`).then((r) => r.ok).catch(() => false)
           if (isReady) {
-            const isLocal = this.baseUrl === this.defaultBaseUrl
-            this.defaultBaseUrl = url
-            if (isLocal) this.baseUrl = url
+            const sessionToken = (info?.authToken ?? "").trim()
+            if (sessionToken) {
+              this.setTauriSessionAuth(url, sessionToken)
+            } else {
+              const isLocal = this.baseUrl === this.defaultBaseUrl
+              this.defaultBaseUrl = url
+              if (isLocal) this.baseUrl = url
+            }
             return url
           }
         }
@@ -71,15 +102,35 @@ export class DesktopDaemonClient {
     return null
   }
 
+  setTauriSessionAuth(url: string, token: string) {
+    const normalized = normalizeBaseUrl(url, this.defaultBaseUrl)
+    const cleaned = (token || "").trim()
+    const isLocal = this.baseUrl === this.defaultBaseUrl
+    this.defaultBaseUrl = normalized
+    const slot = this.readSecretSlot()
+    if (cleaned) {
+      slot.defaultToken = cleaned
+      this.authMode = "tauri"
+    }
+    if (isLocal) {
+      this.baseUrl = normalized
+      if (cleaned) slot.current = cleaned
+    }
+  }
+
   setDeviceToken(token: string | null) {
     writeStoredDeviceToken(token)
     const cleaned = (token || "").trim()
     const isLocal = this.baseUrl === this.defaultBaseUrl
-    this.defaultToken = cleaned || (readWindowBootstrap().token ?? "")
-    if (isLocal) this.token = this.defaultToken
+    const slot = this.readSecretSlot()
+    slot.defaultToken = cleaned
+    if (cleaned) this.authMode = "bearer"
+    else if (readWindowBootstrap().authMode === "cookie") this.authMode = "cookie"
+    if (isLocal) slot.current = slot.defaultToken
   }
 
-  getAuthToken(): string { return this.token || "" }
+  getAuthMode(): DaemonAuthMode { return this.authMode }
+  getAuthToken(): string { return this.readSecretSlot().current }
   getDeviceToken(): string { return readStoredDeviceToken() }
   hasPairedDeviceToken(): boolean { return Boolean(readStoredDeviceToken()) }
   getTarget(): { baseUrl: string; isLocal: boolean } { return { baseUrl: this.baseUrl, isLocal: this.baseUrl === this.defaultBaseUrl } }
@@ -87,23 +138,26 @@ export class DesktopDaemonClient {
   getWorkspace(): string | null { return this.workspace }
 
   setTarget(baseUrl: string | null, token?: string) {
+    const slot = this.readSecretSlot()
     if (!baseUrl || !baseUrl.trim()) {
       this.baseUrl = this.defaultBaseUrl
-      this.token = this.defaultToken
+      slot.current = slot.defaultToken
       return
     }
     this.baseUrl = normalizeBaseUrl(baseUrl)
-    this.token = token ?? ""
+    slot.current = (token ?? "").trim()
   }
 
   private headers(): Record<string, string> {
-    const h: Record<string, string> = { "Content-Type": "application/json", ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) }
+    const tok = this.readSecretSlot().current
+    const h: Record<string, string> = { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}) }
     return applyWorkspaceHeaders(h, this.workspace)
   }
 
   request<R>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<R> {
+    const credentials = this.fetchCredentials()
     return requestJson<R>(appendWorkspaceQuery(`${this.baseUrl}${path}`, this.workspace), {
-      method, headers: this.headers(), body, signal: options?.signal, retryGet: true, strictJson: true,
+      method, headers: this.headers(), body, signal: options?.signal, ...(credentials ? { credentials } : {}), retryGet: true, strictJson: true,
     })
   }
 
@@ -156,8 +210,9 @@ export class DesktopDaemonClient {
   askSideQuestion(payload: SideQuestionPayload): Promise<SideQuestionResponse> { return this.post("/session/sideQuestion", payload) }
 
   async askSideQuestionStream(payload: SideQuestionPayload, callbacks: { onDelta?: (text: string) => void }, signal?: AbortSignal): Promise<SideQuestionResponse> {
+    const credentials = this.fetchCredentials()
     const res = await fetch(appendWorkspaceQuery(`${this.baseUrl}/session/sideQuestion/stream`, this.workspace), {
-      method: "POST", headers: this.headers(), body: JSON.stringify(payload), signal,
+      method: "POST", headers: this.headers(), body: JSON.stringify(payload), ...(credentials ? { credentials } : {}), signal,
     })
     if (!res.ok) throw new Error(extractErrorMessage(await res.text().catch(() => ""), res.status))
     if (!(res.headers.get("content-type") || "").includes("text/event-stream") || !res.body) {
@@ -249,7 +304,8 @@ export class DesktopDaemonClient {
     return entryUrl.startsWith("/api/") ? `${this.baseUrl}${entryUrl.slice(4)}` : entryUrl.startsWith("/") ? `${this.baseUrl}${entryUrl}` : entryUrl
   }
   resolveRawFileUrl(filePath: string, download = false): string {
-    return `${this.baseUrl}/files/raw${buildQuery({ path: filePath, workspace: this.workspace || undefined, token: this.token || undefined, download: download ? "1" : undefined })}`
+    const tok = this.getAuthToken()
+    return `${this.baseUrl}/files/raw${buildQuery({ path: filePath, workspace: this.workspace || undefined, token: tok || undefined, download: download ? "1" : undefined })}`
   }
   setReasoning(effort: string | null): Promise<T.SessionSnapshot> { return this.post("/session/reasoning", { effort: effort ?? "off" }) }
   approve(approvalId: string, decision: "allow" | "always" | "reject"): Promise<void> { return this.post("/session/approve", { approvalId, decision }) }
@@ -382,10 +438,25 @@ export class DesktopDaemonClient {
   }
   submitHarnessTask(input: { taskId: string; completionClaim: string; verificationNotes?: string }): Promise<{ submission: unknown; task: unknown }> { return this.post("/harness/task/submit", input) }
   submitExecutionReview(input: { submissionId: string; verdict: "APPROVED" | "CHANGES_REQUESTED" | "REJECTED"; rationale?: string; findingsSummary?: string; actor?: string }): Promise<{ review: unknown }> {
-    return this.post("/harness/review/submit", input)
+    const { actor: _ignored, ...payload } = input
+    return this.post("/harness/review/submit", payload)
   }
-  signHarnessConsent(input: { submissionId: string; submissionDigest?: string; approved: boolean; rationale?: string; actor?: string }): Promise<{ consent: unknown }> { return this.post("/harness/consent/sign", input) }
-  completeHarnessTask(taskId: string, submissionId?: string, actor = "human:owner"): Promise<{ task: unknown; deliveryCertificate: T.DeliveryCertificate }> { return this.post("/harness/task/complete", { taskId, submissionId, actor }) }
+  signHarnessConsent(input: { submissionId: string; submissionDigest?: string; approved: boolean; rationale?: string; actor?: string }): Promise<{ consent: unknown }> {
+    const { actor: _ignored, ...payload } = input
+    return this.post("/harness/consent/sign", payload)
+  }
+  completeHarnessTask(taskId: string, submissionId?: string, _actor?: string): Promise<{ task: unknown; deliveryCertificate: T.DeliveryCertificate }> {
+    return this.post("/harness/task/complete", { taskId, submissionId })
+  }
+  issueHarnessDelegation(input: { runtimeSessionId: string; allowedActions: string[]; ttlMillis?: number; expiresAtEpochMs?: number; taskId?: string; executionId?: string; rationale?: string }): Promise<{ ok: boolean; tokenId: string; delegation: unknown }> {
+    return this.post("/harness/delegations", input)
+  }
+  listHarnessDelegations(runtimeSessionId?: string): Promise<{ ok: boolean; count: number; delegations: unknown[] }> {
+    return this.get("/harness/delegations", runtimeSessionId ? { runtimeSessionId } : undefined)
+  }
+  revokeHarnessDelegation(tokenId: string, reason?: string): Promise<{ ok: boolean; revoked: boolean; tokenId: string }> {
+    return this.post("/harness/delegations/revoke", { tokenId, ...(reason ? { reason } : {}) })
+  }
   getDeliveryCertificate(taskId: string, submissionId?: string): Promise<T.DeliveryCertificate> { return this.post("/harness/delivery/certificate", { taskId, submissionId }) }
   answerEscalation(input: { escalationId: string; answer?: string; selectedOption?: string; rationale?: string }): Promise<{ escalation: unknown }> { return this.post("/harness/escalation/answer", input) }
   steerExecution(executionId: string, instructions: string, expectedVersion?: number): Promise<{ steer: unknown }> { return this.post("/harness/steer", { executionId, instructions, expectedVersion }) }
@@ -433,7 +504,25 @@ export class DesktopDaemonClient {
   joinFleetEdge(input: { nodeId: string; displayName?: string; topology?: string; maxConcurrentExecutions?: number; tags?: string[] }): Promise<{ join: unknown }> { return this.post("/harness/fleet/join", input) }
   unregisterFleetNode(nodeId: string, force = false): Promise<{ unregister: unknown }> { return this.post("/harness/fleet/unregister", { nodeId, force }) }
 
-  // ---- Daemon SSE Stream ----
+  // ---- Daemon SSE Stream (Short-Lived Single-Use Ticket) ----
+  async requestSseTicket(signal?: AbortSignal): Promise<string | null> {
+    try {
+      const credentials = this.fetchCredentials()
+      const res = await fetch(appendWorkspaceQuery(`${this.baseUrl}/events/ticket`, this.workspace), {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(this.workspace ? { workspace: this.workspace } : {}),
+        ...(credentials ? { credentials } : {}),
+        signal,
+      })
+      if (!res.ok) return null
+      const parsed = (await res.json().catch(() => null)) as { ticket?: unknown } | null
+      return typeof parsed?.ticket === "string" && parsed.ticket.trim() ? parsed.ticket.trim() : null
+    } catch {
+      return null
+    }
+  }
+
   subscribeEvents(
     onEvent: (ev: SseEvent) => void,
     onError?: (err: Error) => void,
@@ -447,9 +536,15 @@ export class DesktopDaemonClient {
       let lastEventId = ""
       while (!controller.signal.aborted) {
         try {
+          const ticket = await this.requestSseTicket(controller.signal)
+          const credentials = this.fetchCredentials()
           const reqHeaders = { ...this.headers(), ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}) }
-          const qs = buildQuery({ workspace: this.workspace || undefined, token: this.token || undefined, lastEventId: lastEventId || undefined })
-          const res = await fetch(`${this.baseUrl}/event${qs}`, { headers: reqHeaders, signal: controller.signal })
+          const qs = buildQuery({ workspace: this.workspace || undefined, ticket: ticket || undefined, lastEventId: lastEventId || undefined })
+          const res = await fetch(`${this.baseUrl}/event${qs}`, {
+            headers: reqHeaders,
+            ...(credentials ? { credentials } : {}),
+            signal: controller.signal,
+          })
           if (!res.ok || !res.body) throw new Error(`SSE HTTP ${res.status}`)
           attempt = 0
           if (hadDisconnect) {

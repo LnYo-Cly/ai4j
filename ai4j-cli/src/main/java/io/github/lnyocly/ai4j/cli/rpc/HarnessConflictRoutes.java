@@ -287,6 +287,11 @@ final class HarnessConflictRoutes {
                 }
                 eventPayload.put("appliedFields", new LinkedHashMap<String, Object>(appliedFields));
                 eventPayload.put("localWorkPreserved", Boolean.valueOf(record.isLocalWorkPreserved()));
+                io.github.lnyocly.ai4j.harness.HarnessActor fallbackOwner =
+                        io.github.lnyocly.ai4j.harness.HarnessActor.owner("owner");
+                String resolvedActor = HarnessSupport.actorKey(
+                        DaemonAuthContext.resolveCurrentActor(fallbackOwner),
+                        fallbackOwner);
                 state.getEvents().add(HarnessEventRecord.builder()
                         .seq(nextSeq)
                         .eventId(HarnessSupport.valueOrGenerated(null, "evt_"))
@@ -294,7 +299,7 @@ final class HarnessConflictRoutes {
                         .entityType(taskId != null ? "TASK" : "CONFLICT")
                         .entityId(taskId != null ? taskId : conflictId)
                         .eventType("fleet.conflict_resolved")
-                        .actor("human:owner")
+                        .actor(resolvedActor)
                         .idempotencyKey("conflict-resolve:" + conflictId)
                         .timestampEpochMs(now)
                         .payload(eventPayload)

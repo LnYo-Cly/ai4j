@@ -242,12 +242,24 @@ export class DaemonBackendClient implements Ai4jBackendClient {
     throw new Error(`Timed out waiting for ai4j-cli serve ready banner${errSnippet ? `: ${errSnippet}` : ""}`)
   }
 
-  private buildEventUrl(): string {
+  private async requestSseTicket(signal?: AbortSignal): Promise<string | undefined> {
+    try {
+      const res = await loopbackFetch(`${this.url}/events/ticket`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=UTF-8", ...this.buildHeaders(this.token) },
+        body: JSON.stringify({ workspace: this.options.workspace }),
+        signal,
+      })
+      if (!res.ok) return undefined
+      const parsed = (await res.json().catch(() => null)) as { ticket?: unknown } | null
+      return typeof parsed?.ticket === "string" && parsed.ticket.trim() ? parsed.ticket.trim() : undefined
+    } catch { return undefined }
+  }
+
+  private buildEventUrl(ticket?: string): string {
     const params = new URLSearchParams()
     params.set("workspace", this.options.workspace)
-    if (this.token) {
-      params.set("token", this.token)
-    }
+    if (ticket) params.set("ticket", ticket)
     return `${this.url}/event?${params.toString()}`
   }
 
@@ -261,12 +273,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
       let hadDisconnect = false
       while (!this.disposed && !abort.signal.aborted) {
         try {
-          const eventUrl = this.buildEventUrl()
+          const ticket = await this.requestSseTicket(abort.signal)
+          const eventUrl = this.buildEventUrl(ticket)
           const res = await loopbackFetch(eventUrl, {
             method: "GET",
             headers: {
               Accept: "text/event-stream",
-              ...this.buildHeaders(this.token),
+              ...this.buildHeaders(ticket ? undefined : this.token),
             },
             signal: abort.signal,
           })
@@ -572,33 +585,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   async detectRuntimeClients(): Promise<void> { await this.requestJson("POST", "/harness/runtime/detect", {}) }
 
   async approveAndCompleteHarnessTask(taskId: string, submissionId: string, submissionDigest?: string): Promise<void> {
-    await this.requestJson("POST", "/harness/review/submit", {
-      submissionId,
-      verdict: "APPROVED",
-      rationale: "Approved from OpenTUI Harness Control Modal",
-      actor: "human:reviewer",
-    })
-    await this.requestJson("POST", "/harness/consent/sign", {
-      submissionId,
-      submissionDigest,
-      approved: true,
-      rationale: "Owner consent signed from OpenTUI",
-      actor: "human:owner",
-    })
-    await this.requestJson("POST", "/harness/task/complete", {
-      taskId,
-      submissionId,
-      actor: "human:owner",
-    })
+    await this.requestJson("POST", "/harness/review/submit", { submissionId, verdict: "APPROVED", rationale: "Approved from OpenTUI Harness Control Modal" })
+    await this.requestJson("POST", "/harness/consent/sign", { submissionId, submissionDigest, approved: true, rationale: "Owner consent signed from OpenTUI" })
+    await this.requestJson("POST", "/harness/task/complete", { taskId, submissionId })
   }
 
   async reworkHarnessSubmission(submissionId: string): Promise<void> {
-    await this.requestJson("POST", "/harness/review/submit", {
-      submissionId,
-      verdict: "CHANGES_REQUESTED",
-      rationale: "Changes requested from OpenTUI",
-      actor: "human:reviewer",
-    })
+    await this.requestJson("POST", "/harness/review/submit", { submissionId, verdict: "CHANGES_REQUESTED", rationale: "Changes requested from OpenTUI" })
   }
 
   async resolveHarnessDecision(

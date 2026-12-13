@@ -87,13 +87,13 @@ function makeMockWindow(bootstrap, initialStorage = {}) {
   }
 }
 
-test("F-01: DesktopDaemonClient.getAuthToken propagates bootstrap & remote tokens without leaking localStorage device token", async () => {
+test("F-01: DesktopDaemonClient.getAuthToken propagates private session & remote tokens without leaking localStorage device token or reading window bootstrap token", async () => {
   const origWindow = globalThis.window
   const origFetch = globalThis.fetch
   const capturedFetches = []
 
   globalThis.window = makeMockWindow(
-    { baseUrl: "http://127.0.0.1:18100/api", token: "boot-token-abc" },
+    { baseUrl: "http://127.0.0.1:18100/api", authMode: "cookie", token: "ignored-bootstrap-token" },
     { [DEVICE_TOKEN_STORAGE_KEY]: "local-device-secret-999" },
   )
   globalThis.fetch = async (url, init) => {
@@ -105,16 +105,17 @@ test("F-01: DesktopDaemonClient.getAuthToken propagates bootstrap & remote token
   }
 
   try {
-    const daemon = new DesktopDaemonClient()
+    const daemon = new DesktopDaemonClient("http://127.0.0.1:18100/api", "session-token-abc")
     daemon.setWorkspace("/repo/demo")
     const kb = new KnowledgeApiClient(daemon)
 
-    // (a) Bootstrap token flows through buildStreamHeaders and resolveMediaUrl
-    expect(daemon.getAuthToken()).toBe("boot-token-abc")
-    expect(buildStreamHeaders(daemon).Authorization).toBe("Bearer boot-token-abc")
+    // (a) Explicit/IPC session token flows through buildStreamHeaders and resolveMediaUrl (never window bootstrap token)
+    expect(daemon.getAuthToken()).toBe("session-token-abc")
+    expect(buildStreamHeaders(daemon).Authorization).toBe("Bearer session-token-abc")
     const bootAssetUrl = kb.resolveAssetUrl("kb-local", "img-1")
-    expect(bootAssetUrl).toContain("token=boot-token-abc")
+    expect(bootAssetUrl).toContain("token=session-token-abc")
     expect(bootAssetUrl).not.toContain("local-device-secret-999")
+    expect(bootAssetUrl).not.toContain("ignored-bootstrap-token")
 
     // (b) Switching to remote target with explicit remoteToken propagates ONLY remoteToken
     daemon.setTarget("https://remote-node.example/api", "remote-token-xyz")
@@ -137,9 +138,9 @@ test("F-01: DesktopDaemonClient.getAuthToken propagates bootstrap & remote token
     expect(publicAssetUrl).not.toContain("local-device-secret-999")
     expect(publicAssetUrl).not.toContain("token=")
 
-    // (d) Resetting back to local restores bootstrap default token
+    // (d) Resetting back to local restores private default session token
     daemon.setTarget(null)
-    expect(daemon.getAuthToken()).toBe("boot-token-abc")
+    expect(daemon.getAuthToken()).toBe("session-token-abc")
   } finally {
     globalThis.window = origWindow
     globalThis.fetch = origFetch

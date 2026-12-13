@@ -316,22 +316,24 @@ public class HarnessSecurityContractTest {
             }
 
             // 2b) Zombie worker omitting leaseId/fencingToken MUST NOT get live worker's lease stamped onto it!
-            try {
+            try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.worker("w-zombie"))) {
                 service.submitTask(CliJson.parseObject(
                         "{\"taskId\":\"" + taskId2 + "\",\"executionId\":\"" + exec.getExecutionId()
-                                + "\",\"completionClaim\":\"zombie submit\",\"actor\":\"worker:w-zombie\"}"));
+                                + "\",\"completionClaim\":\"zombie submit\"}"));
                 Assert.fail("zombie worker omitting leaseId must be rejected with EPOCH_FENCED");
             } catch (HarnessConflictException expected) {
                 Assert.assertEquals(HarnessLeaseCoordinator.ERROR_EPOCH_FENCED, expected.getErrorCode());
             }
 
             // 2c) Live holder succeeds with its own lease
-            Map<String, Object> okSub = service.submitTask(CliJson.parseObject(
-                    "{\"taskId\":\"" + taskId2 + "\",\"executionId\":\"" + exec.getExecutionId()
-                            + "\",\"completionClaim\":\"live submit\",\"actor\":\"worker:w-live\","
-                            + "\"leaseId\":\"" + claimed2.getLeaseId() + "\",\"fencingToken\":"
-                            + claimed2.getFencingToken() + "}"));
-            Assert.assertNotNull(okSub.get("submission"));
+            try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.worker("w-live"))) {
+                Map<String, Object> okSub = service.submitTask(CliJson.parseObject(
+                        "{\"taskId\":\"" + taskId2 + "\",\"executionId\":\"" + exec.getExecutionId()
+                                + "\",\"completionClaim\":\"live submit\","
+                                + "\"leaseId\":\"" + claimed2.getLeaseId() + "\",\"fencingToken\":"
+                                + claimed2.getFencingToken() + "}"));
+                Assert.assertNotNull(okSub.get("submission"));
+            }
         } finally {
             service.close();
         }

@@ -97,6 +97,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private final io.github.lnyocly.ai4j.cli.rpc.knowledge.SharedPersonalKnowledgeContext sharedPersonalKnowledge;
     private final WorkspaceProvisioningService workspaceProvisioner;
     private final MobileRemoteAccessService mobileRemoteAccessService;
+    private volatile java.util.function.LongSupplier authClock = System::currentTimeMillis;
+    private final DaemonSseTicketStore sseTicketStore;
+    private final DaemonAuthManager authManager;
     private final ChannelLongConnectionManager channelLongConnectionManager;
     private final Ai4jDoctorService doctorService;
     private volatile GitHubPreviewService gitHubPreviewService;
@@ -211,6 +214,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.workspaceProvisioner = new WorkspaceProvisioningService();
         Path ai4jHome = MobileRemoteAccessService.resolveDefaultAi4jHome();
         this.mobileRemoteAccessService = new MobileRemoteAccessService(ai4jHome);
+        java.util.function.LongSupplier clockRef = () -> this.authClock.getAsLong();
+        this.sseTicketStore = new DaemonSseTicketStore(clockRef);
+        this.authManager = new DaemonAuthManager(this.authToken, this.env, this.mobileRemoteAccessService, this.sseTicketStore, clockRef);
         ChannelPluginConfig channelPluginConfig = MobileRemoteAccessService.buildChannelPluginConfig(
                 this.env, ai4jHome.resolve("ambient-config.json"));
         this.channelLongConnectionManager = new ChannelLongConnectionManager(channelPluginConfig);
@@ -235,6 +241,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
     void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { this.hostLifecycleRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
+    public DaemonAuthManager getAuthManager() { return authManager; }
+    public DaemonSseTicketStore getSseTicketStore() { return sseTicketStore; }
+    public DaemonAuthManager.IssuedScopedCredential issueAgentCredential(String agentId, String runtimeSessionId, long ttlMillis) { return authManager.issueScopedCredential(io.github.lnyocly.ai4j.harness.ActorKind.AGENT, agentId, runtimeSessionId, ttlMillis); }
+    public DaemonAuthManager.IssuedScopedCredential issueWorkerCredential(String workerId, String runtimeSessionId, long ttlMillis) { return authManager.issueScopedCredential(io.github.lnyocly.ai4j.harness.ActorKind.WORKER, workerId, runtimeSessionId, ttlMillis); }
+    void setAuthClock(java.util.function.LongSupplier clock) { if (clock != null) this.authClock = clock; }
     public ChannelLongConnectionManager getChannelLongConnectionManager() { return channelLongConnectionManager; }
     public void setWebRootDir(Path dir) { this.webRootDir = dir == null ? null : dir.toAbsolutePath().normalize(); }
     public Path getWebRootDir() { return webRootDir; }
@@ -441,109 +452,58 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 }
                 return;
             }
-            if (!isAuthorized(req, socket.getInetAddress())) {
+            String preWsParam = resolveWorkspaceParam(req);
+            Path wsHint = isBlank(preWsParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(preWsParam));
+            DaemonAuthContext authCtx = authManager.authenticateRequest(
+                    req.method, req.path, req.query, req.headers, socket.getInetAddress(), wsHint, centerBindingRoutes);
+            if (authCtx == null) {
                 writeJsonError(rawOut, 401, "Unauthorized", "Missing or invalid authorization token", requestOrigin);
                 return;
             }
-
-            if (req.path.startsWith("/mesh/")) {
-                HarnessMeshRoutes.Response meshResp = meshRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
-                writeJsonResponse(rawOut, meshResp.status, meshResp.statusText, meshResp.payload, requestOrigin);
-                return;
-            }
-            if (req.path.startsWith("/hub/")) {
-                HarnessHubRoutes.Response hubResp = hubRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
-                writeJsonResponse(rawOut, hubResp.status, hubResp.statusText, hubResp.payload, requestOrigin);
-                return;
-            }
-            if (req.path.startsWith("/harness/center/")) { HarnessCenterBindingRoutes.Response cbr = centerBindingRoutes.handleHttp(req.method, req.path, req.query, parseJsonBody(req.body), Paths.get(req.headers.getOrDefault("x-ai4j-workspace", defaultWorkspace.toString()))); writeJsonResponse(rawOut, cbr.status, cbr.statusText, cbr.payload, requestOrigin); return; }
-            if (req.path.startsWith("/harness/host/") || "/harness/schedules".equals(req.path) || req.path.startsWith("/harness/schedules/")) { HarnessHostLifecycleRoutes.Response hlr = hostLifecycleRoutes.handleHttp(req.method, req.path, req.query, parseJsonBody(req.body)); writeJsonResponse(rawOut, hlr.status, hlr.statusText, hlr.payload, requestOrigin); return; }
-            if ("GET".equalsIgnoreCase(req.method) && "/remote/status".equals(req.path)) {
-                writeJsonResponse(rawOut, 200, "OK",
-                        mobileRemoteAccessService.getStatus(host, boundPort), requestOrigin);
-                return;
-            }
-            if ("POST".equalsIgnoreCase(req.method) && "/remote/config".equals(req.path)) {
-                ObjectNode cfgBody = parseJsonBody(req.body);
-                Boolean nextEnabled = null;
-                String nextPublicUrl = null;
-                List<String> nextAllowedHosts = null;
-                if (cfgBody != null) {
-                    if (cfgBody.has("enabled") && !cfgBody.get("enabled").isNull()) {
-                        nextEnabled = Boolean.valueOf(CliJson.getBooleanValue(cfgBody, "enabled"));
-                    }
-                    if (cfgBody.has("publicUrl") && !cfgBody.get("publicUrl").isNull()) {
-                        nextPublicUrl = CliJson.getString(cfgBody, "publicUrl");
-                    }
-                    if (cfgBody.has("allowedHosts") && !cfgBody.get("allowedHosts").isNull()) {
-                        nextAllowedHosts = new ArrayList<String>();
-                        JsonNode ah = cfgBody.get("allowedHosts");
-                        if (ah.isArray()) {
-                            ArrayNode arr = (ArrayNode) ah;
-                            for (int i = 0; i < arr.size(); i++) {
-                                String h = CliJson.getString(arr, i);
-                                if (!isBlank(h)) {
-                                    nextAllowedHosts.add(h.trim());
-                                }
-                            }
-                        } else if (ah.isTextual()) {
-                            for (String part : ah.asText().split("[,\\s]+")) {
-                                if (!isBlank(part)) {
-                                    nextAllowedHosts.add(part.trim());
-                                }
-                            }
-                        }
-                    }
-                }
-                writeJsonResponse(rawOut, 200, "OK",
-                        mobileRemoteAccessService.updateConfig(
-                                nextEnabled, nextPublicUrl, nextAllowedHosts, host, boundPort),
-                        requestOrigin);
-                return;
-            }
-            if ("POST".equalsIgnoreCase(req.method) && "/remote/pair/create".equals(req.path)) {
-                ObjectNode pairBody = parseJsonBody(req.body);
-                int ttlSeconds = MobileRemoteAccessService.DEFAULT_PAIRING_TTL_SECONDS;
-                String label = null;
-                if (pairBody != null) {
-                    Integer ttlObj = CliJson.getInteger(pairBody, "ttlSeconds");
-                    if (ttlObj != null) {
-                        ttlSeconds = ttlObj.intValue();
-                    }
-                    label = CliJson.getString(pairBody, "label");
-                }
-                writeJsonResponse(rawOut, 200, "OK",
-                        mobileRemoteAccessService.createPairingToken(ttlSeconds, label, boundPort),
-                        requestOrigin);
-                return;
-            }
-            if ("GET".equalsIgnoreCase(req.method) && "/remote/devices".equals(req.path)) {
-                Map<String, Object> out = new LinkedHashMap<String, Object>();
-                out.put("devices", mobileRemoteAccessService.listDevices());
-                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
-                return;
-            }
-            if ("POST".equalsIgnoreCase(req.method) && "/remote/devices/revoke".equals(req.path)) {
-                ObjectNode revokeBody = parseJsonBody(req.body);
-                String deviceId = revokeBody == null ? null : CliJson.getString(revokeBody, "deviceId");
-                if (isBlank(deviceId)) {
-                    writeJsonError(rawOut, 400, "Bad Request", "deviceId is required", requestOrigin);
+            try (DaemonAuthContext.Scope ignoredAuthScope = DaemonAuthContext.enter(authCtx)) {
+                if ("POST".equalsIgnoreCase(req.method) && "/events/ticket".equals(req.path)) {
+                    ObjectNode tb = parseJsonBody(req.body);
+                    long reqTtl = tb != null && tb.has("ttlMillis") ? tb.path("ttlMillis").asLong(0L) : (tb != null && tb.has("ttlSeconds") ? tb.path("ttlSeconds").asLong(0L) * 1000L : 0L);
+                    String ticketWs = tb != null && !isBlank(CliJson.getString(tb, "workspace")) ? CliJson.getString(tb, "workspace") : preWsParam;
+                    writeJsonResponse(rawOut, 200, "OK", sseTicketStore.issue(authCtx, ticketWs, reqTtl).toResponseMap(), requestOrigin);
                     return;
                 }
-                boolean revoked = mobileRemoteAccessService.revokeDevice(deviceId);
-                Map<String, Object> out = new LinkedHashMap<String, Object>();
-                out.put("ok", Boolean.TRUE);
-                out.put("revoked", Boolean.valueOf(revoked));
-                out.put("revokedDeviceId", deviceId.trim());
-                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
-                return;
-            }
-            if ("GET".equalsIgnoreCase(req.method) && "/remote/channels".equals(req.path)) {
-                Map<String, Object> out = new LinkedHashMap<String, Object>();
-                out.put("channels", MobileRemoteAccessService.formatChannelsHealth(channelLongConnectionManager));
-                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
-                return;
-            }
+                if (req.path.startsWith("/mesh/")) {
+                    ObjectNode meshBody = parseJsonBody(req.body);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, meshBody, null, authClock);
+                    HarnessMeshRoutes.Response meshResp = meshRoutes.handleHttp(req.method, req.path, meshBody);
+                    writeJsonResponse(rawOut, meshResp.status, meshResp.statusText, meshResp.payload, requestOrigin);
+                    return;
+                }
+                if (req.path.startsWith("/hub/")) {
+                    ObjectNode hubBody = parseJsonBody(req.body);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, hubBody, null, authClock);
+                    HarnessHubRoutes.Response hubResp = hubRoutes.handleHttp(req.method, req.path, hubBody);
+                    writeJsonResponse(rawOut, hubResp.status, hubResp.statusText, hubResp.payload, requestOrigin);
+                    return;
+                }
+                if (req.path.startsWith("/harness/center/")) {
+                    ObjectNode cbBody = parseJsonBody(req.body);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, cbBody, authCtx.isAgentOrWorker() ? getOrCreateWorkspaceService(preWsParam).getHarnessControlPlane() : null, authClock);
+                    HarnessCenterBindingRoutes.Response cbr = centerBindingRoutes.handleHttp(req.method, req.path, req.query, cbBody, Paths.get(req.headers.getOrDefault("x-ai4j-workspace", defaultWorkspace.toString())));
+                    writeJsonResponse(rawOut, cbr.status, cbr.statusText, cbr.payload, requestOrigin);
+                    return;
+                }
+                if (req.path.startsWith("/harness/host/") || "/harness/schedules".equals(req.path) || req.path.startsWith("/harness/schedules/")) {
+                    ObjectNode hlBody = parseJsonBody(req.body);
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, hlBody, authCtx.isAgentOrWorker() ? getOrCreateWorkspaceService(preWsParam).getHarnessControlPlane() : null, authClock);
+                    HarnessHostLifecycleRoutes.Response hlr = hostLifecycleRoutes.handleHttp(req.method, req.path, req.query, hlBody);
+                    writeJsonResponse(rawOut, hlr.status, hlr.statusText, hlr.payload, requestOrigin);
+                    return;
+                }
+                if (req.path.startsWith("/remote/")) {
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, null, null, authClock);
+                    DaemonDelegationRoutes.Response remResp = authManager.handleRemoteHttp(req.method, req.path, parseJsonBody(req.body), host, boundPort, channelLongConnectionManager);
+                    if (remResp != null) { writeJsonResponse(rawOut, remResp.status, remResp.statusText, remResp.payload, requestOrigin); return; }
+                }
+                if ("POST".equalsIgnoreCase(req.method) && "/shutdown".equals(req.path)) {
+                    DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, null, null, authClock);
+                }
             if ("GET".equalsIgnoreCase(req.method) && "/doctor".equals(req.path)) {
                 Path wsPath = Paths.get(resolveWorkspaceParam(req)).toAbsolutePath().normalize();
                 writeJsonResponse(rawOut, 200, "OK",
@@ -588,6 +548,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
             if ("GET".equalsIgnoreCase(req.method) && "/workspaces/ssh/presets".equals(req.path)) {
                 writeJsonResponse(rawOut, 200, "OK", workspaceProvisioner.discoverSshPresets(), requestOrigin);
                 return;
+            }
+            if (req.path.startsWith("/workspaces/") && !"GET".equalsIgnoreCase(req.method)) {
+                DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, req.method, req.path, null, null, authClock);
             }
             if ("POST".equalsIgnoreCase(req.method) && "/workspaces/ssh/test".equals(req.path)) {
                 ObjectNode sshBody = parseJsonBody(req.body);
@@ -714,12 +677,17 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 }
             }
             TuiBridgeService service = getOrCreateWorkspaceService(workspaceParam);
-            dispatchRestOrRpc(rawOut, req, service, socket.getInetAddress());
+            dispatchRestOrRpc(rawOut, req, service, socket.getInetAddress(), authCtx);
+            }
         } catch (HarnessValidationException ex) {
-            int code = FleetCenterService.ERROR_UNAUTHORIZED.equals(ex.getErrorCode()) ? 401 : 400;
-            String reason = code == 401 ? "Unauthorized" : "Bad Request";
+            int code = DaemonDelegationRoutes.mapAuthErrorStatus(ex);
+            String reason = code == 401 ? "Unauthorized" : (code == 403 ? "Forbidden" : "Bad Request");
             try {
-                writeJsonError(socket.getOutputStream(), code, reason, safeMessage(ex), requestOrigin);
+                Map<String, Object> err = new LinkedHashMap<String, Object>();
+                err.put("ok", Boolean.FALSE);
+                if (ex.getErrorCode() != null) err.put("errorCode", ex.getErrorCode());
+                err.put("error", safeMessage(ex));
+                writeJsonResponse(socket.getOutputStream(), code, reason, err, requestOrigin);
             } catch (IOException ignored) {
             }
         } catch (HarnessConflictException ex) {
@@ -753,13 +721,14 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
     }
 
-    private void dispatchRestOrRpc(OutputStream out, HttpRequest req, TuiBridgeService service, InetAddress clientAddress) throws Exception {
+    private void dispatchRestOrRpc(OutputStream out, HttpRequest req, TuiBridgeService service, InetAddress clientAddress, DaemonAuthContext authCtx) throws Exception {
         String method = req.method.toUpperCase(Locale.ROOT);
         String path = req.path;
         String origin = req.headers.get("origin");
         ObjectNode body = "/knowledge/mcp".equals(path)
                 ? CliJson.parseObjectOrNull(req.body == null ? null : new String(req.body, StandardCharsets.UTF_8))
                 : parseJsonBody(req.body);
+        DaemonDelegationRoutes.enforceRouteAuthorization(authCtx, method, path, body, service.getHarnessControlPlane(), authClock);
 
         if ("GET".equals(method) && "/mcp/gateway".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.buildMcpGatewaySnapshot(), origin);
@@ -1174,6 +1143,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         // ---- Harness 2.0 Control Plane REST API ----
+        if (DaemonDelegationRoutes.isDelegationPath(path)) {
+            DaemonDelegationRoutes.Response delResp = DaemonDelegationRoutes.handleHttp(method, path, req.query, body, authCtx, service.getHarnessControlPlane(), authClock);
+            writeJsonResponse(out, delResp.status, delResp.statusText, delResp.payload, origin);
+            return;
+        }
         if (path.startsWith("/harness/decisions/")) {
             HarnessDecisionsRoutes.Response decResp = HarnessDecisionsRoutes.handleHttp(method, path, body, service.getHarnessControlPlane().getDecisionsRuntime());
             writeJsonResponse(out, decResp.status, decResp.statusText, decResp.payload, origin);
@@ -1527,7 +1501,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         created.setRagModelsBroadcastListener(patch -> broadcastRagModelsReload(created, patch));
         WorkspaceProvisioningService.WorkspaceRecord savedRec = workspaceProvisioner.getRecord(normalized.toString());
         if (savedRec != null) { created.updateWorkspaceFolders(savedRec.name, WorkspaceFolderSupport.toCodingFolders(savedRec.additionalFolders)); }
-        created.bindLocalDaemonEndpoint(() -> io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeMcpHandler.normalizeLoopbackUrl(host, boundPort), authToken);
+        String localAgentToken = authToken == null ? null : authManager.issueScopedCredential(io.github.lnyocly.ai4j.harness.ActorKind.AGENT, "knowledge-mcp:" + key, null, 0L).getToken();
+        created.bindLocalDaemonEndpoint(() -> io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeMcpHandler.normalizeLoopbackUrl(host, boundPort), localAgentToken);
         created.warmUpAsync();
         return created;
     }
@@ -1555,33 +1530,6 @@ public class Ai4jHttpDaemonServer implements Closeable {
 
     private Map<String, Object> buildWorkspacesPayload() {
         return DaemonWorkspaceSupport.buildWorkspacesPayload(workspaces, workspaceProvisioner, resolveBuiltinDefaultWorkspace());
-    }
-
-    private boolean isAuthorized(HttpRequest req, InetAddress clientAddress) {
-        if (authToken == null) {
-            return true;
-        }
-        String remoteAddr = clientAddress == null ? "unknown" : clientAddress.getHostAddress();
-        String authHeader = req.headers.get("authorization");
-        if (authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            String bearer = authHeader.substring(7).trim();
-            if (StandaloneDaemonAuthSupport.constantTimeEquals(authToken, bearer) || mobileRemoteAccessService.validateDeviceToken(bearer, remoteAddr)) {
-                return true;
-            }
-        }
-        String headerToken = req.headers.get(HEADER_TOKEN);
-        if (headerToken != null) {
-            String trimmed = headerToken.trim();
-            if (StandaloneDaemonAuthSupport.constantTimeEquals(authToken, trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr)) {
-                return true;
-            }
-        }
-        String queryToken = req.query.get("token");
-        if (queryToken != null) {
-            String trimmed = queryToken.trim();
-            return StandaloneDaemonAuthSupport.constantTimeEquals(authToken, trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr);
-        }
-        return false;
     }
 
     private String resolveWorkspaceParam(HttpRequest req) {
@@ -1796,6 +1744,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
 
     private void writeRawBytesResponse(OutputStream out, int status, String reason,
                                        String contentType, byte[] body, String requestOrigin) throws IOException {
+        writeRawBytesResponse(out, status, reason, contentType, body, requestOrigin, null);
+    }
+
+    private void writeRawBytesResponse(OutputStream out, int status, String reason,
+                                       String contentType, byte[] body, String requestOrigin, String setCookieHeader) throws IOException {
         StringBuilder headers = new StringBuilder();
         headers.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n");
         headers.append("Content-Type: ").append(contentType).append("\r\n");
@@ -1804,6 +1757,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         headers.append("X-Content-Type-Options: nosniff\r\n");
         headers.append("X-Frame-Options: DENY\r\n");
         headers.append("Content-Security-Policy: frame-ancestors 'none'\r\n");
+        if (setCookieHeader != null) headers.append("Set-Cookie: ").append(setCookieHeader).append("\r\n");
         appendCorsHeaders(headers, requestOrigin);
         headers.append("Connection: close\r\n");
         headers.append("\r\n");
@@ -1824,6 +1778,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         return path.startsWith("/api/")
                 || "/health".equals(path)
                 || "/event".equals(path)
+                || path.startsWith("/events/")
                 || "/workspaces".equals(path)
                 || path.startsWith("/workspaces/")
                 || "/shutdown".equals(path)
@@ -2006,21 +1961,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         Path fileNamePath = realCandidate.getFileName();
         String name = fileNamePath == null ? "" : fileNamePath.toString().toLowerCase(Locale.ROOT);
         if ("index.html".equals(name)) {
-            String html = new String(bytes, StandardCharsets.UTF_8);
-            Map<String, Object> bootstrap = new LinkedHashMap<String, Object>();
-            bootstrap.put("baseUrl", "/api");
-            String fetchSite = req == null ? null : req.headers.get("sec-fetch-site");
-            boolean crossSite = fetchSite != null && "cross-site".equalsIgnoreCase(fetchSite.trim());
-            if (authToken != null && !crossSite && clientAddress != null && clientAddress.isLoopbackAddress()) {
-                bootstrap.put("token", authToken);
-            }
-            String script = "<script>window.__AI4J_BOOTSTRAP__=" + CliJson.toJson(bootstrap) + ";</script>";
-            int headClose = html.toLowerCase(Locale.ROOT).indexOf("</head>");
-            String patched = headClose >= 0
-                    ? html.substring(0, headClose) + script + html.substring(headClose)
-                    : script + html;
-            String origin = req == null ? null : req.headers.get("origin");
-            writeRawBytesResponse(out, 200, "OK", "text/html; charset=UTF-8", patched.getBytes(StandardCharsets.UTF_8), origin);
+            DaemonAuthManager.BootstrapPageResult boot = authManager.prepareIndexHtmlBootstrap(bytes, req == null ? null : req.headers, clientAddress);
+            writeRawBytesResponse(out, 200, "OK", "text/html; charset=UTF-8", boot.htmlBytes, req == null ? null : req.headers.get("origin"), boot.setCookieHeader);
             return;
         }
         writeRawBytesResponse(out, 200, "OK", guessContentType(name), bytes, req == null ? null : req.headers.get("origin"));
@@ -2108,7 +2050,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             headers.append("Vary: Origin\r\n");
         }
         headers.append("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n");
-        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Session-Id, X-AI4J-Workspace, X-AI4J-Workspace-Utf8, Last-Event-ID\r\n");
+        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Session-Id, X-AI4J-Runtime-Session-Id, X-AI4J-Delegation-Token, X-AI4J-Workspace, X-AI4J-Workspace-Utf8, Last-Event-ID\r\n");
     }
 
     private String resolveAllowedCorsOrigin(String origin) {

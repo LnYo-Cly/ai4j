@@ -73,7 +73,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     expect(forbiddenAgentCeo).toEqual([])
   })
 
-  test("approveAndCompleteTaskAsOwner signs ContentPinnedConsent as human:owner before completing", async () => {
+  test("approveAndCompleteTaskAsOwner signs ContentPinnedConsent without spoofing actor before completing", async () => {
     const calls: Array<{ fn: string; args: unknown }> = []
     const stub = {
       signHarnessConsent: async (input: unknown) => {
@@ -98,13 +98,13 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     expect(res.deliveryCertificate.verified).toBe(true)
     expect(calls.length).toBe(2)
     expect(calls[0].fn).toBe("signHarnessConsent")
-    expect((calls[0].args as { actor: string; submissionDigest: string }).actor).toBe(HUMAN_OWNER_ACTOR)
+    expect((calls[0].args as { actor?: string }).actor).toBeUndefined()
     expect((calls[0].args as { submissionDigest: string }).submissionDigest).toBe("sha256:abc123")
     expect(calls[1].fn).toBe("completeHarnessTask")
-    expect((calls[1].args as { actor: string }).actor).toBe(HUMAN_OWNER_ACTOR)
+    expect((calls[1].args as { actor?: string }).actor).toBeUndefined()
   })
 
-  test("rejectTaskForRework records owner rejection and transitions task back to ACTIVE", async () => {
+  test("rejectTaskForRework records rejection without spoofing actor and transitions task back to ACTIVE", async () => {
     const calls: Array<{ fn: string; args: unknown }> = []
     await rejectTaskForRework(
       {
@@ -126,7 +126,6 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
         submissionDigest: "sha256:777",
         approved: false,
         rationale: "Missing edge test",
-        actor: "human:owner",
       },
     })
     expect(calls[1]).toEqual({

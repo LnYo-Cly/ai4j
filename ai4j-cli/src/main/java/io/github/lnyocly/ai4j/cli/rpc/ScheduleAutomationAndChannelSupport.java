@@ -200,11 +200,16 @@ final class ScheduleAutomationAndChannelSupport {
             out.put("baselineWriteCapable", Boolean.valueOf(permissionGuard.getBaseline(scheduleId).isWriteCapable()));
             return out;
         }
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated(RPC_OVERRIDE_ONCE);
+        DaemonAuthContext authCtx = DaemonAuthContext.current();
+        String approvedBy = authCtx != null
+                ? authCtx.getActor().resolveKind().wireValue() + ":" + authCtx.getActor().getId()
+                : firstNonBlank(optStr(params, "approvedBy"), "owner");
         long ttl = params != null && params.has("ttlSeconds") && params.get("ttlSeconds").isNumber()
                 ? params.get("ttlSeconds").asLong(3600L) : 3600L;
         ExecutionOverrideGrant grant = permissionGuard.grantOneShotOverride(
                 scheduleId, optStr(params, "targetRunId"), stringList(params, "grantedOperations"),
-                firstNonBlank(optStr(params, "approvedBy"), "owner"),
+                approvedBy,
                 firstNonBlank(optStr(params, "approvedChannel"), "desktop"),
                 firstNonBlank(optStr(params, "reason"), "Single-use repair approval"), ttl, System.currentTimeMillis());
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -261,6 +266,11 @@ final class ScheduleAutomationAndChannelSupport {
             );
         }
 
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated(RPC_RESOLVE_CROSS_CHANNEL);
+        DaemonAuthContext authCtx = DaemonAuthContext.current();
+        String actorId = authCtx != null
+                ? authCtx.getActor().resolveKind().wireValue() + ":" + authCtx.getActor().getId()
+                : firstNonBlank(optStr(params, "actorId"), "owner");
         long expectedVersion = params != null && params.has("expectedVersion")
                 ? params.get("expectedVersion").asLong(1L)
                 : 1L;
@@ -269,7 +279,7 @@ final class ScheduleAutomationAndChannelSupport {
                         .escalationId(escalationId)
                         .expectedVersion(expectedVersion)
                         .action(firstNonBlank(optStr(params, "action"), "approve_once"))
-                        .actorId(firstNonBlank(optStr(params, "actorId"), "owner"))
+                        .actorId(actorId)
                         .channel(firstNonBlank(optStr(params, "channel"), "desktop"))
                         .overrideScope(parseOverrideScope(optStr(params, "overrideScope")))
                         .grantedOperations(stringList(params, "grantedOperations"))

@@ -55,6 +55,10 @@ final class HarnessCenterBindingRoutes {
         return store;
     }
 
+    boolean isWorkspaceBoundToCenter(Path workspace) {
+        return workspace != null && store.findByWorkspacePath(workspace.toString()) != null;
+    }
+
     Response handleHttp(String method,
                         String path,
                         Map<String, String> query,
