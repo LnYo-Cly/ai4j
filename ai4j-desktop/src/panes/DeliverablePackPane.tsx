@@ -19,12 +19,27 @@ export interface DeliverablePackPaneProps {
   deliverables: DeliverableItem[]
   selectedDeliverable: DeliverableItem | null
   tasks?: HarnessTask[]
+  taskId?: string | null
   initialCertificate?: DeliveryCertificateRecord | null
   initialVerification?: AuditVerificationResult | null
   onSelectDeliverable: (d: DeliverableItem | null) => void
   onOpenFile?: (path: string) => void
   onExportHtml?: (html: string, fileName: string) => void
   onToast?: (msg: string) => void
+}
+
+function resolveDeliverableTaskId(
+  active: DeliverableItem | null,
+  tasks: HarnessTask[],
+  explicitTaskId?: string | null,
+): string | null {
+  if (!active) return null
+  const direct = active.taskId?.trim()
+  if (direct) return direct
+  const linked = tasks.find((tk) => tk.deliverableItems?.some((di) => di.id === active.id))?.taskId?.trim()
+  if (linked) return linked
+  const fallback = explicitTaskId?.trim()
+  return fallback || null
 }
 
 function triggerHtmlDownload(html: string, fileName: string) {
@@ -50,6 +65,7 @@ export function DeliverablePackPane({
   deliverables,
   selectedDeliverable,
   tasks = [],
+  taskId = null,
   initialCertificate = null,
   initialVerification = null,
   onSelectDeliverable,
@@ -60,41 +76,54 @@ export function DeliverablePackPane({
   const { t } = useTranslation()
   const ha = useMemo(() => injectedHaClient ?? (client ? createNativeHaClient(client) : null), [client, injectedHaClient])
   const active = selectedDeliverable ?? deliverables[0] ?? null
+  const activeDeliverableId = active?.id ?? null
   const activeView = active ? normalizeDeliverableItem(active) : null
   const activeMeta = active ? resolveArtifactMeta(active) : null
 
+  const activeTaskId = useMemo(
+    () => resolveDeliverableTaskId(active, tasks, taskId),
+    [active, taskId, tasks],
+  )
+
+  const [initialSeedDeliverableId] = useState<string | null>(activeDeliverableId)
   const [docPreview, setDocPreview] = useState<DocumentPreviewPayload | null>(null)
   const [docLoading, setDocLoading] = useState(false)
   const [certificates, setCertificates] = useState<DeliveryCertificateRecord[]>(initialCertificate ? [initialCertificate] : [])
-  const [verification, setVerification] = useState<AuditVerificationResult | null>(initialVerification)
-  const [verifying, setVerifying] = useState(false)
-  const [issuing, setIssuing] = useState(false)
-  const [verifyError, setVerifyError] = useState<string | null>(null)
+  const [verificationByDeliverableId, setVerificationByDeliverableId] = useState<
+    Record<string, AuditVerificationResult | null>
+  >(() => {
+    if (!initialVerification || !activeDeliverableId) return {}
+    if (initialCertificate && activeTaskId && initialCertificate.taskId !== activeTaskId) return {}
+    return { [activeDeliverableId]: initialVerification }
+  })
+  const [verifyErrorByDeliverableId, setVerifyErrorByDeliverableId] = useState<Record<string, string | null>>({})
+  const [verifyingDeliverableId, setVerifyingDeliverableId] = useState<string | null>(null)
+  const [issuingDeliverableId, setIssuingDeliverableId] = useState<string | null>(null)
 
-  const matchedTask = useMemo(() => {
-    if (!active) return tasks[0] ?? null
-    return (
-      tasks.find((tk) => tk.deliverableItems?.some((di) => di.id === active.id || (di.path && di.path === active.path))) ??
-      tasks.find((tk) => tk.status === "DONE" || tk.status === "COMPLETED") ??
-      tasks[0] ??
-      null
-    )
-  }, [active, tasks])
-
-  const activeCertificate = useMemo(() => {
-    if (initialCertificate && (!matchedTask || initialCertificate.taskId === matchedTask.taskId)) return initialCertificate
-    if (matchedTask) {
-      const byTask = certificates.find((c) => c.taskId === matchedTask.taskId)
-      if (byTask) return byTask
+  const matchedCertificate = useMemo(() => {
+    if (!active) return null
+    if (activeTaskId) {
+      return (
+        certificates.find((c) => c.taskId === activeTaskId) ??
+        (initialCertificate && initialCertificate.taskId === activeTaskId ? initialCertificate : null)
+      )
     }
-    return certificates[0] ?? null
-  }, [certificates, initialCertificate, matchedTask])
+    if (initialCertificate && initialSeedDeliverableId && active.id === initialSeedDeliverableId) {
+      return initialCertificate
+    }
+    return null
+  }, [active, activeTaskId, certificates, initialCertificate, initialSeedDeliverableId])
+
+  const activeVerification = activeDeliverableId ? (verificationByDeliverableId[activeDeliverableId] ?? null) : null
+  const activeVerifyError = activeDeliverableId ? (verifyErrorByDeliverableId[activeDeliverableId] ?? null) : null
+  const verifying = activeDeliverableId !== null && verifyingDeliverableId === activeDeliverableId
+  const issuing = activeDeliverableId !== null && issuingDeliverableId === activeDeliverableId
 
   useEffect(() => {
     if (!ha || initialCertificate) return
     let cancelled = false
     void ha.listAuditCertificates().then((list) => {
-      if (!cancelled && list.length > 0) setCertificates(list)
+      if (!cancelled) setCertificates(list)
     }).catch(() => {})
     return () => { cancelled = true }
   }, [ha, initialCertificate])
@@ -107,6 +136,7 @@ export function DeliverablePackPane({
       return
     }
     let cancelled = false
+    setDocPreview(null)
     setDocLoading(true)
     void client.previewWorkspaceFile(filePath)
       .then((res) => { if (!cancelled) setDocPreview(res) })
@@ -126,46 +156,53 @@ export function DeliverablePackPane({
   const resolvedTextContent = docPreview?.content ?? active?.content ?? active?.summary ?? ""
 
   const handleVerifyOffline = async () => {
-    if (!ha || verifying) return
-    setVerifying(true)
-    setVerifyError(null)
+    if (!ha || !active || verifying) return
+    const targetDeliverableId = active.id
+    const targetTaskId = activeTaskId
+    let cert = matchedCertificate
+    setVerifyingDeliverableId(targetDeliverableId)
+    setVerifyErrorByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: null }))
     try {
-      let cert = activeCertificate
-      if (!cert && matchedTask?.taskId) {
-        const issued = await ha.issueAuditCertificate({ taskId: matchedTask.taskId })
+      if (!cert && targetTaskId) {
+        const issued = await ha.issueAuditCertificate({ taskId: targetTaskId })
         if (issued.certificate) {
           cert = issued.certificate
           setCertificates((prev) => [issued.certificate!, ...prev.filter((c) => c.certificateId !== issued.certificate!.certificateId)])
         }
         if (issued.verification) {
-          setVerification(issued.verification)
-          setVerifying(false)
+          setVerificationByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: issued.verification }))
           return
         }
       }
       const res = await ha.verifyAuditOffline(cert ? { certificate: cert } : {})
-      setVerification(res.verification)
+      setVerificationByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: res.verification }))
     } catch (err) {
-      setVerifyError(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      setVerifyErrorByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: msg }))
     } finally {
-      setVerifying(false)
+      setVerifyingDeliverableId((cur) => (cur === targetDeliverableId ? null : cur))
     }
   }
 
   const handleIssueCertificate = async () => {
-    if (!ha || !matchedTask?.taskId || issuing) return
-    setIssuing(true)
-    setVerifyError(null)
+    if (!ha || !active || !activeTaskId || issuing) return
+    const targetDeliverableId = active.id
+    const targetTaskId = activeTaskId
+    setIssuingDeliverableId(targetDeliverableId)
+    setVerifyErrorByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: null }))
     try {
-      const res = await ha.issueAuditCertificate({ taskId: matchedTask.taskId })
+      const res = await ha.issueAuditCertificate({ taskId: targetTaskId })
       if (res.certificate) {
         setCertificates((prev) => [res.certificate!, ...prev.filter((c) => c.certificateId !== res.certificate!.certificateId)])
       }
-      if (res.verification) setVerification(res.verification)
+      if (res.verification) {
+        setVerificationByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: res.verification }))
+      }
     } catch (err) {
-      setVerifyError(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      setVerifyErrorByDeliverableId((prev) => ({ ...prev, [targetDeliverableId]: msg }))
     } finally {
-      setIssuing(false)
+      setIssuingDeliverableId((cur) => (cur === targetDeliverableId ? null : cur))
     }
   }
 
@@ -175,8 +212,8 @@ export function DeliverablePackPane({
       deliverable: active,
       bodyContent: resolvedTextContent,
       workspaceName,
-      certificate: activeCertificate,
-      verification,
+      certificate: matchedCertificate,
+      verification: activeVerification,
     })
     const fileName = sanitizeOfflineFileName(active.title || active.path || active.id)
     if (onExportHtml) onExportHtml(html, fileName)
@@ -184,8 +221,8 @@ export function DeliverablePackPane({
     onToast?.(t("ade.exportedOfflineHtml"))
   }
 
-  const auditState: "verified" | "tampered" | "unverified" = verification
-    ? verification.valid ? "verified" : "tampered"
+  const auditState: "verified" | "tampered" | "unverified" = activeVerification
+    ? activeVerification.valid ? "verified" : "tampered"
     : "unverified"
 
   return (
@@ -277,14 +314,14 @@ export function DeliverablePackPane({
                 <span data-testid="deliverable-audit-status" className="font-semibold text-[var(--ai4j-text-primary)]">
                   {t(auditState === "verified" ? "ade.auditVerified" : auditState === "tampered" ? "ade.auditTampered" : "ade.auditUnverified")}
                 </span>
-                {verification && verification.valid && (
+                {activeVerification && activeVerification.valid && (
                   <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">
-                    {t("ade.auditEntriesChecked", { count: verification.verifiedEntryCount })}
+                    {t("ade.auditEntriesChecked", { count: activeVerification.verifiedEntryCount })}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1.5">
-                {!activeCertificate && matchedTask?.taskId && ha && (
+                {!matchedCertificate && activeTaskId && ha && (
                   <Button size="sm" variant="outline" disabled={issuing} onClick={() => void handleIssueCertificate()}>
                     {issuing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                     <span>{t("ade.auditIssueCert")}</span>
@@ -303,18 +340,18 @@ export function DeliverablePackPane({
               </div>
             </div>
 
-            {activeCertificate ? (
+            {matchedCertificate ? (
               <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5 font-mono tabular-nums sm:grid-cols-2">
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2.5 py-1.5">
                   <span className="text-[var(--ai4j-text-muted)]">{t("ade.auditRootHash")}</span>
-                  <span data-testid="deliverable-cert-root-hash" title={activeCertificate.auditRootHash || undefined} className="truncate text-[var(--ai4j-text-primary)]">
-                    {shortHash(activeCertificate.auditRootHash || verification?.latestRootHash)}
+                  <span data-testid="deliverable-cert-root-hash" title={matchedCertificate.auditRootHash || undefined} className="truncate text-[var(--ai4j-text-primary)]">
+                    {shortHash(matchedCertificate.auditRootHash || activeVerification?.latestRootHash)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2.5 py-1.5">
                   <span className="text-[var(--ai4j-text-muted)]">{t("ade.auditCompletionDigest")}</span>
-                  <span title={activeCertificate.completionDigest || undefined} className="truncate text-[var(--ai4j-text-primary)]">
-                    {shortHash(activeCertificate.completionDigest)}
+                  <span title={matchedCertificate.completionDigest || undefined} className="truncate text-[var(--ai4j-text-primary)]">
+                    {shortHash(matchedCertificate.completionDigest)}
                   </span>
                 </div>
               </div>
@@ -322,14 +359,14 @@ export function DeliverablePackPane({
               <div className="mt-2 text-[var(--ai4j-text-muted)]">{t("ade.auditNoCertificate")}</div>
             )}
 
-            {verifyError && (
-              <div role="alert" className="mt-2 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[var(--ai4j-danger)]">
-                {verifyError}
+            {activeVerifyError && (
+              <div role="alert" data-testid="deliverable-audit-error" className="mt-2 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[var(--ai4j-danger)]">
+                {activeVerifyError}
               </div>
             )}
-            {verification && verification.failures.length > 0 && (
+            {activeVerification && activeVerification.failures.length > 0 && (
               <ul data-testid="deliverable-audit-failures" className="mt-2 list-disc space-y-1 pl-4 text-[var(--ai4j-danger)]">
-                {verification.failures.map((f, idx) => (
+                {activeVerification.failures.map((f, idx) => (
                   <li key={idx}>{f}</li>
                 ))}
               </ul>
