@@ -596,18 +596,43 @@ async function main() {
     `)
     await sleep(150)
 
+    const preReloadTotalSse = mock.getTotalSseConnections()
+    await cdp.eval("window.__AI4J_T30_PRE_RELOAD__ = true")
     await cdp.send("Page.reload", { ignoreCache: false })
+    const requireScrollable = Boolean(preReloadState.hadScrollableContainer)
     const rehydrated = await (async () => {
       const deadline = Date.now() + 20_000
       while (Date.now() < deadline) {
-        const ok = await cdp.eval(`Boolean(document.querySelector('[role="textbox"][contenteditable="true"]'))`)
-        if (ok && mock.getActiveSseCount() === 1) return true
+        let domReady = false
+        try {
+          domReady = Boolean(await cdp.eval(`
+            (() => {
+              if (window.__AI4J_T30_PRE_RELOAD__ === true) return false;
+              if (!document.querySelector('[role="textbox"][contenteditable="true"]')) return false;
+              if (${requireScrollable}) {
+                const hasScroller = Array.from(document.querySelectorAll('div')).some((el) => {
+                  const style = getComputedStyle(el);
+                  return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 40;
+                });
+                if (!hasScroller) return false;
+              }
+              return true;
+            })()
+          `))
+        } catch {
+          /* ignore transient navigation context teardown */
+        }
+        if (domReady && mock.getTotalSseConnections() > preReloadTotalSse && mock.getActiveSseCount() === 1) {
+          return true
+        }
         await sleep(150)
       }
       return false
     })()
     if (!rehydrated) {
-      throw new Error(`Reload rehydration failed (activeSse=${mock.getActiveSseCount()})`)
+      throw new Error(
+        `Reload rehydration failed (activeSse=${mock.getActiveSseCount()} totalSse=${mock.getTotalSseConnections()} preReloadTotalSse=${preReloadTotalSse})`,
+      )
     }
 
     // Also emit a foreign-session SSE frame AFTER Page.reload() to verify post-reload isolation
