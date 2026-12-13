@@ -196,10 +196,14 @@ final class DaemonDocSyncRoutes {
         if (PATH_PUBLIC_LEDGER_IMPORT.equals(path)) {
             if (!"POST".equals(method)) return DaemonNativeHaRoutes.methodNotAllowed(method, path);
             DaemonNativeHaRoutes.requireOwner(authCtx, path);
+            String targetScope = DaemonNativeHaRoutes.firstNonBlank(
+                    DaemonNativeHaRoutes.optStr(body, "scope"),
+                    DaemonNativeHaRoutes.optStr(body, "scopeKey"),
+                    controlPlane.getScopeKey());
             Path publicDir = DaemonNativeHaRoutes.resolveConfinedPath(
                     wsRoot, DaemonNativeHaRoutes.optStr(body, "publicDir"), defaultPublicDir, "publicDir");
             PublicLedgerSyncService.PublicImportResult result = new PublicLedgerSyncService(gateway, guard)
-                    .importIntoStore(publicDir, authCtx.getActor());
+                    .importIntoStore(publicDir, authCtx.getActor(), targetScope);
             controlPlane.notifyExternalStateChanged();
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("result", HarnessJson.convert(result, Object.class));

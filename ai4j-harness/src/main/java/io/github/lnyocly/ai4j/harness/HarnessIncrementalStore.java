@@ -176,6 +176,14 @@ public interface HarnessIncrementalStore extends HarnessEventStore {
         FleetNodeRecord getNode(String nodeId);
 
         List<FleetNodeRecord> listNodes(String statusFilter);
+
+        /**
+         * Returns the most recent {@code limit} events inside the active read transaction
+         * in ascending sequence order.
+         */
+        default List<HarnessEventRecord> listLatestEvents(int limit) {
+            return java.util.Collections.emptyList();
+        }
     }
 
     /**

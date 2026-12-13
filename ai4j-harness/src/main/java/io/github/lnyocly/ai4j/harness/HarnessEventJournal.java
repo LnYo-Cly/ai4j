@@ -46,6 +46,10 @@ public final class HarnessEventJournal {
         return HarnessIncrementalAccess.of(store).listEventsSince(afterSeq, limit);
     }
 
+    public List<HarnessEventRecord> latestEvents(int limit) {
+        return HarnessIncrementalAccess.of(store).listLatestEvents(limit);
+    }
+
     public MutationReceipt appendEventAndProject(HarnessEventRecord event) {
         return appendEventAndProject(event, null, null);
     }

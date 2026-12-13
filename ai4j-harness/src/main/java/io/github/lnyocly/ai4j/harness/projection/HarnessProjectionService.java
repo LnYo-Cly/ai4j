@@ -71,18 +71,51 @@ public class HarnessProjectionService {
     }
 
     public List<TaskViewModel> listTasks(final String scopeKey, final HarnessActor viewer) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<List<TaskViewModel>>() {
             @Override
             public List<TaskViewModel> execute(HarnessIncrementalStore.ReadContext ctx) {
                 List<HarnessEntityRecord> rows = ctx.listEntitiesByType(
                         HarnessEntityIndex.TYPE_TASK, normalizedScope, null);
-                List<TaskViewModel> views = new ArrayList<TaskViewModel>(rows.size());
-                for (HarnessEntityRecord row : rows) {
-                    TaskRecord task = row.decode(TaskRecord.class);
-                    if (task != null) {
-                        views.add(buildTaskView(ctx, task, viewer, false, false));
+                List<TaskRecord> tasks = decodeList(rows, TaskRecord.class);
+                if (tasks.isEmpty()) {
+                    return new ArrayList<TaskViewModel>();
+                }
+                Set<String> taskIds = new LinkedHashSet<String>(tasks.size() * 2);
+                for (TaskRecord task : tasks) {
+                    if (task.getTaskId() != null) {
+                        taskIds.add(task.getTaskId());
                     }
+                }
+                Map<String, List<ExecutionRecord>> execsByTask = indexDecodedByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, null), taskIds, ExecutionRecord.class);
+                Map<String, List<SubmissionRecord>> subsByTask = indexDecodedByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_SUBMISSION, null, null), taskIds, SubmissionRecord.class);
+                Map<String, List<ExecutionReviewRecord>> reviewsByTask = indexDecodedByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION_REVIEW, null, null), taskIds, ExecutionReviewRecord.class);
+                Map<String, List<ContentPinnedConsentRecord>> consentsByTask = indexDecodedByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_CONSENT, null, null), taskIds, ContentPinnedConsentRecord.class);
+                Map<String, List<EscalationRecord>> openEscsByTask = indexOpenEscalationsByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_ESCALATION, null, EscalationStatus.OPEN.name()), taskIds);
+                Map<String, List<GateRunRecord>> gateRunsByTask = indexDecodedByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_GATE_RUN, null, null), taskIds, GateRunRecord.class);
+                Map<String, Integer> evidenceCountByTask = countRowsByTask(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_EVIDENCE, null, null), taskIds);
+
+                List<TaskViewModel> views = new ArrayList<TaskViewModel>(tasks.size());
+                for (TaskRecord task : tasks) {
+                    String tid = task.getTaskId();
+                    Integer evCount = tid == null ? null : evidenceCountByTask.get(tid);
+                    views.add(buildTaskViewFromLists(
+                            task,
+                            listOrEmpty(execsByTask, tid),
+                            listOrEmpty(subsByTask, tid),
+                            listOrEmpty(reviewsByTask, tid),
+                            listOrEmpty(consentsByTask, tid),
+                            listOrEmpty(openEscsByTask, tid),
+                            listOrEmpty(gateRunsByTask, tid),
+                            evCount == null ? 0 : evCount.intValue(),
+                            viewer, false, false));
                 }
                 Collections.sort(views, new Comparator<TaskViewModel>() {
                     @Override
@@ -115,18 +148,62 @@ public class HarnessProjectionService {
     }
 
     public List<WorkViewModel> listWorks(final String scopeKey, final HarnessActor viewer) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<List<WorkViewModel>>() {
             @Override
             public List<WorkViewModel> execute(HarnessIncrementalStore.ReadContext ctx) {
                 List<HarnessEntityRecord> rows = ctx.listEntitiesByType(
                         HarnessEntityIndex.TYPE_WORK, normalizedScope, null);
-                List<WorkViewModel> views = new ArrayList<WorkViewModel>(rows.size());
-                for (HarnessEntityRecord row : rows) {
-                    WorkRecord work = row.decode(WorkRecord.class);
-                    if (work != null) {
-                        views.add(buildWorkView(ctx, work, viewer, false, false));
+                List<WorkRecord> works = decodeList(rows, WorkRecord.class);
+                if (works.isEmpty()) {
+                    return new ArrayList<WorkViewModel>();
+                }
+                List<TaskRecord> allTasks = decodeList(
+                        ctx.listEntitiesByType(HarnessEntityIndex.TYPE_TASK, null, null), TaskRecord.class);
+                Map<String, TaskRecord> tasksById = new LinkedHashMap<String, TaskRecord>(allTasks.size() * 2);
+                Map<String, List<TaskRecord>> tasksByWorkId = new LinkedHashMap<String, List<TaskRecord>>();
+                for (TaskRecord t : allTasks) {
+                    if (t.getTaskId() != null) {
+                        tasksById.put(t.getTaskId(), t);
                     }
+                    if (t.getWorkId() != null) {
+                        List<TaskRecord> bucket = tasksByWorkId.get(t.getWorkId());
+                        if (bucket == null) {
+                            bucket = new ArrayList<TaskRecord>();
+                            tasksByWorkId.put(t.getWorkId(), bucket);
+                        }
+                        bucket.add(t);
+                    }
+                }
+                Map<String, List<TaskRecord>> resolvedByWork = new LinkedHashMap<String, List<TaskRecord>>(works.size() * 2);
+                Set<String> referencedTaskIds = new LinkedHashSet<String>();
+                for (WorkRecord work : works) {
+                    List<TaskRecord> workTasks = resolveTasksForWorkFromIndex(work, tasksById, tasksByWorkId);
+                    resolvedByWork.put(work.getWorkId(), workTasks);
+                    for (TaskRecord t : workTasks) {
+                        if (t.getTaskId() != null) {
+                            referencedTaskIds.add(t.getTaskId());
+                        }
+                    }
+                }
+                Map<String, List<EscalationRecord>> openEscsByTask = referencedTaskIds.isEmpty()
+                        ? Collections.<String, List<EscalationRecord>>emptyMap()
+                        : indexOpenEscalationsByTask(
+                                ctx.listEntitiesByType(HarnessEntityIndex.TYPE_ESCALATION, null, EscalationStatus.OPEN.name()),
+                                referencedTaskIds);
+                Map<String, List<ExecutionRecord>> execsByTask = referencedTaskIds.isEmpty()
+                        ? Collections.<String, List<ExecutionRecord>>emptyMap()
+                        : indexDecodedByTask(
+                                ctx.listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, null),
+                                referencedTaskIds, ExecutionRecord.class);
+
+                List<WorkViewModel> views = new ArrayList<WorkViewModel>(works.size());
+                for (WorkRecord work : works) {
+                    List<TaskRecord> workTasks = resolvedByWork.get(work.getWorkId());
+                    views.add(buildWorkViewFromBatch(
+                            work,
+                            workTasks == null ? Collections.<TaskRecord>emptyList() : workTasks,
+                            openEscsByTask, execsByTask, viewer, false, false));
                 }
                 Collections.sort(views, new Comparator<WorkViewModel>() {
                     @Override
@@ -140,7 +217,7 @@ public class HarnessProjectionService {
     }
 
     public List<NeedsYouItem> projectNeedsYou(final String scopeKey) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         final long now = HarnessSupport.now();
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<List<NeedsYouItem>>() {
             @Override
@@ -151,7 +228,7 @@ public class HarnessProjectionService {
     }
 
     public AttentionSummary summarizeAttention(final String scopeKey) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         final long now = HarnessSupport.now();
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<AttentionSummary>() {
             @Override
@@ -162,7 +239,7 @@ public class HarnessProjectionService {
     }
 
     public List<WorkerViewModel> listWorkers(final String scopeKey) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         final long now = HarnessSupport.now();
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<List<WorkerViewModel>>() {
             @Override
@@ -173,7 +250,7 @@ public class HarnessProjectionService {
     }
 
     public List<EvidenceViewModel> listEvidence(final String scopeKey, final String taskId) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         final String normalizedTaskId = HarnessSupport.trimToNull(taskId);
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<List<EvidenceViewModel>>() {
             @Override
@@ -187,7 +264,8 @@ public class HarnessProjectionService {
                     if (ev == null) {
                         continue;
                     }
-                    if (normalizedScope != null && !normalizedScope.equals(ev.getScopeKey())) {
+                    if (normalizedScope != null
+                            && !normalizedScope.equals(HarnessSupport.normalizeScope(ev.getScopeKey()))) {
                         continue;
                     }
                     views.add(EvidenceViewModel.builder()
@@ -217,7 +295,7 @@ public class HarnessProjectionService {
     }
 
     public FleetViewModel projectFleet(final String scopeKey) {
-        final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         final long now = HarnessSupport.now();
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<FleetViewModel>() {
             @Override
@@ -318,10 +396,8 @@ public class HarnessProjectionService {
                                         boolean hasDocConflicts) {
         List<ExecutionRecord> executions = decodeList(
                 ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, task.getTaskId()), ExecutionRecord.class);
-        ExecutionRecord activeExec = selectActiveOrLatestExecution(executions, task.getLastExecutionId());
         List<SubmissionRecord> submissions = decodeList(
                 ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_SUBMISSION, task.getTaskId()), SubmissionRecord.class);
-        SubmissionRecord latestSub = selectLatestSubmission(submissions, task.getSubmissionId());
         List<ExecutionReviewRecord> reviews = decodeList(
                 ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION_REVIEW, task.getTaskId()), ExecutionReviewRecord.class);
         List<ContentPinnedConsentRecord> consents = decodeList(
@@ -330,8 +406,24 @@ public class HarnessProjectionService {
                 ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_ESCALATION, task.getTaskId()), EscalationRecord.class));
         List<GateRunRecord> gateRuns = decodeList(
                 ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_GATE_RUN, task.getTaskId()), GateRunRecord.class);
-        List<HarnessEntityRecord> evidenceRows = ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EVIDENCE, task.getTaskId());
+        int evidenceCount = ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EVIDENCE, task.getTaskId()).size();
+        return buildTaskViewFromLists(task, executions, submissions, reviews, consents,
+                openEscalations, gateRuns, evidenceCount, viewer, gitLocked, hasDocConflicts);
+    }
 
+    private TaskViewModel buildTaskViewFromLists(TaskRecord task,
+                                                 List<ExecutionRecord> executions,
+                                                 List<SubmissionRecord> submissions,
+                                                 List<ExecutionReviewRecord> reviews,
+                                                 List<ContentPinnedConsentRecord> consents,
+                                                 List<EscalationRecord> openEscalations,
+                                                 List<GateRunRecord> gateRuns,
+                                                 int evidenceCount,
+                                                 HarnessActor viewer,
+                                                 boolean gitLocked,
+                                                 boolean hasDocConflicts) {
+        ExecutionRecord activeExec = selectActiveOrLatestExecution(executions, task.getLastExecutionId());
+        SubmissionRecord latestSub = selectLatestSubmission(submissions, task.getSubmissionId());
         List<String> pendingWitnessGates = computePendingWitnessGates(task, latestSub, gateRuns);
         boolean reviewApproved = CapabilityEvaluator.hasApprovedReview(latestSub, reviews);
         boolean consentSatisfied = CapabilityEvaluator.hasMatchingConsent(latestSub, consents);
@@ -370,7 +462,7 @@ public class HarnessProjectionService {
                 .consentSatisfied(consentSatisfied)
                 .blocked(blocked)
                 .blockedSummary(blockedSummary)
-                .evidenceCount(evidenceRows.size())
+                .evidenceCount(evidenceCount)
                 .openEscalationCount(openEscalations.size())
                 .pendingGateCount(pendingWitnessGates.size())
                 .pendingWitnessGates(pendingWitnessGates)
@@ -387,6 +479,27 @@ public class HarnessProjectionService {
                                         boolean gitLocked,
                                         boolean hasDocConflicts) {
         List<TaskRecord> tasks = findTasksForWorkInTx(ctx, work);
+        Map<String, List<EscalationRecord>> openEscsByTask = new LinkedHashMap<String, List<EscalationRecord>>();
+        Map<String, List<ExecutionRecord>> execsByTask = new LinkedHashMap<String, List<ExecutionRecord>>();
+        for (TaskRecord task : tasks) {
+            if (task.getTaskId() == null) {
+                continue;
+            }
+            openEscsByTask.put(task.getTaskId(), filterOpenEscalations(decodeList(
+                    ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_ESCALATION, task.getTaskId()), EscalationRecord.class)));
+            execsByTask.put(task.getTaskId(), decodeList(
+                    ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, task.getTaskId()), ExecutionRecord.class));
+        }
+        return buildWorkViewFromBatch(work, tasks, openEscsByTask, execsByTask, viewer, gitLocked, hasDocConflicts);
+    }
+
+    private WorkViewModel buildWorkViewFromBatch(WorkRecord work,
+                                                 List<TaskRecord> tasks,
+                                                 Map<String, List<EscalationRecord>> openEscsByTask,
+                                                 Map<String, List<ExecutionRecord>> execsByTask,
+                                                 HarnessActor viewer,
+                                                 boolean gitLocked,
+                                                 boolean hasDocConflicts) {
         int total = tasks.size();
         int completed = 0;
         int running = 0;
@@ -411,15 +524,13 @@ public class HarnessProjectionService {
                     }
                 }
             }
-            List<EscalationRecord> escs = filterOpenEscalations(decodeList(
-                    ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_ESCALATION, task.getTaskId()), EscalationRecord.class));
+            List<EscalationRecord> escs = listOrEmpty(openEscsByTask, task.getTaskId());
             openEscalations += escs.size();
             for (EscalationRecord esc : escs) {
                 blockerSummaries.add(esc.getEscalationId() + ": " + esc.getQuestion());
             }
-            List<ExecutionRecord> execs = decodeList(
-                    ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, task.getTaskId()), ExecutionRecord.class);
-            ExecutionRecord latest = selectActiveOrLatestExecution(execs, task.getLastExecutionId());
+            ExecutionRecord latest = selectActiveOrLatestExecution(
+                    listOrEmpty(execsByTask, task.getTaskId()), task.getLastExecutionId());
             if (latest != null && latest.getStatus() == ExecutionStatus.FAILED) {
                 failed++;
             }
@@ -559,6 +670,111 @@ public class HarnessProjectionService {
             }
         }
         return out;
+    }
+
+    private static List<TaskRecord> resolveTasksForWorkFromIndex(WorkRecord work,
+                                                                 Map<String, TaskRecord> tasksById,
+                                                                 Map<String, List<TaskRecord>> tasksByWorkId) {
+        Map<String, TaskRecord> byId = new LinkedHashMap<String, TaskRecord>();
+        if (work.getTaskIds() != null) {
+            for (String taskId : work.getTaskIds()) {
+                TaskRecord t = tasksById.get(taskId);
+                if (t != null) {
+                    byId.put(t.getTaskId(), t);
+                }
+            }
+        }
+        String workScope = HarnessSupport.normalizeScope(work.getScopeKey());
+        List<TaskRecord> linked = tasksByWorkId.get(work.getWorkId());
+        if (linked != null) {
+            for (TaskRecord t : linked) {
+                if (workScope == null || HarnessSupport.safeEquals(workScope, HarnessSupport.normalizeScope(t.getScopeKey()))) {
+                    byId.put(t.getTaskId(), t);
+                }
+            }
+        }
+        return new ArrayList<TaskRecord>(byId.values());
+    }
+
+    private static <T> Map<String, List<T>> indexDecodedByTask(List<HarnessEntityRecord> rows,
+                                                               Set<String> targetTaskIds,
+                                                               Class<T> type) {
+        Map<String, List<T>> map = new LinkedHashMap<String, List<T>>();
+        if (rows == null || targetTaskIds.isEmpty()) {
+            return map;
+        }
+        for (HarnessEntityRecord row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String tid = row.getTaskId();
+            if (tid == null || !targetTaskIds.contains(tid)) {
+                continue;
+            }
+            T decoded = row.decode(type);
+            if (decoded != null) {
+                List<T> bucket = map.get(tid);
+                if (bucket == null) {
+                    bucket = new ArrayList<T>();
+                    map.put(tid, bucket);
+                }
+                bucket.add(decoded);
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, List<EscalationRecord>> indexOpenEscalationsByTask(List<HarnessEntityRecord> rows,
+                                                                                  Set<String> targetTaskIds) {
+        Map<String, List<EscalationRecord>> map = new LinkedHashMap<String, List<EscalationRecord>>();
+        if (rows == null || targetTaskIds.isEmpty()) {
+            return map;
+        }
+        for (HarnessEntityRecord row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String tid = row.getTaskId();
+            if (tid == null || !targetTaskIds.contains(tid)) {
+                continue;
+            }
+            EscalationRecord esc = row.decode(EscalationRecord.class);
+            if (esc != null && esc.getStatus() == EscalationStatus.OPEN) {
+                List<EscalationRecord> bucket = map.get(tid);
+                if (bucket == null) {
+                    bucket = new ArrayList<EscalationRecord>();
+                    map.put(tid, bucket);
+                }
+                bucket.add(esc);
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, Integer> countRowsByTask(List<HarnessEntityRecord> rows, Set<String> targetTaskIds) {
+        Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
+        if (rows == null || targetTaskIds.isEmpty()) {
+            return counts;
+        }
+        for (HarnessEntityRecord row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String tid = row.getTaskId();
+            if (tid != null && targetTaskIds.contains(tid)) {
+                Integer prev = counts.get(tid);
+                counts.put(tid, Integer.valueOf(prev == null ? 1 : prev.intValue() + 1));
+            }
+        }
+        return counts;
+    }
+
+    private static <T> List<T> listOrEmpty(Map<String, List<T>> map, String key) {
+        if (map == null || key == null) {
+            return Collections.emptyList();
+        }
+        List<T> found = map.get(key);
+        return found == null ? Collections.<T>emptyList() : found;
     }
 
     private static String safe(String value) {

@@ -130,11 +130,12 @@ public class DocSyncAndPublicLedgerTest {
                 Path publicDir = tmp.resolve(".harness-public");
                 PublicLedgerSyncService publicSync = new PublicLedgerSyncService(gateway, new DocSyncGuard());
 
+                // PUBLIC_EXPORT_STRICT_REJECT must succeed on a normal workspace whose scopeKey is a local absolute path!
                 PublicLedgerSyncService.PublicExportResult exported = publicSync.exportToPublicDir(
-                        publicDir, localScope, PublicLedgerSyncService.PublicSyncMode.PUBLIC_EXPORT_REDACT);
+                        publicDir, localScope, PublicLedgerSyncService.PublicSyncMode.PUBLIC_EXPORT_STRICT_REJECT);
                 Assert.assertFalse(exported.isPausedByGitLock());
                 Assert.assertEquals(4, exported.getExportedCount());
-                Assert.assertEquals(4, exported.getRedactedCount());
+                Assert.assertEquals(0, exported.getRedactedCount());
 
                 Path workFile = publicDir.resolve("works/"
                         + PublicLedgerSanitizer.prefixedFileStem("work_", work.getWorkId()) + "/summary.md");
@@ -145,10 +146,13 @@ public class DocSyncAndPublicLedgerTest {
                 Path factFile = publicDir.resolve("facts/"
                         + PublicLedgerSanitizer.prefixedFileStem("fact_", fact.getFactId()) + ".md");
 
-                Assert.assertTrue(readUtf8(workFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
-                Assert.assertTrue(readUtf8(decFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
-                Assert.assertTrue(readUtf8(ruleFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
-                Assert.assertTrue(readUtf8(factFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
+                // Machine-local absolute scope_key must be omitted (never leaked raw and never poisoned with [REDACTED_LOCAL_PATH])
+                for (Path exportedFile : Arrays.asList(workFile, decFile, ruleFile, factFile)) {
+                    String text = readUtf8(exportedFile);
+                    Assert.assertFalse("Must not leak raw local path: " + exportedFile, text.contains(localScope));
+                    Assert.assertFalse("Must not emit [REDACTED_LOCAL_PATH] as scope_key: " + exportedFile,
+                            text.contains(PublicLedgerSanitizer.REDACTED_PATH));
+                }
 
                 // Re-import into the same store MUST be idempotent and MUST NOT overwrite local scopeKey
                 PublicLedgerSyncService.PublicImportResult reimport =
@@ -162,7 +166,7 @@ public class DocSyncAndPublicLedgerTest {
                 Assert.assertEquals(localScope, loadRule(gateway, rule.getRuleId()).getScopeKey());
                 Assert.assertEquals(localScope, loadFact(gateway, fact.getFactId()).getScopeKey());
 
-                // Update exported files' title/body while scope_key stays redacted -> updates apply AND preserve local scopeKey
+                // Update exported files' title/body while scope_key stays omitted -> updates apply AND preserve local scopeKey
                 writeUtf8(workFile, readUtf8(workFile)
                         .replace("title: Local Workspace Plan", "title: Local Workspace Plan v2")
                         .replace("Initial local workspace goal.", "Updated local workspace goal v2."));
@@ -211,6 +215,49 @@ public class DocSyncAndPublicLedgerTest {
                 Assert.assertEquals(0, postUpdateReimport.getImportedCount());
                 Assert.assertEquals(0, postUpdateReimport.getUpdatedCount());
                 Assert.assertEquals(4, postUpdateReimport.getUnchangedCount());
+
+                // Fresh workspace import MUST NEVER poison records with literal "[REDACTED_LOCAL_PATH]"
+                // (verify both omitted scope_key AND legacy files with literal scope_key: [REDACTED_LOCAL_PATH])
+                writeUtf8(factFile, readUtf8(factFile).replace(
+                        "entity_id: " + fact.getFactId() + "\n",
+                        "entity_id: " + fact.getFactId() + "\nscope_key: " + PublicLedgerSanitizer.REDACTED_PATH + "\n"));
+
+                HarnessStore freshGlobalStore = SqliteHarnessStoreFactory.open(
+                        tmp.resolve("fresh-global.db"), tmp.resolve("native-tmp-fg"), "tenant-fg", "h-fg");
+                try {
+                    HarnessCommandGateway freshGlobalGw = new HarnessCommandGateway(freshGlobalStore, contract, human);
+                    PublicLedgerSyncService.PublicImportResult freshGlobalImport =
+                            new PublicLedgerSyncService(freshGlobalGw, new DocSyncGuard()).importIntoStore(publicDir, human);
+                    Assert.assertEquals(4, freshGlobalImport.getImportedCount());
+                    Assert.assertNull(freshGlobalGw.getWork(work.getWorkId()).getScopeKey());
+                    Assert.assertNull(loadDecision(freshGlobalGw, decision.getDecisionId()).getScopeKey());
+                    Assert.assertNull(loadRule(freshGlobalGw, rule.getRuleId()).getScopeKey());
+                    Assert.assertNull(loadFact(freshGlobalGw, fact.getFactId()).getScopeKey());
+                    Assert.assertNull(freshGlobalGw.incrementalStore()
+                            .getEntity(HarnessEntityIndex.TYPE_FACT, fact.getFactId()).getScopeKey());
+                } finally {
+                    freshGlobalStore.close();
+                }
+
+                // Fresh workspace import with explicit targetScopeKey binds omitted/redacted records to target workspace
+                String targetWorkspaceScope = "D:/Projects/target-workspace";
+                HarnessStore freshScopedStore = SqliteHarnessStoreFactory.open(
+                        tmp.resolve("fresh-scoped.db"), tmp.resolve("native-tmp-fs"), "tenant-fs", "h-fs");
+                try {
+                    HarnessCommandGateway freshScopedGw = new HarnessCommandGateway(freshScopedStore, contract, human);
+                    PublicLedgerSyncService.PublicImportResult freshScopedImport =
+                            new PublicLedgerSyncService(freshScopedGw, new DocSyncGuard())
+                                    .importIntoStore(publicDir, human, targetWorkspaceScope);
+                    Assert.assertEquals(4, freshScopedImport.getImportedCount());
+                    Assert.assertEquals(targetWorkspaceScope, freshScopedGw.getWork(work.getWorkId()).getScopeKey());
+                    Assert.assertEquals(targetWorkspaceScope, loadDecision(freshScopedGw, decision.getDecisionId()).getScopeKey());
+                    Assert.assertEquals(targetWorkspaceScope, loadRule(freshScopedGw, rule.getRuleId()).getScopeKey());
+                    Assert.assertEquals(targetWorkspaceScope, loadFact(freshScopedGw, fact.getFactId()).getScopeKey());
+                    Assert.assertEquals(1, freshScopedGw.listFactsInScope(targetWorkspaceScope).size());
+                    Assert.assertEquals(1, freshScopedGw.listDecisionsInScope(targetWorkspaceScope).size());
+                } finally {
+                    freshScopedStore.close();
+                }
             } finally {
                 store.close();
             }

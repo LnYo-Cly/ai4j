@@ -867,41 +867,38 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         final int effectiveLimit = limit <= 0 ? DEFAULT_EVENT_LIMIT : limit;
         return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), true,
                 "cannot query JDBC Harness events",
-                new TenantContext.TenantConnectionAction<List<HarnessEventRecord>>() {
-                    @Override
-                    public List<HarnessEventRecord> run(Connection connection, String tenantId) throws SQLException {
-                        return JdbcHarnessTableOps.listEventsSince(
-                                connection, tenantId, harnessId, afterSeq, effectiveLimit);
-                    }
-                });
+                (conn, tid) -> JdbcHarnessTableOps.listEventsSince(conn, tid, harnessId, afterSeq, effectiveLimit));
+    }
+
+    @Override
+    public List<HarnessEventRecord> listLatestEvents(int limit) {
+        final int effectiveLimit = limit <= 0 ? DEFAULT_EVENT_LIMIT : limit;
+        return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), true,
+                "cannot query latest JDBC Harness events",
+                (conn, tid) -> JdbcHarnessTableOps.listLatestEvents(conn, tid, harnessId, effectiveLimit));
     }
 
     @Override
     public int rebuildEntitiesFromEvents() {
         return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
-                "JDBC Harness rebuildEntitiesFromEvents failed",
-                new TenantContext.TenantConnectionAction<Integer>() {
-                    @Override
-                    public Integer run(Connection connection, String tenantId) throws SQLException {
-                        JdbcHarnessTableOps.lockHeadRow(connection, dialect, tenantId, harnessId);
-                        JdbcHarnessTableOps.deleteAllDomainEntities(connection, tenantId, harnessId);
-                        JdbcHarnessTableOps.deleteAllRelations(connection, tenantId, harnessId);
-                        JdbcHarnessTableOps.deleteAllLeases(connection, tenantId, harnessId);
-                        JdbcHarnessTableOps.deleteAllNodes(connection, tenantId, harnessId);
-                        List<HarnessEventRecord> events = JdbcHarnessTableOps.listAllEvents(
-                                connection, tenantId, harnessId);
-                        Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> rebuilt =
-                                HarnessProjectionEngine.foldEvents(harnessId, events);
-                        for (HarnessEntityRecord entity : rebuilt.values()) {
-                            entity.setTenantId(tenantId);
-                            if (HarnessEntityIndex.isDedicatedTableType(entity.getEntityType())) {
-                                writeDedicatedTableEntity(connection, tenantId, entity, false);
-                            } else {
-                                JdbcHarnessTableOps.upsertEntity(connection, dialect, tenantId, harnessId, entity);
-                            }
+                "JDBC Harness rebuildEntitiesFromEvents failed", (connection, tenantId) -> {
+                    JdbcHarnessTableOps.lockHeadRow(connection, dialect, tenantId, harnessId);
+                    JdbcHarnessTableOps.deleteAllDomainEntities(connection, tenantId, harnessId);
+                    JdbcHarnessTableOps.deleteAllRelations(connection, tenantId, harnessId);
+                    JdbcHarnessTableOps.deleteAllLeases(connection, tenantId, harnessId);
+                    JdbcHarnessTableOps.deleteAllNodes(connection, tenantId, harnessId);
+                    List<HarnessEventRecord> events = JdbcHarnessTableOps.listAllEvents(connection, tenantId, harnessId);
+                    Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> rebuilt =
+                            HarnessProjectionEngine.foldEvents(harnessId, events);
+                    for (HarnessEntityRecord entity : rebuilt.values()) {
+                        entity.setTenantId(tenantId);
+                        if (HarnessEntityIndex.isDedicatedTableType(entity.getEntityType())) {
+                            writeDedicatedTableEntity(connection, tenantId, entity, false);
+                        } else {
+                            JdbcHarnessTableOps.upsertEntity(connection, dialect, tenantId, harnessId, entity);
                         }
-                        return rebuilt.size();
                     }
+                    return rebuilt.size();
                 });
     }
 
@@ -912,42 +909,33 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
             throw new HarnessValidationException("expected writer epoch must be >= 0");
         }
         return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
-                "JDBC Harness claimWriterEpoch failed",
-                new TenantContext.TenantConnectionAction<WriterEpochFence>() {
-                    @Override
-                    public WriterEpochFence run(Connection connection, String tenantId) throws SQLException {
-                        JdbcHarnessTableOps.HeadRow head = JdbcHarnessTableOps.lockHeadRow(
-                                connection, dialect, tenantId, harnessId);
-                        if (head.writerEpoch != expectedEpoch) {
-                            throw new HarnessConflictException("writer epoch mismatch for " + harnessId
-                                    + ": expected " + expectedEpoch + ", current " + head.writerEpoch);
-                        }
-                        long nextEpoch = expectedEpoch + 1L;
-                        long acquiredAt = System.currentTimeMillis();
-                        int updated = JdbcHarnessTableOps.claimHeadWriterEpoch(
-                                connection, tenantId, harnessId, expectedEpoch, nextEpoch, holder, acquiredAt);
-                        if (updated != 1) {
-                            throw new HarnessConflictException("writer epoch compare-and-set failed for " + harnessId);
-                        }
-                        return new WriterEpochFence(nextEpoch, holder, acquiredAt);
+                "JDBC Harness claimWriterEpoch failed", (connection, tenantId) -> {
+                    JdbcHarnessTableOps.HeadRow head = JdbcHarnessTableOps.lockHeadRow(
+                            connection, dialect, tenantId, harnessId);
+                    if (head.writerEpoch != expectedEpoch) {
+                        throw new HarnessConflictException("writer epoch mismatch for " + harnessId
+                                + ": expected " + expectedEpoch + ", current " + head.writerEpoch);
                     }
+                    long nextEpoch = expectedEpoch + 1L;
+                    long acquiredAt = System.currentTimeMillis();
+                    int updated = JdbcHarnessTableOps.claimHeadWriterEpoch(
+                            connection, tenantId, harnessId, expectedEpoch, nextEpoch, holder, acquiredAt);
+                    if (updated != 1) {
+                        throw new HarnessConflictException("writer epoch compare-and-set failed for " + harnessId);
+                    }
+                    return new WriterEpochFence(nextEpoch, holder, acquiredAt);
                 });
     }
 
     @Override
     public WriterEpochFence currentWriterEpoch() {
         return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), true,
-                "cannot load JDBC Harness writer epoch",
-                new TenantContext.TenantConnectionAction<WriterEpochFence>() {
-                    @Override
-                    public WriterEpochFence run(Connection connection, String tenantId) throws SQLException {
-                        JdbcHarnessTableOps.HeadRow head = JdbcHarnessTableOps.selectHead(
-                                connection, tenantId, harnessId, false);
-                        if (head == null) {
-                            return new WriterEpochFence(0L, null, 0L);
-                        }
-                        return new WriterEpochFence(head.writerEpoch, head.holderNodeId, head.epochAcquiredAt);
-                    }
+                "cannot load JDBC Harness writer epoch", (connection, tenantId) -> {
+                    JdbcHarnessTableOps.HeadRow head = JdbcHarnessTableOps.selectHead(
+                            connection, tenantId, harnessId, false);
+                    return head == null
+                            ? new WriterEpochFence(0L, null, 0L)
+                            : new WriterEpochFence(head.writerEpoch, head.holderNodeId, head.epochAcquiredAt);
                 });
     }
 
@@ -1510,11 +1498,15 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
 
         @Override
         public List<FleetNodeRecord> listNodes(String statusFilter) {
-            try {
-                return JdbcHarnessTableOps.listNodes(connection, tenantId, harnessId, statusFilter);
-            } catch (SQLException error) {
-                throw new HarnessStoreException("cannot list nodes", error);
-            }
+            try { return JdbcHarnessTableOps.listNodes(connection, tenantId, harnessId, statusFilter); }
+            catch (SQLException error) { throw new HarnessStoreException("cannot list nodes", error); }
+        }
+
+        @Override
+        public List<HarnessEventRecord> listLatestEvents(int limit) {
+            int effectiveLimit = limit <= 0 ? DEFAULT_EVENT_LIMIT : limit;
+            try { return JdbcHarnessTableOps.listLatestEvents(connection, tenantId, harnessId, effectiveLimit); }
+            catch (SQLException error) { throw new HarnessStoreException("cannot list latest events", error); }
         }
     }
 

@@ -174,27 +174,7 @@ public class DefaultCodingSessionManager implements CodingSessionManager {
 
     @Override
     public List<CodingSessionDescriptor> list() throws IOException {
-        List<StoredCodingSession> sessions = sessionStore.list();
-        List<CodingSessionDescriptor> descriptors = new ArrayList<CodingSessionDescriptor>();
-        for (StoredCodingSession session : sessions) {
-            descriptors.add(CodingSessionDescriptor.builder()
-                    .sessionId(session.getSessionId())
-                    .rootSessionId(normalizeRootSessionId(session))
-                    .parentSessionId(session.getParentSessionId())
-                    .provider(session.getProvider())
-                    .protocol(session.getProtocol())
-                    .model(session.getModel())
-                    .workspace(session.getWorkspace())
-                    .summary(session.getSummary())
-                    .memoryItemCount(session.getMemoryItemCount())
-                    .processCount(session.getProcessCount())
-                    .activeProcessCount(session.getActiveProcessCount())
-                    .restoredProcessCount(session.getRestoredProcessCount())
-                    .createdAtEpochMs(session.getCreatedAtEpochMs())
-                    .updatedAtEpochMs(session.getUpdatedAtEpochMs())
-                    .build());
-        }
-        return descriptors;
+        return sessionStore.listDescriptors();
     }
 
     @Override

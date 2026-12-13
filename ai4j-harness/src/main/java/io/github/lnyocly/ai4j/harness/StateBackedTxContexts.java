@@ -4,6 +4,7 @@ import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -236,6 +237,23 @@ final class StateBackedTxContexts {
                 }
             }
             return out;
+        }
+
+        @Override
+        public List<HarnessEventRecord> listLatestEvents(int limit) {
+            int effectiveLimit = limit <= 0 ? 100 : limit;
+            List<HarnessEventRecord> out = new ArrayList<HarnessEventRecord>();
+            if (state.getEvents() != null) {
+                for (HarnessEventRecord e : state.getEvents()) {
+                    if (e != null) {
+                        out.add(e.copy());
+                    }
+                }
+            }
+            Collections.sort(out, Comparator.comparingLong(HarnessEventRecord::getSeq));
+            return out.size() > effectiveLimit
+                    ? new ArrayList<HarnessEventRecord>(out.subList(out.size() - effectiveLimit, out.size()))
+                    : out;
         }
     }
 

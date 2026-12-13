@@ -428,9 +428,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
         return eventJournal.recordEvent(type, entityId, payload, actor);
     }
 
-    public List<HarnessEventRecord> eventsSince(long afterSeq, int limit) {
-        return eventJournal.eventsSince(afterSeq, limit);
-    }
+    public List<HarnessEventRecord> eventsSince(long afterSeq, int limit) { return eventJournal.eventsSince(afterSeq, limit); }
+
+    public List<HarnessEventRecord> latestEvents(int limit) { return eventJournal.latestEvents(limit); }
 
     public WriterEpochFence claimWriterEpoch(String nodeId, long expectedEpoch) {
         return leaseCoordinator.claimWriterEpoch(nodeId, expectedEpoch);

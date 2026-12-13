@@ -12,6 +12,8 @@ import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
 import io.github.lnyocly.ai4j.harness.FactRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionContext;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessToolNames;
@@ -203,9 +205,20 @@ final class HarnessPrimarySessionSupport {
         if (onChanged != null) {
             onChanged.run();
         }
-        Collection<ExecutionRecord> execs = gateway.getState() == null || gateway.getState().getExecutions() == null
-                ? Collections.<ExecutionRecord>emptyList()
-                : gateway.getState().getExecutions().values();
+        Collection<ExecutionRecord> execs;
+        if (extractPrimarySessionId(updated) != null) {
+            execs = Collections.emptyList();
+        } else {
+            List<ExecutionRecord> taskExecs = new ArrayList<ExecutionRecord>();
+            for (HarnessEntityRecord row : gateway.incrementalStore().listEntitiesByTask(
+                    HarnessEntityIndex.TYPE_EXECUTION, taskId)) {
+                ExecutionRecord rec = row == null ? null : row.decode(ExecutionRecord.class);
+                if (rec != null) {
+                    taskExecs.add(rec);
+                }
+            }
+            execs = taskExecs;
+        }
         return Collections.<String, Object>singletonMap("task", toTaskMap(updated, execs));
     }
 
@@ -311,6 +324,79 @@ final class HarnessPrimarySessionSupport {
                                                          SessionMetadataStore metadataStore) {
         return SessionTaskRecoverySupport.buildTaskRecoverySnapshot(
                 task, executions, submissions, evidence, decisions, facts, reviews, metadataStore);
+    }
+
+    static String resolveForTaskIndexed(TaskRecord task,
+                                        ExecutionRecord preferredExec,
+                                        Map<String, ExecutionRecord> execsById,
+                                        Map<String, List<ExecutionRecord>> execsByTask) {
+        if (task == null) {
+            return preferredExec == null ? null : normalizeExecutionSessionId(preferredExec.getSessionId());
+        }
+        String fromMeta = extractPrimarySessionId(task);
+        if (fromMeta != null) {
+            return fromMeta;
+        }
+        ExecutionRecord boundExec = preferredExec;
+        if (boundExec == null && task.getLastExecutionId() != null && execsById != null) {
+            boundExec = execsById.get(task.getLastExecutionId());
+        }
+        List<ExecutionRecord> taskExecs = (execsByTask == null || task.getTaskId() == null)
+                ? Collections.<ExecutionRecord>emptyList()
+                : execsByTask.get(task.getTaskId());
+        return resolveSessionFromExecutions(task.getTaskId(), task.getLastExecutionId(), boundExec, taskExecs);
+    }
+
+    static List<Map<String, Object>> enrichEscalationsIndexed(List<EscalationRecord> escalations,
+                                                              Map<String, TaskRecord> tasksById,
+                                                              Map<String, ExecutionRecord> execsById,
+                                                              Map<String, List<ExecutionRecord>> execsByTask) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>(escalations == null ? 0 : escalations.size());
+        if (escalations == null) {
+            return out;
+        }
+        for (EscalationRecord esc : escalations) {
+            if (esc == null) {
+                continue;
+            }
+            Map<String, Object> row = toPlainMap(esc);
+            List<ExecutionRecord> taskExecs = (execsByTask == null || esc.getTaskId() == null)
+                    ? Collections.<ExecutionRecord>emptyList()
+                    : execsByTask.get(esc.getTaskId());
+            applyPrimarySessionField(row, resolveForEscalation(esc, tasksById, execsById, taskExecs));
+            out.add(row);
+        }
+        return out;
+    }
+
+    static List<Map<String, Object>> enrichDecisionsIndexed(List<DecisionRecord> decisions,
+                                                            Map<String, TaskRecord> tasksById,
+                                                            Map<String, ExecutionRecord> execsById,
+                                                            Map<String, List<ExecutionRecord>> execsByTask) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>(decisions == null ? 0 : decisions.size());
+        if (decisions == null) {
+            return out;
+        }
+        for (DecisionRecord dec : decisions) {
+            if (dec == null) {
+                continue;
+            }
+            Map<String, Object> row = toPlainMap(dec);
+            TaskRecord task = (tasksById == null || dec.getTaskId() == null) ? null : tasksById.get(dec.getTaskId());
+            String fromTask = extractPrimarySessionId(task);
+            if (fromTask != null) {
+                applyPrimarySessionField(row, fromTask);
+            } else {
+                String lastExecId = task == null ? null : task.getLastExecutionId();
+                ExecutionRecord bound = (execsById == null || lastExecId == null) ? null : execsById.get(lastExecId);
+                List<ExecutionRecord> taskExecs = (execsByTask == null || dec.getTaskId() == null)
+                        ? Collections.<ExecutionRecord>emptyList()
+                        : execsByTask.get(dec.getTaskId());
+                applyPrimarySessionField(row, resolveSessionFromExecutions(dec.getTaskId(), lastExecId, bound, taskExecs));
+            }
+            out.add(row);
+        }
+        return out;
     }
 
     static List<Map<String, Object>> enrichEscalations(List<EscalationRecord> escalations,

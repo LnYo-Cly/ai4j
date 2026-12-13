@@ -1,7 +1,6 @@
 package io.github.lnyocly.ai4j.harness;
 
 import org.sqlite.SQLiteConfig;
-import org.sqlite.SQLiteConnection;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -57,9 +56,6 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
 
     private static final String PRAGMA_JOURNAL_MODE_WAL = "PRAGMA journal_mode=WAL";
     private static final String PRAGMA_AUTO_VACUUM_INCREMENTAL = "PRAGMA auto_vacuum=INCREMENTAL";
-    private static final String PRAGMA_BUSY_TIMEOUT_DEFAULT = "PRAGMA busy_timeout=5000";
-    private static final String PRAGMA_FOREIGN_KEYS_ON = "PRAGMA foreign_keys=ON";
-    private static final String PRAGMA_SYNCHRONOUS_FULL = "PRAGMA synchronous=FULL";
     private static final String PRAGMA_QUERY_ONLY_ON = "PRAGMA query_only=ON";
     private static final String PRAGMA_WAL_CHECKPOINT_TRUNCATE = "PRAGMA wal_checkpoint(TRUNCATE)";
     private static final String PRAGMA_INCREMENTAL_VACUUM = "PRAGMA incremental_vacuum";
@@ -312,17 +308,14 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
 
     private void initializeDatabasePragmas() {
         writePermit.acquireUninterruptibly();
-        try (Connection conn = openRawConnection(SQLiteConfig.TransactionMode.IMMEDIATE);
+        try (Connection conn = openRawConnection(SQLiteConfig.TransactionMode.IMMEDIATE, false);
              Statement st = conn.createStatement()) {
-            applyBusyTimeout(conn, st);
-            st.execute(PRAGMA_FOREIGN_KEYS_ON);
             st.execute(PRAGMA_AUTO_VACUUM_INCREMENTAL);
             String mode = querySingleString(st, PRAGMA_JOURNAL_MODE_WAL);
             if (mode != null && !"wal".equals(mode.toLowerCase(Locale.ROOT))) {
                 throw new HarnessStoreException("SQLite failed to enable WAL mode for " + databasePath
                         + " (actual mode: " + mode + ")");
             }
-            st.execute(PRAGMA_SYNCHRONOUS_FULL);
         } catch (SQLException error) {
             throw new HarnessStoreException("failed to initialize SQLite Harness database: " + databasePath, error);
         } finally {
@@ -332,18 +325,13 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
 
     private Connection openConfiguredConnection(SQLiteConfig.TransactionMode txMode,
                                                 boolean readOnly) throws SQLException {
-        boolean sqlReadOnly = readOnly && readOnlyOnly;
-        Connection conn = openRawConnection(txMode, sqlReadOnly);
+        Connection conn = openRawConnection(txMode, readOnly);
+        if (!readOnly) {
+            return conn;
+        }
         boolean ok = false;
         try (Statement st = conn.createStatement()) {
-            applyBusyTimeout(conn, st);
-            st.execute(PRAGMA_FOREIGN_KEYS_ON);
-            if (!sqlReadOnly) {
-                st.execute(PRAGMA_SYNCHRONOUS_FULL);
-            }
-            if (readOnly) {
-                st.execute(PRAGMA_QUERY_ONLY_ON);
-            }
+            st.execute(PRAGMA_QUERY_ONLY_ON);
             ok = true;
             return conn;
         } finally {
@@ -353,32 +341,20 @@ public final class SqliteHarnessDataSource implements DataSource, AutoCloseable 
         }
     }
 
-    private Connection openRawConnection(SQLiteConfig.TransactionMode txMode) throws SQLException {
-        return openRawConnection(txMode, false);
-    }
-
     private Connection openRawConnection(SQLiteConfig.TransactionMode txMode,
-                                         boolean sqlReadOnly) throws SQLException {
+                                         boolean readOnly) throws SQLException {
+        boolean sqlReadOnly = readOnly && readOnlyOnly;
         SQLiteConfig config = new SQLiteConfig();
         config.setBusyTimeout(busyTimeoutMillis);
         config.enforceForeignKeys(true);
         if (sqlReadOnly) {
             config.setReadOnly(true);
-        } else {
+        } else if (!readOnly) {
+            // Preserve frozen WAL + FULL durability contract on write connections; skip write-only PRAGMA on reads.
             config.setSynchronous(SQLiteConfig.SynchronousMode.FULL);
         }
         config.setTransactionMode(txMode);
         return config.createConnection(jdbcUrl);
-    }
-
-    private void applyBusyTimeout(Connection conn, Statement st) throws SQLException {
-        if (busyTimeoutMillis == DEFAULT_BUSY_TIMEOUT_MILLIS) {
-            st.execute(PRAGMA_BUSY_TIMEOUT_DEFAULT);
-        } else if (conn instanceof SQLiteConnection) {
-            ((SQLiteConnection) conn).setBusyTimeout(busyTimeoutMillis);
-        } else {
-            st.execute(PRAGMA_BUSY_TIMEOUT_DEFAULT);
-        }
     }
 
     private Connection wrapSerializedWriteConnection(final Connection delegate) {

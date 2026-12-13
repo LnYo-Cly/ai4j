@@ -450,6 +450,22 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
     }
 
     @Override
+    public List<HarnessEventRecord> listLatestEvents(int limit) {
+        if (delegate instanceof HarnessEventStore) {
+            return ((HarnessEventStore) delegate).listLatestEvents(limit);
+        }
+        int effectiveLimit = limit <= 0 ? 100 : limit;
+        List<HarnessEventRecord> out = new ArrayList<HarnessEventRecord>();
+        for (HarnessEventRecord e : loadSnapshot().getEvents()) {
+            if (e != null) out.add(e.copy());
+        }
+        Collections.sort(out, Comparator.comparingLong(HarnessEventRecord::getSeq));
+        return out.size() > effectiveLimit
+                ? new ArrayList<HarnessEventRecord>(out.subList(out.size() - effectiveLimit, out.size()))
+                : out;
+    }
+
+    @Override
     public int rebuildEntitiesFromEvents() {
         if (delegate instanceof HarnessEventStore) {
             return ((HarnessEventStore) delegate).rebuildEntitiesFromEvents();

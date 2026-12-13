@@ -27,6 +27,8 @@ public class ScheduleRunRecord {
     private String remediationExecutionId;
     private long createdAtEpochMs;
     private long finishedAtEpochMs;
+    private long tokensUsed;
+    private double costUsd;
 
     @Builder.Default
     private List<String> recordedFactIds = new ArrayList<String>();

@@ -904,9 +904,8 @@ public final class ExecutionCoordinationService {
                 run.setError(resolvedError);
                 run.setRecordedFactIds(new ArrayList<String>(context.getRecordedFactIds()));
                 run.setAlerts(new ArrayList<String>(context.getAlerts()));
-                run.setRemediationTaskId(context.getRemediationTaskId());
-                run.setRemediationExecutionId(context.getRemediationExecutionId());
-                run.setFinishedAtEpochMs(now);
+                run.setRemediationTaskId(context.getRemediationTaskId()); run.setRemediationExecutionId(context.getRemediationExecutionId());
+                run.setTokensUsed(context.getTokensUsed()); run.setCostUsd(context.getCostUsd()); run.setFinishedAtEpochMs(now);
 
                 ScheduleRecord schedule = state.getSchedules().get(id);
                 if (schedule != null) {
