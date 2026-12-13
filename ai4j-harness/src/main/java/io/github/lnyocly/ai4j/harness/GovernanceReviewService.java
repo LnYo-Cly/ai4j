@@ -128,7 +128,7 @@ public final class GovernanceReviewService {
                 VersionedGovernanceSupport.assertCurrentSubmission(
                         task, submission, currentSub, spec.getExpectedSubmissionVersion(), pinnedDigest);
                 ExecutionRecord execution = submission.getExecutionId() == null ? null : state.getExecutions().get(submission.getExecutionId());
-                VersionedGovernanceSupport.assertIndependentApprover(contract, task, submission, execution, effectiveActor, "grant consent on");
+                VersionedGovernanceSupport.assertIndependentConsenter(state, contract, task, submission, execution, effectiveActor);
                 ensureSubmissionDigest(submission);
                 List<FindingDisposition> dispositions = normalizeDispositions(spec.getDispositions());
                 if (spec.isApproved()) {
