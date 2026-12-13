@@ -16,9 +16,9 @@ e2e/da/
     01-center-auth-and-ledger.yaml          # Fast mode: Auth discovery, login, 2-page cursor pagination, Fleet, Mesh toggle, DB count
     02-center-governance-and-db.yaml        # Fast mode: Approval/consent, Escalation, Steer, live SSE push, Fleet approval + DB checks
     03-hub-real-pg-e2e.yaml                 # Hub mode (M1): Real Java ai4j-harness-hub + PG FORCE RLS + Actuator + Public Board + UI/SSE/DB
-    04-hub-m2-dispatch-peer-e2e.yaml        # Hub mode (M2): Identity packages, capability dispatch, dispatch-review (409 guard), recover-dispatch (409 EPOCH_FENCED), PeerInbox UI + PG FORCE RLS
-    05-knowledge-wave1-e2e.yaml             # Knowledge mode: KnowledgeMountPill, Wiki GFM/wikilinks/compile SSE, Pipeline preview, Auto-Tune read-only guard, one-shot citation, path inspect
-    06-hub-m3-ha-redis-sse-e2e.yaml         # Hub HA mode (M3): Dual-replica stateless Hub (hub-a + hub-b) + PG FORCE RLS + Redis cross-replica SSE fan-out
+    04-hub-dispatch-peer-e2e.yaml           # Hub mode: Identity packages, capability dispatch, dispatch-review (409 guard), recover-dispatch (409 EPOCH_FENCED), PeerInbox UI + PG FORCE RLS
+    05-knowledge-workbench-e2e.yaml         # Knowledge mode: KnowledgeMountPill, Wiki GFM/wikilinks/compile SSE, Pipeline preview, Auto-Tune read-only guard, one-shot citation, path inspect
+    06-hub-cluster-ha-redis-sse-e2e.yaml    # Hub HA mode: Dual-replica stateless Hub (hub-a + hub-b) + PG FORCE RLS + Redis cross-replica SSE fan-out
 scripts/run-da-e2e.mjs                      # Cross-platform Node 20+ orchestrator (Windows & Ubuntu Linux CI)
 ```
 
@@ -61,7 +61,7 @@ AI4J_TEST_PG_PASSWORD='<from-secret-manager>' \
 node scripts/run-da-e2e.mjs --mode hub --skip-build --skip-hub-build
 ```
 
-What `--mode hub` verifies end-to-end (`03-hub-real-pg-e2e.yaml` + `04-hub-m2-dispatch-peer-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml`):
+What `--mode hub` verifies end-to-end (`03-hub-real-pg-e2e.yaml` + `04-hub-dispatch-peer-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml`):
 1. Provisions a dedicated `NOSUPERUSER NOBYPASSRLS` application role (`ai4j_hub_app_*`) and a tenant-scoped read-only `NOSUPERUSER NOBYPASSRLS` verification role (`ai4j_hub_ro_*`) inside an isolated PostgreSQL schema.
 2. Launches the real `ai4j-harness-hub` executable Fat JAR (JDK 21 Virtual Threads + Spring Boot 3.4.5 `-Psb3`) hosting the real compiled `ai4j-desktop/dist` same-origin with `public-board.enabled=true` and env-injected static token.
 3. Verifies `/actuator/health/readiness` (`UP`) and `/actuator/prometheus` (`ai4j_harness_hub_status` with `storage_mode="postgresql"`, `dialect="POSTGRESQL"`, `sse_fanout_mode="LOCAL_ONLY"`, plus `ai4j_harness_hub_sse_subscribers`).
@@ -81,7 +81,7 @@ node scripts/run-da-e2e.mjs --mode knowledge
 node scripts/run-da-e2e.mjs --mode knowledge --skip-build
 ```
 
-Runs `05-knowledge-wave1-e2e.yaml` against `e2e/da/server/knowledge-e2e-server.mjs` + compiled `ai4j-desktop/dist` with zero external API keys or database dependencies (kept isolated from `--mode sqlite`'s `resolveDefaultSqliteCases()` so PR `desktop-da-e2e` stays focused on Center SQLite checks):
+Runs `05-knowledge-workbench-e2e.yaml` against `e2e/da/server/knowledge-e2e-server.mjs` + compiled `ai4j-desktop/dist` with zero external API keys or database dependencies (kept isolated from `--mode sqlite`'s `resolveDefaultSqliteCases()` so PR `desktop-da-e2e` stays focused on Center SQLite checks):
 1. `POST /knowledge/paths/inspect` real local filesystem classification (Obsidian vault dir containing `.obsidian/`, plain directory, supported `.md` file, missing path, and unsupported `.exe` binary).
 2. Chat Composer `KnowledgeMountPill` popover toggle + `TOOL_AUTO` ↔ `PRE_RETRIEVE` switching asserted in both UI (`KB · 1`) and `GET /knowledge/session-mount`.
 3. One-shot Citation focus jump (`[S1]` pill → Citation Dock → `Open in Knowledge` → highlighted slice in `Runbook Secondary KB`, then `Back to Chat` → `Knowledge` nav button opens default `Wiki Architecture KB` without hijacking back to the old citation).
@@ -106,7 +106,7 @@ AI4J_TEST_REDIS_PORT=6379 \
 node scripts/run-da-e2e.mjs --mode hub-ha --skip-build --skip-hub-build
 ```
 
-What `--mode hub-ha` verifies end-to-end (`06-hub-m3-ha-redis-sse-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml` `hub-ha-redis-sse-e2e`):
+What `--mode hub-ha` verifies end-to-end (`06-hub-cluster-ha-redis-sse-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml` `hub-ha-redis-sse-e2e`):
 1. Provisions one isolated PostgreSQL `FORCE RLS` schema + `NOSUPERUSER NOBYPASSRLS` roles and one shared Redis Pub/Sub backend (`external` Redis 7 or local `ephemeral-resp2` TCP broker with password auth).
 2. Boots TWO stateless `ai4j-harness-hub` JVMs (`hub-a` on `${base}`, `hub-b` on `${replica_base}`) wired to the same PG schema + Redis Pub/Sub, waits until both report `/actuator/health/readiness == UP`, `/actuator/prometheus` exposes `sse_fanout_mode="REDIS_PUBSUB"`, and a zero-side-effect empty-events `PUBLISH` probe to `<prefix>tenant:<tenantId>:sse` confirms `>= 2` active Pub/Sub receivers across both replicas.
 3. Connects headless Chromium **exclusively** to `hub-b` (`${replica_base}`), verifies `SSE Live Connected` and Prometheus replica isolation (`ai4j_harness_hub_sse_subscribers` == `0.0` on `hub-a`, `1.0` on `hub-b`).

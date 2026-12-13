@@ -11,16 +11,16 @@
  *      connected to a real PostgreSQL 15/17 database with non-superuser `NOBYPASSRLS` role
  *      enforcing `FORCE ROW LEVEL SECURITY` (via local `AI4J_TEST_PG_BIN` ephemeral cluster
  *      or external `AI4J_TEST_PG_URL` service container) and runs all non-HA Hub cases
- *      (`03-hub-real-pg-e2e.yaml` & `04-hub-m2-dispatch-peer-e2e.yaml`).
- *   3. Knowledge Wave 1 Workbench (`--mode knowledge`):
+ *      (`03-hub-real-pg-e2e.yaml` & `04-hub-dispatch-peer-e2e.yaml`).
+ *   3. Knowledge Workbench (`--mode knowledge`):
  *      Zero-dependency Knowledge E2E server + compiled `ai4j-desktop/dist` running
- *      `05-knowledge-wave1-e2e.yaml` covering KnowledgeMountPill, Wiki GFM/wikilinks/citations,
+ *      `05-knowledge-workbench-e2e.yaml` covering KnowledgeMountPill, Wiki GFM/wikilinks/citations,
  *      lifted Wiki compile stream survival, Pipeline debounced preview, read-only Auto-Tune guard,
  *      one-shot Citation focus jump, and real `POST /knowledge/paths/inspect` classification.
  *   4. Dual-Replica Stateless Hub + PostgreSQL + Redis SSE (`--mode hub-ha`):
  *      Starts TWO real `ai4j-harness-hub` Fat JAR replicas (`hub-a` + `hub-b`) sharing the same
  *      real PostgreSQL `FORCE RLS` schema and Redis Pub/Sub (`AI4J_TEST_REDIS_HOST` or local
- *      ephemeral RESP2 Pub/Sub broker), running `06-hub-m3-ha-redis-sse-e2e.yaml`.
+ *      ephemeral RESP2 Pub/Sub broker), running `06-hub-cluster-ha-redis-sse-e2e.yaml`.
  *   5. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
  *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *

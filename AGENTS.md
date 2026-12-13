@@ -50,6 +50,7 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 6. Do not add new planning, progress, review, or walkthrough files under repo root, legacy `docs/plans` / `docs/tasks`, `docs/09-PLANNING/`, or `docs/10-WALKTHROUGH/`. New task work belongs under the private `harness/tasks/` ledger; existing numbered docs remain tracked regression/history surfaces only.
 7. Preserve module boundaries. Core behavior belongs in SDK/runtime modules; starters wire configuration; demos and docs must not become the source of truth for production logic.
 8. A feature is not considered closed until verification is recorded in the HA task and `ha task complete <id>` succeeds.
+9. Source, test, and script filenames MUST use clear domain-descriptive names and MUST NEVER contain temporary plan/wave/work-package/milestone/priority/test-ID tags (`W01–W99`, `Wave1–Wave9`, `w3-`, `M1–M4`, `P0–P3`, `T29`, `T30`, `Phase1–Phase9`, `Sprint1–Sprint9`). This rule is enforced automatically by `node scripts/check-code-health.mjs`.
 
 ## Repository Structure
 
@@ -114,6 +115,7 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 - Keep packages under `io.github.lnyocly.ai4j`
 - Match surrounding style; do not do mechanical repo-wide reformatting
 - Favor targeted edits over wide churn across modules
+- Filenames (source, test, and scripts) MUST be domain-descriptive and MUST NEVER include temporary plan/wave/work-package/milestone/priority/test-ID tags (`W01–W99`, `Wave1–Wave9`, `w3-`, `M1–M4`, `P0–P3`, `T29`, `T30`, `Phase1–Phase9`, `Sprint1–Sprint9`), enforced by `scripts/check-code-health.mjs`
 
 ### Desktop UI Design Principles (`ai4j-desktop/`)
 

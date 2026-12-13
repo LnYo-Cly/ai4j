@@ -3,7 +3,7 @@ name: studio-ci
 on:
   workflow_dispatch:
   schedule:
-    # Nightly 03:15 UTC (11:15 Asia/Shanghai) heavy Studio perf (--strict-reload) + T29 stories E2E gate
+    # Nightly 03:15 UTC (11:15 Asia/Shanghai) heavy Studio perf (--strict-reload) + Studio stories E2E gate
     - cron: '15 3 * * *'
   push:
     branches: [dev, main]
@@ -66,7 +66,7 @@ jobs:
           CHANGED_FILES="$(git diff --name-only "$BASE" "$HEAD")"
           printf 'Changed files:\n%s\n' "$CHANGED_FILES"
 
-          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/|scripts/perf/|scripts/e2e/t29-stories/|\.github/workflows/studio-ci\.yml)'; then
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/|scripts/perf/|scripts/e2e/studio-stories/|\.github/workflows/studio-ci\.yml)'; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"
@@ -425,8 +425,8 @@ jobs:
         working-directory: ai4j-desktop/src-tauri
         run: cargo test --lib --bins
 
-  studio-t30-perf-strict-reload:
-    name: studio-t30-perf-strict-reload (main / nightly heavy gate)
+  studio-perf-strict-reload:
+    name: studio-perf-strict-reload (main / nightly heavy gate)
     runs-on: ubuntu-latest
     needs: detect-changes
     if: needs.detect-changes.outputs.heavy == 'true'
@@ -469,12 +469,12 @@ jobs:
           bun install --frozen-lockfile
           npm run build
 
-      - name: Run T30 quantitative perf, memory, SSE & strict hard-reload regression
+      - name: Run Studio quantitative perf, memory, SSE & strict hard-reload regression
         shell: bash
         run: |
           set -euo pipefail
-          REPORT_PATH="${{ runner.temp }}/t30-perf-report.json"
-          node scripts/perf/run-t30-studio-perf-regression.mjs \
+          REPORT_PATH="${{ runner.temp }}/studio-perf-report.json"
+          node scripts/perf/run-studio-perf-regression.mjs \
             --strict-reload \
             --out "$REPORT_PATH"
           node - "$REPORT_PATH" <<'EOF'
@@ -492,7 +492,7 @@ jobs:
             fs.appendFileSync(
               summaryPath,
               [
-                '### T30 Studio Perf & Strict-Reload Heavy Gate',
+                '### Studio Perf & Strict-Reload Heavy Gate',
                 '',
                 '| Metric | Observed | Threshold |',
                 '|---|---|---|',
@@ -509,23 +509,23 @@ jobs:
           }
           if (!ok) {
             console.error(
-              `[T30] Strict-reload assertion failed: passed=${report.passed}, strictReloadEnforced=${report.strictReloadEnforced}, draftPersistenceGap=${rr.draftPersistenceGap}, scrollPersistenceGap=${rr.scrollPersistenceGap}`,
+              `[studio-perf] Strict-reload assertion failed: passed=${report.passed}, strictReloadEnforced=${report.strictReloadEnforced}, draftPersistenceGap=${rr.draftPersistenceGap}, scrollPersistenceGap=${rr.scrollPersistenceGap}`,
             );
             process.exit(1);
           }
           EOF
 
-      - name: Upload T30 perf regression report
+      - name: Upload Studio perf regression report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: studio-t30-perf-report
-          path: ${{ runner.temp }}/t30-perf-report.json
+          name: studio-perf-report
+          path: ${{ runner.temp }}/studio-perf-report.json
           retention-days: 7
           if-no-files-found: ignore
 
-  studio-t29-stories-e2e:
-    name: studio-t29-stories-e2e (main / nightly heavy gate)
+  studio-stories-e2e:
+    name: studio-stories-e2e (main / nightly heavy gate)
     runs-on: ubuntu-latest
     needs: detect-changes
     if: needs.detect-changes.outputs.heavy == 'true'
@@ -600,20 +600,20 @@ jobs:
           bun install --frozen-lockfile
           npm run build
 
-      - name: Lint T29 story YAML cases
+      - name: Lint Studio story YAML cases
         shell: bash
-        run: da lint scripts/e2e/t29-stories
+        run: da lint scripts/e2e/studio-stories
 
-      - name: Run T29 browser E2E stories against ephemeral mock Harness server
+      - name: Run Studio browser E2E stories against ephemeral mock Harness server
         shell: bash
         run: |
           set -euo pipefail
-          EVIDENCE_DIR="${{ runner.temp }}/t29-stories-evidence"
-          SERVER_LOG="${{ runner.temp }}/t29-mock-server.log"
+          EVIDENCE_DIR="${{ runner.temp }}/studio-stories-evidence"
+          SERVER_LOG="${{ runner.temp }}/studio-mock-server.log"
           rm -rf "$EVIDENCE_DIR"
 
           AI4J_T29_HOST=127.0.0.1 AI4J_T29_PORT=0 \
-            node scripts/e2e/t29-stories/t29-mock-harness-server.mjs >"$SERVER_LOG" 2>&1 &
+            node scripts/e2e/studio-stories/studio-mock-harness-server.mjs >"$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
           cleanup() {
             if kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -623,28 +623,28 @@ jobs:
           }
           trap cleanup EXIT
 
-          T29_URL=""
+          STORIES_URL=""
           for _ in $(seq 1 60); do
             if grep -q '"type":"ready"' "$SERVER_LOG" 2>/dev/null; then
-              T29_URL="$(node -e 'const fs=require("node:fs"); for (const raw of fs.readFileSync(process.argv[1],"utf8").split("\n")) { const line=raw.trim(); if (!line.startsWith("{")) continue; const msg=JSON.parse(line); if (msg.type==="ready" && msg.url) { console.log(msg.url); break; } }' "$SERVER_LOG")"
+              STORIES_URL="$(node -e 'const fs=require("node:fs"); for (const raw of fs.readFileSync(process.argv[1],"utf8").split("\n")) { const line=raw.trim(); if (!line.startsWith("{")) continue; const msg=JSON.parse(line); if (msg.type==="ready" && msg.url) { console.log(msg.url); break; } }' "$SERVER_LOG")"
               break
             fi
             sleep 0.25
           done
 
-          if [[ -z "$T29_URL" ]]; then
-            echo "Timed out waiting for T29 mock Harness server ready banner:" >&2
+          if [[ -z "$STORIES_URL" ]]; then
+            echo "Timed out waiting for Studio mock Harness server ready banner:" >&2
             cat "$SERVER_LOG" >&2 || true
             mkdir -p "$EVIDENCE_DIR"
-            cp "$SERVER_LOG" "${EVIDENCE_DIR}/t29-mock-server.log" || true
+            cp "$SERVER_LOG" "${EVIDENCE_DIR}/studio-mock-server.log" || true
             exit 1
           fi
-          echo "T29 mock Harness server ready at $T29_URL"
+          echo "Studio mock Harness server ready at $STORIES_URL"
 
           rm -rf "$EVIDENCE_DIR"
           set +e
-          da run scripts/e2e/t29-stories \
-            --var "base=${T29_URL}" \
+          da run scripts/e2e/studio-stories \
+            --var "base=${STORIES_URL}" \
             --output json \
             --record "$EVIDENCE_DIR" \
             --trace-steps
@@ -654,15 +654,15 @@ jobs:
           if [[ "$EXIT_CODE" -ne 0 ]]; then
             da report "$EVIDENCE_DIR" -o "${EVIDENCE_DIR}/report.html" || true
             mkdir -p "$EVIDENCE_DIR"
-            cp "$SERVER_LOG" "${EVIDENCE_DIR}/t29-mock-server.log" || true
+            cp "$SERVER_LOG" "${EVIDENCE_DIR}/studio-mock-server.log" || true
             exit "$EXIT_CODE"
           fi
 
-      - name: Upload T29 E2E evidence & HTML report on failure
+      - name: Upload Studio E2E stories evidence & HTML report on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: studio-t29-stories-e2e-failures
-          path: ${{ runner.temp }}/t29-stories-evidence
+          name: studio-stories-e2e-failures
+          path: ${{ runner.temp }}/studio-stories-evidence
           retention-days: 7
           if-no-files-found: ignore

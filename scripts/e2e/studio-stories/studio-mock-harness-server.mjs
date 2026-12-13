@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Ephemeral static `ai4j-desktop/dist/` + T29 Stories A/B/C mock Harness Center server
- * for deterministic `da` E2E verification (`scripts/e2e/t29-stories/*.yaml`).
+ * Ephemeral static `ai4j-desktop/dist/` + Studio Stories A/B/C mock Harness Center server
+ * for deterministic `da` E2E verification (`scripts/e2e/studio-stories/*.yaml`).
  */
 
 import crypto from "node:crypto"
