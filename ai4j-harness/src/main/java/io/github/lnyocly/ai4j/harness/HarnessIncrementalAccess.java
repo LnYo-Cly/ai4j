@@ -51,7 +51,11 @@ public final class HarnessIncrementalAccess {
         }
     }
 
-    static void evict(HarnessStore store) {
+    /**
+     * Immediately removes any cached adapter side state for {@code store}.
+     * Called on store/gateway {@code close()} so entries do not wait for GC.
+     */
+    public static void evict(HarnessStore store) {
         if (store == null) {
             return;
         }

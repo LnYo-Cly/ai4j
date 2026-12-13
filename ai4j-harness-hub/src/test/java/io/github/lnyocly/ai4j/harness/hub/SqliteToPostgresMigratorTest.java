@@ -284,6 +284,24 @@ public class SqliteToPostgresMigratorTest {
             Assert.assertFalse("Missing db file must not be created by JdbcToPostgresMigrator",
                     Files.exists(missingDb));
 
+            // 3b. CLI (--from-sqlite) on missing file inside existing directory must exit non-zero and create nothing
+            Path missingCliDb = tempDir.resolve("missing-cli-source.db");
+            HarnessHubCliArgs cliArgs = HarnessHubCliArgs.parse(new String[]{
+                    "migrate",
+                    "--from-sqlite", missingCliDb.toString(),
+                    "--to-pg", "jdbc:postgresql://127.0.0.1:5432/unused",
+                    "--dry-run"
+            });
+            Assert.assertTrue(cliArgs.isMigrateMode());
+            int cliExitCode = HarnessHubApplication.executeMigrationCli(cliArgs.getMigrationOptions());
+            Assert.assertNotEquals("CLI must return non-zero exit code for missing --from-sqlite path",
+                    0, cliExitCode);
+            Assert.assertFalse("Missing db file must not be created by CLI", Files.exists(missingCliDb));
+            Assert.assertFalse("WAL sidecar must not be created by CLI",
+                    Files.exists(tempDir.resolve("missing-cli-source.db-wal")));
+            Assert.assertFalse("SHM sidecar must not be created by CLI",
+                    Files.exists(tempDir.resolve("missing-cli-source.db-shm")));
+
             // 4. Directory path must be rejected for both inspectFile and migrate
             try {
                 sqliteMigrator.inspectFile(tempDir);
@@ -327,11 +345,15 @@ public class SqliteToPostgresMigratorTest {
                 }
             }
 
+            byte[] bytesBeforeInspect = Files.readAllBytes(dbFile);
+
             SqliteToPostgresMigrator migrator = new SqliteToPostgresMigrator();
             JdbcToPostgresMigrator.SourceInspection inspection = migrator.inspectFile(dbFile);
             Assert.assertEquals(HarnessSqlDialect.SQLITE, inspection.getSourceDialect());
             Assert.assertEquals(Collections.singletonList("tenant-delete"), inspection.getTenants());
             Assert.assertEquals(1L, inspection.getTotalRows());
+            Assert.assertArrayEquals("inspectFile must not mutate non-WAL SQLite file bytes",
+                    bytesBeforeInspect, Files.readAllBytes(dbFile));
 
             // Verify journal_mode stayed DELETE and no -wal/-shm sidecars were created
             try (Connection conn = rawCfg.createConnection(rawUrl); Statement st = conn.createStatement();

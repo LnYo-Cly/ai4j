@@ -218,6 +218,17 @@ public class MultiStoreContractParityTest {
         Assert.assertFalse("HarnessCommandGateway.close() must evict adapter entry",
                 HarnessIncrementalAccess.isCached(fileStore2));
 
+        // 2b. StateBackedIncrementalStore.close() immediately evicts adapter cache entry
+        FileHarnessStore fileStore3 = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(tempDir.resolve("evict-adapter-close"))
+                .harnessId("evict-3")
+                .build());
+        HarnessIncrementalStore inc3 = HarnessIncrementalAccess.of(fileStore3);
+        Assert.assertTrue(HarnessIncrementalAccess.isCached(fileStore3));
+        inc3.close();
+        Assert.assertFalse("StateBackedIncrementalStore.close() must evict adapter entry",
+                HarnessIncrementalAccess.isCached(fileStore3));
+
         // 3. Unclosed custom non-incremental HarnessStore must still be GC-reclaimable (no value->key cycle)
         HarnessStore unclosed = new SimpleMemoryHarnessStore("gc-test");
         HarnessBlobRecord blob = HarnessBlobRecord.builder()
