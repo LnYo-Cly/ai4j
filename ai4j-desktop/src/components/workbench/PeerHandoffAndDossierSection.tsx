@@ -31,6 +31,19 @@ function shortSha(sha?: string | null): string {
   return clean.length > 10 ? clean.slice(0, 10) : clean
 }
 
+function normalizePacketStatus(status?: string | null): string {
+  return (status || "").trim().toUpperCase()
+}
+
+export function canAcceptPeerHandoff(packet: Pick<ContinuationPacketRecord, "status">): boolean {
+  return normalizePacketStatus(packet.status) === "HANDOFF_PENDING"
+}
+
+export function canForceTakeoverPeer(packet: Pick<ContinuationPacketRecord, "status">): boolean {
+  const status = normalizePacketStatus(packet.status)
+  return status !== "" && status !== "SUPERSEDED" && status !== "REVOKED"
+}
+
 export function PeerHandoffAndDossierSection({
   client,
   haClient: injectedHaClient,
@@ -74,7 +87,11 @@ export function PeerHandoffAndDossierSection({
   }, [ha, initialPackets, initialDossierSlots, refresh])
 
   const actionablePackets = useMemo(
-    () => packets.filter((p) => p.status !== "SUPERSEDED" && p.status !== "REVOKED"),
+    () =>
+      packets.filter((p) => {
+        const status = normalizePacketStatus(p.status)
+        return status !== "SUPERSEDED" && status !== "REVOKED"
+      }),
     [packets],
   )
 
@@ -83,7 +100,7 @@ export function PeerHandoffAndDossierSection({
   }
 
   const handleAcceptHandoff = async (pkt: ContinuationPacketRecord) => {
-    if (!ha || busyId) return
+    if (!ha || busyId || !canAcceptPeerHandoff(pkt)) return
     setBusyId(pkt.packetId)
     setError(null)
     try {
@@ -109,7 +126,6 @@ export function PeerHandoffAndDossierSection({
     setTakeoverError(null)
     try {
       const res = await ha.forceTakeoverPeer({
-        packetId: target.packetId,
         executionId: target.executionId,
         expectedStewardshipEpoch: target.stewardshipEpoch,
         humanConfirmed: true,
@@ -173,7 +189,9 @@ export function PeerHandoffAndDossierSection({
           </div>
           <div className="space-y-2">
             {actionablePackets.map((pkt) => {
-              const pending = pkt.status === "HANDOFF_PENDING" || pkt.status === "CHECKPOINTED"
+              const normalizedStatus = normalizePacketStatus(pkt.status)
+              const canAccept = canAcceptPeerHandoff(pkt)
+              const canTakeover = canForceTakeoverPeer(pkt)
               const worktreePath = pkt.materializeWorktree?.targetWorktreePath
               const isBusy = busyId === pkt.packetId
               return (
@@ -184,7 +202,7 @@ export function PeerHandoffAndDossierSection({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant={pkt.status === "ACCEPTED" || pkt.status === "TAKEN_OVER" ? "emerald" : "amber"}>
+                      <Badge variant={normalizedStatus === "ACCEPTED" || normalizedStatus === "TAKEN_OVER" ? "emerald" : "amber"}>
                         {pkt.status}
                       </Badge>
                       <span className="font-mono font-medium text-[var(--ai4j-text-primary)]">{pkt.packetId}</span>
@@ -192,33 +210,37 @@ export function PeerHandoffAndDossierSection({
                         {t("ade.peerEpochLabel")} {pkt.stewardshipEpoch}
                       </span>
                     </div>
-                    {pending && (
+                    {(canAccept || canTakeover) && (
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          data-testid={`peer-accept-${pkt.packetId}`}
-                          disabled={!ha || isBusy}
-                          onClick={() => void handleAcceptHandoff(pkt)}
-                        >
-                          {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
-                          <span>{t("ade.peerAcceptBtn")}</span>
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          data-testid={`peer-takeover-${pkt.packetId}`}
-                          disabled={!ha || isBusy}
-                          onClick={() => {
-                            setTakeoverTarget(pkt)
-                            setTakeoverReason("")
-                            setTakeoverConfirmed(false)
-                            setTakeoverError(null)
-                          }}
-                        >
-                          <ShieldAlert className="h-3 w-3" />
-                          <span>{t("ade.peerTakeoverBtn")}</span>
-                        </Button>
+                        {canAccept && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            data-testid={`peer-accept-${pkt.packetId}`}
+                            disabled={!ha || isBusy}
+                            onClick={() => void handleAcceptHandoff(pkt)}
+                          >
+                            {isBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
+                            <span>{t("ade.peerAcceptBtn")}</span>
+                          </Button>
+                        )}
+                        {canTakeover && (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            data-testid={`peer-takeover-${pkt.packetId}`}
+                            disabled={!ha || isBusy}
+                            onClick={() => {
+                              setTakeoverTarget(pkt)
+                              setTakeoverReason("")
+                              setTakeoverConfirmed(false)
+                              setTakeoverError(null)
+                            }}
+                          >
+                            <ShieldAlert className="h-3 w-3" />
+                            <span>{t("ade.peerTakeoverBtn")}</span>
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>
