@@ -45,7 +45,7 @@ final class HarnessRuntimePoolRoutes {
         if ("/harness/memory/policy".equals(path)) {
             return "harness.memory.policy";
         }
-        return null;
+        return ScheduleAutomationAndChannelSupport.mapPostPathToRpc(path);
     }
 
     static boolean isPoolRpcMethod(String method) {
@@ -56,12 +56,16 @@ final class HarnessRuntimePoolRoutes {
                 || "harness.autoclaim.trigger".equals(method)
                 || "harness.runtime.whitelist.toggle".equals(method)
                 || "harness.runtime.pool.policy".equals(method)
-                || "harness.memory.policy".equals(method);
+                || "harness.memory.policy".equals(method)
+                || ScheduleAutomationAndChannelSupport.isSupportedRpc(method);
     }
 
     static Map<String, Object> handleRpc(String method,
                                          ObjectNode params,
                                          HarnessRuntimeOrchestrator orchestrator) {
+        if (ScheduleAutomationAndChannelSupport.isSupportedRpc(method)) {
+            return ScheduleAutomationAndChannelSupport.handleRpc(method, params, orchestrator);
+        }
         if (orchestrator == null) {
             throw new IllegalStateException("HarnessRuntimeOrchestrator is not initialized");
         }

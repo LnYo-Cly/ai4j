@@ -2,6 +2,8 @@ package io.github.lnyocly.ai4j.cli.rpc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
+import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
 import io.github.lnyocly.ai4j.harness.ScheduleContext;
@@ -87,6 +89,9 @@ final class DoAnythingScheduleRunner {
         private final String alertMessage;
         private final String reportPath;
         private final String notifyMode;
+        private final boolean writeCapable;
+        private final boolean overrideConsumed;
+        private final String consumedOverrideId;
 
         RunOutcome(boolean success,
                    int exitCode,
@@ -95,6 +100,19 @@ final class DoAnythingScheduleRunner {
                    String alertMessage,
                    String reportPath,
                    String notifyMode) {
+            this(success, exitCode, summary, factStatement, alertMessage, reportPath, notifyMode, false, false, null);
+        }
+
+        RunOutcome(boolean success,
+                   int exitCode,
+                   String summary,
+                   String factStatement,
+                   String alertMessage,
+                   String reportPath,
+                   String notifyMode,
+                   boolean writeCapable,
+                   boolean overrideConsumed,
+                   String consumedOverrideId) {
             this.success = success;
             this.exitCode = exitCode;
             this.summary = summary;
@@ -102,7 +120,14 @@ final class DoAnythingScheduleRunner {
             this.alertMessage = alertMessage;
             this.reportPath = reportPath;
             this.notifyMode = notifyMode;
+            this.writeCapable = writeCapable;
+            this.overrideConsumed = overrideConsumed;
+            this.consumedOverrideId = consumedOverrideId;
         }
+
+        boolean isWriteCapable() { return writeCapable; }
+        boolean isOverrideConsumed() { return overrideConsumed; }
+        String getConsumedOverrideId() { return consumedOverrideId; }
 
         boolean isSuccess() {
             return success;
@@ -137,6 +162,39 @@ final class DoAnythingScheduleRunner {
     private final DecisionsCredentialResolver credentialResolver;
     private final CommandExecutor executor;
     private final String binaryOverride;
+    private volatile SchedulePermissionGuard permissionGuard;
+
+    void setPermissionGuard(SchedulePermissionGuard permissionGuard) {
+        this.permissionGuard = permissionGuard;
+    }
+
+    SchedulePermissionGuard getPermissionGuard() {
+        return permissionGuard;
+    }
+
+    /** Side-effect-free dry-run preview for a proposed NL schedule plan. */
+    Map<String, Object> dryRun(NaturalLanguageSchedulePlanner.SchedulePlanProposal proposal) {
+        if (proposal == null) throw new IllegalArgumentException("proposal must not be null");
+        return ScheduleAutomationAndChannelSupport.buildDryRunPreview(
+                proposal.getName(), proposal.getProjectId(), proposal.getTimeZone(), proposal.getCronExpression(),
+                proposal.getCheckCommand(), proposal.getAllowedOperations(), proposal.isWriteCapable(),
+                proposal.getAssignedHostId(), proposal.getMaxRunsPerDay(), proposal.getMaxDurationSeconds());
+    }
+
+    /** Side-effect-free dry-run preview for an existing schedule record (never spawns subprocesses or writes files). */
+    Map<String, Object> dryRun(ScheduleRecord schedule, Map<String, Object> metadata) {
+        Map<String, Object> meta = metadata == null ? Collections.<String, Object>emptyMap() : metadata;
+        String name = schedule == null ? "schedule-preview" : firstNonBlank(schedule.getName(), schedule.getScheduleId(), "schedule-preview");
+        String projectId = firstNonBlank(trimToNull(meta.get("projectId")), schedule == null ? null : schedule.getScopeKey(), "default-project");
+        String tz = firstNonBlank(trimToNull(meta.get("timeZone")), NaturalLanguageSchedulePlanner.DEFAULT_TIME_ZONE);
+        String cron = schedule == null ? firstNonBlank(trimToNull(meta.get("cronExpression")), "0 2 * * *") : firstNonBlank(schedule.getCronExpression(), "0 2 * * *");
+        String cmd = firstNonBlank(trimToNull(meta.get(META_TARGET)), trimToNull(meta.get("checkCommand")), "inspect --readonly");
+        String host = firstNonBlank(schedule == null ? null : schedule.getTargetNodeId(), trimToNull(meta.get("assignedHostId")), NaturalLanguageSchedulePlanner.UNASSIGNED_HOST);
+        boolean writeCap = schedule != null && "REMEDIATE".equalsIgnoreCase(String.valueOf(schedule.getMode()));
+        return ScheduleAutomationAndChannelSupport.buildDryRunPreview(name, projectId, tz, cron, cmd,
+                SchedulePermissionGuard.DEFAULT_READ_ONLY_OPS, writeCap, host,
+                NaturalLanguageSchedulePlanner.DEFAULT_MAX_RUNS_PER_DAY, clampTimeout(parseInteger(meta.get(META_TIMEOUT_SECONDS))));
+    }
 
     DoAnythingScheduleRunner(Path workspacePath, DecisionsCredentialResolver credentialResolver) {
         this(workspacePath, credentialResolver, defaultProcessExecutor(), null);
@@ -381,6 +439,18 @@ final class DoAnythingScheduleRunner {
             runCmd.add(relativizeIfInsideWorkspace(recordDir));
         }
 
+        String runId = firstNonBlank(trimToNull(meta.get("runId")), "run-" + UUID.randomUUID().toString().substring(0, 8));
+        SchedulePermissionGuard guard = this.permissionGuard;
+        SchedulePermissionGuard.EffectiveRunPermission runPerm = guard == null
+                ? null : guard.consumeForRun(scheduleId, runId);
+        if (runPerm != null) {
+            extraEnv.put("AI4J_EXECUTION_MODE", runPerm.isOverrideConsumed() ? "ONE_SHOT_OVERRIDE" : "READ_ONLY");
+            extraEnv.put("AI4J_WRITE_CAPABLE", String.valueOf(runPerm.isWriteCapable()));
+            if (runPerm.getConsumedOverrideId() != null) {
+                extraEnv.put("AI4J_OVERRIDE_ID", runPerm.getConsumedOverrideId());
+            }
+        }
+
         CommandOutcome runResult = executor.execute(runCmd, workspacePath, extraEnv, timeoutSeconds);
         String scrubbedRunOutput = scrubSecrets(runResult.output, resolvedSecrets);
 
@@ -449,7 +519,10 @@ final class DoAnythingScheduleRunner {
                 scrubSecrets(fact.toString(), resolvedSecrets),
                 scrubSecrets(alert.toString(), resolvedSecrets),
                 reportRelPath,
-                notifyMode
+                notifyMode,
+                runPerm != null && runPerm.isWriteCapable(),
+                runPerm != null && runPerm.isOverrideConsumed(),
+                runPerm == null ? null : runPerm.getConsumedOverrideId()
         );
     }
 

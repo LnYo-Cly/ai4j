@@ -11,6 +11,8 @@ import type {
 import type { DesktopDaemonClient } from "@/api/client"
 import { ExpertSharePanel } from "@/components/a2a/ExpertSharePanel"
 import { useLiveA2aExpertDirectory } from "@/components/a2a/useLiveA2aExpertDirectory"
+import { CrossChannelEscalationPanel } from "@/components/control-plane/CrossChannelEscalationPanel"
+import { ScheduleProposalCard } from "@/components/control-plane/ScheduleProposalCard"
 import { ListRow, ModalCloseButton, ModalFooterButtons, PillTabBar, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
 import { PluginsInstalledTab } from "@/components/plugins/PluginsInstalledTab"
 import { PluginsMarketplaceTab, PluginsRegistriesTab } from "@/components/plugins/PluginsMarketTabs"
@@ -250,6 +252,32 @@ export function PluginsView(props: PluginsViewProps) {
                   <Switch checked={Boolean(s.enabled)} aria-label={s.name} onCheckedChange={(checked) => void runHarness(`tog-${s.scheduleId}`, async () => { await client.toggleHarnessSchedule(s.scheduleId, checked) }, "capabilities.scheduleToggleToast")} />
                 </>} />)}
             </SectionList>
+            <ScheduleProposalCard
+              availableHostIds={(harnessOverview?.fleetNodes ?? [])
+                .filter((n) => !n.status || n.status.toUpperCase() === "ONLINE")
+                .map((n) => n.nodeId)
+                .filter(Boolean)}
+              defaultProjectId={harnessOverview?.scopeKey}
+              busy={busy.main === "sched-create"}
+              onEnableProposal={client ? async (proposal) => {
+                await runHarness("sched-create", async () => {
+                  await client.createHarnessSchedule({
+                    name: proposal.name,
+                    mode: "DETECT",
+                    cronExpression: proposal.cronExpression,
+                    description: proposal.originalIntent,
+                    checkCommand: proposal.checkCommand,
+                    targetNodeId: proposal.canRun && proposal.assignedHostId !== "UNASSIGNED_HOST" ? proposal.assignedHostId : undefined,
+                    enabled: proposal.canRun,
+                  })
+                }, "capabilities.scheduleCreatedToast")
+              } : undefined}
+            />
+            <CrossChannelEscalationPanel
+              quietNow={Boolean(ambient?.quietNow)}
+              schedules={schedules.map((s) => ({ scheduleId: s.scheduleId, name: s.name, enabled: s.enabled }))}
+              onToast={onToast}
+            />
           </div>
         )}
         {tab === "identities" && (

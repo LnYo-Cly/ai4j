@@ -17,6 +17,9 @@ public class EscalationCallback {
 
     private String callbackId;
     private String cardId;
+    private String escalationId;
+    private long expectedVersion;
+    private String overrideScope;
     private String waitId;
     private String endpointId;
     private String responderId;

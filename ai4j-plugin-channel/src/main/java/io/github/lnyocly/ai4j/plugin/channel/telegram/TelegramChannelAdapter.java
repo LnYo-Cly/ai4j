@@ -157,7 +157,7 @@ public class TelegramChannelAdapter implements ChannelEndpointAdapter {
                 ArrayNode row = keyboard.addArray();
                 ObjectNode button = row.addObject();
                 button.put("text", firstNonBlank(option.getLabel(), option.getOptionId()));
-                button.put("callback_data", callbackCodec.encode(card.getCardId(), option.getOptionId()));
+                button.put("callback_data", callbackCodec.encodeForCard(card, option));
             }
         }
         JsonNode response = ChannelHttpSupport.postJson(httpClient, botMethodUrl("sendMessage"), null, body);
@@ -307,6 +307,9 @@ public class TelegramChannelAdapter implements ChannelEndpointAdapter {
         ChannelGateway.EscalationCallbackResult result = gateway.handleEscalationCallback(
                 EscalationCallback.builder()
                         .cardId(binding.getCardId())
+                        .escalationId(binding.getEscalationId())
+                        .expectedVersion(binding.getExpectedVersion())
+                        .overrideScope(binding.getOverrideScope().name())
                         .endpointId(endpointId())
                         .responderId(responderId)
                         .responderActor(responderId == null ? null : HarnessActor.human(responderId))
@@ -314,21 +317,29 @@ public class TelegramChannelAdapter implements ChannelEndpointAdapter {
                         .respondedAtEpochMs(nowMs)
                         .build()
         );
+        boolean stale = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE;
+        String feedbackText = stale
+                ? CardCallbackCodec.resolveStaleFeedback(result, "desktop", java.util.Locale.CHINA)
+                : firstNonBlank(result.getReason(),
+                result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.APPLIED ? "Recorded" : "Rejected");
         if (config.isAnswerCallbackQueries()) {
             String queryId = ChannelHttpSupport.trimToNull(query.path("id").asText(null));
             if (queryId != null) {
-                boolean accepted = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.APPLIED;
-                answerCallbackQueryBestEffort(
-                        queryId,
-                        firstNonBlank(result.getReason(), accepted ? "Recorded" : "Rejected")
-                );
+                answerCallbackQueryBestEffort(queryId, feedbackText);
             }
+        }
+        ObjectNode resp = JsonCodec.createObjectNode();
+        resp.put("ok", !stale);
+        if (stale) {
+            resp.put("errorCode", "ESCALATION_ALREADY_RESOLVED");
+            resp.put("cardInvalidated", true);
+            resp.put("message", feedbackText);
         }
         return WebhookResponse.builder()
                 .statusCode(200)
                 .eventKind(WebhookResponse.EventKind.ESCALATION_CALLBACK)
                 .callbackResult(result)
-                .body("{\"ok\":true}")
+                .body(JsonCodec.toJson(resp))
                 .build();
     }
 

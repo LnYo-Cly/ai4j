@@ -349,19 +349,29 @@ public class FeishuChannelAdapter implements ChannelEndpointAdapter {
                 valueNode.path("optionId").asText(null),
                 valueNode.path("selectedOptionId").asText(null)
         );
-        if (cardId == null || optionId == null) {
-            String token = firstNonBlank(
-                    valueNode.path("token").asText(null),
-                    actionNode.path("option").asText(null)
-            );
-            CardCallbackCodec.CardOptionBinding decoded = callbackCodec.decode(token);
-            if (decoded != null) {
-                if (cardId == null) {
-                    cardId = decoded.getCardId();
-                }
-                if (optionId == null) {
-                    optionId = decoded.getOptionId();
-                }
+        String escalationId = ChannelHttpSupport.trimToNull(valueNode.path("escalationId").asText(null));
+        long expectedVersion = valueNode.path("expectedVersion").asLong(0L);
+        String overrideScope = ChannelHttpSupport.trimToNull(valueNode.path("overrideScope").asText(null));
+        String token = firstNonBlank(
+                valueNode.path("token").asText(null),
+                actionNode.path("option").asText(null)
+        );
+        CardCallbackCodec.CardOptionBinding decoded = callbackCodec.decode(token);
+        if (decoded != null) {
+            if (cardId == null) {
+                cardId = decoded.getCardId();
+            }
+            if (optionId == null) {
+                optionId = decoded.getOptionId();
+            }
+            if (escalationId == null) {
+                escalationId = decoded.getEscalationId();
+            }
+            if (expectedVersion <= 0L) {
+                expectedVersion = decoded.getExpectedVersion();
+            }
+            if (overrideScope == null) {
+                overrideScope = decoded.getOverrideScope().name();
             }
         }
         if (cardId == null || optionId == null) {
@@ -379,6 +389,9 @@ public class FeishuChannelAdapter implements ChannelEndpointAdapter {
         ChannelGateway.EscalationCallbackResult result = gateway.handleEscalationCallback(
                 EscalationCallback.builder()
                         .cardId(cardId)
+                        .escalationId(escalationId)
+                        .expectedVersion(expectedVersion)
+                        .overrideScope(overrideScope)
                         .waitId(waitId)
                         .endpointId(endpointId())
                         .responderId(responderId)
@@ -390,10 +403,19 @@ public class FeishuChannelAdapter implements ChannelEndpointAdapter {
         );
 
         boolean accepted = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.APPLIED;
+        boolean stale = result.getStatus() == ChannelGateway.EscalationCallbackResult.Status.IGNORED_DUPLICATE;
+        String resolvedChannel = ChannelHttpSupport.trimToNull(valueNode.path("resolvedChannel").asText(null));
         ObjectNode toastBody = JsonCodec.createObjectNode();
         ObjectNode toast = toastBody.putObject("toast");
         toast.put("type", accepted ? "success" : "warning");
-        toast.put("content", firstNonBlank(result.getReason(), accepted ? "Recorded" : "Rejected"));
+        if (stale) {
+            String staleMsg = CardCallbackCodec.resolveStaleFeedback(result, resolvedChannel == null ? "desktop" : resolvedChannel, java.util.Locale.CHINA);
+            toast.put("content", staleMsg);
+            toastBody.put("errorCode", "ESCALATION_ALREADY_RESOLVED");
+            toastBody.put("cardInvalidated", true);
+        } else {
+            toast.put("content", firstNonBlank(result.getReason(), accepted ? "Recorded" : "Rejected"));
+        }
 
         return WebhookResponse.builder()
                 .statusCode(200)
@@ -455,6 +477,16 @@ public class FeishuChannelAdapter implements ChannelEndpointAdapter {
                 btnText.put("content", firstNonBlank(option.getLabel(), option.getOptionId()));
                 ObjectNode value = button.putObject("value");
                 value.put("cardId", card.getCardId());
+                if (card.getEscalationId() != null) {
+                    value.put("escalationId", card.getEscalationId());
+                }
+                if (card.getExpectedVersion() > 0L) {
+                    value.put("expectedVersion", card.getExpectedVersion());
+                }
+                String optScope = firstNonBlank(option.getOverrideScope(), card.getOverrideScope());
+                if (optScope != null) {
+                    value.put("overrideScope", optScope);
+                }
                 if (card.getWaitId() != null) {
                     value.put("waitId", card.getWaitId());
                 }
@@ -465,7 +497,7 @@ public class FeishuChannelAdapter implements ChannelEndpointAdapter {
                     value.put("executionId", card.getExecutionId());
                 }
                 value.put("optionId", option.getOptionId());
-                value.put("token", callbackCodec.encode(card.getCardId(), option.getOptionId()));
+                value.put("token", callbackCodec.encodeForCard(card, option));
             }
         }
         return cardNode;

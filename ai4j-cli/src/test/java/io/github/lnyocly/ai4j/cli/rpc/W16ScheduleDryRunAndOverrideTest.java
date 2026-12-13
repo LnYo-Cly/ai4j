@@ -1,0 +1,261 @@
+package io.github.lnyocly.ai4j.cli.rpc;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
+import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.ScheduleMode;
+import io.github.lnyocly.ai4j.harness.ScheduleRecord;
+import org.junit.Test;
+
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+public class W16ScheduleDryRunAndOverrideTest {
+
+    @Test
+    public void dryRunIsStrictlySideEffectFreeAndFlagsUnassignedHost() {
+        final AtomicInteger execCalls = new AtomicInteger(0);
+        DoAnythingScheduleRunner runner = new DoAnythingScheduleRunner(
+                Paths.get("."),
+                null,
+                new DoAnythingScheduleRunner.CommandExecutor() {
+                    @Override
+                    public DoAnythingScheduleRunner.CommandOutcome execute(List<String> command,
+                                                                           Path workDir,
+                                                                           Map<String, String> extraEnv,
+                                                                           int timeoutSeconds) {
+                        execCalls.incrementAndGet();
+                        return new DoAnythingScheduleRunner.CommandOutcome(0, "{}", false);
+                    }
+                },
+                "da"
+        );
+
+        NaturalLanguageSchedulePlanner planner = new NaturalLanguageSchedulePlanner();
+        NaturalLanguageSchedulePlanner.SchedulePlanProposal proposal = planner.plan(
+                "每天凌晨两点检查订单服务，失败时告诉我",
+                "order-service",
+                "Asia/Taipei",
+                Collections.<String>emptyList()
+        );
+
+        Map<String, Object> preview = runner.dryRun(proposal);
+        assertEquals("Dry-run must NEVER invoke subprocess executor", 0, execCalls.get());
+        assertEquals(Boolean.TRUE, preview.get("dryRun"));
+        assertEquals(Boolean.FALSE, preview.get("sideEffectsPerformed"));
+        assertEquals(Boolean.TRUE, preview.get("readOnlyBoundary"));
+        assertEquals(Boolean.FALSE, preview.get("hostReady"));
+        assertEquals(NaturalLanguageSchedulePlanner.UNASSIGNED_HOST, preview.get("assignedHostId"));
+        assertTrue(String.valueOf(preview.get("hostWarning")).contains("未分配可用宿主"));
+        @SuppressWarnings("unchecked")
+        List<String> steps = (List<String>) preview.get("simulatedSteps");
+        assertNotNull(steps);
+        assertTrue(steps.size() >= 3);
+        @SuppressWarnings("unchecked")
+        List<String> triggers = (List<String>) preview.get("nextTriggers");
+        assertNotNull(triggers);
+        assertEquals(3, triggers.size());
+    }
+
+    @Test
+    public void runnerConsumesOneShotOverrideOnRunNAndRevertsToReadOnlyOnRunNPlusOne() {
+        final List<Map<String, String>> capturedEnvs = new java.util.ArrayList<Map<String, String>>();
+        DoAnythingScheduleRunner runner = new DoAnythingScheduleRunner(
+                Paths.get("."),
+                null,
+                new DoAnythingScheduleRunner.CommandExecutor() {
+                    @Override
+                    public DoAnythingScheduleRunner.CommandOutcome execute(List<String> command,
+                                                                           Path workDir,
+                                                                           Map<String, String> extraEnv,
+                                                                           int timeoutSeconds) {
+                        capturedEnvs.add(new LinkedHashMap<String, String>(extraEnv));
+                        return new DoAnythingScheduleRunner.CommandOutcome(0, "{\"ok\":true,\"cases\":1,\"passed\":1}", false);
+                    }
+                },
+                "da"
+        );
+        SchedulePermissionGuard guard = new SchedulePermissionGuard();
+        guard.registerBaseline("sched-orders", Arrays.asList("RUN_SPECIFIED_TESTS", "READ_LOGS"), false);
+        guard.grantOneShotOverride("sched-orders", null, Collections.singletonList("APPLY_SINGLE_REPAIR_PATCH"),
+                "alice", "feishu", "Approve single fix", 3600L, System.currentTimeMillis());
+        runner.setPermissionGuard(guard);
+
+        ScheduleRecord schedule = ScheduleRecord.builder()
+                .scheduleId("sched-orders")
+                .name("Order Nightly Check")
+                .mode(ScheduleMode.DETECT)
+                .cronExpression("0 2 * * *")
+                .build();
+
+        Map<String, Object> metaRun1 = new LinkedHashMap<String, Object>();
+        metaRun1.put(DoAnythingScheduleRunner.META_ACTION_TYPE, DoAnythingScheduleRunner.ACTION_TYPE);
+        metaRun1.put(DoAnythingScheduleRunner.META_TARGET, "cases/order-check.yaml");
+        metaRun1.put(DoAnythingScheduleRunner.META_GENERATE_REPORT, Boolean.FALSE);
+        metaRun1.put("runId", "run-1");
+
+        DoAnythingScheduleRunner.RunOutcome run1 = runner.execute(schedule, metaRun1);
+        assertTrue(run1.isSuccess());
+        assertTrue(run1.isOverrideConsumed());
+        assertTrue(run1.isWriteCapable());
+        assertNotNull(run1.getConsumedOverrideId());
+        assertEquals("ONE_SHOT_OVERRIDE", capturedEnvs.get(0).get("AI4J_EXECUTION_MODE"));
+        assertEquals("true", capturedEnvs.get(0).get("AI4J_WRITE_CAPABLE"));
+
+        // Run N+1 automatically reverts to read-only baseline
+        Map<String, Object> metaRun2 = new LinkedHashMap<String, Object>(metaRun1);
+        metaRun2.put("runId", "run-2");
+        DoAnythingScheduleRunner.RunOutcome run2 = runner.execute(schedule, metaRun2);
+        assertTrue(run2.isSuccess());
+        assertFalse(run2.isOverrideConsumed());
+        assertFalse(run2.isWriteCapable());
+        assertEquals("READ_ONLY", capturedEnvs.get(1).get("AI4J_EXECUTION_MODE"));
+        assertEquals("false", capturedEnvs.get(1).get("AI4J_WRITE_CAPABLE"));
+        assertFalse(guard.getBaseline("sched-orders").isWriteCapable());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void harnessRuntimePoolRoutesWireAllSixW16EndpointsEndToEnd() {
+        assertEquals("harness.schedule.propose", HarnessRuntimePoolRoutes.mapPostPathToRpc("/harness/schedule/propose"));
+        assertEquals("harness.schedule.dry_run", HarnessRuntimePoolRoutes.mapPostPathToRpc("/harness/schedule/dry-run"));
+        assertEquals("harness.schedule.override_once", HarnessRuntimePoolRoutes.mapPostPathToRpc("/harness/schedule/override-once"));
+        assertEquals("harness.escalation.resolve_cross_channel", HarnessRuntimePoolRoutes.mapPostPathToRpc("/harness/escalation/resolve-cross-channel"));
+        assertEquals("harness.digest.daily", HarnessRuntimePoolRoutes.mapPostPathToRpc("/harness/digest/daily"));
+        assertEquals("harness.schedule.delete_or_pause", HarnessRuntimePoolRoutes.mapPostPathToRpc("/harness/schedule/delete-or-pause"));
+
+        assertTrue(HarnessRuntimePoolRoutes.isPoolRpcMethod("harness.schedule.propose"));
+        assertTrue(HarnessRuntimePoolRoutes.isPoolRpcMethod("harness.schedule.dry_run"));
+        assertTrue(HarnessRuntimePoolRoutes.isPoolRpcMethod("harness.schedule.override_once"));
+        assertTrue(HarnessRuntimePoolRoutes.isPoolRpcMethod("harness.escalation.resolve_cross_channel"));
+        assertTrue(HarnessRuntimePoolRoutes.isPoolRpcMethod("harness.digest.daily"));
+        assertTrue(HarnessRuntimePoolRoutes.isPoolRpcMethod("harness.schedule.delete_or_pause"));
+
+        // 1. Propose NL plan
+        ObjectNode proposeParams = CliJson.newObject();
+        proposeParams.put("intent", "每天凌晨两点检查订单服务，失败时告诉我");
+        proposeParams.put("timeZone", "Asia/Taipei");
+        proposeParams.putArray("availableHostIds");
+        Map<String, Object> propResp = HarnessRuntimePoolRoutes.handleRpc("harness.schedule.propose", proposeParams, null);
+        assertEquals(Boolean.TRUE, propResp.get("ok"));
+        Map<String, Object> prop = (Map<String, Object>) propResp.get("proposal");
+        assertEquals("0 2 * * *", prop.get("cronExpression"));
+        assertEquals("UNASSIGNED_HOST", prop.get("assignedHostId"));
+        assertEquals(Boolean.FALSE, prop.get("canRun"));
+
+        // 2. Dry-run
+        ObjectNode dryParams = CliJson.newObject();
+        dryParams.put("name", String.valueOf(prop.get("name")));
+        dryParams.put("projectId", String.valueOf(prop.get("projectId")));
+        dryParams.put("timeZone", "Asia/Taipei");
+        dryParams.put("cronExpression", "0 2 * * *");
+        dryParams.put("assignedHostId", "UNASSIGNED_HOST");
+        Map<String, Object> dryResp = HarnessRuntimePoolRoutes.handleRpc("harness.schedule.dry_run", dryParams, null);
+        assertEquals(Boolean.TRUE, dryResp.get("ok"));
+        Map<String, Object> preview = (Map<String, Object>) dryResp.get("preview");
+        assertEquals(Boolean.TRUE, preview.get("dryRun"));
+        assertEquals(Boolean.FALSE, preview.get("sideEffectsPerformed"));
+
+        // 3. One-shot override grant + consume + auto-revert
+        ObjectNode ovrGrant = CliJson.newObject();
+        ovrGrant.put("scheduleId", "sched-route-1");
+        ovrGrant.put("approvedBy", "alice");
+        ovrGrant.put("approvedChannel", "desktop");
+        Map<String, Object> ovrResp = HarnessRuntimePoolRoutes.handleRpc("harness.schedule.override_once", ovrGrant, null);
+        assertEquals(Boolean.TRUE, ovrResp.get("ok"));
+        assertEquals(Boolean.FALSE, ovrResp.get("baselineMutated"));
+
+        ObjectNode ovrConsume1 = CliJson.newObject();
+        ovrConsume1.put("scheduleId", "sched-route-1");
+        ovrConsume1.put("mode", "consume");
+        ovrConsume1.put("runId", "run-1");
+        Map<String, Object> perm1 = (Map<String, Object>) HarnessRuntimePoolRoutes.handleRpc("harness.schedule.override_once", ovrConsume1, null).get("permission");
+        assertEquals(Boolean.TRUE, perm1.get("overrideConsumed"));
+        assertEquals(Boolean.TRUE, perm1.get("writeCapable"));
+
+        ObjectNode ovrConsume2 = CliJson.newObject();
+        ovrConsume2.put("scheduleId", "sched-route-1");
+        ovrConsume2.put("mode", "consume");
+        ovrConsume2.put("runId", "run-2");
+        Map<String, Object> perm2 = (Map<String, Object>) HarnessRuntimePoolRoutes.handleRpc("harness.schedule.override_once", ovrConsume2, null).get("permission");
+        assertEquals(Boolean.FALSE, perm2.get("overrideConsumed"));
+        assertEquals(Boolean.FALSE, perm2.get("writeCapable"));
+
+        // 4. Cross-channel resolve CAS (200 first, 409 ESCALATION_ALREADY_RESOLVED second)
+        ObjectNode regEsc = CliJson.newObject();
+        regEsc.put("op", "register");
+        regEsc.put("escalationId", "esc-route-409");
+        regEsc.put("title", "订单服务异常修复");
+        regEsc.put("scheduleId", "sched-route-1");
+        regEsc.put("overrideScope", "ONE_SHOT_FIX");
+        ArrayNode chArr = regEsc.putArray("channels");
+        chArr.add("desktop").add("feishu").add("dingtalk").add("telegram");
+        HarnessRuntimePoolRoutes.handleRpc("harness.escalation.resolve_cross_channel", regEsc, null);
+
+        ObjectNode res1 = CliJson.newObject();
+        res1.put("escalationId", "esc-route-409");
+        res1.put("expectedVersion", 1);
+        res1.put("action", "approve_once");
+        res1.put("actorId", "alice");
+        res1.put("channel", "feishu");
+        res1.put("overrideScope", "ONE_SHOT_FIX");
+        Map<String, Object> r1 = HarnessRuntimePoolRoutes.handleRpc("harness.escalation.resolve_cross_channel", res1, null);
+        assertEquals(Boolean.TRUE, r1.get("ok"));
+        assertEquals(Integer.valueOf(200), r1.get("status"));
+
+        ObjectNode res2 = CliJson.newObject();
+        res2.put("escalationId", "esc-route-409");
+        res2.put("expectedVersion", 1);
+        res2.put("action", "approve_once");
+        res2.put("actorId", "bob");
+        res2.put("channel", "desktop");
+        Map<String, Object> r2 = HarnessRuntimePoolRoutes.handleRpc("harness.escalation.resolve_cross_channel", res2, null);
+        assertEquals(Boolean.FALSE, r2.get("ok"));
+        assertEquals(Integer.valueOf(409), r2.get("status"));
+        assertEquals("ESCALATION_ALREADY_RESOLVED", r2.get("errorCode"));
+        assertTrue(String.valueOf(r2.get("localizedMessageZh")).contains("已由飞书处理"));
+
+        // 5. Daily digest deduplication
+        ObjectNode dig1 = CliJson.newObject();
+        dig1.put("dateKey", "2026-04-18");
+        dig1.put("timeZone", "Asia/Shanghai");
+        ObjectNode ev = dig1.putObject("recordEvent");
+        ev.put("category", "ANOMALY");
+        ev.put("entityId", "sched-route-1");
+        ev.put("title", "订单检查异常");
+        ev.put("summary", "连接超时");
+        ev.put("occurredAtEpochMs", 1776470400000L);
+        HarnessRuntimePoolRoutes.handleRpc("harness.digest.daily", dig1, null);
+        Map<String, Object> digResp = HarnessRuntimePoolRoutes.handleRpc("harness.digest.daily", dig1, null);
+        assertEquals(Boolean.TRUE, digResp.get("ok"));
+        assertEquals(Integer.valueOf(1), digResp.get("deduplicatedEntryCount"));
+
+        // 6. Pause vs Stop vs Delete
+        ObjectNode pauseReq = CliJson.newObject();
+        pauseReq.put("scheduleId", "sched-route-1");
+        pauseReq.put("action", "PAUSE_FUTURE_TRIGGERS");
+        Map<String, Object> pauseRes = (Map<String, Object>) HarnessRuntimePoolRoutes.handleRpc("harness.schedule.delete_or_pause", pauseReq, null).get("result");
+        assertEquals(Boolean.TRUE, pauseRes.get("keepHistory"));
+        assertEquals(Boolean.FALSE, pauseRes.get("futureTriggersEnabled"));
+        assertEquals(Boolean.FALSE, pauseRes.get("deleted"));
+
+        ObjectNode delReq = CliJson.newObject();
+        delReq.put("scheduleId", "sched-route-1");
+        delReq.put("action", "DELETE_SCHEDULE");
+        Map<String, Object> delRes = (Map<String, Object>) HarnessRuntimePoolRoutes.handleRpc("harness.schedule.delete_or_pause", delReq, null).get("result");
+        assertEquals(Boolean.TRUE, delRes.get("deleted"));
+    }
+}

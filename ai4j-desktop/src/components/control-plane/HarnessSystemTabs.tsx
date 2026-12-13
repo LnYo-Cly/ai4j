@@ -15,6 +15,7 @@ import { cn, formatRelativeTime } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
 import { CompactModal, CopyButton, EmptyState, FieldRow, PageShell, SearchField, SectionCard } from "./controlPlanePrimitives"
 import { CreateScheduleModal } from "./CreateScheduleModal"
+import { CrossChannelEscalationPanel } from "./CrossChannelEscalationPanel"
 import { DecisionsProvidersPanel, formatSentinelBackendBadge } from "./DecisionsProvidersPanel"
 import { formatProfileChip, formatVerticalLabel, healthDot, type HarnessSubViewContext } from "./harnessShared"
 
@@ -324,6 +325,11 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
           </div>
         ))}
       </SectionCard>
+
+      <CrossChannelEscalationPanel
+        quietNow={Boolean(ambient?.quietNow)}
+        schedules={schedules.map((s) => ({ scheduleId: s.scheduleId, name: s.name, enabled: s.enabled }))}
+      />
 
       <SectionCard divide title={t("harness.system.nodesTitle")} icon={<Server className="h-4 w-4 text-[var(--ai4j-text-dim)]" />} actions={<Button size="sm" variant="outline" onClick={onOpenNodeModal}><Plus className="h-3.5 w-3.5" /><span>{t("harness.system.connectNode")}</span></Button>}>
         {(overview?.remoteNodes ?? []).map((n) => (
