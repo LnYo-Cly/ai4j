@@ -189,7 +189,11 @@ public final class JdbcHarnessArchiveQuerySupport {
     }
 
     static boolean archiveIndexTableExists(Connection connection, HarnessSqlDialect dialect) throws SQLException {
-        String sql = dialect == HarnessSqlDialect.POSTGRESQL ? PG_ARCHIVE_TABLE_EXISTS : H2_ARCHIVE_TABLE_EXISTS;
+        String sql = dialect == HarnessSqlDialect.POSTGRESQL
+                ? PG_ARCHIVE_TABLE_EXISTS
+                : (dialect == HarnessSqlDialect.SQLITE
+                        ? SqliteHarnessSqlDialectSupport.SQLITE_TABLE_EXISTS_ARCHIVE
+                        : H2_ARCHIVE_TABLE_EXISTS);
         try (PreparedStatement st = connection.prepareStatement(sql);
              ResultSet rs = st.executeQuery()) {
             return rs.next() && rs.getInt(1) > 0;

@@ -717,7 +717,7 @@ public final class AgentHarness implements AutoCloseable {
             @Override
             public void run() {
                 try {
-                    gateway.heartbeat(execution.getExecutionId(), execution.getLeaseId(),
+                    gateway.heartbeatLease(execution.getExecutionId(), execution.getLeaseId(),
                             execution.getFencingToken(), worker, duration);
                 } catch (Throwable ignored) {
                     // Catching Throwable is deliberate: a fixed-rate task that

@@ -2,7 +2,11 @@ package io.github.lnyocly.ai4j.harness.decisions;
 
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventJournal;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalAccess;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
@@ -266,15 +270,18 @@ public class DecisionsProviderRegistryService {
         if (id == null) {
             return null;
         }
-        HarnessState state = loadState();
-        DecisionsProviderRecord record = state.getDecisionsProviders().get(id);
+        HarnessEntityRecord row = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_DECISIONS_PROVIDER, id);
+        DecisionsProviderRecord record = row == null ? null : row.decode(DecisionsProviderRecord.class);
         return record == null ? null : record.copy();
     }
 
     public List<DecisionsProviderRecord> listProviders() {
-        HarnessState state = loadState();
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_DECISIONS_PROVIDER, null, null);
         List<DecisionsProviderRecord> result = new ArrayList<DecisionsProviderRecord>();
-        for (DecisionsProviderRecord record : state.getDecisionsProviders().values()) {
+        for (HarnessEntityRecord row : rows) {
+            DecisionsProviderRecord record = row == null ? null : row.decode(DecisionsProviderRecord.class);
             if (record != null) {
                 result.add(record.copy());
             }
@@ -283,11 +290,14 @@ public class DecisionsProviderRegistryService {
     }
 
     public DecisionsSettingsRecord getSettings() {
-        HarnessState state = loadState();
-        if (state.getDecisionsSettings() == null) {
+        HarnessEntityRecord row = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_DECISIONS_SETTINGS, DecisionsSettingsRecord.SINGLETON_ENTITY_ID);
+        DecisionsSettingsRecord settings = row == null ? null : row.decode(DecisionsSettingsRecord.class);
+        if (settings == null) {
             return DecisionsSettingsRecord.defaults();
         }
-        return state.getDecisionsSettings().copy();
+        settings.ensureDefaults();
+        return settings.copy();
     }
 
     public DecisionsSettingsRecord updateSettings(DecisionsSettingsRecord incoming) {
@@ -346,25 +356,35 @@ public class DecisionsProviderRegistryService {
      * no enabled provider matches.
      */
     public DecisionsProviderRecord resolveActiveProvider(String preferredProviderId) {
-        HarnessState state = loadState();
         String explicit = HarnessSupport.trimToNull(preferredProviderId);
-        if (explicit != null) {
-            DecisionsProviderRecord matched = state.getDecisionsProviders().get(explicit);
-            return matched != null && matched.isEnabled() ? matched.copy() : null;
-        }
-        DecisionsSettingsRecord settings = state.getDecisionsSettings();
-        if (settings != null && HarnessSupport.trimToNull(settings.getDefaultProviderId()) != null) {
-            DecisionsProviderRecord configured = state.getDecisionsProviders().get(settings.getDefaultProviderId().trim());
-            if (configured != null && configured.isEnabled()) {
-                return configured.copy();
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            if (explicit != null) {
+                DecisionsProviderRecord matched = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_DECISIONS_PROVIDER, explicit, DecisionsProviderRecord.class);
+                return matched != null && matched.isEnabled() ? matched.copy() : null;
             }
-        }
-        for (DecisionsProviderRecord candidate : state.getDecisionsProviders().values()) {
-            if (candidate != null && candidate.isEnabled()) {
-                return candidate.copy();
+            DecisionsSettingsRecord settings = ctx.getEntityAs(
+                    HarnessEntityIndex.TYPE_DECISIONS_SETTINGS,
+                    DecisionsSettingsRecord.SINGLETON_ENTITY_ID,
+                    DecisionsSettingsRecord.class);
+            if (settings != null && HarnessSupport.trimToNull(settings.getDefaultProviderId()) != null) {
+                DecisionsProviderRecord configured = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_DECISIONS_PROVIDER,
+                        settings.getDefaultProviderId().trim(),
+                        DecisionsProviderRecord.class);
+                if (configured != null && configured.isEnabled()) {
+                    return configured.copy();
+                }
             }
-        }
-        return null;
+            for (HarnessEntityRecord row : ctx.listEntitiesByType(
+                    HarnessEntityIndex.TYPE_DECISIONS_PROVIDER, null, "ENABLED")) {
+                DecisionsProviderRecord candidate = row == null ? null : row.decode(DecisionsProviderRecord.class);
+                if (candidate != null && candidate.isEnabled()) {
+                    return candidate.copy();
+                }
+            }
+            return null;
+        });
     }
 
     /**
@@ -600,15 +620,6 @@ public class DecisionsProviderRegistryService {
         map.put("apiKeyMasked", record.getApiKeyMasked());
         map.put("enabled", Boolean.valueOf(record.isEnabled()));
         return map;
-    }
-
-    private HarnessState loadState() {
-        HarnessState state = store.load();
-        if (state == null) {
-            return HarnessState.empty("default");
-        }
-        state.ensureCollections();
-        return state;
     }
 
     private static HarnessCommandGateway requireGateway(HarnessCommandGateway gateway) {

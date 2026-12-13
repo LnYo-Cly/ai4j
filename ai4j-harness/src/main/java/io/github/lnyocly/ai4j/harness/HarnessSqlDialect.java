@@ -21,7 +21,8 @@ import java.util.Locale;
 public enum HarnessSqlDialect {
 
     POSTGRESQL("postgresql", true, true, true),
-    H2("h2", false, false, false);
+    H2("h2", false, false, false),
+    SQLITE("sqlite", false, false, false);
 
     public static final String TABLE_HEADS = "ai4j_harness_heads";
     public static final String TABLE_EVENTS = "ai4j_harness_events";
@@ -843,6 +844,18 @@ public enum HarnessSqlDialect {
         return jsonbSupported;
     }
 
+    public boolean supportsForUpdate() {
+        return this != SQLITE;
+    }
+
+    public boolean supportsNativeUpsert() {
+        return this == POSTGRESQL || this == SQLITE;
+    }
+
+    public String binaryColumnType() {
+        return SqliteHarnessSqlDialectSupport.binaryColumnType(this);
+    }
+
     public static List<String> allCoreTableNames() {
         return Collections.unmodifiableList(new ArrayList<String>(CORE_TABLES));
     }
@@ -870,11 +883,14 @@ public enum HarnessSqlDialect {
         if (product.contains("postgresql") || url.startsWith("jdbc:postgresql:")) {
             return POSTGRESQL;
         }
+        if (product.contains("sqlite") || url.startsWith("jdbc:sqlite:")) {
+            return SQLITE;
+        }
         if (product.contains("h2") || url.startsWith("jdbc:h2:")) {
             return H2;
         }
         throw new HarnessValidationException(
-                "unsupported JDBC database for ai4j-harness (expected PostgreSQL or H2): "
+                "unsupported JDBC database for ai4j-harness (expected PostgreSQL, SQLite, or H2): "
                         + (product.isEmpty() ? url : product));
     }
 
@@ -906,8 +922,9 @@ public enum HarnessSqlDialect {
 
     /** Returns true if all 7 core tables already exist in the current schema. */
     public boolean allCoreTablesExist(Connection connection) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(
-                this == POSTGRESQL ? PG_CORE_TABLE_COUNT : H2_CORE_TABLE_COUNT);
+        String sql = this == POSTGRESQL ? PG_CORE_TABLE_COUNT
+                : (this == SQLITE ? SqliteHarnessSqlDialectSupport.SQLITE_CORE_TABLE_COUNT : H2_CORE_TABLE_COUNT);
+        try (PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet result = statement.executeQuery()) {
             return result.next() && result.getInt(1) >= CORE_TABLES.size();
         }
@@ -936,8 +953,9 @@ public enum HarnessSqlDialect {
 
     /** Returns true if legacy {@code ai4j_harness_state} exists in the current schema. */
     public boolean legacyStateTableExists(Connection connection) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(
-                this == POSTGRESQL ? PG_TABLE_EXISTS_STATE : H2_TABLE_EXISTS_STATE);
+        String sql = this == POSTGRESQL ? PG_TABLE_EXISTS_STATE
+                : (this == SQLITE ? SqliteHarnessSqlDialectSupport.SQLITE_TABLE_EXISTS_STATE : H2_TABLE_EXISTS_STATE);
+        try (PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet result = statement.executeQuery()) {
             return result.next() && result.getInt(1) > 0;
         }
@@ -945,8 +963,9 @@ public enum HarnessSqlDialect {
 
     /** Returns true if legacy {@code ai4j_harness_writer_epoch} exists in the current schema. */
     public boolean legacyWriterEpochTableExists(Connection connection) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(
-                this == POSTGRESQL ? PG_TABLE_EXISTS_EPOCH : H2_TABLE_EXISTS_EPOCH);
+        String sql = this == POSTGRESQL ? PG_TABLE_EXISTS_EPOCH
+                : (this == SQLITE ? SqliteHarnessSqlDialectSupport.SQLITE_TABLE_EXISTS_EPOCH : H2_TABLE_EXISTS_EPOCH);
+        try (PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet result = statement.executeQuery()) {
             return result.next() && result.getInt(1) > 0;
         }
@@ -958,9 +977,10 @@ public enum HarnessSqlDialect {
      */
     public List<String> coreSchemaDdl() {
         List<String> ddl = new ArrayList<String>();
+        boolean partialIdx = this == POSTGRESQL || this == SQLITE;
         ddl.add(DDL_HEADS);
         ddl.add(this == POSTGRESQL ? DDL_EVENTS_PG : DDL_EVENTS_H2);
-        ddl.add(this == POSTGRESQL ? IDX_EVENTS_IDEM_PG : IDX_EVENTS_IDEM_H2);
+        ddl.add(partialIdx ? IDX_EVENTS_IDEM_PG : IDX_EVENTS_IDEM_H2);
         ddl.add(IDX_EVENTS_ENTITY);
         ddl.add(IDX_EVENTS_EVENT_ID);
         ddl.add(this == POSTGRESQL ? DDL_ENTITIES_PG : DDL_ENTITIES_H2);
@@ -969,14 +989,14 @@ public enum HarnessSqlDialect {
         ddl.add(IDX_ENTITIES_TASK);
         ddl.add(IDX_ENTITIES_EXEC);
         ddl.add(IDX_ENTITIES_REF);
-        if (this == POSTGRESQL) {
+        if (partialIdx) {
             ddl.add(IDX_ENTITIES_ACTIVE_PG);
         }
         ddl.add(this == POSTGRESQL ? DDL_LEASES_PG : DDL_LEASES_H2);
         ddl.add(IDX_LEASES_EXEC);
         ddl.add(IDX_LEASES_CLAIM);
         ddl.add(IDX_LEASES_WORKER);
-        if (this == POSTGRESQL) {
+        if (partialIdx) {
             ddl.add(IDX_LEASES_ACTIVE_PG);
         }
         ddl.add(this == POSTGRESQL ? DDL_RELATIONS_PG : DDL_RELATIONS_H2);
@@ -1015,37 +1035,9 @@ public enum HarnessSqlDialect {
     /** Executes all core schema DDL statements (tables + indexes) idempotently. */
     public void executeCoreSchemaDdl(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
-            executeDdlConstant(statement, DDL_HEADS);
-            executeDdlConstant(statement, this == POSTGRESQL ? DDL_EVENTS_PG : DDL_EVENTS_H2);
-            executeDdlConstant(statement, this == POSTGRESQL ? IDX_EVENTS_IDEM_PG : IDX_EVENTS_IDEM_H2);
-            executeDdlConstant(statement, IDX_EVENTS_ENTITY);
-            executeDdlConstant(statement, IDX_EVENTS_EVENT_ID);
-            executeDdlConstant(statement, this == POSTGRESQL ? DDL_ENTITIES_PG : DDL_ENTITIES_H2);
-            executeDdlConstant(statement, IDX_ENTITIES_PAGE);
-            executeDdlConstant(statement, IDX_ENTITIES_SCOPE);
-            executeDdlConstant(statement, IDX_ENTITIES_TASK);
-            executeDdlConstant(statement, IDX_ENTITIES_EXEC);
-            executeDdlConstant(statement, IDX_ENTITIES_REF);
-            if (this == POSTGRESQL) {
-                executeDdlConstant(statement, IDX_ENTITIES_ACTIVE_PG);
+            for (String ddl : coreSchemaDdl()) {
+                executeDdlConstant(statement, ddl);
             }
-            executeDdlConstant(statement, this == POSTGRESQL ? DDL_LEASES_PG : DDL_LEASES_H2);
-            executeDdlConstant(statement, IDX_LEASES_EXEC);
-            executeDdlConstant(statement, IDX_LEASES_CLAIM);
-            executeDdlConstant(statement, IDX_LEASES_WORKER);
-            if (this == POSTGRESQL) {
-                executeDdlConstant(statement, IDX_LEASES_ACTIVE_PG);
-            }
-            executeDdlConstant(statement, this == POSTGRESQL ? DDL_RELATIONS_PG : DDL_RELATIONS_H2);
-            executeDdlConstant(statement, IDX_RELATIONS_EDGE);
-            executeDdlConstant(statement, IDX_RELATIONS_FROM);
-            executeDdlConstant(statement, IDX_RELATIONS_TO);
-            executeDdlConstant(statement, this == POSTGRESQL ? DDL_BLOBS_PG : DDL_BLOBS_H2);
-            executeDdlConstant(statement, IDX_BLOBS_SHA);
-            executeDdlConstant(statement, IDX_BLOBS_ENTITY);
-            executeDdlConstant(statement, this == POSTGRESQL ? DDL_NODES_PG : DDL_NODES_H2);
-            executeDdlConstant(statement, IDX_NODES_STATUS);
-            executeDdlConstant(statement, IDX_NODES_INVITE);
         }
     }
 
@@ -1055,35 +1047,17 @@ public enum HarnessSqlDialect {
             return;
         }
         try (Statement statement = connection.createStatement()) {
-            statement.execute(RLS_ENABLE_HEADS);
-            statement.execute(RLS_FORCE_HEADS);
-            statement.execute(RLS_POLICY_HEADS);
-            statement.execute(RLS_ENABLE_EVENTS);
-            statement.execute(RLS_FORCE_EVENTS);
-            statement.execute(RLS_POLICY_EVENTS);
-            statement.execute(RLS_ENABLE_ENTITIES);
-            statement.execute(RLS_FORCE_ENTITIES);
-            statement.execute(RLS_POLICY_ENTITIES);
-            statement.execute(RLS_ENABLE_LEASES);
-            statement.execute(RLS_FORCE_LEASES);
-            statement.execute(RLS_POLICY_LEASES);
-            statement.execute(RLS_ENABLE_RELATIONS);
-            statement.execute(RLS_FORCE_RELATIONS);
-            statement.execute(RLS_POLICY_RELATIONS);
-            statement.execute(RLS_ENABLE_BLOBS);
-            statement.execute(RLS_FORCE_BLOBS);
-            statement.execute(RLS_POLICY_BLOBS);
-            statement.execute(RLS_ENABLE_NODES);
-            statement.execute(RLS_FORCE_NODES);
-            statement.execute(RLS_POLICY_NODES);
+            for (String ddl : rlsPolicyDdl()) {
+                statement.execute(ddl);
+            }
         }
     }
 
     // ---- Compile-time constant PreparedStatement factories ----
 
     PreparedStatement prepareInsertHeadIfAbsent(Connection connection) throws SQLException {
-        return connection.prepareStatement(
-                this == POSTGRESQL ? PG_INSERT_HEAD_IF_ABSENT : H2_INSERT_HEAD_IF_ABSENT);
+        return this == SQLITE ? SqliteHarnessSqlDialectSupport.prepareInsertHeadIfAbsent(connection)
+                : connection.prepareStatement(this == POSTGRESQL ? PG_INSERT_HEAD_IF_ABSENT : H2_INSERT_HEAD_IF_ABSENT);
     }
 
     PreparedStatement prepareInsertEvent(Connection connection) throws SQLException {
@@ -1091,8 +1065,8 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareInsertEventIfAbsent(Connection connection) throws SQLException {
-        return connection.prepareStatement(
-                this == POSTGRESQL ? PG_INSERT_EVENT_IF_ABSENT : H2_INSERT_EVENT);
+        return this == SQLITE ? SqliteHarnessSqlDialectSupport.prepareInsertEventIfAbsent(connection)
+                : connection.prepareStatement(this == POSTGRESQL ? PG_INSERT_EVENT_IF_ABSENT : H2_INSERT_EVENT);
     }
 
     PreparedStatement prepareInsertEntity(Connection connection) throws SQLException {
@@ -1100,8 +1074,8 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareInsertEntityIfAbsent(Connection connection) throws SQLException {
-        return connection.prepareStatement(
-                this == POSTGRESQL ? PG_INSERT_ENTITY_IF_ABSENT : H2_INSERT_ENTITY);
+        return this == SQLITE ? SqliteHarnessSqlDialectSupport.prepareInsertEntityIfAbsent(connection)
+                : connection.prepareStatement(this == POSTGRESQL ? PG_INSERT_ENTITY_IF_ABSENT : H2_INSERT_ENTITY);
     }
 
     PreparedStatement prepareUpdateEntityOptimistic(Connection connection) throws SQLException {
@@ -1110,7 +1084,9 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareUpsertEntityPg(Connection connection) throws SQLException {
-        return connection.prepareStatement(PG_UPSERT_ENTITY);
+        return this == SQLITE
+                ? SqliteHarnessSqlDialectSupport.prepareUpsertEntity(connection)
+                : connection.prepareStatement(PG_UPSERT_ENTITY);
     }
 
     PreparedStatement prepareUpdateEntityUnconditionalH2(Connection connection) throws SQLException {
@@ -1118,7 +1094,9 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareUpsertLeasePg(Connection connection) throws SQLException {
-        return connection.prepareStatement(PG_UPSERT_LEASE);
+        return this == SQLITE
+                ? SqliteHarnessSqlDialectSupport.prepareUpsertLease(connection)
+                : connection.prepareStatement(PG_UPSERT_LEASE);
     }
 
     PreparedStatement prepareInsertLeaseH2(Connection connection) throws SQLException {
@@ -1158,6 +1136,9 @@ public enum HarnessSqlDialect {
     }
 
     static boolean isRetryableLockError(SQLException error) {
+        if (SqliteHarnessSqlDialectSupport.isSqliteRetryableLockError(error)) {
+            return true;
+        }
         Throwable current = error;
         while (current != null) {
             if (current instanceof SQLException) {
@@ -1175,11 +1156,15 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareUpsertRelationPg(Connection connection) throws SQLException {
-        return connection.prepareStatement(PG_UPSERT_RELATION);
+        return this == SQLITE
+                ? SqliteHarnessSqlDialectSupport.prepareUpsertRelation(connection)
+                : connection.prepareStatement(PG_UPSERT_RELATION);
     }
 
     PreparedStatement prepareInsertRelationIfAbsentPg(Connection connection) throws SQLException {
-        return connection.prepareStatement(PG_INSERT_RELATION_IF_ABSENT);
+        return this == SQLITE
+                ? SqliteHarnessSqlDialectSupport.prepareInsertRelationIfAbsent(connection)
+                : connection.prepareStatement(PG_INSERT_RELATION_IF_ABSENT);
     }
 
     PreparedStatement prepareInsertRelationH2(Connection connection) throws SQLException {
@@ -1191,7 +1176,9 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareUpsertBlobPg(Connection connection) throws SQLException {
-        return connection.prepareStatement(PG_UPSERT_BLOB);
+        return this == SQLITE
+                ? SqliteHarnessSqlDialectSupport.prepareUpsertBlob(connection)
+                : connection.prepareStatement(PG_UPSERT_BLOB);
     }
 
     PreparedStatement prepareInsertBlobH2(Connection connection) throws SQLException {
@@ -1203,7 +1190,9 @@ public enum HarnessSqlDialect {
     }
 
     PreparedStatement prepareUpsertNodePg(Connection connection) throws SQLException {
-        return connection.prepareStatement(PG_UPSERT_NODE);
+        return this == SQLITE
+                ? SqliteHarnessSqlDialectSupport.prepareUpsertNode(connection)
+                : connection.prepareStatement(PG_UPSERT_NODE);
     }
 
     PreparedStatement prepareInsertNodeH2(Connection connection) throws SQLException {
@@ -1215,6 +1204,9 @@ public enum HarnessSqlDialect {
     }
 
     public String sqlForUpdateSkipLockedClause() {
+        if (this == SQLITE) {
+            return "";
+        }
         return skipLockedSupported ? "FOR UPDATE SKIP LOCKED" : "FOR UPDATE";
     }
 
@@ -1249,7 +1241,10 @@ public enum HarnessSqlDialect {
         return false;
     }
 
-    static boolean isDuplicateKey(SQLException error) {
+    public static boolean isDuplicateKey(SQLException error) {
+        if (SqliteHarnessSqlDialectSupport.isSqliteDuplicateKey(error)) {
+            return true;
+        }
         Throwable current = error;
         while (current != null) {
             if (current instanceof SQLException) {

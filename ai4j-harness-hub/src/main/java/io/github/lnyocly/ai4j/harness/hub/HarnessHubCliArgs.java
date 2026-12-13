@@ -94,6 +94,7 @@ public final class HarnessHubCliArgs {
 
     private static H2ToPostgresMigrationOptions parseMigrationOptions(String[] args, int startIndex) {
         String fromH2 = null;
+        String fromSqlite = null;
         String toPg = firstNonBlank(System.getenv("AI4J_HARNESS_DB_URL"), null);
         String h2User = "sa";
         String h2Password = "";
@@ -116,6 +117,11 @@ public final class HarnessHubCliArgs {
                 autoInit = false;
             } else if (matchesKey(arg, "--from-h2", "--ai4j.harness.hub.migrate.from-h2")) {
                 fromH2 = readValue(args, i, arg);
+                if (!arg.contains("=")) {
+                    i++;
+                }
+            } else if (matchesKey(arg, "--from-sqlite", "--ai4j.harness.hub.migrate.from-sqlite")) {
+                fromSqlite = readValue(args, i, arg);
                 if (!arg.contains("=")) {
                     i++;
                 }
@@ -149,6 +155,7 @@ public final class HarnessHubCliArgs {
 
         return H2ToPostgresMigrationOptions.builder()
                 .fromH2(fromH2)
+                .fromSqlite(fromSqlite)
                 .toPostgres(toPg)
                 .h2Username(h2User)
                 .h2Password(h2Password)

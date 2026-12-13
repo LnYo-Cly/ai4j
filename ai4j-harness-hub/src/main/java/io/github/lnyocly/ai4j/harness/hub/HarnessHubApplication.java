@@ -33,9 +33,9 @@ public class HarnessHubApplication {
 
     static int executeMigrationCli(H2ToPostgresMigrationOptions options) {
         try {
-            H2ToPostgresMigrator migrator = new H2ToPostgresMigrator();
+            JdbcToPostgresMigrator migrator = new JdbcToPostgresMigrator();
             H2ToPostgresMigrationReport report = migrator.migrate(options);
-            log.info("H2 -> PostgreSQL migration completed (verified={}, dryRun={}, tenants={}, migratedRows={}, durationMs={})",
+            log.info("JDBC -> PostgreSQL migration completed (verified={}, dryRun={}, tenants={}, migratedRows={}, durationMs={})",
                     Boolean.valueOf(report.isVerified()),
                     Boolean.valueOf(report.isDryRun()),
                     Integer.valueOf(report.getTenantsMigrated().size()),
@@ -44,7 +44,7 @@ public class HarnessHubApplication {
             System.out.println(HarnessJson.toJson(report));
             return report.isVerified() ? 0 : 2;
         } catch (RuntimeException ex) {
-            log.error("H2 -> PostgreSQL migration failed: {}", ex.getMessage(), ex);
+            log.error("JDBC -> PostgreSQL migration failed: {}", ex.getMessage(), ex);
             System.err.println("Migration failed: " + ex.getMessage());
             return 1;
         }

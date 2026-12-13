@@ -139,118 +139,55 @@ public class IdentityPackageService {
         metadata.put(META_REQUIRED_TAGS, requiredTags);
 
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
-        final HarnessStore store = gateway.getStore();
-
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<AgentBlueprintRecord>() {
-                        @Override
-                        public AgentBlueprintRecord execute(HarnessIncrementalStore.WriteContext ctx) {
-                            long maxVersion = 0L;
-                            for (HarnessEntityRecord row : ctx.listEntitiesByRef(
-                                    HarnessEntityIndex.TYPE_AGENT_BLUEPRINT, name)) {
-                                AgentBlueprintRecord existing = row == null ? null : row.decode(AgentBlueprintRecord.class);
-                                if (existing != null && name.equals(existing.getName())) {
-                                    maxVersion = Math.max(maxVersion, existing.getVersion());
-                                    if (existing.isActive()) {
-                                        existing.setActive(false);
-                                        HarnessEntityRecord updated = HarnessEntityIndex.fromAgentBlueprint(
-                                                ctx.getTenantId(), ctx.getHarnessId(), existing);
-                                        updated.setEntityVersion(row.getEntityVersion() + 1L);
-                                        ctx.updateEntityOptimistic(updated, row.getEntityVersion());
-                                        ctx.appendEvent("blueprint.deactivated", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
-                                                existing.getBlueprintId(), updated.getEntityVersion(),
-                                                HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
-                                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
-                                                updated.getPayloadJson(), null);
-                                    }
-                                }
-                            }
-                            long nextVersion = maxVersion + 1L;
-                            String blueprintId = name + "@v" + nextVersion;
-                            AgentBlueprintRecord record = AgentBlueprintRecord.builder()
-                                    .blueprintId(blueprintId)
-                                    .scopeKey(scopeKey)
-                                    .name(name)
-                                    .version(nextVersion)
-                                    .model(HarnessSupport.trimToNull(manifest.getModel()))
-                                    .systemPrompt(manifest.getSystemPrompt())
-                                    .description(manifest.getDescription())
-                                    .active(true)
-                                    .allowedTools(allowedTools)
-                                    .capabilities(capabilities)
-                                    .metadata(metadata)
-                                    .createdBy(HarnessSupport.copyActor(effectiveActor))
-                                    .createdAtEpochMs(HarnessSupport.now())
-                                    .build();
-                            HarnessEntityRecord inserted = HarnessEntityIndex.fromAgentBlueprint(
-                                    ctx.getTenantId(), ctx.getHarnessId(), record);
-                            ctx.insertEntity(inserted);
-                            ctx.appendEvent("package.installed", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
-                                    blueprintId, inserted.getEntityVersion(),
-                                    HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
-                                    agentInstalledEventPayload(record, digest, role, manifest.isReviewEligible(), requiredTags),
-                                    inserted.getPayloadJson(), null);
-                            return record.copy();
-                        }
-                    });
-        }
-
-        AgentBlueprintRecord installed = HarnessSupport.write(store, new HarnessSupport.StateCommand<AgentBlueprintRecord>() {
-            @Override
-            public AgentBlueprintRecord apply(HarnessState state) {
-                long maxVersion = 0L;
-                for (AgentBlueprintRecord existing : state.getAgentBlueprints().values()) {
-                    if (existing != null && name.equals(existing.getName())) {
+        return gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long maxVersion = 0L;
+            for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_AGENT_BLUEPRINT, name)) {
+                AgentBlueprintRecord existing = row == null ? null : row.decode(AgentBlueprintRecord.class);
+                if (existing != null && name.equals(existing.getName())) {
+                    maxVersion = Math.max(maxVersion, existing.getVersion());
+                    if (existing.isActive()) {
                         existing.setActive(false);
-                        maxVersion = Math.max(maxVersion, existing.getVersion());
+                        HarnessEntityRecord updated = HarnessEntityIndex.fromAgentBlueprint(
+                                ctx.getTenantId(), ctx.getHarnessId(), existing);
+                        updated.setEntityVersion(row.getEntityVersion() + 1L);
+                        ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                        ctx.appendEvent("blueprint.deactivated", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
+                                existing.getBlueprintId(), updated.getEntityVersion(),
+                                HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
+                                updated.getPayloadJson(), null);
                     }
                 }
-                long nextVersion = maxVersion + 1L;
-                String blueprintId = name + "@v" + nextVersion;
-                AgentBlueprintRecord record = AgentBlueprintRecord.builder()
-                        .blueprintId(blueprintId)
-                        .scopeKey(scopeKey)
-                        .name(name)
-                        .version(nextVersion)
-                        .model(HarnessSupport.trimToNull(manifest.getModel()))
-                        .systemPrompt(manifest.getSystemPrompt())
-                        .description(manifest.getDescription())
-                        .active(true)
-                        .allowedTools(allowedTools)
-                        .capabilities(capabilities)
-                        .metadata(metadata)
-                        .createdBy(HarnessSupport.copyActor(effectiveActor))
-                        .createdAtEpochMs(HarnessSupport.now())
-                        .build();
-                state.getAgentBlueprints().put(blueprintId, record);
-                return record.copy();
             }
+            long nextVersion = maxVersion + 1L;
+            String blueprintId = name + "@v" + nextVersion;
+            AgentBlueprintRecord record = AgentBlueprintRecord.builder()
+                    .blueprintId(blueprintId).scopeKey(scopeKey).name(name).version(nextVersion)
+                    .model(HarnessSupport.trimToNull(manifest.getModel()))
+                    .systemPrompt(manifest.getSystemPrompt()).description(manifest.getDescription())
+                    .active(true).allowedTools(allowedTools).capabilities(capabilities).metadata(metadata)
+                    .createdBy(HarnessSupport.copyActor(effectiveActor))
+                    .createdAtEpochMs(HarnessSupport.now()).build();
+            HarnessEntityRecord inserted = HarnessEntityIndex.fromAgentBlueprint(
+                    ctx.getTenantId(), ctx.getHarnessId(), record);
+            ctx.insertEntity(inserted);
+            ctx.appendEvent("package.installed", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
+                    blueprintId, inserted.getEntityVersion(),
+                    HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                    agentInstalledEventPayload(record, digest, role, manifest.isReviewEligible(), requiredTags),
+                    inserted.getPayloadJson(), null);
+            return record.copy();
         });
-        gateway.recordEvent("package.installed", installed.getBlueprintId(),
-                agentInstalledEventPayload(installed, digest, role, manifest.isReviewEligible(), requiredTags),
-                effectiveActor);
-        return installed;
     }
 
     public List<AgentBlueprintRecord> listActiveAgentPackages(String scopeKey) {
         List<AgentBlueprintRecord> active = new ArrayList<AgentBlueprintRecord>();
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_AGENT_BLUEPRINT, scopeKey, "ACTIVE");
-            for (HarnessEntityRecord row : rows) {
-                AgentBlueprintRecord bp = row == null ? null : row.decode(AgentBlueprintRecord.class);
-                if (bp != null && bp.isActive() && HarnessSupport.visibleScope(bp.getScopeKey(), scopeKey)) {
-                    active.add(bp.copy());
-                }
-            }
-        } else {
-            HarnessState state = gateway.getState();
-            for (AgentBlueprintRecord bp : state.getAgentBlueprints().values()) {
-                if (bp != null && bp.isActive() && HarnessSupport.visibleScope(bp.getScopeKey(), scopeKey)) {
-                    active.add(bp.copy());
-                }
+        List<HarnessEntityRecord> rows = gateway.incrementalStore()
+                .listEntitiesByType(HarnessEntityIndex.TYPE_AGENT_BLUEPRINT, scopeKey, "ACTIVE");
+        for (HarnessEntityRecord row : rows) {
+            AgentBlueprintRecord bp = row == null ? null : row.decode(AgentBlueprintRecord.class);
+            if (bp != null && bp.isActive() && HarnessSupport.visibleScope(bp.getScopeKey(), scopeKey)) {
+                active.add(bp.copy());
             }
         }
         Collections.sort(active, new Comparator<AgentBlueprintRecord>() {
@@ -375,133 +312,61 @@ public class IdentityPackageService {
         metadata.put(META_PACKAGE_DIGEST, digest);
 
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
-        final HarnessStore store = gateway.getStore();
-
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<SquadPackageRecord>() {
-                        @Override
-                        public SquadPackageRecord execute(HarnessIncrementalStore.WriteContext ctx) {
-                            long maxVersion = 0L;
-                            for (HarnessEntityRecord row : ctx.listEntitiesByRef(
-                                    HarnessEntityIndex.TYPE_SQUAD_PACKAGE, name)) {
-                                SquadPackageRecord existing = row == null ? null : row.decode(SquadPackageRecord.class);
-                                if (existing != null && name.equals(existing.getName())) {
-                                    maxVersion = Math.max(maxVersion, existing.getVersion());
-                                    if (existing.isActive()) {
-                                        existing.setActive(false);
-                                        HarnessEntityRecord updated = HarnessEntityIndex.fromSquadPackage(
-                                                ctx.getTenantId(), ctx.getHarnessId(), existing);
-                                        updated.setEntityVersion(row.getEntityVersion() + 1L);
-                                        ctx.updateEntityOptimistic(updated, row.getEntityVersion());
-                                        ctx.appendEvent("squad_package.deactivated", HarnessEntityIndex.TYPE_SQUAD_PACKAGE,
-                                                existing.getSquadPackageId(), updated.getEntityVersion(),
-                                                HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
-                                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
-                                                updated.getPayloadJson(), null);
-                                    }
-                                }
-                            }
-                            long nextVersion = maxVersion + 1L;
-                            String squadPackageId = name + "@v" + nextVersion;
-                            SquadPackageRecord record = SquadPackageRecord.builder()
-                                    .squadPackageId(squadPackageId)
-                                    .scopeKey(scopeKey)
-                                    .name(name)
-                                    .version(nextVersion)
-                                    .schema(SquadPackageManifest.SCHEMA_V1)
-                                    .displayName(displayName)
-                                    .description(manifest.getDescription())
-                                    .leaderAgentId(leaderAgentId)
-                                    .memberAgentIds(memberAgentIds)
-                                    .requiredTags(requiredTags)
-                                    .defaultLeaderTurnBudget(turnBudget)
-                                    .reviewPolicy(reviewPolicy)
-                                    .packageDigest(digest)
-                                    .active(true)
-                                    .metadata(metadata)
-                                    .createdBy(HarnessSupport.copyActor(effectiveActor))
-                                    .createdAtEpochMs(HarnessSupport.now())
-                                    .build();
-                            HarnessEntityRecord inserted = HarnessEntityIndex.fromSquadPackage(
-                                    ctx.getTenantId(), ctx.getHarnessId(), record);
-                            ctx.insertEntity(inserted);
-                            ctx.appendEvent("package.installed", HarnessEntityIndex.TYPE_SQUAD_PACKAGE,
-                                    squadPackageId, inserted.getEntityVersion(),
-                                    HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
-                                    squadInstalledEventPayload(record),
-                                    inserted.getPayloadJson(), null);
-                            return record.copy();
-                        }
-                    });
-        }
-
-        SquadPackageRecord installed = HarnessSupport.write(store, new HarnessSupport.StateCommand<SquadPackageRecord>() {
-            @Override
-            public SquadPackageRecord apply(HarnessState state) {
-                long maxVersion = 0L;
-                for (SquadPackageRecord existing : state.getSquadPackages().values()) {
-                    if (existing != null && name.equals(existing.getName())) {
+        return gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long maxVersion = 0L;
+            for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_SQUAD_PACKAGE, name)) {
+                SquadPackageRecord existing = row == null ? null : row.decode(SquadPackageRecord.class);
+                if (existing != null && name.equals(existing.getName())) {
+                    maxVersion = Math.max(maxVersion, existing.getVersion());
+                    if (existing.isActive()) {
                         existing.setActive(false);
-                        maxVersion = Math.max(maxVersion, existing.getVersion());
+                        HarnessEntityRecord updated = HarnessEntityIndex.fromSquadPackage(
+                                ctx.getTenantId(), ctx.getHarnessId(), existing);
+                        updated.setEntityVersion(row.getEntityVersion() + 1L);
+                        ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                        ctx.appendEvent("squad_package.deactivated", HarnessEntityIndex.TYPE_SQUAD_PACKAGE,
+                                existing.getSquadPackageId(), updated.getEntityVersion(),
+                                HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
+                                updated.getPayloadJson(), null);
                     }
                 }
-                long nextVersion = maxVersion + 1L;
-                String squadPackageId = name + "@v" + nextVersion;
-                SquadPackageRecord record = SquadPackageRecord.builder()
-                        .squadPackageId(squadPackageId)
-                        .scopeKey(scopeKey)
-                        .name(name)
-                        .version(nextVersion)
-                        .schema(SquadPackageManifest.SCHEMA_V1)
-                        .displayName(displayName)
-                        .description(manifest.getDescription())
-                        .leaderAgentId(leaderAgentId)
-                        .memberAgentIds(memberAgentIds)
-                        .requiredTags(requiredTags)
-                        .defaultLeaderTurnBudget(turnBudget)
-                        .reviewPolicy(reviewPolicy)
-                        .packageDigest(digest)
-                        .active(true)
-                        .metadata(metadata)
-                        .createdBy(HarnessSupport.copyActor(effectiveActor))
-                        .createdAtEpochMs(HarnessSupport.now())
-                        .build();
-                state.getSquadPackages().put(squadPackageId, record);
-                return record.copy();
             }
+            long nextVersion = maxVersion + 1L;
+            String squadPackageId = name + "@v" + nextVersion;
+            SquadPackageRecord record = SquadPackageRecord.builder()
+                    .squadPackageId(squadPackageId).scopeKey(scopeKey).name(name).version(nextVersion)
+                    .schema(SquadPackageManifest.SCHEMA_V1).displayName(displayName)
+                    .description(manifest.getDescription()).leaderAgentId(leaderAgentId)
+                    .memberAgentIds(memberAgentIds).requiredTags(requiredTags)
+                    .defaultLeaderTurnBudget(turnBudget).reviewPolicy(reviewPolicy)
+                    .packageDigest(digest).active(true).metadata(metadata)
+                    .createdBy(HarnessSupport.copyActor(effectiveActor))
+                    .createdAtEpochMs(HarnessSupport.now()).build();
+            HarnessEntityRecord inserted = HarnessEntityIndex.fromSquadPackage(
+                    ctx.getTenantId(), ctx.getHarnessId(), record);
+            ctx.insertEntity(inserted);
+            ctx.appendEvent("package.installed", HarnessEntityIndex.TYPE_SQUAD_PACKAGE,
+                    squadPackageId, inserted.getEntityVersion(),
+                    HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                    squadInstalledEventPayload(record), inserted.getPayloadJson(), null);
+            return record.copy();
         });
-        gateway.recordEvent("package.installed", installed.getSquadPackageId(),
-                squadInstalledEventPayload(installed), effectiveActor);
-        return installed;
     }
 
     public List<SquadPackageRecord> listActiveSquadPackages(String scopeKey) {
         List<SquadPackageRecord> active = new ArrayList<SquadPackageRecord>();
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_SQUAD_PACKAGE, scopeKey, "ACTIVE");
-            for (HarnessEntityRecord row : rows) {
-                SquadPackageRecord rec = row == null ? null : row.decode(SquadPackageRecord.class);
-                if (rec != null && rec.isActive() && HarnessSupport.visibleScope(rec.getScopeKey(), scopeKey)) {
-                    active.add(rec.copy());
-                }
-            }
-        } else {
-            HarnessState state = gateway.getState();
-            for (SquadPackageRecord rec : state.getSquadPackages().values()) {
-                if (rec != null && rec.isActive() && HarnessSupport.visibleScope(rec.getScopeKey(), scopeKey)) {
-                    active.add(rec.copy());
-                }
+        List<HarnessEntityRecord> rows = gateway.incrementalStore()
+                .listEntitiesByType(HarnessEntityIndex.TYPE_SQUAD_PACKAGE, scopeKey, "ACTIVE");
+        for (HarnessEntityRecord row : rows) {
+            SquadPackageRecord rec = row == null ? null : row.decode(SquadPackageRecord.class);
+            if (rec != null && rec.isActive() && HarnessSupport.visibleScope(rec.getScopeKey(), scopeKey)) {
+                active.add(rec.copy());
             }
         }
-        Collections.sort(active, new Comparator<SquadPackageRecord>() {
-            @Override
-            public int compare(SquadPackageRecord left, SquadPackageRecord right) {
-                int cmp = String.valueOf(left.getName()).compareTo(String.valueOf(right.getName()));
-                return cmp != 0 ? cmp : Long.compare(right.getVersion(), left.getVersion());
-            }
+        Collections.sort(active, (left, right) -> {
+            int cmp = String.valueOf(left.getName()).compareTo(String.valueOf(right.getName()));
+            return cmp != 0 ? cmp : Long.compare(right.getVersion(), left.getVersion());
         });
         return active;
     }
@@ -528,21 +393,11 @@ public class IdentityPackageService {
     public List<SquadPackageRecord> listSquadPackageVersions(String name) {
         String key = HarnessSupport.requireText(name, "squad package name");
         List<SquadPackageRecord> result = new ArrayList<SquadPackageRecord>();
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            for (HarnessEntityRecord row : ((HarnessIncrementalStore) store)
-                    .listEntitiesByRef(HarnessEntityIndex.TYPE_SQUAD_PACKAGE, key)) {
-                SquadPackageRecord rec = row == null ? null : row.decode(SquadPackageRecord.class);
-                if (rec != null && key.equals(rec.getName())) {
-                    result.add(rec.copy());
-                }
-            }
-        } else {
-            HarnessState state = gateway.getState();
-            for (SquadPackageRecord rec : state.getSquadPackages().values()) {
-                if (rec != null && key.equals(rec.getName())) {
-                    result.add(rec.copy());
-                }
+        for (HarnessEntityRecord row : gateway.incrementalStore()
+                .listEntitiesByRef(HarnessEntityIndex.TYPE_SQUAD_PACKAGE, key)) {
+            SquadPackageRecord rec = row == null ? null : row.decode(SquadPackageRecord.class);
+            if (rec != null && key.equals(rec.getName())) {
+                result.add(rec.copy());
             }
         }
         Collections.sort(result, new Comparator<SquadPackageRecord>() {

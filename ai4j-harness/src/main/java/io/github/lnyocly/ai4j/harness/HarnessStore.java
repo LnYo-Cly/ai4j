@@ -7,6 +7,15 @@ package io.github.lnyocly.ai4j.harness;
  */
 public interface HarnessStore extends AutoCloseable {
 
+    /**
+     * Loads a full detached {@link HarnessState} snapshot.
+     *
+     * @deprecated Reserved for cold archive, export, and legacy migration paths only.
+     *             Hot runtime reads MUST use {@link HarnessIncrementalAccess#of(HarnessStore)}
+     *             and indexed entity queries ({@link HarnessIncrementalStore#getEntity},
+     *             {@link HarnessIncrementalStore#listEntitiesByType}, etc.).
+     */
+    @Deprecated
     HarnessState load();
 
     HarnessState update(HarnessStateMutation mutation);

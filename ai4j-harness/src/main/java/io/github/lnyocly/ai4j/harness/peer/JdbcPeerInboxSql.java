@@ -224,7 +224,8 @@ final class JdbcPeerInboxSql {
     }
 
     static String getIdempotencyIndexDdl(HarnessSqlDialect dialect) {
-        return dialect == HarnessSqlDialect.POSTGRESQL ? IDX_PEER_IDEM_PG : IDX_PEER_IDEM_H2;
+        return (dialect == HarnessSqlDialect.POSTGRESQL || dialect == HarnessSqlDialect.SQLITE)
+                ? IDX_PEER_IDEM_PG : IDX_PEER_IDEM_H2;
     }
 
     static List<String> getPostgresRlsDdlStatements() {

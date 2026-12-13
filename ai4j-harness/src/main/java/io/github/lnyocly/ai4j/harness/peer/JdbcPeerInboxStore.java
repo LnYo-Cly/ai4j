@@ -472,7 +472,7 @@ public final class JdbcPeerInboxStore implements PeerInboxStore {
             st.executeUpdate();
             return PeerSendResult.builder().message(record).idempotentReplay(false).build();
         } catch (SQLException ex) {
-            if (idemKey != null && "23505".equals(ex.getSQLState())) {
+            if (idemKey != null && ("23505".equals(ex.getSQLState()) || HarnessSqlDialect.isDuplicateKey(ex))) {
                 PeerMessageRecord existing = loadByIdempotencyKey(connection, record.getTenantId(), idemKey, nowEpochMs);
                 if (existing != null) {
                     verifyIdempotencyCompatible(existing, record);

@@ -62,10 +62,10 @@ public final class JdbcNodeOnboardingStore {
 
     public static final long DEFAULT_INVITE_TTL_MILLIS = 15L * 60L * 1000L;
 
-    private static final String SQL_FIND_BY_INVITE_FOR_UPDATE =
-            "SELECT node_id, status, invite_expires_at, payload_json "
-                    + "FROM ai4j_harness_nodes "
-                    + "WHERE tenant_id = ? AND harness_id = ? AND invite_code_hash = ? FOR UPDATE";
+    private static final String SQL_FIND_BY_INVITE =
+            "SELECT node_id, status, invite_expires_at, payload_json FROM ai4j_harness_nodes "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND invite_code_hash = ?";
+    private static final String SQL_FIND_BY_INVITE_FOR_UPDATE = SQL_FIND_BY_INVITE + " FOR UPDATE";
 
     private static final String SQL_FIND_BY_NODE_FOR_UPDATE =
             "SELECT status, credential_token_hash, invite_code_hash, invite_expires_at, payload_json "
@@ -618,7 +618,7 @@ public final class JdbcNodeOnboardingStore {
     private InviteRow findByInviteForUpdate(Connection connection,
                                             String tenantId,
                                             String inviteHash) throws SQLException {
-        try (PreparedStatement st = connection.prepareStatement(SQL_FIND_BY_INVITE_FOR_UPDATE)) {
+        try (PreparedStatement st = connection.prepareStatement(dialect.supportsForUpdate() ? SQL_FIND_BY_INVITE_FOR_UPDATE : SQL_FIND_BY_INVITE)) {
             st.setString(1, tenantId);
             st.setString(2, harnessId);
             st.setString(3, inviteHash);
@@ -638,7 +638,7 @@ public final class JdbcNodeOnboardingStore {
     }
 
     private NodeRow findNodeForUpdate(Connection connection, String tenantId, String nodeId) throws SQLException {
-        return readNodeRow(connection, SQL_FIND_BY_NODE_FOR_UPDATE, tenantId, nodeId);
+        return readNodeRow(connection, dialect.supportsForUpdate() ? SQL_FIND_BY_NODE_FOR_UPDATE : SQL_FIND_BY_NODE, tenantId, nodeId);
     }
 
     private NodeRow findNode(Connection connection, String tenantId, String nodeId) throws SQLException {

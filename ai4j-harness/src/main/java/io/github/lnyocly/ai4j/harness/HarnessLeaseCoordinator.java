@@ -85,242 +85,41 @@ public final class HarnessLeaseCoordinator {
         final long duration = request.getLeaseDurationMillis() <= 0L
                 ? DEFAULT_LEASE_MILLIS : request.getLeaseDurationMillis();
 
-        if (store instanceof HarnessIncrementalStore) {
-            final HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
-            final LeaseClaimRequest normalizedRequest = LeaseClaimRequest.builder()
-                    .workerId(worker)
-                    .nodeId(nodeId)
-                    .actorId(actorId)
-                    .scopeKey(scopeKey)
-                    .workerTags(workerTags)
-                    .leaseDurationMillis(duration)
-                    .build();
-            for (int attempt = 0; attempt < MAX_SKIP_INELIGIBLE_SLOTS; attempt++) {
-                // Tx 1: single-row SKIP LOCKED claim on ai4j_harness_leases (zero lock on ai4j_harness_heads).
-                final ClaimedLeaseSlot slot = inc.claimNextReadyLease(normalizedRequest);
-                if (slot == null) {
-                    return null;
+        final HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        final LeaseClaimRequest normalizedRequest = LeaseClaimRequest.builder()
+                .workerId(worker).nodeId(nodeId).actorId(actorId)
+                .scopeKey(scopeKey).workerTags(workerTags).leaseDurationMillis(duration).build();
+        for (int attempt = 0; attempt < MAX_SKIP_INELIGIBLE_SLOTS; attempt++) {
+            final ClaimedLeaseSlot slot = inc.claimNextReadyLease(normalizedRequest);
+            if (slot == null) {
+                return null;
+            }
+            try {
+                ExecutionRecord activated = activateClaimedSlotIncremental(inc, slot, worker, nodeId, actorId);
+                if (activated != null) {
+                    return activated;
                 }
-                // Tx 2: activate execution + session lease under total lock order (heads -> entities -> events).
+                inc.releaseLeaseRow(slot.getLeaseId(), HarnessSupport.now());
+            } catch (ExcludedClaimantSignal excluded) {
+                inc.requeueClaimedLease(slot, HarnessSupport.now());
+                return null;
+            } catch (RuntimeException error) {
                 try {
-                    ExecutionRecord activated = activateClaimedSlotIncremental(inc, slot, worker, nodeId, actorId);
-                    if (activated != null) {
-                        return activated;
-                    }
-                    // Slot belonged to a task/execution that became ineligible before activation; release and continue.
-                    inc.releaseLeaseRow(slot.getLeaseId(), HarnessSupport.now());
-                } catch (ExcludedClaimantSignal excluded) {
-                    // Claimant is excluded (e.g. self-review guard); preserve slot for an eligible independent reviewer.
                     inc.requeueClaimedLease(slot, HarnessSupport.now());
-                    return null;
-                } catch (RuntimeException error) {
-                    try {
-                        inc.requeueClaimedLease(slot, HarnessSupport.now());
-                    } catch (RuntimeException ignored) {
-                        // Preserve primary activation failure.
-                    }
-                    throw error;
+                } catch (RuntimeException ignored) {
+                    // Preserve primary activation failure.
                 }
+                throw error;
             }
-            return null;
         }
-
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState state) {
-                List<ExecutionRecord> candidates = new ArrayList<ExecutionRecord>();
-                Set<String> workerTagSet = normalizeTagSet(workerTags);
-                for (ExecutionRecord candidate : state.getExecutions().values()) {
-                    if (candidate == null || !ExecutionStatus.READY.equals(candidate.getStatus())) {
-                        continue;
-                    }
-                    if (scopeKey != null && !scopeKey.equals(HarnessSupport.normalizeScope(candidate.getScopeKey()))) {
-                        continue;
-                    }
-                    String targetNode = HarnessSupport.trimToNull(candidate.getTargetNodeId());
-                    if (targetNode != null && !targetNode.equals(nodeId)) {
-                        continue;
-                    }
-                    if (!tagsSatisfied(candidate.getRequiredTags(), workerTagSet)) {
-                        continue;
-                    }
-                    if (ExecutionExclusionMatcher.isExcluded(candidate, nodeId, worker, actorId)) {
-                        continue;
-                    }
-                    TaskRecord task = candidate.getTaskId() == null ? null : state.getTasks().get(candidate.getTaskId());
-                    if (isTaskClaimBlocked(state, task, candidate)) {
-                        continue;
-                    }
-                    candidates.add(candidate);
-                }
-                if (candidates.isEmpty()) {
-                    return null;
-                }
-                Collections.sort(candidates, new Comparator<ExecutionRecord>() {
-                    @Override
-                    public int compare(ExecutionRecord left, ExecutionRecord right) {
-                        int prio = Integer.compare(right.getPriority(), left.getPriority());
-                        if (prio != 0) {
-                            return prio;
-                        }
-                        int time = Long.compare(left.getUpdatedAtEpochMs(), right.getUpdatedAtEpochMs());
-                        if (time != 0) {
-                            return time;
-                        }
-                        return String.valueOf(left.getExecutionId()).compareTo(String.valueOf(right.getExecutionId()));
-                    }
-                });
-                ExecutionRecord chosen = candidates.get(0);
-                TaskRecord task = chosen.getTaskId() == null ? null : state.getTasks().get(chosen.getTaskId());
-                long currentTime = HarnessSupport.now();
-                if (HarnessSupport.trimToNull(chosen.getSessionId()) == null) {
-                    chosen.setSessionId(HarnessSupport.valueOrGenerated(null, "session_"));
-                    chosen.setUpdatedAtEpochMs(currentTime);
-                    chosen.setVersion(Math.max(1L, chosen.getVersion()) + 1L);
-                    eventJournal.addEvent(state, "execution.session_bound", chosen.getExecutionId(),
-                            HarnessActor.worker(worker), HarnessSupport.mapOf("sessionId", chosen.getSessionId()));
-                }
-                long token = nextFencingToken(state);
-                String leaseId = HarnessSupport.valueOrGenerated(null, "lease_");
-                LeaseRecord lease = LeaseRecord.builder()
-                        .leaseId(leaseId)
-                        .executionId(chosen.getExecutionId())
-                        .workerId(worker)
-                        .fencingToken(token)
-                        .acquiredAtEpochMs(currentTime)
-                        .expiresAtEpochMs(currentTime + duration)
-                        .build();
-                acquireSessionLease(state, chosen, worker, leaseId, token, currentTime, currentTime + duration);
-                state.getLeases().put(leaseId, lease);
-                chosen.setStatus(ExecutionStatus.RUNNING);
-                chosen.setWorkerId(worker);
-                if (nodeId != null) {
-                    chosen.setAssignedNodeId(nodeId);
-                }
-                chosen.setLeaseId(leaseId);
-                chosen.setFencingToken(token);
-                chosen.setStartedAtEpochMs(chosen.getStartedAtEpochMs() <= 0L
-                        ? currentTime : chosen.getStartedAtEpochMs());
-                chosen.setUpdatedAtEpochMs(currentTime);
-                chosen.setVersion(Math.max(1L, chosen.getVersion()) + 1L);
-                if (task != null && (TaskStatus.PLANNED.equals(task.getStatus())
-                        || TaskStatus.WAITING.equals(task.getStatus()))) {
-                    task.setStatus(TaskStatus.ACTIVE);
-                    task.setBlockedReason(null);
-                    task.setUpdatedAtEpochMs(currentTime);
-                    task.setVersion(Math.max(1L, task.getVersion()) + 1L);
-                    eventJournal.addEvent(state, "task.activated", task.getTaskId(),
-                            HarnessActor.worker(worker), HarnessSupport.mapOf(
-                                    "executionId", chosen.getExecutionId(), "workerId", worker));
-                }
-                eventJournal.addEvent(state, "execution.claimed", chosen.getExecutionId(),
-                        HarnessActor.worker(worker), HarnessSupport.mapOf(
-                                "workerId", worker, "leaseId", leaseId, "fencingToken", token));
-                return chosen.copy();
-            }
-        });
+        return null;
     }
 
     public ExecutionRecord claimExecution(String executionId, String workerId, long leaseDurationMillis) {
         final String executionKey = HarnessSupport.requireText(executionId, "execution id");
         final String worker = HarnessSupport.requireText(workerId, "worker id");
         final long duration = leaseDurationMillis <= 0L ? DEFAULT_LEASE_MILLIS : leaseDurationMillis;
-        if (store instanceof HarnessIncrementalStore) {
-            return claimExecutionIncremental((HarnessIncrementalStore) store, executionKey, worker, duration);
-        }
-        final HarnessSupport.ConflictHolder conflict = new HarnessSupport.ConflictHolder();
-        ExecutionRecord result = HarnessSupport.write(store, new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState state) {
-                ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
-                if (ExecutionExclusionMatcher.isExcluded(execution, null, worker, null)) {
-                    throw new HarnessConflictException(ERROR_SELF_REVIEW_FORBIDDEN,
-                            "claimant is excluded from claiming execution: " + executionKey);
-                }
-                TaskRecord task = execution.getTaskId() == null
-                        ? null : state.getTasks().get(execution.getTaskId());
-                assertTaskClaimable(state, task, execution.getTaskId(), execution);
-                long currentTime = HarnessSupport.now();
-                LeaseRecord currentLease = execution.getLeaseId() == null
-                        ? null : state.getLeases().get(execution.getLeaseId());
-                if (ExecutionStatus.RUNNING.equals(execution.getStatus()) && currentLease != null
-                        && !currentLease.isExpired(currentTime)) {
-                    if (worker.equals(currentLease.getWorkerId())) {
-                        if (!ensureSessionLeaseForRunning(state, execution, currentLease, currentTime)) {
-                            conflict.message = "session lease expired and execution was marked UNKNOWN: " + executionKey;
-                        }
-                        return execution.copy();
-                    }
-                    throw new HarnessConflictException("execution is already leased by " + currentLease.getWorkerId());
-                }
-                if (ExecutionStatus.RUNNING.equals(execution.getStatus())
-                        && (currentLease == null || currentLease.isExpired(currentTime))) {
-                    markExecutionUnknown(state, execution, currentTime,
-                            currentLease == null
-                                    ? "execution lease is missing; side effects require reconciliation"
-                                    : "execution lease expired; side effects require reconciliation",
-                            HarnessActor.worker(worker));
-                    conflict.message = "execution lease expired and was marked UNKNOWN: " + executionKey;
-                    return execution.copy();
-                }
-                if (ExecutionStatus.UNKNOWN.equals(execution.getStatus())) {
-                    throw new HarnessConflictException("execution is UNKNOWN and needs explicit reconciliation: " + executionKey);
-                }
-                if (ExecutionStatus.WAITING.equals(execution.getStatus())) {
-                    throw new HarnessConflictException("execution is waiting for an external wakeup: " + executionKey);
-                }
-                if (!ExecutionStatus.READY.equals(execution.getStatus())) {
-                    throw new HarnessConflictException("execution cannot be claimed from status " + execution.getStatus());
-                }
-                if (HarnessSupport.trimToNull(execution.getSessionId()) == null) {
-                    execution.setSessionId(HarnessSupport.valueOrGenerated(null, "session_"));
-                    execution.setUpdatedAtEpochMs(currentTime);
-                    execution.setVersion(execution.getVersion() + 1L);
-                    eventJournal.addEvent(state, "execution.session_bound", executionKey,
-                            HarnessActor.worker(worker), HarnessSupport.mapOf("sessionId", execution.getSessionId()));
-                }
-                long token = nextFencingToken(state);
-                String leaseId = HarnessSupport.valueOrGenerated(null, "lease_");
-                LeaseRecord lease = LeaseRecord.builder()
-                        .leaseId(leaseId)
-                        .executionId(executionKey)
-                        .workerId(worker)
-                        .fencingToken(token)
-                        .acquiredAtEpochMs(currentTime)
-                        .expiresAtEpochMs(currentTime + duration)
-                        .build();
-                acquireSessionLease(state, execution, worker, leaseId, token,
-                        currentTime, currentTime + duration);
-                state.getLeases().put(leaseId, lease);
-                execution.setStatus(ExecutionStatus.RUNNING);
-                execution.setWorkerId(worker);
-                execution.setLeaseId(leaseId);
-                execution.setFencingToken(token);
-                execution.setStartedAtEpochMs(execution.getStartedAtEpochMs() <= 0L
-                        ? currentTime : execution.getStartedAtEpochMs());
-                execution.setUpdatedAtEpochMs(currentTime);
-                execution.setVersion(execution.getVersion() + 1L);
-                if (task != null) {
-                    if (TaskStatus.PLANNED.equals(task.getStatus()) || TaskStatus.WAITING.equals(task.getStatus())) {
-                        task.setStatus(TaskStatus.ACTIVE);
-                        task.setBlockedReason(null);
-                        task.setUpdatedAtEpochMs(currentTime);
-                        task.setVersion(task.getVersion() + 1L);
-                        eventJournal.addEvent(state, "task.activated", task.getTaskId(),
-                                HarnessActor.worker(worker), HarnessSupport.mapOf(
-                                        "executionId", executionKey, "workerId", worker));
-                    }
-                }
-                eventJournal.addEvent(state, "execution.claimed", executionKey,
-                        HarnessActor.worker(worker), HarnessSupport.mapOf(
-                                "workerId", worker, "fencingToken", token));
-                return execution.copy();
-            }
-        });
-        if (conflict.message != null) {
-            throw new HarnessConflictException(conflict.message);
-        }
-        return result;
+        return claimExecutionIncremental(HarnessIncrementalAccess.of(store), executionKey, worker, duration);
     }
 
     public ExecutionRecord markExecutionUnknownIfLeaseLost(String executionId,
@@ -333,48 +132,8 @@ public final class HarnessLeaseCoordinator {
         final String worker = HarnessSupport.requireText(workerId, "worker id");
         final String unknownReason = HarnessSupport.trimToNull(reason) == null
                 ? "execution lease was lost; side effects require reconciliation" : reason.trim();
-        if (store instanceof HarnessIncrementalStore) {
-            return markExecutionUnknownIfLeaseLostIncremental(
-                    (HarnessIncrementalStore) store, executionKey, leaseKey, fencingToken, worker, unknownReason);
-        }
-        final HarnessSupport.ConflictHolder conflict = new HarnessSupport.ConflictHolder();
-        ExecutionRecord result = HarnessSupport.write(store, new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState state) {
-                ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
-                if (!ExecutionStatus.RUNNING.equals(execution.getStatus())) {
-                    return execution.copy();
-                }
-                if (!HarnessSupport.safeEquals(leaseKey, execution.getLeaseId())
-                        || execution.getFencingToken() != fencingToken
-                        || !HarnessSupport.safeEquals(worker, execution.getWorkerId())) {
-                    conflict.message = "execution lease was already fenced or reclaimed: " + executionKey;
-                    return execution.copy();
-                }
-                long currentTime = HarnessSupport.now();
-                LeaseRecord lease = state.getLeases().get(leaseKey);
-                SessionLeaseRecord sessionLease = execution.getSessionId() == null
-                        ? null : state.getSessionLeases().get(execution.getSessionId());
-                boolean executionLeaseLost = lease == null || lease.isExpired(currentTime)
-                        || lease.getFencingToken() != fencingToken
-                        || !HarnessSupport.safeEquals(worker, lease.getWorkerId());
-                boolean sessionLeaseLost = execution.getSessionId() != null
-                        && (sessionLease == null
-                        || !sameSessionLease(sessionLease, execution, leaseKey, fencingToken, worker)
-                        || isSessionLeaseExpired(sessionLease, lease, currentTime));
-                if (!executionLeaseLost && !sessionLeaseLost) {
-                    conflict.message = "execution lease is still active; outcome was not persisted: " + executionKey;
-                    return execution.copy();
-                }
-                markExecutionUnknown(state, execution, currentTime, unknownReason,
-                        HarnessActor.worker(worker));
-                return execution.copy();
-            }
-        });
-        if (conflict.message != null) {
-            throw new HarnessConflictException(conflict.message);
-        }
-        return result;
+        return markExecutionUnknownIfLeaseLostIncremental(
+                HarnessIncrementalAccess.of(store), executionKey, leaseKey, fencingToken, worker, unknownReason);
     }
 
     /**
@@ -392,36 +151,8 @@ public final class HarnessLeaseCoordinator {
         final String leaseKey = HarnessSupport.requireText(leaseId, "lease id");
         final String worker = HarnessSupport.requireText(workerId, "worker id");
         final long duration = leaseDurationMillis <= 0L ? DEFAULT_LEASE_MILLIS : leaseDurationMillis;
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).heartbeatLease(
-                    executionId, leaseKey, fencingToken, worker, duration);
-        }
-        final String executionKey = HarnessSupport.requireText(executionId, "execution id");
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<LeaseHeartbeatResult>() {
-            @Override
-            public LeaseHeartbeatResult apply(HarnessState state) {
-                ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
-                assertLease(state, execution, leaseKey, fencingToken, worker);
-                LeaseRecord lease = state.getLeases().get(leaseKey);
-                long currentTime = HarnessSupport.now();
-                long newExpires = currentTime + duration;
-                lease.setExpiresAtEpochMs(newExpires);
-                if (!refreshSessionLease(state, execution, lease, currentTime)) {
-                    throw new HarnessConflictException(ERROR_EPOCH_FENCED,
-                            "execution session lease expired or fenced (EPOCH_FENCED): " + executionKey);
-                }
-                execution.setUpdatedAtEpochMs(currentTime);
-                execution.setVersion(execution.getVersion() + 1L);
-                return LeaseHeartbeatResult.builder()
-                        .leaseId(leaseKey)
-                        .executionId(executionKey)
-                        .workerId(worker)
-                        .fencingToken(fencingToken)
-                        .expiresAtEpochMs(newExpires)
-                        .updatedAtEpochMs(currentTime)
-                        .build();
-            }
-        });
+        return HarnessIncrementalAccess.of(store).heartbeatLease(
+                executionId, leaseKey, fencingToken, worker, duration);
     }
 
     public ExecutionRecord heartbeat(String executionId,
@@ -433,33 +164,14 @@ public final class HarnessLeaseCoordinator {
         final String leaseKey = HarnessSupport.requireText(leaseId, "lease id");
         final String worker = HarnessSupport.requireText(workerId, "worker id");
         final long duration = leaseDurationMillis <= 0L ? DEFAULT_LEASE_MILLIS : leaseDurationMillis;
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
-            // Single lightweight UPDATE on ai4j_harness_leases: ZERO events written, ZERO head lock.
-            inc.heartbeatLease(executionKey, leaseKey, fencingToken, worker, duration);
-            HarnessEntityRecord entity = inc.getEntity(HarnessEntityIndex.TYPE_EXECUTION, executionKey);
-            ExecutionRecord execution = entity == null ? null : entity.decode(ExecutionRecord.class);
-            if (execution == null) {
-                throw new HarnessValidationException("execution not found: " + executionKey);
-            }
-            return execution.copy();
+        HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        inc.heartbeatLease(executionKey, leaseKey, fencingToken, worker, duration);
+        HarnessEntityRecord entity = inc.getEntity(HarnessEntityIndex.TYPE_EXECUTION, executionKey);
+        ExecutionRecord execution = entity == null ? null : entity.decode(ExecutionRecord.class);
+        if (execution == null) {
+            throw new HarnessValidationException("execution not found: " + executionKey);
         }
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState state) {
-                ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
-                assertLease(state, execution, leaseKey, fencingToken, worker);
-                LeaseRecord lease = state.getLeases().get(leaseKey);
-                long currentTime = HarnessSupport.now();
-                lease.setExpiresAtEpochMs(currentTime + duration);
-                if (!refreshSessionLease(state, execution, lease, currentTime)) {
-                    return execution.copy();
-                }
-                execution.setUpdatedAtEpochMs(currentTime);
-                execution.setVersion(execution.getVersion() + 1L);
-                return execution.copy();
-            }
-        });
+        return execution.copy();
     }
 
     public ExecutionRecord releaseExecution(String executionId,
@@ -469,41 +181,7 @@ public final class HarnessLeaseCoordinator {
         final String executionKey = HarnessSupport.requireText(executionId, "execution id");
         final String leaseKey = HarnessSupport.requireText(leaseId, "lease id");
         final String worker = HarnessSupport.requireText(workerId, "worker id");
-        if (store instanceof HarnessIncrementalStore) {
-            return releaseExecutionIncremental((HarnessIncrementalStore) store, executionKey, leaseKey, fencingToken, worker);
-        }
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState state) {
-                ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
-                assertLease(state, execution, leaseKey, fencingToken, worker);
-                LeaseRecord lease = state.getLeases().get(leaseKey);
-                long currentTime = HarnessSupport.now();
-                lease.setReleasedAtEpochMs(currentTime);
-                releaseSessionLease(state, execution, leaseKey, fencingToken, worker, currentTime);
-                TaskRecord task = execution.getTaskId() == null
-                        ? null : state.getTasks().get(execution.getTaskId());
-                boolean cancelled = task != null && TaskStatus.CANCELLED.equals(task.getStatus());
-                execution.setStatus(cancelled ? ExecutionStatus.CANCELLED : ExecutionStatus.READY);
-                execution.setWorkerId(null);
-                execution.setLeaseId(null);
-                execution.setFencingToken(0L);
-                if (cancelled) {
-                    execution.setWaitId(null);
-                    execution.setOperationId(null);
-                    execution.setError(task.getBlockedReason() == null
-                            ? "task was cancelled while the execution was running"
-                            : task.getBlockedReason());
-                    execution.setFinishedAtEpochMs(currentTime);
-                }
-                execution.setUpdatedAtEpochMs(currentTime);
-                execution.setVersion(execution.getVersion() + 1L);
-                eventJournal.addEvent(state, cancelled ? "execution.cancelled" : "execution.requeued",
-                        executionKey, HarnessActor.worker(worker),
-                        HarnessSupport.mapOf("taskId", execution.getTaskId()));
-                return execution.copy();
-            }
-        });
+        return releaseExecutionIncremental(HarnessIncrementalAccess.of(store), executionKey, leaseKey, fencingToken, worker);
     }
 
     public ExecutionRecord reconcileExecution(String executionId,
@@ -519,62 +197,8 @@ public final class HarnessLeaseCoordinator {
                     "execution reconciliation must resolve to READY, SUCCEEDED, FAILED, or CANCELLED");
         }
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (store instanceof HarnessIncrementalStore) {
-            return reconcileExecutionIncremental((HarnessIncrementalStore) store, executionKey,
-                    resolution, reason, outputText, effectiveActor);
-        }
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState state) {
-                ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
-                if (!ExecutionStatus.UNKNOWN.equals(execution.getStatus())) {
-                    throw new HarnessConflictException(
-                            "only UNKNOWN executions can be reconciled: " + executionKey);
-                }
-                if (!contract.mayReconcile(effectiveActor, execution, resolution)) {
-                    throw new HarnessValidationException("actor is not allowed to reconcile this execution");
-                }
-                long currentTime = HarnessSupport.now();
-                LeaseRecord lease = execution.getLeaseId() == null
-                        ? null : state.getLeases().get(execution.getLeaseId());
-                releaseSessionLease(state, execution, execution.getLeaseId(),
-                        execution.getFencingToken(), execution.getWorkerId(), currentTime);
-                if (lease != null) {
-                    lease.setReleasedAtEpochMs(currentTime);
-                }
-                execution.setStatus(resolution);
-                execution.setWorkerId(null);
-                execution.setLeaseId(null);
-                execution.setFencingToken(0L);
-                execution.setWaitId(null);
-                execution.setOperationId(null);
-                if (outputText != null) {
-                    execution.setOutputText(outputText);
-                }
-                execution.setError(ExecutionStatus.SUCCEEDED.equals(resolution) ? null : reason);
-                execution.setFinishedAtEpochMs(isTerminalExecution(resolution) ? currentTime : 0L);
-                execution.setUpdatedAtEpochMs(currentTime);
-                execution.setVersion(execution.getVersion() + 1L);
-                TaskRecord task = execution.getTaskId() == null
-                        ? null : state.getTasks().get(execution.getTaskId());
-                if (task != null) {
-                    task.setLastExecutionId(executionKey);
-                    if (!TaskStatus.DONE.equals(task.getStatus())
-                            && !TaskStatus.CANCELLED.equals(task.getStatus())
-                            && !TaskStatus.IN_REVIEW.equals(task.getStatus())) {
-                        task.setStatus(TaskStatus.ACTIVE);
-                        task.setBlockedReason(null);
-                        task.setUpdatedAtEpochMs(currentTime);
-                        task.setVersion(task.getVersion() + 1L);
-                    }
-                    eventJournal.addEvent(state, "task.reconciled", task.getTaskId(), effectiveActor,
-                            HarnessSupport.mapOf("executionId", executionKey, "resolution", resolution));
-                }
-                eventJournal.addEvent(state, "execution.reconciled", executionKey, effectiveActor,
-                        HarnessSupport.mapOf("resolution", resolution, "reason", reason));
-                return execution.copy();
-            }
-        });
+        return reconcileExecutionIncremental(HarnessIncrementalAccess.of(store), executionKey,
+                resolution, reason, outputText, effectiveActor);
     }
 
     /**
@@ -591,161 +215,84 @@ public final class HarnessLeaseCoordinator {
         final int effectiveLimit = limit <= 0 ? 50 : limit;
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
 
-        if (store instanceof HarnessIncrementalStore) {
-            final HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
-            final List<ClaimedLeaseSlot> releasedSlots = inc.releaseExpiredActiveLeases(effectiveNow, effectiveLimit);
-            if (releasedSlots.isEmpty()) {
-                return LeaseReclaimResult.builder().build();
-            }
-            return inc.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<LeaseReclaimResult>() {
-                @Override
-                public LeaseReclaimResult execute(HarnessIncrementalStore.WriteContext ctx) {
-                    List<String> leaseIds = new ArrayList<String>();
-                    List<String> execIds = new ArrayList<String>();
-                    List<String> requeuedIds = new ArrayList<String>();
-                    List<String> fencedWorkers = new ArrayList<String>();
-                    int markedUnknown = 0;
-
-                    for (ClaimedLeaseSlot slot : releasedSlots) {
-                        leaseIds.add(slot.getLeaseId());
-                        if (slot.getWorkerId() != null) {
-                            fencedWorkers.add(slot.getWorkerId());
-                        }
-                        HarnessEntityRecord execRow = ctx.getEntity(
-                                HarnessEntityIndex.TYPE_EXECUTION, slot.getExecutionId());
-                        ExecutionRecord execution = execRow == null ? null : execRow.decode(ExecutionRecord.class);
-                        if (execution == null || !ExecutionStatus.RUNNING.equals(execution.getStatus())
-                                || !HarnessSupport.safeEquals(slot.getLeaseId(), execution.getLeaseId())
-                                || execution.getFencingToken() != slot.getFencingToken()) {
-                            continue;
-                        }
-                        execIds.add(execution.getExecutionId());
-                        releaseSessionLeaseIncremental(ctx, execution, slot.getLeaseId(),
-                                slot.getFencingToken(), slot.getWorkerId(), effectiveNow);
-                        cancelOpenWaitsIncremental(ctx, execution.getExecutionId(),
-                                "orphan execution lease expired and was reclaimed",
-                                effectiveActor, effectiveNow);
-
-                        HarnessEntityRecord taskRow = execution.getTaskId() == null ? null
-                                : ctx.getEntity(HarnessEntityIndex.TYPE_TASK, execution.getTaskId());
-                        TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
-                        boolean canRequeue = requeueReady && !isTaskClaimBlockedIncremental(ctx, task, execution);
-                        if (canRequeue) {
-                            long expectedExecVer = execRow.getEntityVersion();
-                            long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L,
-                                    expectedExecVer + 1L);
-                            execution.setStatus(ExecutionStatus.READY);
-                            execution.setWorkerId(null);
-                            execution.setLeaseId(null);
-                            execution.setFencingToken(0L);
-                            execution.setWaitId(null);
-                            execution.setOperationId(null);
-                            execution.setUpdatedAtEpochMs(effectiveNow);
-                            execution.setVersion(nextExecVer);
-                            HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
-                                    ctx.getTenantId(), ctx.getHarnessId(), execution);
-                            updatedExec.setEntityVersion(nextExecVer);
-                            ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
-                            ctx.enqueueReadyLease(execution.getExecutionId(), execution.getTaskId(),
-                                    execution.getScopeKey(), execution.getTargetNodeId(),
-                                    execution.getPriority(), execution.getRequiredTags());
-                            ctx.appendEvent("lease.reclaimed", HarnessEntityIndex.TYPE_EXECUTION,
-                                    execution.getExecutionId(), nextExecVer,
-                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
-                                    HarnessSupport.mapOf("requeued", Boolean.TRUE,
-                                            "previousLeaseId", slot.getLeaseId(),
-                                            "previousWorkerId", slot.getWorkerId(),
-                                            "previousFencingToken", slot.getFencingToken()),
-                                    updatedExec.getPayloadJson(), null);
-                            requeuedIds.add(execution.getExecutionId());
-                        } else {
-                            markExecutionUnknownIncremental(ctx, execRow, execution, taskRow, task,
-                                    effectiveNow,
-                                    "orphan execution lease expired and was reclaimed for reconciliation",
-                                    effectiveActor);
-                            markedUnknown++;
-                        }
-                    }
-
-                    return LeaseReclaimResult.builder()
-                            .reclaimedCount(leaseIds.size())
-                            .requeuedCount(requeuedIds.size())
-                            .markedUnknownCount(markedUnknown)
-                            .reclaimedLeaseIds(leaseIds)
-                            .reclaimedExecutionIds(execIds)
-                            .requeuedExecutionIds(requeuedIds)
-                            .fencedWorkerIds(fencedWorkers)
-                            .build();
-                }
-            });
+        final HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        final List<ClaimedLeaseSlot> releasedSlots = inc.releaseExpiredActiveLeases(effectiveNow, effectiveLimit);
+        if (releasedSlots.isEmpty()) {
+            return LeaseReclaimResult.builder().build();
         }
+        return inc.inWriteTransaction(ctx -> {
+            List<String> leaseIds = new ArrayList<String>();
+            List<String> execIds = new ArrayList<String>();
+            List<String> requeuedIds = new ArrayList<String>();
+            List<String> fencedWorkers = new ArrayList<String>();
+            int markedUnknown = 0;
 
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<LeaseReclaimResult>() {
-            @Override
-            public LeaseReclaimResult apply(HarnessState state) {
-                List<String> leaseIds = new ArrayList<String>();
-                List<String> execIds = new ArrayList<String>();
-                List<String> requeuedIds = new ArrayList<String>();
-                List<String> fencedWorkers = new ArrayList<String>();
-                int markedUnknown = 0;
-
-                for (LeaseRecord lease : state.getLeases().values()) {
-                    if (leaseIds.size() >= effectiveLimit) {
-                        break;
-                    }
-                    if (lease == null || lease.getReleasedAtEpochMs() > 0L
-                            || lease.getExpiresAtEpochMs() > effectiveNow) {
-                        continue;
-                    }
-                    lease.setReleasedAtEpochMs(effectiveNow);
-                    leaseIds.add(lease.getLeaseId());
-                    if (lease.getWorkerId() != null) {
-                        fencedWorkers.add(lease.getWorkerId());
-                    }
-                    ExecutionRecord execution = lease.getExecutionId() == null ? null
-                            : state.getExecutions().get(lease.getExecutionId());
-                    if (execution == null || !ExecutionStatus.RUNNING.equals(execution.getStatus())
-                            || !HarnessSupport.safeEquals(lease.getLeaseId(), execution.getLeaseId())
-                            || execution.getFencingToken() != lease.getFencingToken()) {
-                        continue;
-                    }
-                    execIds.add(execution.getExecutionId());
-                    TaskRecord task = execution.getTaskId() == null ? null : state.getTasks().get(execution.getTaskId());
-                    if (requeueReady && !isTaskClaimBlocked(state, task, execution)) {
-                        releaseSessionLease(state, execution, lease.getLeaseId(),
-                                lease.getFencingToken(), lease.getWorkerId(), effectiveNow);
-                        cancelOpenWaitsForExecution(state, execution.getExecutionId(),
-                                "orphan execution lease expired and was reclaimed", effectiveActor, effectiveNow);
-                        execution.setStatus(ExecutionStatus.READY);
-                        execution.setWorkerId(null);
-                        execution.setLeaseId(null);
-                        execution.setFencingToken(0L);
-                        execution.setWaitId(null);
-                        execution.setOperationId(null);
-                        execution.setUpdatedAtEpochMs(effectiveNow);
-                        execution.setVersion(Math.max(1L, execution.getVersion()) + 1L);
-                        eventJournal.addEvent(state, "lease.reclaimed", execution.getExecutionId(), effectiveActor,
-                                HarnessSupport.mapOf("requeued", Boolean.TRUE,
-                                        "previousLeaseId", lease.getLeaseId(),
-                                        "previousWorkerId", lease.getWorkerId(),
-                                        "previousFencingToken", lease.getFencingToken()));
-                        requeuedIds.add(execution.getExecutionId());
-                    } else {
-                        markExecutionUnknown(state, execution, effectiveNow,
-                                "orphan execution lease expired and was reclaimed for reconciliation", effectiveActor);
-                        markedUnknown++;
-                    }
+            for (ClaimedLeaseSlot slot : releasedSlots) {
+                leaseIds.add(slot.getLeaseId());
+                if (slot.getWorkerId() != null) {
+                    fencedWorkers.add(slot.getWorkerId());
                 }
-                return LeaseReclaimResult.builder()
-                        .reclaimedCount(leaseIds.size())
-                        .requeuedCount(requeuedIds.size())
-                        .markedUnknownCount(markedUnknown)
-                        .reclaimedLeaseIds(leaseIds)
-                        .reclaimedExecutionIds(execIds)
-                        .requeuedExecutionIds(requeuedIds)
-                        .fencedWorkerIds(fencedWorkers)
-                        .build();
+                HarnessEntityRecord execRow = ctx.getEntity(
+                        HarnessEntityIndex.TYPE_EXECUTION, slot.getExecutionId());
+                ExecutionRecord execution = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+                if (execution == null || !ExecutionStatus.RUNNING.equals(execution.getStatus())
+                        || !HarnessSupport.safeEquals(slot.getLeaseId(), execution.getLeaseId())
+                        || execution.getFencingToken() != slot.getFencingToken()) {
+                    continue;
+                }
+                execIds.add(execution.getExecutionId());
+                releaseSessionLeaseIncremental(ctx, execution, slot.getLeaseId(),
+                        slot.getFencingToken(), slot.getWorkerId(), effectiveNow);
+                cancelOpenWaitsIncremental(ctx, execution.getExecutionId(),
+                        "orphan execution lease expired and was reclaimed",
+                        effectiveActor, effectiveNow);
+
+                HarnessEntityRecord taskRow = execution.getTaskId() == null ? null
+                        : ctx.getEntity(HarnessEntityIndex.TYPE_TASK, execution.getTaskId());
+                TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+                boolean canRequeue = requeueReady && !isTaskClaimBlockedIncremental(ctx, task, execution);
+                if (canRequeue) {
+                    long expectedExecVer = execRow.getEntityVersion();
+                    long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L,
+                            expectedExecVer + 1L);
+                    execution.setStatus(ExecutionStatus.READY);
+                    execution.setWorkerId(null);
+                    execution.setLeaseId(null);
+                    execution.setFencingToken(0L);
+                    execution.setWaitId(null);
+                    execution.setOperationId(null);
+                    execution.setUpdatedAtEpochMs(effectiveNow);
+                    execution.setVersion(nextExecVer);
+                    HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
+                            ctx.getTenantId(), ctx.getHarnessId(), execution);
+                    updatedExec.setEntityVersion(nextExecVer);
+                    ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
+                    ctx.enqueueReadyLease(execution.getExecutionId(), execution.getTaskId(),
+                            execution.getScopeKey(), execution.getTargetNodeId(),
+                            execution.getPriority(), execution.getRequiredTags());
+                    ctx.appendEvent("lease.reclaimed", HarnessEntityIndex.TYPE_EXECUTION,
+                            execution.getExecutionId(), nextExecVer,
+                            HarnessSupport.actorKey(effectiveActor, defaultActor),
+                            HarnessSupport.mapOf("requeued", Boolean.TRUE,
+                                    "previousLeaseId", slot.getLeaseId(),
+                                    "previousWorkerId", slot.getWorkerId(),
+                                    "previousFencingToken", slot.getFencingToken()),
+                            updatedExec.getPayloadJson(), null);
+                    requeuedIds.add(execution.getExecutionId());
+                } else {
+                    markExecutionUnknownIncremental(ctx, execRow, execution, taskRow, task,
+                            effectiveNow,
+                            "orphan execution lease expired and was reclaimed for reconciliation",
+                            effectiveActor);
+                    markedUnknown++;
+                }
             }
+
+            return LeaseReclaimResult.builder()
+                    .reclaimedCount(leaseIds.size()).requeuedCount(requeuedIds.size())
+                    .markedUnknownCount(markedUnknown).reclaimedLeaseIds(leaseIds)
+                    .reclaimedExecutionIds(execIds).requeuedExecutionIds(requeuedIds)
+                    .fencedWorkerIds(fencedWorkers).build();
         });
     }
 

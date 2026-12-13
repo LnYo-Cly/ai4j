@@ -540,7 +540,6 @@ public final class FileHarnessStore implements HarnessEventStore {
         Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> after =
                 HarnessProjectionEngine.extractEntitiesFromState(harnessId, next);
 
-        List<HarnessEventRecord> existingEvents = null;
         Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> existingEntities = readEntitiesMap(null);
         boolean entitiesChanged = false;
         for (Map.Entry<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> entry : after.entrySet()) {
@@ -570,23 +569,22 @@ public final class FileHarnessStore implements HarnessEventStore {
         int prevEvents = previous.getEvents() == null ? 0 : previous.getEvents().size();
         List<HarnessEventRecord> nextEvents = next.getEvents();
         if (nextEvents != null && nextEvents.size() > prevEvents) {
-            existingEvents = readAllEvents();
             long maxSeq = 0L;
-            for (HarnessEventRecord e : existingEvents) {
-                if (e != null && e.getSeq() > maxSeq) {
-                    maxSeq = e.getSeq();
-                }
+            for (HarnessEventRecord e : readAllEvents()) {
+                if (e != null && e.getSeq() > maxSeq) maxSeq = e.getSeq();
             }
+            StringBuilder batch = new StringBuilder();
             for (int i = prevEvents; i < nextEvents.size(); i++) {
                 HarnessEventRecord raw = nextEvents.get(i);
-                if (raw == null) {
-                    continue;
-                }
-                long seq = Math.max(maxSeq + 1L, raw.getSeq());
-                maxSeq = seq;
-                HarnessEventRecord enriched = HarnessProjectionEngine.enrichEventForLedger(
-                        harnessId, seq, raw, after);
-                appendEventLine(enriched);
+                if (raw == null) continue;
+                maxSeq = Math.max(maxSeq + 1L, raw.getSeq());
+                batch.append(encodeEventLine(
+                        HarnessProjectionEngine.enrichEventForLedger(harnessId, maxSeq, raw, after))).append('\n');
+            }
+            if (batch.length() > 0) {
+                writeChannelDurable(eventsFile, batch.toString().getBytes(StandardCharsets.UTF_8),
+                        !Files.exists(eventsFile),
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE);
             }
         }
     }
@@ -652,6 +650,10 @@ public final class FileHarnessStore implements HarnessEventStore {
     }
 
     private void appendEventLine(HarnessEventRecord event) throws IOException {
+        appendLineDurable(eventsFile, encodeEventLine(event));
+    }
+
+    private String encodeEventLine(HarnessEventRecord event) {
         HarnessEventRecord toStore = HarnessEventRecord.builder()
                 .seq(event.getSeq()).eventId(event.getEventId()).harnessId(harnessId)
                 .entityType(event.getEntityType()).entityId(event.getEntityId()).eventType(event.getEventType())
@@ -661,7 +663,7 @@ public final class FileHarnessStore implements HarnessEventStore {
                 .timestampEpochMs(event.getTimestampEpochMs())
                 .payloadJson(event.getPayloadJson() == null ? "{}" : event.getPayloadJson())
                 .build();
-        appendLineDurable(eventsFile, HarnessJson.toJson(toStore));
+        return HarnessJson.toJson(toStore);
     }
 
     private Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> readEntitiesMap(

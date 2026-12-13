@@ -98,10 +98,12 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
 
     private void initializeOnStartup() {
         if (autoInitializeSchema) {
-            try (Connection connection = dataSource.getConnection()) {
+            try (Connection connection = openSchemaConnection()) {
                 synchronized (SCHEMA_INIT_LOCK) {
-                    if (!dialect.allCoreTablesExist(connection) || !dialect.allRlsPoliciesEnforced(connection)) {
-                        executeSchemaAndRlsAtomically(connection);
+                    if (!HarnessSchemaMigrator.isAtLatestVersion(connection, dialect)
+                            || !dialect.allCoreTablesExist(connection)
+                            || !dialect.allRlsPoliciesEnforced(connection)) {
+                        HarnessSchemaMigrator.migrate(connection, dialect);
                     }
                 }
             } catch (SQLException error) {
@@ -137,60 +139,22 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         }
     }
 
-    /** Explicitly runs idempotent DDL for all 7 core tables, indexes, and PG FORCE RLS policies. */
+    /** Explicitly runs idempotent versioned DDL migrations for all 7 core tables, indexes, and PG FORCE RLS. */
     public void initializeSchema() {
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = openSchemaConnection()) {
             synchronized (SCHEMA_INIT_LOCK) {
-                executeSchemaAndRlsAtomically(connection);
+                HarnessSchemaMigrator.migrate(connection, dialect);
             }
         } catch (SQLException error) {
             throw new HarnessStoreException("cannot initialize JDBC Harness schema", error);
         }
     }
 
-    private void executeSchemaAndRlsAtomically(Connection connection) throws SQLException {
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
-            boolean originalAutoCommit = connection.getAutoCommit();
-            connection.setAutoCommit(false);
-            try {
-                dialect.executeCoreSchemaDdl(connection);
-                dialect.executeRlsPolicyDdl(connection);
-                if (!dialect.allRlsPoliciesEnforced(connection)) {
-                    throw new HarnessStoreException(
-                            "PostgreSQL FORCE ROW LEVEL SECURITY verification failed after schema initialization");
-                }
-                connection.commit();
-            } catch (SQLException error) {
-                rollbackQuietly(connection);
-                throw error;
-            } catch (RuntimeException error) {
-                rollbackQuietly(connection);
-                throw error;
-            } finally {
-                restoreAutoCommitQuietly(connection, originalAutoCommit);
-            }
-            return;
+    private Connection openSchemaConnection() throws SQLException {
+        if (dataSource instanceof SqliteHarnessDataSource) {
+            return ((SqliteHarnessDataSource) dataSource).openWriteConnection();
         }
-        dialect.executeCoreSchemaDdl(connection);
-        dialect.executeRlsPolicyDdl(connection);
-    }
-
-    private static void rollbackQuietly(Connection connection) {
-        try {
-            connection.rollback();
-        } catch (SQLException ignored) {
-            // Preserve primary failure.
-        }
-    }
-
-    private static void restoreAutoCommitQuietly(Connection connection, boolean originalAutoCommit) {
-        try {
-            if (connection.getAutoCommit() != originalAutoCommit) {
-                connection.setAutoCommit(originalAutoCommit);
-            }
-        } catch (SQLException ignored) {
-            // Preserve primary outcome.
-        }
+        return dataSource.getConnection();
     }
 
     /** Explicitly runs one-time idempotent migration from legacy {@code ai4j_harness_state}. */
@@ -790,7 +754,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                         HarnessEntityRecord currentEntity = dedicated
                                 ? getDedicatedTableEntity(connection, tenantId, entityType, entityId)
                                 : JdbcHarnessTableOps.getEntity(
-                                        connection, tenantId, harnessId, entityType, entityId, true);
+                                        connection, tenantId, harnessId, entityType, entityId, dialect.supportsForUpdate());
                         long currentEntityVersion = currentEntity == null ? 0L : currentEntity.getEntityVersion();
                         if (event.getExpectedVersion() != null
                                 && event.getExpectedVersion().longValue() != currentEntityVersion) {

@@ -96,6 +96,23 @@ final class SurfaceOverlapContextRenderer {
     static String renderResidentWakeDigest(HarnessState state,
                                            List<TaskRecord> activeTasks,
                                            SurfaceOverlapReport report) {
+        java.util.Map<String, String> nodeByTaskId = new java.util.LinkedHashMap<String, String>();
+        int shown = Math.min(activeTasks.size(), TaskSurfaceOverlapEngine.MAX_WAKE_IN_FLIGHT_TASKS);
+        for (int i = 0; i < shown; i++) {
+            TaskRecord t = activeTasks.get(i);
+            if (t != null && t.getTaskId() != null) {
+                String node = TaskSurfaceOverlapEngine.resolveTaskNodeFromState(state, t);
+                if (node != null) {
+                    nodeByTaskId.put(t.getTaskId(), node);
+                }
+            }
+        }
+        return renderResidentWakeDigest(nodeByTaskId, activeTasks, report);
+    }
+
+    static String renderResidentWakeDigest(java.util.Map<String, String> nodeByTaskId,
+                                           List<TaskRecord> activeTasks,
+                                           SurfaceOverlapReport report) {
         if (activeTasks.isEmpty() && (report.getOverlaps() == null || report.getOverlaps().isEmpty())) {
             return "";
         }
@@ -104,7 +121,7 @@ final class SurfaceOverlapContextRenderer {
         int shown = Math.min(activeTasks.size(), TaskSurfaceOverlapEngine.MAX_WAKE_IN_FLIGHT_TASKS);
         for (int i = 0; i < shown; i++) {
             TaskRecord t = activeTasks.get(i);
-            String node = TaskSurfaceOverlapEngine.resolveTaskNodeFromState(state, t);
+            String node = nodeByTaskId == null ? null : nodeByTaskId.get(t.getTaskId());
             String line = "- " + t.getTaskId() + " [" + (t.getStatus() == null ? "ACTIVE" : t.getStatus().name())
                     + (node != null ? " @ " + node : "") + "]"
                     + (t.getWorkId() != null ? " (work=" + t.getWorkId() + ")" : "")

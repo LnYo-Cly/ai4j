@@ -221,7 +221,9 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                     public ProjectMemberRecord run(Connection connection, String activeTenant) throws SQLException {
                         ProjectInviteRecord invite;
                         try (PreparedStatement st = connection.prepareStatement(
-                                ProjectMemberSql.SQL_SELECT_INVITE_BY_TOKEN_FOR_UPDATE)) {
+                                dialect.supportsForUpdate()
+                                        ? ProjectMemberSql.SQL_SELECT_INVITE_BY_TOKEN_FOR_UPDATE
+                                        : ProjectMemberSql.SQL_SELECT_INVITE_BY_TOKEN)) {
                             st.setString(1, activeTenant);
                             st.setString(2, normHash);
                             try (ResultSet rs = st.executeQuery()) {
@@ -252,7 +254,10 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         }
 
                         ProjectMemberRecord existing = selectMember(
-                                connection, ProjectMemberSql.SQL_SELECT_MEMBER_FOR_UPDATE,
+                                connection,
+                                dialect.supportsForUpdate()
+                                        ? ProjectMemberSql.SQL_SELECT_MEMBER_FOR_UPDATE
+                                        : ProjectMemberSql.SQL_SELECT_MEMBER,
                                 activeTenant, invite.getProjectId(), normPrincipal);
                         if (existing != null && existing.getStatus() == ProjectMemberStatus.ACTIVE) {
                             throw new HarnessConflictException(ProjectMemberService.ERROR_MEMBER_ALREADY_ACTIVE,

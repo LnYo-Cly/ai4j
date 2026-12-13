@@ -126,7 +126,7 @@ public final class TenantContext {
             throw new IllegalArgumentException("transaction action is required");
         }
         final String effectiveTenantId = normalizeTenantId(tenantId);
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = openConnection(dataSource, readOnly)) {
             boolean previousAutoCommit = connection.getAutoCommit();
             boolean previousReadOnly = false;
             boolean readOnlyChanged = false;
@@ -181,6 +181,14 @@ public final class TenantContext {
                     failureMessage == null ? "JDBC Harness tenant transaction failed" : failureMessage,
                     error);
         }
+    }
+
+    private static Connection openConnection(DataSource dataSource, boolean readOnly) throws SQLException {
+        if (dataSource instanceof SqliteHarnessDataSource) {
+            SqliteHarnessDataSource sqliteDs = (SqliteHarnessDataSource) dataSource;
+            return readOnly ? sqliteDs.openReadConnection() : sqliteDs.openWriteConnection();
+        }
+        return dataSource.getConnection();
     }
 
     private static void rollbackQuietly(Connection connection, boolean committed) {

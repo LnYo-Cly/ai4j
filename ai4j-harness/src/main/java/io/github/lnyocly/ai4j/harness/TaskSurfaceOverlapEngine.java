@@ -52,17 +52,8 @@ public final class TaskSurfaceOverlapEngine {
             return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
         }
         final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<SurfaceOverlapReport>() {
-                        @Override
-                        public SurfaceOverlapReport execute(HarnessIncrementalStore.ReadContext ctx) {
-                            return computeAgendaOverlapsInContext(ctx, normalizedScope);
-                        }
-                    });
-        }
-        HarnessState state = store.load();
-        return computeAgendaOverlapsFromState(state, normalizedScope);
+        return HarnessIncrementalAccess.of(store)
+                .inReadTransaction(ctx -> computeAgendaOverlapsInContext(ctx, normalizedScope));
     }
 
     public static SurfaceOverlapReport computeAgendaOverlapsInContext(HarnessIncrementalStore.ReadContext ctx,
@@ -124,57 +115,24 @@ public final class TaskSurfaceOverlapEngine {
             return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
         }
         final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<SurfaceOverlapReport>() {
-                        @Override
-                        public SurfaceOverlapReport execute(HarnessIncrementalStore.ReadContext ctx) {
-                            TaskRecord target = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, cleanId, TaskRecord.class);
-                            if (target == null) {
-                                return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
-                            }
-                            String effectiveScope = normalizedScope != null
-                                    ? normalizedScope : HarnessSupport.normalizeScope(target.getScopeKey());
-                            List<TaskRecord> others = collectActiveCandidatesFromContext(ctx, effectiveScope, false);
-                            boolean truncated = others.size() > MAX_OVERLAP_CANDIDATE_TASKS;
-                            List<TaskRecord> bounded = truncated ? others.subList(0, MAX_OVERLAP_CANDIDATE_TASKS) : others;
-                            List<RelationRecord> relations = ctx.listRelations(effectiveScope);
-                            CandidateEntry targetEntry = hydrateSingleFromContext(ctx, target);
-                            List<CandidateEntry> peerEntries = hydrateEntriesFromContext(ctx, bounded);
-                            List<SurfaceOverlapAdvisory> hits = findPeerOverlaps(targetEntry, peerEntries, relations);
-                            return SurfaceOverlapReport.builder()
-                                    .overlaps(hits)
-                                    .truncated(truncated)
-                                    .candidateCount(bounded.size())
-                                    .cap(MAX_OVERLAP_CANDIDATE_TASKS)
-                                    .build();
-                        }
-                    });
-        }
-        HarnessState state = store.load();
-        if (state == null) {
-            return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
-        }
-        state.ensureCollections();
-        TaskRecord target = state.getTasks().get(cleanId);
-        if (target == null) {
-            return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
-        }
-        String effectiveScope = normalizedScope != null
-                ? normalizedScope : HarnessSupport.normalizeScope(target.getScopeKey());
-        List<TaskRecord> others = collectActiveCandidatesFromState(state, effectiveScope, false);
-        boolean truncated = others.size() > MAX_OVERLAP_CANDIDATE_TASKS;
-        List<TaskRecord> bounded = truncated ? others.subList(0, MAX_OVERLAP_CANDIDATE_TASKS) : others;
-        List<RelationRecord> relations = new ArrayList<RelationRecord>(state.getRelations().values());
-        CandidateEntry targetEntry = hydrateSingleFromState(state, target);
-        List<CandidateEntry> peerEntries = hydrateEntriesFromState(state, bounded);
-        List<SurfaceOverlapAdvisory> hits = findPeerOverlaps(targetEntry, peerEntries, relations);
-        return SurfaceOverlapReport.builder()
-                .overlaps(hits)
-                .truncated(truncated)
-                .candidateCount(bounded.size())
-                .cap(MAX_OVERLAP_CANDIDATE_TASKS)
-                .build();
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            TaskRecord target = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, cleanId, TaskRecord.class);
+            if (target == null) {
+                return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
+            }
+            String effectiveScope = normalizedScope != null
+                    ? normalizedScope : HarnessSupport.normalizeScope(target.getScopeKey());
+            List<TaskRecord> others = collectActiveCandidatesFromContext(ctx, effectiveScope, false);
+            boolean truncated = others.size() > MAX_OVERLAP_CANDIDATE_TASKS;
+            List<TaskRecord> bounded = truncated ? others.subList(0, MAX_OVERLAP_CANDIDATE_TASKS) : others;
+            List<RelationRecord> relations = ctx.listRelations(effectiveScope);
+            CandidateEntry targetEntry = hydrateSingleFromContext(ctx, target);
+            List<CandidateEntry> peerEntries = hydrateEntriesFromContext(ctx, bounded);
+            List<SurfaceOverlapAdvisory> hits = findPeerOverlaps(targetEntry, peerEntries, relations);
+            return SurfaceOverlapReport.builder()
+                    .overlaps(hits).truncated(truncated)
+                    .candidateCount(bounded.size()).cap(MAX_OVERLAP_CANDIDATE_TASKS).build();
+        });
     }
 
     /**
@@ -202,48 +160,20 @@ public final class TaskSurfaceOverlapEngine {
         }
 
         final String cleanExclude = HarnessSupport.trimToNull(excludeTaskId);
-        List<TaskRecord> candidates;
-        List<RelationRecord> relations;
-        List<CandidateEntry> entries;
-        boolean truncated;
-
-        if (store instanceof HarnessIncrementalStore) {
-            final String effScope = normalizedScope;
-            final List<CandidateEntry> loadedEntries = new ArrayList<CandidateEntry>();
-            final List<RelationRecord> loadedRels = new ArrayList<RelationRecord>();
-            final boolean[] truncFlag = new boolean[1];
-            final int[] candCount = new int[1];
-            ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<Void>() {
-                        @Override
-                        public Void execute(HarnessIncrementalStore.ReadContext ctx) {
-                            List<TaskRecord> raw = removeExcludedTask(
-                                    collectActiveCandidatesFromContext(ctx, effScope, true), cleanExclude);
-                            truncFlag[0] = raw.size() > MAX_OVERLAP_CANDIDATE_TASKS;
-                            List<TaskRecord> bounded = truncFlag[0] ? raw.subList(0, MAX_OVERLAP_CANDIDATE_TASKS) : raw;
-                            candCount[0] = bounded.size();
-                            loadedRels.addAll(ctx.listRelations(effScope));
-                            loadedEntries.addAll(hydrateEntriesFromContext(ctx, bounded));
-                            return null;
-                        }
-                    });
-            entries = loadedEntries;
-            relations = loadedRels;
-            truncated = truncFlag[0];
-            candidates = null;
-        } else {
-            HarnessState state = store.load();
-            if (state == null) {
-                return SurfaceOverlapReport.empty(MAX_OVERLAP_CANDIDATE_TASKS);
-            }
-            state.ensureCollections();
-            candidates = removeExcludedTask(
-                    collectActiveCandidatesFromState(state, normalizedScope, true), cleanExclude);
-            truncated = candidates.size() > MAX_OVERLAP_CANDIDATE_TASKS;
-            List<TaskRecord> bounded = truncated ? candidates.subList(0, MAX_OVERLAP_CANDIDATE_TASKS) : candidates;
-            relations = new ArrayList<RelationRecord>(state.getRelations().values());
-            entries = hydrateEntriesFromState(state, bounded);
-        }
+        final String effScope = normalizedScope;
+        final List<CandidateEntry> entries = new ArrayList<CandidateEntry>();
+        final List<RelationRecord> relations = new ArrayList<RelationRecord>();
+        final boolean[] truncFlag = new boolean[1];
+        HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            List<TaskRecord> raw = removeExcludedTask(
+                    collectActiveCandidatesFromContext(ctx, effScope, true), cleanExclude);
+            truncFlag[0] = raw.size() > MAX_OVERLAP_CANDIDATE_TASKS;
+            List<TaskRecord> bounded = truncFlag[0] ? raw.subList(0, MAX_OVERLAP_CANDIDATE_TASKS) : raw;
+            relations.addAll(ctx.listRelations(effScope));
+            entries.addAll(hydrateEntriesFromContext(ctx, bounded));
+            return null;
+        });
+        boolean truncated = truncFlag[0];
 
         Set<String> excludedIds = new HashSet<String>();
         if (cleanExclude != null) {
@@ -326,15 +256,39 @@ public final class TaskSurfaceOverlapEngine {
         if (store == null) {
             return "";
         }
-        String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
-        HarnessState state = store.load();
-        if (state == null) {
-            return "";
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            List<TaskRecord> activeTasks = collectActiveCandidatesFromContext(ctx, normalizedScope, false);
+            SurfaceOverlapReport report = computeAgendaOverlapsInContext(ctx, normalizedScope);
+            Map<String, String> nodeByTaskId = new LinkedHashMap<String, String>();
+            int shown = Math.min(activeTasks.size(), MAX_WAKE_IN_FLIGHT_TASKS);
+            for (int i = 0; i < shown; i++) {
+                TaskRecord t = activeTasks.get(i);
+                if (t != null && t.getTaskId() != null) {
+                    String node = resolveTaskNodeFromContext(ctx, t);
+                    if (node != null) {
+                        nodeByTaskId.put(t.getTaskId(), node);
+                    }
+                }
+            }
+            return SurfaceOverlapContextRenderer.renderResidentWakeDigest(nodeByTaskId, activeTasks, report);
+        });
+    }
+
+    static String resolveTaskNodeFromContext(HarnessIncrementalStore.ReadContext ctx, TaskRecord t) {
+        String nodeId = HarnessSupport.trimToNull(t.getTargetNodeId());
+        if (t.getLastExecutionId() != null) {
+            ExecutionRecord exec = ctx.getEntityAs(
+                    HarnessEntityIndex.TYPE_EXECUTION, t.getLastExecutionId(), ExecutionRecord.class);
+            if (exec != null) {
+                String assigned = HarnessSupport.trimToNull(exec.getAssignedNodeId());
+                if (assigned != null) return assigned;
+                if (HarnessSupport.trimToNull(exec.getTargetNodeId()) != null) {
+                    return exec.getTargetNodeId().trim();
+                }
+            }
         }
-        state.ensureCollections();
-        List<TaskRecord> activeTasks = collectActiveCandidatesFromState(state, normalizedScope, false);
-        SurfaceOverlapReport report = computeAgendaOverlapsFromState(state, normalizedScope);
-        return SurfaceOverlapContextRenderer.renderResidentWakeDigest(state, activeTasks, report);
+        return nodeId;
     }
 
     // ---- Internal Helpers ----
