@@ -1,5 +1,5 @@
 import { Pause, Play, Plus, PowerOff, Send, Server, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type {
   A2aCancelOutcome,
@@ -143,6 +143,25 @@ export function ExpertSharePanel({
   const activeInvokeGrant = invokeTarget
     ? (grantsByService[invokeTarget.serviceId] ?? []).find((g) => !g.revoked) ?? null
     : null
+
+  const invokeInitialPlan = useMemo(
+    () => [t("a2aExperts.defaultInvokePlanRead"), t("a2aExperts.defaultInvokePlanVerify")],
+    [invokeTarget?.serviceId, invokeTarget?.executionHost, t],
+  )
+  const invokeInitialAttachments = useMemo(
+    () =>
+      invokeTarget
+        ? [
+            {
+              id: `ctx-${invokeTarget.serviceId}`,
+              name: "sanitized-context.txt",
+              mimeType: "text/plain",
+              sanitizedPreview: `service=${invokeTarget.serviceId} host=${invokeTarget.executionHost}`,
+            },
+          ]
+        : [],
+    [invokeTarget?.serviceId, invokeTarget?.executionHost, t],
+  )
 
   return (
     <section data-testid="a2a-expert-share-panel" className="flex flex-col gap-4 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4">
@@ -308,20 +327,14 @@ export function ExpertSharePanel({
 
       {invokeTarget && onInvokeService && (
         <ExpertFrozenPayloadDialog
+          key={invokeTarget.serviceId}
           open={Boolean(invokeTarget)}
           onOpenChange={(open) => { if (!open) setInvokeTarget(null) }}
           service={invokeTarget}
           grant={activeInvokeGrant}
           initialQuery={t("a2aExperts.defaultInvokeQuery")}
-          initialExecutionPlan={[t("a2aExperts.defaultInvokePlanRead"), t("a2aExperts.defaultInvokePlanVerify")]}
-          initialAttachments={[
-            {
-              id: `ctx-${invokeTarget.serviceId}`,
-              name: "sanitized-context.txt",
-              mimeType: "text/plain",
-              sanitizedPreview: `service=${invokeTarget.serviceId} host=${invokeTarget.executionHost}`,
-            },
-          ]}
+          initialExecutionPlan={invokeInitialPlan}
+          initialAttachments={invokeInitialAttachments}
           requestedTools={invokeTarget.allowedTools}
           sending={busyAction === `invoke-${invokeTarget.serviceId}`}
           onConfirmSend={async (frozen) => {

@@ -544,6 +544,83 @@ describe("W12+W13 Cross-Employee Single-Expert A2A Sharing & Frozen Payload", ()
       })
     }
   })
+
+  test("F6 open-dialog state preservation: parent re-render with fresh inline arrays while open never wipes edits or re-attaches removed files", async () => {
+    const dom = installMinimalDom()
+    const host = dom.doc.createElement("div") as unknown as HTMLElement
+    dom.body.appendChild(host as unknown as Record<string, unknown>)
+    const root = createRoot(host)
+    const sent: FrozenSanitizedPayload[] = []
+
+    const mountWithFreshArrays = (tick: number) => (
+      <I18nextProvider i18n={i18n}>
+        <ExpertFrozenPayloadBody
+          open={true}
+          onOpenChange={() => {}}
+          service={SAMPLE_SERVICE}
+          grant={SAMPLE_GRANT}
+          initialQuery={`初始问题-${tick}`}
+          initialExecutionPlan={["读取执行计划", "检查索引命中"]}
+          initialAttachments={[
+            { id: "att-keep", name: "keep.sql", sanitizedPreview: "SELECT 1" },
+            { id: "att-drop", name: "secret-drop.log", sanitizedPreview: "DO_NOT_SEND_REMOVED" },
+          ]}
+          requestedTools={["query_metrics"]}
+          onConfirmSend={(frozen) => { sent.push(frozen) }}
+        />
+      </I18nextProvider>
+    )
+
+    try {
+      await act(async () => {
+        root.render(mountWithFreshArrays(1))
+      })
+
+      // 1. User removes att-drop and edits the query textarea.
+      const removeBtn = dom.body.querySelector('[data-testid="a2a-frozen-remove-attachment-att-drop"]') as { click: () => void } | null
+      expect(removeBtn).not.toBeNull()
+      await act(async () => {
+        removeBtn!.click()
+      })
+
+      const textarea = dom.body.querySelector('[data-testid="a2a-frozen-query-input"]') as (Record<string, unknown> & { value?: string }) | null
+      expect(textarea).not.toBeNull()
+      await act(async () => {
+        const reactPropsKey = Object.keys(textarea!).find((k) => k.startsWith("__reactProps$"))
+        const props = reactPropsKey ? (textarea![reactPropsKey] as { onChange?: (e: { target: { value: string } }) => void }) : undefined
+        textarea!.value = "用户手写脱敏问题"
+        props?.onChange?.({ target: { value: "用户手写脱敏问题" } })
+      })
+
+      // 2. Simulate parent 1s timer re-renders passing brand-new inline arrays/strings while open stays true.
+      await act(async () => {
+        root.render(mountWithFreshArrays(2))
+      })
+      await act(async () => {
+        root.render(mountWithFreshArrays(3))
+      })
+
+      // 3. Confirm immediately — edited query MUST be preserved and removed att-drop MUST NOT be re-attached!
+      const confirmBtn = dom.body.querySelector('[data-testid="a2a-frozen-confirm-btn"]') as { click: () => void } | null
+      expect(confirmBtn).not.toBeNull()
+      await act(async () => {
+        confirmBtn!.click()
+      })
+
+      expect(sent.length).toBe(1)
+      expect(sent[0].frozenPayload).toContain("用户手写脱敏问题")
+      expect(sent[0].frozenPayload).not.toContain("初始问题-2")
+      expect(sent[0].frozenPayload).not.toContain("初始问题-3")
+      expect(sent[0].frozenPayload).toContain("keep.sql")
+      expect(sent[0].frozenPayload).not.toContain("secret-drop.log")
+      expect(sent[0].frozenPayload).not.toContain("DO_NOT_SEND_REMOVED")
+      expect(sent[0].payloadDigest).toBe(`sha256:${sha256HexSync(sent[0].frozenPayload)}`)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+    }
+  })
 })
 
 const origDomGlobals = {

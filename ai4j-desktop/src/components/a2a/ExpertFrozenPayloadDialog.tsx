@@ -1,5 +1,5 @@
 import { Lock, Paperclip, ShieldCheck, X } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   type A2aExpertGrantRecord,
@@ -49,13 +49,21 @@ export function ExpertFrozenPayloadBody({
   const [selectedPlan, setSelectedPlan] = useState<string[]>(initialExecutionPlan)
   const [attachments, setAttachments] = useState<SanitizedAttachmentInput[]>(initialAttachments)
   const [submitting, setSubmitting] = useState(false)
+  const prevOpenStateRef = useRef<{ open: boolean; serviceId: string }>({
+    open,
+    serviceId: service.serviceId,
+  })
 
   useEffect(() => {
-    if (open) {
+    const prev = prevOpenStateRef.current
+    // F6: Only reset draft state on closed->open transition or when switching to a different serviceId.
+    // Never wipe user edits or re-attach removed attachments when parent re-renders with new array references.
+    if (open && (!prev.open || prev.serviceId !== service.serviceId)) {
       setQuery(initialQuery)
       setSelectedPlan(initialExecutionPlan)
       setAttachments(initialAttachments)
     }
+    prevOpenStateRef.current = { open, serviceId: service.serviceId }
   }, [open, service.serviceId, initialQuery, initialExecutionPlan, initialAttachments])
 
   // Synchronous deterministic freeze (F3): zero stale async window between edits/removal and confirm.
