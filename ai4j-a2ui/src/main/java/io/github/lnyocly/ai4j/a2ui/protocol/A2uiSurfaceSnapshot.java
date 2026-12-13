@@ -20,6 +20,8 @@ public class A2uiSurfaceSnapshot {
     private String rootId;
     private String title;
     private boolean blocking;
+    private volatile long version = 1L;
+    private boolean initialized;
     private volatile A2uiSurfaceLifecycleState state = A2uiSurfaceLifecycleState.ACTIVE;
     private final Map<String, A2uiComponent> componentsById = new LinkedHashMap<String, A2uiComponent>();
     private final Map<String, Object> dataModel = new LinkedHashMap<String, Object>();
@@ -41,6 +43,14 @@ public class A2uiSurfaceSnapshot {
         }
         if (envelope.getCreateSurface() != null) {
             A2uiOperations.CreateSurfaceOp op = envelope.getCreateSurface();
+            if (this.initialized) {
+                this.version++;
+            } else {
+                this.initialized = true;
+                if (this.version < 1L) {
+                    this.version = 1L;
+                }
+            }
             this.surfaceId = op.getSurfaceId();
             if (op.getCatalogId() != null && !op.getCatalogId().trim().isEmpty()) {
                 this.catalogId = op.getCatalogId().trim();
@@ -75,12 +85,16 @@ public class A2uiSurfaceSnapshot {
                         this.componentsById.put(comp.getId(), comp);
                     }
                 }
+                this.initialized = true;
+                this.version++;
             }
             return;
         }
         if (envelope.getUpdateDataModel() != null) {
             A2uiOperations.UpdateDataModelOp op = envelope.getUpdateDataModel();
             A2uiJson.setPointer(this.dataModel, op.getPath(), op.effectivePayload());
+            this.initialized = true;
+            this.version++;
         }
     }
 
@@ -159,12 +173,31 @@ public class A2uiSurfaceSnapshot {
         this.blocking = blocking;
     }
 
+    public synchronized long getVersion() {
+        return version;
+    }
+
+    public synchronized void setVersion(long version) {
+        if (version >= 1L) {
+            this.version = version;
+        }
+    }
+
+    public synchronized long bumpVersion() {
+        this.version++;
+        return this.version;
+    }
+
     public synchronized A2uiSurfaceLifecycleState getState() {
         return state;
     }
 
     public synchronized void setState(A2uiSurfaceLifecycleState state) {
-        this.state = state == null ? A2uiSurfaceLifecycleState.ACTIVE : state;
+        A2uiSurfaceLifecycleState next = state == null ? A2uiSurfaceLifecycleState.ACTIVE : state;
+        if (this.state != next) {
+            this.state = next;
+            this.version++;
+        }
     }
 
     public synchronized List<A2uiComponent> getComponents() {

@@ -9,13 +9,16 @@ import io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
 import io.github.lnyocly.ai4j.a2ui.rpc.A2uiSessionDispatcher;
 import io.github.lnyocly.ai4j.web.codec.AguiSseCodec;
+import io.github.lnyocly.ai4j.web.sse.AiSseEvent;
 import io.github.lnyocly.ai4j.web.sse.AiSseSink;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -24,7 +27,8 @@ import java.util.Set;
  *
  * <p>Plain text streams via {@code TEXT_MESSAGE_*}; {@code <a2ui>...</a2ui>} Express blocks
  * compile into validated A2UI v1.0 operations emitted as {@code ACTIVITY_SNAPSHOT}
- * ({@code activityType: "a2ui-surface"}) frames while preserving D1 compact history text.</p>
+ * ({@code activityType: "a2ui-surface"}) frames while preserving D1 compact history text and
+ * strictly monotonic SSE sequence IDs / per-surface entity versions.</p>
  */
 public class A2uiAguiStreamBridge {
 
@@ -37,6 +41,8 @@ public class A2uiAguiStreamBridge {
 
     private int messageSeq;
     private int surfaceMsgSeq;
+    private long streamSeq;
+    private final Map<String, Long> surfaceVersions = new LinkedHashMap<String, Long>();
     private String activeMessageId;
     private String pendingSurfaceMessageId;
     private IOException ioFailure;
@@ -132,6 +138,41 @@ public class A2uiAguiStreamBridge {
         emitSurfaces("a2ui-msg-" + (++surfaceMsgSeq), Collections.singletonList(envelope));
     }
 
+    /**
+     * Emits a surface envelope only when {@code entityVersion} strictly advances the last emitted
+     * version for that surface, preventing stale or out-of-order regressions.
+     */
+    public boolean emitSurfaceIfNewer(String messageId, A2uiEnvelope envelope, long entityVersion) throws IOException {
+        if (envelope == null) {
+            return false;
+        }
+        String surfaceId = envelope.resolvedSurfaceId();
+        if (surfaceId != null && !surfaceId.trim().isEmpty()) {
+            Long prev = surfaceVersions.get(surfaceId);
+            if (prev != null && entityVersion <= prev.longValue()) {
+                return false;
+            }
+            surfaceVersions.put(surfaceId, Long.valueOf(entityVersion));
+        }
+        String resolvedMsgId = (messageId == null || messageId.trim().isEmpty())
+                ? ("a2ui-msg-" + (++surfaceMsgSeq))
+                : messageId.trim();
+        emitSurfaces(resolvedMsgId, Collections.singletonList(envelope));
+        return true;
+    }
+
+    public long getLastEmittedSeq() {
+        return streamSeq;
+    }
+
+    public long getSurfaceVersion(String surfaceId) {
+        if (surfaceId == null) {
+            return 0L;
+        }
+        Long v = surfaceVersions.get(surfaceId);
+        return v == null ? 0L : v.longValue();
+    }
+
     public void emitSurfaces(String messageId, List<A2uiEnvelope> operations) throws IOException {
         if (ioFailure != null) {
             throw ioFailure;
@@ -159,6 +200,43 @@ public class A2uiAguiStreamBridge {
         return compiler.getEmittedSnapshots();
     }
 
+    private void sendMonotonic(AiSseEvent event) throws IOException {
+        if (event == null) {
+            return;
+        }
+        long nextSeq = ++streamSeq;
+        AiSseEvent stamped = event.getId() != null ? event : event.toBuilder().id(String.valueOf(nextSeq)).build();
+        sink.send(stamped);
+    }
+
+    private void trackSurfaceVersions(List<A2uiEnvelope> operations) {
+        if (operations == null) {
+            return;
+        }
+        for (A2uiEnvelope op : operations) {
+            if (op == null) {
+                continue;
+            }
+            String sid = op.resolvedSurfaceId();
+            if (sid == null || sid.trim().isEmpty()) {
+                continue;
+            }
+            if (sessionDispatcher != null) {
+                sessionDispatcher.trackOutbound(op);
+                Long ver = sessionDispatcher.getSurfaceVersion(sid);
+                if (ver != null) {
+                    Long prev = surfaceVersions.get(sid);
+                    if (prev == null || ver.longValue() > prev.longValue()) {
+                        surfaceVersions.put(sid, ver);
+                    }
+                    continue;
+                }
+            }
+            Long prev = surfaceVersions.get(sid);
+            surfaceVersions.put(sid, Long.valueOf(prev == null ? 1L : prev.longValue() + 1L));
+        }
+    }
+
     private void sendTextDelta(String text) {
         if (text == null || text.isEmpty() || ioFailure != null || sink.isClosed()) {
             return;
@@ -166,9 +244,9 @@ public class A2uiAguiStreamBridge {
         try {
             if (activeMessageId == null) {
                 activeMessageId = "msg-" + (++messageSeq);
-                sink.send(codec.textMessageStart(activeMessageId));
+                sendMonotonic(codec.textMessageStart(activeMessageId));
             }
-            sink.send(codec.textMessageContent(activeMessageId, text));
+            sendMonotonic(codec.textMessageContent(activeMessageId, text));
         } catch (IOException ex) {
             ioFailure = ex;
         }
@@ -181,7 +259,7 @@ public class A2uiAguiStreamBridge {
         String id = activeMessageId;
         activeMessageId = null;
         try {
-            sink.send(codec.textMessageEnd(id));
+            sendMonotonic(codec.textMessageEnd(id));
         } catch (IOException ex) {
             ioFailure = ex;
         }
@@ -191,13 +269,9 @@ public class A2uiAguiStreamBridge {
         if (operations == null || operations.isEmpty() || ioFailure != null || sink.isClosed()) {
             return;
         }
-        if (sessionDispatcher != null) {
-            for (A2uiEnvelope op : operations) {
-                sessionDispatcher.trackOutbound(op);
-            }
-        }
+        trackSurfaceVersions(operations);
         try {
-            sink.send(codec.a2uiSurfaceSnapshot(messageId, operations));
+            sendMonotonic(codec.a2uiSurfaceSnapshot(messageId, operations));
         } catch (IOException ex) {
             ioFailure = ex;
         }
@@ -208,7 +282,7 @@ public class A2uiAguiStreamBridge {
             return;
         }
         try {
-            sink.send(codec.a2uiSurfaceStreamingSnapshot(messageId, surfaceId, title));
+            sendMonotonic(codec.a2uiSurfaceStreamingSnapshot(messageId, surfaceId, title));
         } catch (IOException ex) {
             ioFailure = ex;
         }
@@ -218,13 +292,9 @@ public class A2uiAguiStreamBridge {
         if (operations == null || operations.isEmpty() || ioFailure != null || sink.isClosed()) {
             return;
         }
-        if (sessionDispatcher != null) {
-            for (A2uiEnvelope op : operations) {
-                sessionDispatcher.trackOutbound(op);
-            }
-        }
+        trackSurfaceVersions(operations);
         try {
-            sink.send(codec.a2uiSurfaceStreamingCompleteDelta(messageId, operations));
+            sendMonotonic(codec.a2uiSurfaceStreamingCompleteDelta(messageId, operations));
         } catch (IOException ex) {
             ioFailure = ex;
         }
@@ -235,7 +305,7 @@ public class A2uiAguiStreamBridge {
             return;
         }
         try {
-            sink.send(codec.a2uiSurfaceStreamingAbortDelta(messageId, reason));
+            sendMonotonic(codec.a2uiSurfaceStreamingAbortDelta(messageId, reason));
         } catch (IOException ex) {
             ioFailure = ex;
         }

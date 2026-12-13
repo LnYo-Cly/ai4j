@@ -1,6 +1,7 @@
-import { AlertTriangle, Archive, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Copy } from "lucide-react"
+import { AlertTriangle, Archive, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Copy, RefreshCw } from "lucide-react"
 import { Component, type ErrorInfo, type ReactNode, useEffect, useState } from "react"
 import type { A2uiComponent, A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
+import { A2uiUnknownFallbackCard } from "@/components/a2ui/A2uiUnknownFallbackCard"
 import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/basicCatalog"
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
 import { serializeA2uiSurfaceToMarkdown } from "@/lib/a2uiMarkdown"
@@ -34,8 +35,13 @@ class A2uiErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   render() {
     if (!this.state.hasError) return this.props.children
     return (
-      <div className="flex items-center gap-2 rounded-lg bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]">
-        <AlertTriangle className="h-4 w-4 shrink-0" />
+      <div
+        data-testid="w14-a2ui-error-fallback"
+        data-auto-approve="false"
+        role="alert"
+        className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+      >
+        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
           Surface <code className="font-mono">{this.props.surfaceId}</code> failed to render:{" "}
           {this.state.message}
@@ -156,11 +162,19 @@ function findDuplicateLeadingTitleId(
   return text === normHeader ? candidateId : null
 }
 
+export interface A2uiSurfaceVersionConflict {
+  expectedVersion?: number
+  currentVersion?: number
+  message?: string
+}
+
 export interface A2uiSurfaceRendererProps {
   surface: A2uiSurfaceState
   busyAction?: string | null
   compact?: boolean
   defaultCollapsed?: boolean
+  versionConflict?: A2uiSurfaceVersionConflict | null
+  onRefreshSurface?: (surfaceId: string) => void
   onUpdatePath: (surfaceId: string, pointer: string, value: unknown) => void
   onAction: (
     surfaceId: string,
@@ -183,6 +197,8 @@ export function A2uiSurfaceRenderer({
   busyAction,
   compact = false,
   defaultCollapsed = false,
+  versionConflict,
+  onRefreshSurface,
   onUpdatePath,
   onAction,
   onRpc,
@@ -301,11 +317,7 @@ export function A2uiSurfaceRenderer({
     const basicNode = renderBasicComponent(comp, ctx, depth)
     if (basicNode !== undefined) return basicNode
 
-    return (
-      <div className=" pl-2.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
-        Unsupported A2UI component: <code className="font-mono">{comp.component}</code>
-      </div>
-    )
+    return <A2uiUnknownFallbackCard comp={comp} dataModel={surface.dataModel} />
   }
 
   const rootExists = Boolean(rootComp)
@@ -453,6 +465,32 @@ export function A2uiSurfaceRenderer({
           </div>
         ) : (
           <div className="absolute top-2 right-2 z-10">{copyMarkdownButton}</div>
+        )}
+        {versionConflict && (
+          <div
+            data-testid="w14-a2ui-version-conflict"
+            data-auto-approve="false"
+            role="status"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="break-words">
+                {versionConflict.message || "Surface state changed on the server; refresh before retrying."}
+              </span>
+            </div>
+            {onRefreshSurface && (
+              <button
+                type="button"
+                data-testid="w14-a2ui-conflict-refresh"
+                onClick={() => onRefreshSurface(surface.surfaceId)}
+                className="inline-flex items-center gap-1 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-surface-elevated)] px-2 py-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-surface-2)] cursor-pointer"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                <span>Refresh</span>
+              </button>
+            )}
+          </div>
         )}
         {renderBodyContent()}
       </section>

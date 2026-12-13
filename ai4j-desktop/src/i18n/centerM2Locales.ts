@@ -110,4 +110,12 @@ export const { zh: centerM2Zh, en: centerM2En } = expandDotNamespaces({
     "list.threadCount": ["{{count}} 条对话", "{{count}} msg(s)"],
     "list.directThread": ["直连协作", "Direct"],
   },
+  w14Resilience: {
+    unknownComponentTitle: ["暂不支持的 A2UI 组件", "Unsupported A2UI component"],
+    unknownComponentReadOnly: ["仅展示只读摘要，未执行任何自动操作或审批。", "Read-only summary — no automatic action or approval was executed."],
+    versionConflictNotice: ["界面状态已在服务端更新，请刷新最新快照后再重试操作。", "Surface state changed on the server; refresh the authoritative snapshot before retrying."],
+    versionConflictRefresh: ["刷新最新状态", "Refresh"],
+    duplicateActionDeduped: ["重复操作已按幂等键去重，仅执行一次。", "Duplicate action deduplicated by idempotency key; executed once."],
+    sseSnapshotResync: ["实时流发生重连或游标缺口，正在拉取权威快照同步。", "Stream reconnected with a cursor gap; pulling authoritative snapshot."],
+  },
 })

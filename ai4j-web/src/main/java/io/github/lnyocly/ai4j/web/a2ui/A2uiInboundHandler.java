@@ -103,22 +103,30 @@ public class A2uiInboundHandler {
         }
 
         if (!outcome.isAccepted()) {
-            int status = "SURFACE_NOT_ACTIVE".equals(outcome.getErrorCode()) ? 409 : 400;
+            String code = outcome.getErrorCode();
+            int status = ("SURFACE_NOT_ACTIVE".equals(code)
+                    || A2uiSessionDispatcher.ERROR_VERSION_CONFLICT.equals(code)
+                    || A2uiSessionDispatcher.ERROR_IDEMPOTENCY_KEY_CONFLICT.equals(code))
+                    ? 409 : 400;
             return new InboundResponse(
                     status,
                     false,
+                    false,
                     outcome.getSurfaceId(),
                     null,
+                    outcome.getCurrentVersion(),
                     null,
-                    outcome.getErrorCode(),
+                    code,
                     outcome.getErrorMessage()
             );
         }
         return new InboundResponse(
                 200,
                 true,
+                outcome.isIdempotentReplay(),
                 outcome.getSurfaceId(),
                 outcome.getSurfaceState() == null ? null : outcome.getSurfaceState().getWireValue(),
+                outcome.getCurrentVersion(),
                 null,
                 null,
                 null
@@ -152,8 +160,11 @@ public class A2uiInboundHandler {
     public static final class InboundResponse {
         private final int httpStatus;
         private final boolean accepted;
+        private final boolean idempotentReplay;
+        private final boolean autoApproved;
         private final String surfaceId;
         private final String surfaceState;
+        private final Long currentVersion;
         private final A2uiEnvelope envelope;
         private final String errorCode;
         private final String errorMessage;
@@ -165,17 +176,32 @@ public class A2uiInboundHandler {
                                A2uiEnvelope envelope,
                                String errorCode,
                                String errorMessage) {
+            this(httpStatus, accepted, false, surfaceId, surfaceState, null, envelope, errorCode, errorMessage);
+        }
+
+        public InboundResponse(int httpStatus,
+                               boolean accepted,
+                               boolean idempotentReplay,
+                               String surfaceId,
+                               String surfaceState,
+                               Long currentVersion,
+                               A2uiEnvelope envelope,
+                               String errorCode,
+                               String errorMessage) {
             this.httpStatus = httpStatus;
             this.accepted = accepted;
+            this.idempotentReplay = idempotentReplay;
+            this.autoApproved = false;
             this.surfaceId = surfaceId;
             this.surfaceState = surfaceState;
+            this.currentVersion = currentVersion;
             this.envelope = envelope;
             this.errorCode = errorCode;
             this.errorMessage = errorMessage;
         }
 
         public static InboundResponse badRequest(String code, String message) {
-            return new InboundResponse(400, false, null, null, null, code, message);
+            return new InboundResponse(400, false, false, null, null, null, null, code, message);
         }
 
         public int getHttpStatus() {
@@ -186,12 +212,24 @@ public class A2uiInboundHandler {
             return accepted;
         }
 
+        public boolean isIdempotentReplay() {
+            return idempotentReplay;
+        }
+
+        public boolean isAutoApproved() {
+            return autoApproved;
+        }
+
         public String getSurfaceId() {
             return surfaceId;
         }
 
         public String getSurfaceState() {
             return surfaceState;
+        }
+
+        public Long getCurrentVersion() {
+            return currentVersion;
         }
 
         public A2uiEnvelope getEnvelope() {

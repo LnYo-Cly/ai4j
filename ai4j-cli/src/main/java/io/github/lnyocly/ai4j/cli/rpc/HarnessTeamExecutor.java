@@ -64,6 +64,10 @@ final class HarnessTeamExecutor {
         final List<Map<String, Object>> messages;
         final int rounds;
         final boolean parallel;
+        final HarnessTeamGateAndCleanupSupport.ExecutionMode executionMode;
+        final List<Map<String, Object>> failedSubtasks;
+        final HarnessTeamGateAndCleanupSupport.CleanupReport cleanupReport;
+        final HarnessTeamGateAndCleanupSupport.GateVerificationResult gateVerification;
 
         ExecutionResult(String teamId,
                         String synthesis,
@@ -72,6 +76,26 @@ final class HarnessTeamExecutor {
                         List<Map<String, Object>> messages,
                         int rounds,
                         boolean parallel) {
+            this(teamId, synthesis, transcripts, taskStates, messages, rounds, parallel,
+                    parallel ? HarnessTeamGateAndCleanupSupport.ExecutionMode.PARALLEL_SUBAGENT
+                            : HarnessTeamGateAndCleanupSupport.ExecutionMode.DIRECT,
+                    Collections.<Map<String, Object>>emptyList(),
+                    new HarnessTeamGateAndCleanupSupport.CleanupReport(
+                            teamId, 0, Collections.<String>emptyList(), true, Collections.<String>emptyList()),
+                    null);
+        }
+
+        ExecutionResult(String teamId,
+                        String synthesis,
+                        List<Map<String, Object>> transcripts,
+                        List<Map<String, Object>> taskStates,
+                        List<Map<String, Object>> messages,
+                        int rounds,
+                        boolean parallel,
+                        HarnessTeamGateAndCleanupSupport.ExecutionMode executionMode,
+                        List<Map<String, Object>> failedSubtasks,
+                        HarnessTeamGateAndCleanupSupport.CleanupReport cleanupReport,
+                        HarnessTeamGateAndCleanupSupport.GateVerificationResult gateVerification) {
             this.teamId = teamId;
             this.synthesis = synthesis;
             this.transcripts = transcripts;
@@ -79,6 +103,12 @@ final class HarnessTeamExecutor {
             this.messages = messages;
             this.rounds = rounds;
             this.parallel = parallel;
+            this.executionMode = executionMode;
+            this.failedSubtasks = failedSubtasks == null
+                    ? Collections.<Map<String, Object>>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<Map<String, Object>>(failedSubtasks));
+            this.cleanupReport = cleanupReport;
+            this.gateVerification = gateVerification;
         }
     }
 
@@ -184,7 +214,7 @@ final class HarnessTeamExecutor {
                         if (r.isSuccess()) {
                             board.append(r.getOutput() == null ? "" : r.getOutput()).append("\n\n");
                         } else {
-                            board.append("[ERROR] ").append(r.getError()).append("\n\n");
+                            board.append("[FAILED_SUBTASK] ").append(r.getError() == null ? "Subtask failed" : r.getError()).append("\n\n");
                         }
                     }
                 }
@@ -244,9 +274,20 @@ final class HarnessTeamExecutor {
             }
         };
 
-        String teamId = squadRun != null && squadRun.getSquadRunId() != null
+        final String teamId = squadRun != null && squadRun.getSquadRunId() != null
                 ? squadRun.getSquadRunId()
-                : ("team-" + System.currentTimeMillis());
+                : (params != null && safeTrim(params.path("runId").asText(null)) != null
+                        ? safeTrim(params.path("runId").asText(null))
+                        : ("team-" + System.currentTimeMillis()));
+        final HarnessTeamGateAndCleanupSupport.ExecutionMode executionMode =
+                HarnessTeamGateAndCleanupSupport.resolveExecutionMode(params, uniqueMembers, parallel);
+
+        for (String memberId : uniqueMembers) {
+            HarnessTeamGateAndCleanupSupport.registerTemporaryResource(
+                    teamId, "subagent-handle:" + teamId + ":" + memberId, "subagent-handle", memberId, null);
+            HarnessTeamGateAndCleanupSupport.registerTemporaryResource(
+                    teamId, "temp-lease:" + teamId + ":" + memberId, "temp-lease", memberId, null);
+        }
 
         AgentTeam team = AgentTeamBuilder.builder()
                 .teamId(teamId)
@@ -258,20 +299,45 @@ final class HarnessTeamExecutor {
                 .hook(hook)
                 .build();
 
-        AgentTeamResult teamResult = team.run(objective);
+        AgentTeamResult teamResult;
+        HarnessTeamGateAndCleanupSupport.CleanupReport cleanupReport;
+        try {
+            teamResult = team.run(objective);
+        } finally {
+            cleanupReport = HarnessTeamGateAndCleanupSupport.reclaimTemporaryResources(teamId);
+        }
 
         List<Map<String, Object>> transcripts = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> failedSubtasks = new ArrayList<Map<String, Object>>();
+        Set<String> recordedFailedTaskIds = new LinkedHashSet<String>();
         if (teamResult.getMemberResults() != null) {
             for (AgentTeamMemberResult mr : teamResult.getMemberResults()) {
+                String memberRole = mr.getMemberName() != null ? mr.getMemberName() : mr.getMemberId();
+                String statusName = mr.getTaskStatus() == null
+                        ? (mr.isSuccess() ? "COMPLETED" : "FAILED")
+                        : mr.getTaskStatus().name();
                 Map<String, Object> entry = new LinkedHashMap<String, Object>();
                 entry.put("taskId", mr.getTaskId());
-                entry.put("member", mr.getMemberName() != null ? mr.getMemberName() : mr.getMemberId());
+                entry.put("member", memberRole);
                 entry.put("memberId", mr.getMemberId());
-                entry.put("status", mr.getTaskStatus() == null ? (mr.isSuccess() ? "COMPLETED" : "FAILED") : mr.getTaskStatus().name());
+                entry.put("status", statusName);
                 entry.put("durationMs", Long.valueOf(mr.getDurationMillis()));
                 entry.put("output", mr.isSuccess() ? mr.getOutput() : ("ERROR: " + mr.getError()));
-                if (!mr.isSuccess()) {
-                    entry.put("error", mr.getError());
+                if (!mr.isSuccess() || isFailureOrCancelledStatus(statusName)) {
+                    String errReason = safeTrim(mr.getError());
+                    if (errReason == null) {
+                        errReason = "Subtask ended with status " + statusName;
+                    }
+                    entry.put("error", errReason);
+                    String subtaskId = mr.getTaskId() != null ? mr.getTaskId() : ("subtask-" + memberRole);
+                    recordedFailedTaskIds.add(subtaskId);
+                    failedSubtasks.add(new HarnessTeamGateAndCleanupSupport.FailedSubtaskRecord(
+                            subtaskId,
+                            memberRole,
+                            statusName,
+                            errReason,
+                            HarnessTeamGateAndCleanupSupport.getReclaimedResourcesForRole(teamId, memberRole)
+                    ).toMap());
                 }
                 transcripts.add(entry);
             }
@@ -280,13 +346,29 @@ final class HarnessTeamExecutor {
         List<Map<String, Object>> taskStates = new ArrayList<Map<String, Object>>();
         if (teamResult.getTaskStates() != null) {
             for (AgentTeamTaskState st : teamResult.getTaskStates()) {
+                String statusName = st.getStatus() == null ? "UNKNOWN" : st.getStatus().name();
+                String memberRole = st.getClaimedBy() != null ? st.getClaimedBy()
+                        : (st.getTask() != null ? st.getTask().getMemberId() : null);
                 Map<String, Object> row = new LinkedHashMap<String, Object>();
                 row.put("taskId", st.getTaskId());
-                row.put("memberId", st.getClaimedBy() != null ? st.getClaimedBy()
-                        : (st.getTask() != null ? st.getTask().getMemberId() : null));
-                row.put("status", st.getStatus() == null ? "UNKNOWN" : st.getStatus().name());
+                row.put("memberId", memberRole);
+                row.put("status", statusName);
                 row.put("detail", st.getDetail());
                 taskStates.add(row);
+                if (isFailureOrCancelledStatus(statusName) && st.getTaskId() != null
+                        && recordedFailedTaskIds.add(st.getTaskId())) {
+                    String errReason = safeTrim(st.getDetail());
+                    if (errReason == null) {
+                        errReason = "Task ended with status " + statusName;
+                    }
+                    failedSubtasks.add(new HarnessTeamGateAndCleanupSupport.FailedSubtaskRecord(
+                            st.getTaskId(),
+                            memberRole == null ? "unassigned" : memberRole,
+                            statusName,
+                            errReason,
+                            HarnessTeamGateAndCleanupSupport.getReclaimedResourcesForRole(teamId, memberRole)
+                    ).toMap());
+                }
             }
         }
 
@@ -305,6 +387,13 @@ final class HarnessTeamExecutor {
             }
         }
 
+        HarnessTeamGateAndCleanupSupport.GateVerificationResult gateVerification =
+                HarnessTeamGateAndCleanupSupport.evaluateParamsGates(executionMode, params);
+        if (gateVerification != null && params != null && params.path("enforceGates").asBoolean(false)
+                && !gateVerification.passed) {
+            throw new IllegalStateException("Completion gates failed: " + gateVerification.summary);
+        }
+
         return new ExecutionResult(
                 teamResult.getTeamId(),
                 teamResult.getOutput() == null ? "" : teamResult.getOutput(),
@@ -312,8 +401,21 @@ final class HarnessTeamExecutor {
                 taskStates,
                 messages,
                 teamResult.getRounds(),
-                parallel
+                parallel,
+                executionMode,
+                failedSubtasks,
+                cleanupReport,
+                gateVerification
         );
+    }
+
+    private static boolean isFailureOrCancelledStatus(String status) {
+        if (status == null) {
+            return false;
+        }
+        String norm = status.trim().toUpperCase(java.util.Locale.ROOT);
+        return "FAILED".equals(norm) || "CANCELLED".equals(norm) || "CANCELED".equals(norm)
+                || "BLOCKED".equals(norm) || "SKIPPED".equals(norm) || "TIMED_OUT".equals(norm);
     }
 
     private static Agent buildRuntimeAdapterAgent(final String memberName,

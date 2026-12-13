@@ -51,7 +51,7 @@ public class AguiAgentStreamListener implements AgentListener {
     private static final Logger log = LoggerFactory.getLogger(AguiAgentStreamListener.class);
     private static final ObjectMapper ARG_MAPPER = new ObjectMapper();
 
-    private final AiSseSink sink;
+    private final MonotonicAiSseSink sink;
     private final String threadId;
     private final String runId;
     private final RagAguiAdapter adapter;
@@ -59,6 +59,7 @@ public class AguiAgentStreamListener implements AgentListener {
     private final TraceableToolExecutor traceableToolExecutor;
 
     private final Object lock = new Object();
+    private final Map<String, Long> entityVersionWatermark = new LinkedHashMap<String, Long>();
 
     private boolean runStarted;
     private boolean runFinished;
@@ -118,12 +119,38 @@ public class AguiAgentStreamListener implements AgentListener {
         if (isBlank(runId)) {
             throw new IllegalArgumentException("runId must not be blank");
         }
-        this.sink = sink;
+        this.sink = new MonotonicAiSseSink(sink);
         this.threadId = threadId;
         this.runId = runId;
         this.adapter = adapter != null ? adapter : new RagAguiAdapter();
         this.codec = this.adapter.getCodec();
         this.traceableToolExecutor = traceableToolExecutor;
+    }
+
+    /** Returns the highest strictly monotonic SSE event sequence emitted on this stream. */
+    public long getLastEmittedSeq() {
+        return sink.getLastEmittedSeq();
+    }
+
+    /**
+     * Checks and advances the per-entity monotonic version watermark; returns {@code false} for
+     * stale/regressing updates ({@code entityVersion < seenVersion}) so state never regresses.
+     */
+    public boolean acceptEntityVersion(String entityKey, long entityVersion) {
+        if (isBlank(entityKey)) {
+            return true;
+        }
+        synchronized (lock) {
+            String key = entityKey.trim();
+            Long prev = entityVersionWatermark.get(key);
+            if (prev != null && entityVersion < prev.longValue()) {
+                return false;
+            }
+            if (prev == null || entityVersion > prev.longValue()) {
+                entityVersionWatermark.put(key, Long.valueOf(entityVersion));
+            }
+            return true;
+        }
     }
 
     /**

@@ -453,6 +453,8 @@ public final class A2uiOperations {
         private String surfaceId;
         private String sourceComponentId;
         private String name;
+        private String idempotencyKey;
+        private Long expectedVersion;
         private Map<String, Object> context;
         private Map<String, Object> dataModel;
         private String timestamp;
@@ -482,6 +484,22 @@ public final class A2uiOperations {
 
         public void setName(String name) {
             this.name = name;
+        }
+
+        public String getIdempotencyKey() {
+            return idempotencyKey;
+        }
+
+        public void setIdempotencyKey(String idempotencyKey) {
+            this.idempotencyKey = idempotencyKey;
+        }
+
+        public Long getExpectedVersion() {
+            return expectedVersion;
+        }
+
+        public void setExpectedVersion(Long expectedVersion) {
+            this.expectedVersion = expectedVersion;
         }
 
         public Map<String, Object> getContext() {
