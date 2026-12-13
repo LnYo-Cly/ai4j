@@ -1,7 +1,6 @@
 package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
-import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthAction;
@@ -162,11 +161,9 @@ final class HarnessCenterNodeAndAuthHandler {
                         List<FleetNodeRecord> raw;
                         if (support.nodeOnboardingStore != null) {
                             raw = support.nodeOnboardingStore.listNodes(principal.getTenantId(), parsedStatus);
-                        } else if (support.gateway.getStore() instanceof HarnessIncrementalStore) {
-                            raw = ((HarnessIncrementalStore) support.gateway.getStore())
-                                    .listNodes(parsedStatus == null ? null : parsedStatus.name());
                         } else {
-                            raw = support.fleetCenter.listNodes();
+                            raw = support.gateway.incrementalStore()
+                                    .listNodes(parsedStatus == null ? null : parsedStatus.name());
                         }
                         List<FleetNodeRecord> sanitized = new ArrayList<FleetNodeRecord>(raw.size());
                         for (FleetNodeRecord node : raw) {

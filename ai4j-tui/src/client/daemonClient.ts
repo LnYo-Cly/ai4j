@@ -6,6 +6,7 @@ import {
 } from "./httpClientUtils.js"
 import { defaultDaemonInfoPath, findJavaExecutable, locateAi4jCliJar } from "./jarLocator.js"
 import { HttpA2uiClient, type A2uiApiClient } from "./a2uiClient.js"
+import { HttpDutyGovernanceClient, type DutyGovernanceApiClient } from "./dutyAndGovernanceClient.js"
 import { HttpKnowledgeClient, type KnowledgeApiClient } from "./knowledgeClient.js"
 import type {
   Ai4jBackendClient,
@@ -59,13 +60,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   private disposed = false
 
   public transportLabel = "Daemon · shared JVM"
-  public readonly knowledgeClient: KnowledgeApiClient; public readonly a2uiClient: A2uiApiClient
+  public readonly knowledgeClient: KnowledgeApiClient; public readonly a2uiClient: A2uiApiClient; public readonly dutyGovernanceClient: DutyGovernanceApiClient
 
   constructor(options: DaemonClientOptions) {
     this.options = options
     if (options.attachUrl) this.transportLabel = "Attach · HTTP/SSE"
     const getConnection = () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null)
-    this.knowledgeClient = new HttpKnowledgeClient({ getConnection }); this.a2uiClient = new HttpA2uiClient({ getConnection })
+    this.knowledgeClient = new HttpKnowledgeClient({ getConnection }); this.a2uiClient = new HttpA2uiClient({ getConnection }); this.dutyGovernanceClient = new HttpDutyGovernanceClient({ getConnection })
   }
 
   get daemonUrl(): string { return this.url } get daemonToken(): string | undefined { return this.token }
@@ -615,9 +616,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
     await this.requestJson("POST", "/harness/escalation/answer", input)
   }
 
-  async probeRemoteNode(id: string): Promise<void> {
-    await this.requestJson("POST", "/harness/node/probe", { id })
-  }
+  async probeRemoteNode(id: string): Promise<void> { await this.requestJson("POST", "/harness/node/probe", { id }) }
+  getDutyStatus() { return this.dutyGovernanceClient.getDutyStatus() }
+  pauseAllDuty(reason?: string) { return this.dutyGovernanceClient.pauseAllDuty(reason) }
+  resumeAllDuty(reason?: string) { return this.dutyGovernanceClient.resumeAllDuty(reason) }
+  listDelegations(opts?: { runtimeSessionId?: string; includeAll?: boolean }) { return this.dutyGovernanceClient.listDelegations(opts) }
+  revokeDelegation(tokenId: string, reason?: string) { return this.dutyGovernanceClient.revokeDelegation(tokenId, reason) }
+  getStorageStatus() { return this.dutyGovernanceClient.getStorageStatus() }
 
   clearSession(): Promise<SessionSnapshot> {
     return this.requestJson("POST", "/session/clear", {})

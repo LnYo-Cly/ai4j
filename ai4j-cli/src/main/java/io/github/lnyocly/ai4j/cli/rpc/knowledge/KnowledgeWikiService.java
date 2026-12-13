@@ -73,6 +73,10 @@ public final class KnowledgeWikiService {
         return store;
     }
 
+    public void deleteDatasetArtifacts(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        store.deleteDatasetArtifacts(scope, datasetId);
+    }
+
     public ObsidianWikiMirrorService getMirrorService() {
         return mirrorService;
     }

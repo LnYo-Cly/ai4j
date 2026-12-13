@@ -618,6 +618,7 @@ public class HarnessScheduleHostService {
         m.put("missedRunPolicy", s.missedRunPolicy.name());
         m.put("writeCapable", Boolean.valueOf(s.writeCapable));
         m.put("activeRunId", s.activeRunId);
+        m.put("updatedAt", Long.valueOf(s.updatedAt));
         m.put("runHistoryCount", Integer.valueOf(runListLocked(st, s.scheduleId).size()));
         return m;
     }

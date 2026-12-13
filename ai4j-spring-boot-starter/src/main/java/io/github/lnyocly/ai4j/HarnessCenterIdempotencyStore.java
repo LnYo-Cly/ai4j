@@ -39,10 +39,15 @@ final class HarnessCenterIdempotencyStore {
         this.store = store;
     }
 
+    private boolean supportsDurableEntityReceipts() {
+        return store instanceof HarnessIncrementalStore
+                && ((HarnessIncrementalStore) store).getDialect() != null;
+    }
+
     StoredReceipt find(String tenantId, String operation, String idempotencyKey) {
         String normTenant = TenantContext.normalizeTenantId(tenantId);
         String storageKey = storageKey(operation, idempotencyKey);
-        if (store instanceof HarnessIncrementalStore) {
+        if (supportsDurableEntityReceipts()) {
             HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
             HarnessEntityRecord entity = inc.getEntity(
                     HarnessControlPlaneProtocol.ENTITY_TYPE_IDEMPOTENCY, storageKey);
@@ -80,7 +85,7 @@ final class HarnessCenterIdempotencyStore {
                 .recordedAtEpochMs(System.currentTimeMillis())
                 .build();
 
-        if (store instanceof HarnessIncrementalStore) {
+        if (supportsDurableEntityReceipts()) {
             final HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
             inc.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
                 @Override

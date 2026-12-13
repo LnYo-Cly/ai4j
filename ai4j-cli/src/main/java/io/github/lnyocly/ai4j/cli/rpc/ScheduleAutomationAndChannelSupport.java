@@ -8,8 +8,9 @@ import io.github.lnyocly.ai4j.ambient.schedule.ExecutionOverrideGrant;
 import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
 import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
 import io.github.lnyocly.ai4j.cli.CliJson;
-import io.github.lnyocly.ai4j.harness.HarnessState;
-import io.github.lnyocly.ai4j.harness.HarnessStateMutation;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
+import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunStatus;
@@ -400,9 +401,10 @@ final class ScheduleAutomationAndChannelSupport {
         if (!ACTION_PAUSE_FUTURE.equals(action) && !ACTION_STOP_CURRENT.equals(action) && !ACTION_DELETE_SCHEDULE.equals(action)) {
             throw new IllegalArgumentException("Unsupported schedule lifecycle action: " + action);
         }
-        if (controlPlane == null || controlPlane.getStore() == null) {
+        if (controlPlane == null || controlPlane.getGateway() == null) {
             throw new IllegalStateException("Harness control plane is unavailable to mutate schedule: " + scheduleId);
         }
+        final HarnessIncrementalStore incrementalStore = controlPlane.getGateway().incrementalStore();
         final boolean keepHistory = !ACTION_DELETE_SCHEDULE.equals(action)
                 || (params != null && params.path("keepHistory").asBoolean(false));
         final boolean[] futureEnabled = new boolean[]{false};
@@ -415,41 +417,63 @@ final class ScheduleAutomationAndChannelSupport {
             toggleParams.put("scheduleId", scheduleId);
             toggleParams.put("enabled", false);
             controlPlane.toggleSchedule(toggleParams);
-            ScheduleRecord paused = controlPlane.getStore().load().getSchedules().get(scheduleId);
+            HarnessEntityRecord pausedRow = incrementalStore.getEntity("SCHEDULE", scheduleId);
+            ScheduleRecord paused = pausedRow == null || pausedRow.getPayloadJson() == null
+                    ? null : HarnessJson.fromJson(pausedRow.getPayloadJson(), ScheduleRecord.class);
             futureEnabled[0] = paused != null && paused.isEnabled();
         } else {
-            controlPlane.getStore().update(new HarnessStateMutation() {
+            incrementalStore.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
                 @Override
-                public HarnessState apply(HarnessState state) {
-                    ScheduleRecord existing = state.getSchedules().get(scheduleId);
+                public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                    ScheduleRecord existing = ctx.getEntityAs("SCHEDULE", scheduleId, ScheduleRecord.class);
                     if (existing == null) {
                         throw new IllegalArgumentException("Schedule not found: " + scheduleId);
                     }
                     int cancelled = 0;
-                    Iterator<Map.Entry<String, ScheduleRunRecord>> it = state.getScheduleRuns().entrySet().iterator();
-                    while (it.hasNext()) {
-                        ScheduleRunRecord run = it.next().getValue();
-                        if (run == null || !scheduleId.equals(run.getScheduleId())) continue;
+                    List<HarnessEntityRecord> runRows = ctx.listEntitiesByRef("SCHEDULE_RUN", scheduleId);
+                    for (HarnessEntityRecord row : runRows) {
+                        if (row == null || row.getPayloadJson() == null) {
+                            continue;
+                        }
+                        ScheduleRunRecord run = HarnessJson.fromJson(row.getPayloadJson(), ScheduleRunRecord.class);
+                        if (run == null || !scheduleId.equals(run.getScheduleId())) {
+                            continue;
+                        }
                         if (run.getStatus() == ScheduleRunStatus.CLAIMED) {
                             run.setStatus(ScheduleRunStatus.FAILED);
                             run.setError("Stopped by operator");
                             run.setFinishedAtEpochMs(now);
                             cancelled++;
+                            if (!ACTION_DELETE_SCHEDULE.equals(action) || keepHistory) {
+                                ctx.upsertEntity(HarnessEntityRecord.builder()
+                                        .tenantId(ctx.getTenantId())
+                                        .harnessId(ctx.getHarnessId())
+                                        .entityType("SCHEDULE_RUN")
+                                        .entityId(run.getScheduleRunId())
+                                        .entityVersion(1L)
+                                        .scopeKey(run.getScopeKey())
+                                        .taskId(run.getRemediationTaskId())
+                                        .executionId(run.getRemediationExecutionId())
+                                        .refId(run.getScheduleId())
+                                        .status(run.getStatus().name())
+                                        .updatedAtEpochMs(Math.max(run.getCreatedAtEpochMs(), run.getFinishedAtEpochMs()))
+                                        .payloadJson(HarnessJson.toJson(run))
+                                        .build());
+                            }
                         }
                         if (ACTION_DELETE_SCHEDULE.equals(action) && !keepHistory) {
-                            it.remove();
+                            ctx.deleteEntity("SCHEDULE_RUN", run.getScheduleRunId());
                         }
                     }
                     cancelledRuns[0] = cancelled;
                     if (ACTION_DELETE_SCHEDULE.equals(action)) {
-                        existing.setEnabled(false);
-                        state.getSchedules().remove(scheduleId);
+                        ctx.deleteEntity("SCHEDULE", scheduleId);
                         deleted[0] = true;
                         futureEnabled[0] = false;
                     } else {
                         futureEnabled[0] = existing.isEnabled();
                     }
-                    return state;
+                    return null;
                 }
             });
             notifyControlPlaneChanged(controlPlane);

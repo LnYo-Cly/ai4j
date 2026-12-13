@@ -124,6 +124,8 @@ public final class ScheduleHostGovernanceService {
     private final Map<String, List<ScheduleRunRecord>> runsBySchedule = new LinkedHashMap<String, List<ScheduleRunRecord>>();
     private final Map<String, Set<String>> seenTriggerKeys = new LinkedHashMap<String, Set<String>>();
     private final Map<String, Set<String>> fencedLeases = new LinkedHashMap<String, Set<String>>();
+    private volatile io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker;
+    public void setDutyCircuitBreaker(io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService d) { this.dutyCircuitBreaker = d; }
 
     public ScheduleHostGovernanceService(Path stateDir) {
         this.stateFile = stateDir == null
@@ -218,6 +220,7 @@ public final class ScheduleHostGovernanceService {
                 throw new HostConflictException("STALE_HOST_LEASE",
                         "Host '" + hostId + "' with lease epoch " + hostLeaseEpoch + " is fenced for schedule " + s.scheduleId);
             }
+            if (dutyCircuitBreaker != null) { dutyCircuitBreaker.assertAllowedOrThrow(s.scheduleId, s.name, java.time.Instant.ofEpochMilli(now), false, null); }
             ScheduleRunRecord run = buildRun(s, s.scheduleId + ":live:" + now, LastRunStatus.RUNNING,
                     now, now, false, "Active run started on " + hostId);
             run.finishedAt = 0L;
@@ -297,6 +300,7 @@ public final class ScheduleHostGovernanceService {
                         }
                     }
                     String catchUpKey = s.scheduleId + ":catchup:" + latestMissedTick;
+                    if (dutyCircuitBreaker != null) { dutyCircuitBreaker.assertAllowedOrThrow(s.scheduleId, s.name, java.time.Instant.ofEpochMilli(now), false, null); }
                     if (markTriggerKeyIfAbsentLocked(s.scheduleId, catchUpKey)) {
                         ScheduleRunRecord catchUp = buildRun(s, catchUpKey, LastRunStatus.CATCH_UP_ONCE, latestMissedTick, now, false,
                                 "Read-only catch-up executed once after " + missedTickCount + " missed tick(s)");
@@ -768,7 +772,7 @@ public final class ScheduleHostGovernanceService {
                     }
                 }
             }
-        } catch (Exception ignored) { }
+        } catch (java.io.IOException | RuntimeException ignored) { }
     }
 
     private static String requireNonBlank(String value, String message) {

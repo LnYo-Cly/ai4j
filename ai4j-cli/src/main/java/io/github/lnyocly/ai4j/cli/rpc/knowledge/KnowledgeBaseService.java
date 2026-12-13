@@ -312,7 +312,7 @@ public final class KnowledgeBaseService implements Closeable {
             KnowledgeSessionBinder.pruneDeletedDataset(sessionBinders, storage.getSessionMountsFile(), removed.id);
             storage.getCredentialsStore().removeToken(removed.scope, storage.getRepoHash(), removed.id);
             evalDatasetStore.deleteDatasetArtifacts(removed.scope, removed.id);
-            wikiService.getStore().deleteDatasetArtifacts(removed.scope, removed.id);
+            wikiService.deleteDatasetArtifacts(removed.scope, removed.id);
             versionService.deleteDataset(removed.scope, removed.id);
             if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
                 KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);

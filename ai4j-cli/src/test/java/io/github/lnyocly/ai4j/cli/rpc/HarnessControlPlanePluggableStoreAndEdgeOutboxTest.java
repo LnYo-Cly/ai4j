@@ -54,10 +54,25 @@ public class HarnessControlPlanePluggableStoreAndEdgeOutboxTest {
     @Test
     public void testHarnessControlPlaneServiceSupportsPluggableStoreAndBlobStoreWhilePreservingLegacyDefault() throws Exception {
         Path legacyWs = temporaryFolder.newFolder("legacy-ws").toPath();
+        try (HarnessControlPlaneService sqliteDefault = new HarnessControlPlaneService(legacyWs, null, null, null)) {
+            Assert.assertTrue("Default 4-arg constructor must now use embedded SQLite JdbcHarnessStore",
+                    sqliteDefault.getStore() instanceof JdbcHarnessStore);
+            Assert.assertEquals(io.github.lnyocly.ai4j.harness.HarnessSqlDialect.SQLITE,
+                    ((JdbcHarnessStore) sqliteDefault.getStore()).getDialect());
+            Assert.assertNull(sqliteDefault.getBlobStore());
+        }
+        String prevStoreMode = System.getProperty(LocalSqliteStoreBootstrap.SYS_PROP_STORE_MODE);
+        System.setProperty(LocalSqliteStoreBootstrap.SYS_PROP_STORE_MODE, LocalSqliteStoreBootstrap.MODE_FILE);
         try (HarnessControlPlaneService legacy = new HarnessControlPlaneService(legacyWs, null, null, null)) {
-            Assert.assertTrue("Default 4-arg constructor must remain FileHarnessStore",
+            Assert.assertTrue("Explicit file mode override must still support FileHarnessStore",
                     legacy.getStore() instanceof FileHarnessStore);
             Assert.assertNull(legacy.getBlobStore());
+        } finally {
+            if (prevStoreMode == null) {
+                System.clearProperty(LocalSqliteStoreBootstrap.SYS_PROP_STORE_MODE);
+            } else {
+                System.setProperty(LocalSqliteStoreBootstrap.SYS_PROP_STORE_MODE, prevStoreMode);
+            }
         }
 
         // Pluggable store + LocalHarnessBlobStore via withStore(...)

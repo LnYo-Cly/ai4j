@@ -93,6 +93,10 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+        </dependency>
+        <dependency>
             <groupId>io.github.lnyo-cly</groupId>
             <artifactId>ai4j-ambient</artifactId>
             <version>${project.version}</version>

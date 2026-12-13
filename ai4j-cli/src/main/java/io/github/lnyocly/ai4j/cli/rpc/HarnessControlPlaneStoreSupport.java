@@ -1,7 +1,5 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
-import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
-import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.TenantContext;
@@ -28,17 +26,17 @@ final class HarnessControlPlaneStoreSupport {
     }
 
     static String deriveHarnessId(String scopeKey) {
-        return "ws-" + Integer.toHexString(scopeKey.toLowerCase(Locale.ROOT).hashCode());
+        return LocalSqliteStoreBootstrap.deriveWorkspaceId(scopeKey);
+    }
+
+    static LocalSqliteStoreBootstrap.BootstrapResult resolveBootstrap(Path storeDir,
+                                                                      String scopeKey,
+                                                                      HarnessStore customStore) {
+        return LocalSqliteStoreBootstrap.openLocalStore(storeDir, scopeKey, customStore);
     }
 
     static HarnessStore resolveStore(Path storeDir, String scopeKey, HarnessStore customStore) {
-        if (customStore != null) {
-            return customStore;
-        }
-        return new FileHarnessStore(FileHarnessConfig.builder()
-                .directory(storeDir)
-                .harnessId(deriveHarnessId(scopeKey))
-                .build());
+        return resolveBootstrap(storeDir, scopeKey, customStore).harnessStore();
     }
 
     static JdbcHarnessStore createJdbcStore(Path workspacePath, DataSource dataSource, String tenantId) {

@@ -62,9 +62,10 @@ final class HarnessCenterGovernanceHandler {
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<WorkRecord>>() {
                     @Override
                     public CursorPage<WorkRecord> execute(AuthPrincipal principal) {
-                        if (includeArchived && support.gateway.getStore() instanceof JdbcHarnessStore) {
+                        JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
+                        if (jdbcStore != null) {
                             return JdbcHarnessArchiveQuerySupport.listWorksPage(
-                                    (JdbcHarnessStore) support.gateway.getStore(),
+                                    jdbcStore,
                                     HarnessCenterSupport.trimToNull(scope), parsedStatus,
                                     HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
                         }
@@ -90,9 +91,10 @@ final class HarnessCenterGovernanceHandler {
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<TaskRecord>>() {
                     @Override
                     public CursorPage<TaskRecord> execute(AuthPrincipal principal) {
-                        if (includeArchived && support.gateway.getStore() instanceof JdbcHarnessStore) {
+                        JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
+                        if (jdbcStore != null) {
                             return JdbcHarnessArchiveQuerySupport.listTasksPage(
-                                    (JdbcHarnessStore) support.gateway.getStore(),
+                                    jdbcStore,
                                     HarnessCenterSupport.trimToNull(scope), parsedStatus,
                                     HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
                         }
@@ -119,9 +121,10 @@ final class HarnessCenterGovernanceHandler {
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<ExecutionRecord>>() {
                     @Override
                     public CursorPage<ExecutionRecord> execute(AuthPrincipal principal) {
-                        if (includeArchived && support.gateway.getStore() instanceof JdbcHarnessStore) {
+                        JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
+                        if (jdbcStore != null) {
                             return JdbcHarnessArchiveQuerySupport.listExecutionsPage(
-                                    (JdbcHarnessStore) support.gateway.getStore(),
+                                    jdbcStore,
                                     HarnessCenterSupport.trimToNull(scope), parsedStatus,
                                     HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
                         }
