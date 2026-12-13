@@ -601,7 +601,7 @@ export interface CompactSessionResult {
 export interface Ai4jBackendClient extends Partial<import("./dutyAndGovernanceClient.js").DutyGovernanceApiClient> {
   readonly transportLabel: string
   readonly daemonUrl?: string; readonly daemonToken?: string
-  readonly knowledgeClient?: import("./knowledgeClient.js").KnowledgeApiClient; readonly a2uiClient?: import("./a2uiClient.js").A2uiApiClient
+  readonly knowledgeClient?: import("./knowledgeClient.js").KnowledgeApiClient; readonly a2uiClient?: import("./a2uiClient.js").A2uiApiClient; readonly nativeHaClient?: import("./nativeHaClient.js").NativeHaApiClient
   connect(): Promise<InitializeResult>
   onEvent(handler: (event: BackendEvent) => void): () => void
   saveProvider(input: SaveProviderInput): Promise<{

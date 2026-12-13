@@ -1173,6 +1173,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, dr.status, dr.statusText, dr.payload, origin);
             return;
         }
+        DaemonNativeHaRoutes.Response nhr = DaemonNativeHaRoutes.tryHandleHttp(method, path, req.query, body, authCtx, service.getHarnessControlPlane(), authClock);
+        if (nhr != null) { writeJsonResponse(out, nhr.status, nhr.statusText, nhr.payload, origin); return; }
         if (path.startsWith("/harness/decisions/")) {
             HarnessDecisionsRoutes.Response decResp = HarnessDecisionsRoutes.handleHttp(method, path, body, service.getHarnessControlPlane().getDecisionsRuntime());
             writeJsonResponse(out, decResp.status, decResp.statusText, decResp.payload, origin);

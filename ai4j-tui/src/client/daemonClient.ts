@@ -8,6 +8,7 @@ import { defaultDaemonInfoPath, findJavaExecutable, locateAi4jCliJar } from "./j
 import { HttpA2uiClient, type A2uiApiClient } from "./a2uiClient.js"
 import { HttpDutyGovernanceClient, type DutyGovernanceApiClient } from "./dutyAndGovernanceClient.js"
 import { HttpKnowledgeClient, type KnowledgeApiClient } from "./knowledgeClient.js"
+import { HttpNativeHaClient, type NativeHaApiClient } from "./nativeHaClient.js"
 import type {
   Ai4jBackendClient,
   BackendEvent,
@@ -60,13 +61,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   private disposed = false
 
   public transportLabel = "Daemon · shared JVM"
-  public readonly knowledgeClient: KnowledgeApiClient; public readonly a2uiClient: A2uiApiClient; public readonly dutyGovernanceClient: DutyGovernanceApiClient
+  public readonly knowledgeClient: KnowledgeApiClient; public readonly a2uiClient: A2uiApiClient; public readonly dutyGovernanceClient: DutyGovernanceApiClient; public readonly nativeHaClient: NativeHaApiClient
 
   constructor(options: DaemonClientOptions) {
     this.options = options
     if (options.attachUrl) this.transportLabel = "Attach · HTTP/SSE"
     const getConnection = () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null)
-    this.knowledgeClient = new HttpKnowledgeClient({ getConnection }); this.a2uiClient = new HttpA2uiClient({ getConnection }); this.dutyGovernanceClient = new HttpDutyGovernanceClient({ getConnection })
+    this.knowledgeClient = new HttpKnowledgeClient({ getConnection }); this.a2uiClient = new HttpA2uiClient({ getConnection }); this.dutyGovernanceClient = new HttpDutyGovernanceClient({ getConnection }); this.nativeHaClient = new HttpNativeHaClient({ getConnection })
   }
 
   get daemonUrl(): string { return this.url } get daemonToken(): string | undefined { return this.token }
