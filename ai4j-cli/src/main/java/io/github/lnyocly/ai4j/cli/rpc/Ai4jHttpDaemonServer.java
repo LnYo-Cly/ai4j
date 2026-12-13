@@ -713,6 +713,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 }
             } catch (IOException ignored) {
             }
+        } catch (io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService.DutyBlockedException ex) {
+            try { Map<String, Object> err = new LinkedHashMap<String, Object>(); err.put("ok", Boolean.FALSE); err.put("errorCode", ex.getErrorCode()); err.put("error", safeMessage(ex)); writeJsonResponse(socket.getOutputStream(), 409, "Conflict", err, requestOrigin); } catch (IOException ignored) { }
         } catch (IllegalArgumentException ex) {
             try {
                 writeJsonError(socket.getOutputStream(), 400, "Bad Request", safeMessage(ex), requestOrigin);
@@ -751,6 +753,10 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if (path.startsWith("/a2ui/")) {
             A2uiDaemonHandler.Response a2uiResp = A2uiDaemonHandler.handle(method, path, body, service.getA2uiBridge());
             writeJsonResponse(out, a2uiResp.status, a2uiResp.statusText, a2uiResp.payload, origin);
+            return;
+        }
+        if (AgUiProtocolAdapter.isAgUiRunPath(path)) {
+            AgUiProtocolAdapter.handleHttp(method, body, service, () -> openSseHeaders(out, origin), (st, r, m) -> writeJsonError(out, st, r, m, origin));
             return;
         }
         if ("/knowledge".equals(path) || path.startsWith("/knowledge/")) {
@@ -1160,6 +1166,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if (DaemonDelegationRoutes.isDelegationPath(path)) {
             DaemonDelegationRoutes.Response delResp = DaemonDelegationRoutes.handleHttp(method, path, req.query, body, authCtx, service.getHarnessControlPlane(), authClock);
             writeJsonResponse(out, delResp.status, delResp.statusText, delResp.payload, origin);
+            return;
+        }
+        if (DaemonDutyRoutes.isDutyOrStoragePath(path)) {
+            DaemonDutyRoutes.Response dr = DaemonDutyRoutes.handleHttp(method, path, body, authCtx, service, authClock);
+            writeJsonResponse(out, dr.status, dr.statusText, dr.payload, origin);
             return;
         }
         if (path.startsWith("/harness/decisions/")) {

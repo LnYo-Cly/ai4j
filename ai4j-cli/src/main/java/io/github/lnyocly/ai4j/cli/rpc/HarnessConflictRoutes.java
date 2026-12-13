@@ -5,8 +5,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
-import io.github.lnyocly.ai4j.harness.HarnessState;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
@@ -228,13 +229,17 @@ final class HarnessConflictRoutes {
         if (controlPlane == null || controlPlane.getGateway() == null) {
             return Math.max(0L, record.getAcceptedEventSeq());
         }
+        if (EdgeFencingConflictSupport.STATUS_ACCEPTED_SYNCING.equals(record.getStatus())
+                && record.getAcceptedEventSeq() > 0L) {
+            return record.getAcceptedEventSeq();
+        }
         HarnessCommandGateway gateway = controlPlane.getGateway();
-        Long seq = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<Long>() {
+        Long seq = gateway.incrementalStore().inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Long>() {
             @Override
-            public Long apply(HarnessState state) {
-                state.ensureCollections();
+            public Long execute(HarnessIncrementalStore.WriteContext ctx) {
+                long entityVersion = 1L;
                 if (taskId != null) {
-                    TaskRecord task = state.getTasks().get(taskId);
+                    TaskRecord task = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, taskId, TaskRecord.class);
                     if (task != null) {
                         if (task.getMetadata() == null) {
                             task.setMetadata(new LinkedHashMap<String, Object>());
@@ -268,13 +273,10 @@ final class HarnessConflictRoutes {
                             task.setBlockedReason(null);
                         }
                         task.setUpdatedAtEpochMs(now);
-                        task.setVersion(Math.max(1L, task.getVersion()) + 1L);
-                    }
-                }
-                long nextSeq = 1L;
-                for (HarnessEventRecord e : state.getEvents()) {
-                    if (e != null && e.getSeq() >= nextSeq) {
-                        nextSeq = e.getSeq() + 1L;
+                        long nextVersion = Math.max(1L, task.getVersion()) + 1L;
+                        task.setVersion(nextVersion);
+                        entityVersion = nextVersion;
+                        ctx.upsertEntity(HarnessEntityIndex.fromTask(ctx.getTenantId(), ctx.getHarnessId(), task));
                     }
                 }
                 Map<String, Object> eventPayload = new LinkedHashMap<String, Object>();
@@ -292,19 +294,17 @@ final class HarnessConflictRoutes {
                 String resolvedActor = HarnessSupport.actorKey(
                         DaemonAuthContext.resolveCurrentActor(fallbackOwner),
                         fallbackOwner);
-                state.getEvents().add(HarnessEventRecord.builder()
-                        .seq(nextSeq)
-                        .eventId(HarnessSupport.valueOrGenerated(null, "evt_"))
-                        .harnessId(state.getHarnessId())
-                        .entityType(taskId != null ? "TASK" : "CONFLICT")
-                        .entityId(taskId != null ? taskId : conflictId)
-                        .eventType("fleet.conflict_resolved")
-                        .actor(resolvedActor)
-                        .idempotencyKey("conflict-resolve:" + conflictId)
-                        .timestampEpochMs(now)
-                        .payload(eventPayload)
-                        .build());
-                return Long.valueOf(nextSeq);
+                HarnessEventRecord appended = ctx.appendEvent(
+                        "fleet.conflict_resolved",
+                        taskId != null ? "TASK" : "CONFLICT",
+                        taskId != null ? taskId : conflictId,
+                        entityVersion,
+                        resolvedActor,
+                        eventPayload,
+                        null,
+                        "conflict-resolve:" + conflictId
+                );
+                return Long.valueOf(appended == null ? ctx.currentHeadSeq() : appended.getSeq());
             }
         });
         return seq == null ? 0L : seq.longValue();

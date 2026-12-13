@@ -94,11 +94,22 @@ public class HarnessA2aDirectoryService {
         return new ProjectMembershipVerifier() {
             @Override
             public boolean isActiveMember(String tenantId, String projectId, String principalId) {
-                if (tenantId == null || projectId == null || principalId == null) {
+                String cleanTenant = HarnessCenterSupport.trimToNull(tenantId);
+                String cleanProject = HarnessCenterSupport.trimToNull(projectId);
+                String cleanPrincipal = HarnessCenterSupport.trimToNull(principalId);
+                if (cleanTenant == null || cleanProject == null || cleanPrincipal == null) {
                     return false;
                 }
-                ProjectMemberRecord rec = memberService.getStore().findMember(tenantId, projectId, principalId);
-                return rec != null && rec.getStatus() == ProjectMemberStatus.ACTIVE;
+                try {
+                    AuthPrincipal probe = AuthPrincipal.builder()
+                            .tenantId(cleanTenant)
+                            .principalId(cleanPrincipal)
+                            .build();
+                    ProjectMemberRecord rec = memberService.verifyActiveHumanMember(probe, cleanProject);
+                    return rec != null && rec.getStatus() == ProjectMemberStatus.ACTIVE;
+                } catch (RuntimeException ignored) {
+                    return false;
+                }
             }
         };
     }

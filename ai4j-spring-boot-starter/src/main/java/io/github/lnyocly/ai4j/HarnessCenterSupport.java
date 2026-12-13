@@ -10,6 +10,7 @@ import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessSliceUsage;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
@@ -92,7 +93,7 @@ final class HarnessCenterSupport {
                 : Collections.unmodifiableList(new ArrayList<DirectoryResolver>(directoryResolvers));
         this.extensionRegistry = extensionRegistry;
         this.wakePublisher = wakePublisher;
-        this.idempotencyStore = new HarnessCenterIdempotencyStore(gateway.getStore());
+        this.idempotencyStore = new HarnessCenterIdempotencyStore(gateway.incrementalStore());
         this.sseTicketStore = new HarnessSseTicketStore();
     }
 
@@ -360,18 +361,19 @@ final class HarnessCenterSupport {
                 "tenantId (header X-Ai4j-Tenant-Id or body tenantId) is required in multi-tenant mode");
     }
 
+    JdbcHarnessStore jdbcStoreOrNull() {
+        HarnessIncrementalStore inc = gateway.incrementalStore();
+        return inc instanceof JdbcHarnessStore ? (JdbcHarnessStore) inc : null;
+    }
+
     long currentHeadSeq() {
-        if (gateway.getStore() instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) gateway.getStore()).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<Long>() {
-                        @Override
-                        public Long execute(HarnessIncrementalStore.ReadContext ctx) {
-                            return Long.valueOf(ctx.currentHeadSeq());
-                        }
-                    }).longValue();
-        }
-        List<HarnessEventRecord> events = gateway.eventsSince(0L, 1000);
-        return events.isEmpty() ? 0L : events.get(events.size() - 1).getSeq();
+        return gateway.incrementalStore().inReadTransaction(
+                new HarnessIncrementalStore.ReadTransactionAction<Long>() {
+                    @Override
+                    public Long execute(HarnessIncrementalStore.ReadContext ctx) {
+                        return Long.valueOf(ctx.currentHeadSeq());
+                    }
+                }).longValue();
     }
 
     void publishNewTenantEvents(String tenantId, long seqBefore) {

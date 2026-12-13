@@ -83,7 +83,12 @@ final class DaemonDelegationRoutes {
             "hub.start",
             "hub.stop",
             "hub.mutate",
-            "workspaces.mutate"
+            "workspaces.mutate",
+            "harness.duty.status",
+            "harness.duty.pause_all",
+            "harness.duty.resume_all",
+            "harness.duty.policy",
+            "harness.duty.circuit.reset"
     )));
 
     /**
@@ -389,6 +394,16 @@ final class DaemonDelegationRoutes {
             rawAction = "harness.delegation.issue";
         } else if ("POST".equals(m) && PATH_DELEGATIONS_REVOKE.equals(path)) {
             rawAction = "harness.delegation.revoke";
+        } else if ("GET".equals(m) && DaemonDutyRoutes.PATH_DUTY_STATUS.equals(path)) {
+            rawAction = "harness.duty.status";
+        } else if ("POST".equals(m) && DaemonDutyRoutes.PATH_DUTY_PAUSE_ALL.equals(path)) {
+            rawAction = "harness.duty.pause_all";
+        } else if ("POST".equals(m) && DaemonDutyRoutes.PATH_DUTY_RESUME_ALL.equals(path)) {
+            rawAction = "harness.duty.resume_all";
+        } else if ("POST".equals(m) && DaemonDutyRoutes.PATH_DUTY_POLICY.equals(path)) {
+            rawAction = "harness.duty.policy";
+        } else if ("POST".equals(m) && DaemonDutyRoutes.PATH_DUTY_CIRCUIT_RESET.equals(path)) {
+            rawAction = "harness.duty.circuit.reset";
         } else if ("POST".equals(m) && "/harness/conflict/resolve".equals(path)) {
             rawAction = "harness.conflict.resolve";
         } else if ("POST".equals(m) && "/harness/evidence/record".equals(path)) {

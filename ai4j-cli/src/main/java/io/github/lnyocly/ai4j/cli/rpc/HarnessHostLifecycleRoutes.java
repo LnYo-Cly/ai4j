@@ -109,6 +109,8 @@ final class HarnessHostLifecycleRoutes {
             return error(404, "Not Found", "ROUTE_NOT_FOUND", "Unknown host lifecycle route: " + m + " " + path);
         } catch (ScheduleHostGovernanceService.HostAuthorizationException ex) {
             return error(403, "Forbidden", ex.getCode(), ex.getMessage());
+        } catch (io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService.DutyBlockedException ex) {
+            return error(409, "Conflict", ex.getErrorCode(), ex.getMessage());
         } catch (ScheduleHostGovernanceService.HostConflictException ex) {
             return error(409, "Conflict", ex.getCode(), ex.getMessage());
         } catch (IllegalArgumentException ex) {

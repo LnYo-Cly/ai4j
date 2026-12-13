@@ -163,14 +163,12 @@ final class DoAnythingScheduleRunner {
     private final CommandExecutor executor;
     private final String binaryOverride;
     private volatile SchedulePermissionGuard permissionGuard;
+    private volatile io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker;
 
-    void setPermissionGuard(SchedulePermissionGuard permissionGuard) {
-        this.permissionGuard = permissionGuard;
-    }
-
-    SchedulePermissionGuard getPermissionGuard() {
-        return permissionGuard;
-    }
+    void setPermissionGuard(SchedulePermissionGuard permissionGuard) { this.permissionGuard = permissionGuard; }
+    SchedulePermissionGuard getPermissionGuard() { return permissionGuard; }
+    void setDutyCircuitBreaker(io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService d) { this.dutyCircuitBreaker = d; }
+    io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService getDutyCircuitBreaker() { return dutyCircuitBreaker; }
 
     /** Side-effect-free dry-run preview for a proposed NL schedule plan. */
     Map<String, Object> dryRun(NaturalLanguageSchedulePlanner.SchedulePlanProposal proposal) {
@@ -443,6 +441,7 @@ final class DoAnythingScheduleRunner {
         SchedulePermissionGuard guard = this.permissionGuard != null
                 ? this.permissionGuard
                 : ScheduleAutomationAndChannelSupport.forWorkspace(this.workspacePath).getPermissionGuard();
+        if (this.dutyCircuitBreaker != null) { this.dutyCircuitBreaker.assertAllowedOrThrow(scheduleId, scheduleName, Instant.now(), guard); }
         SchedulePermissionGuard.EffectiveRunPermission runPerm = guard == null
                 ? null : guard.consumeForRun(scheduleId, runId);
         if (runPerm != null) {
@@ -514,6 +513,7 @@ final class DoAnythingScheduleRunner {
             alert.append("\n").append(truncate(scrubbedRunOutput, 320));
         }
 
+        if (this.dutyCircuitBreaker != null) { if (passed) { this.dutyCircuitBreaker.recordRunSuccess(scheduleId, scheduleName, 0L, 0.0d, Instant.now()); } else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, summaryStr, 0L, 0.0d, Instant.now()); } }
         return new RunOutcome(
                 passed,
                 runResult.exitCode,
@@ -632,7 +632,7 @@ final class DoAnythingScheduleRunner {
                     ? root.get("ok").asBoolean(failed == 0 && errored == 0)
                     : (failed == 0 && errored == 0);
             return new ParsedRunStats(ok, hasCounts, totalCases, passed, steps, durationMs);
-        } catch (Exception ignored) {
+        } catch (RuntimeException ignored) {
             return null;
         }
     }

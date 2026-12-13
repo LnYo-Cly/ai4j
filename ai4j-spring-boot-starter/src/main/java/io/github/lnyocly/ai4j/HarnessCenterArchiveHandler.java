@@ -355,8 +355,9 @@ final class HarnessCenterArchiveHandler {
     }
 
     private JdbcHarnessStore requireJdbcStore() {
-        if (support.gateway.getStore() instanceof JdbcHarnessStore) {
-            return (JdbcHarnessStore) support.gateway.getStore();
+        JdbcHarnessStore jdbcStore = support.jdbcStoreOrNull();
+        if (jdbcStore != null) {
+            return jdbcStore;
         }
         throw new HarnessValidationException(
                 "JdbcHarnessStore is required for watermark distillation and cold archive operations");

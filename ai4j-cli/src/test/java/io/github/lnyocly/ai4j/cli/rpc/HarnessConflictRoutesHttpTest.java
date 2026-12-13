@@ -182,12 +182,15 @@ public class HarnessConflictRoutesHttpTest {
             assertEquals("Merged W09 Title", taskNode.path("title").asText());
             assertEquals("ACTIVE", taskNode.path("status").asText());
 
-            String rawState = new String(Files.readAllBytes(ws.resolve(".ai4j").resolve("harness").resolve("state.json")), StandardCharsets.UTF_8);
-            TaskRecord updatedTask = HarnessJson.fromJson(rawState, HarnessState.class).getTasks().get("task-c1");
-            assertEquals("Merged W09 Title", updatedTask.getTitle());
-            assertEquals("Remote description", updatedTask.getMetadata().get("description"));
-            assertEquals(TaskStatus.ACTIVE, updatedTask.getStatus());
-            assertNull(updatedTask.getBlockedReason());
+            try (LocalSqliteStoreBootstrap.BootstrapResult boot = LocalSqliteStoreBootstrap.openForWorkspace(ws);
+                 io.github.lnyocly.ai4j.harness.HarnessCommandGateway reloadedGw =
+                         new io.github.lnyocly.ai4j.harness.HarnessCommandGateway(boot.harnessStore())) {
+                TaskRecord updatedTask = reloadedGw.getTask("task-c1");
+                assertEquals("Merged W09 Title", updatedTask.getTitle());
+                assertEquals("Remote description", updatedTask.getMetadata().get("description"));
+                assertEquals(TaskStatus.ACTIVE, updatedTask.getStatus());
+                assertNull(updatedTask.getBlockedReason());
+            }
 
             // Persisted conflict file on disk transitioned to RESOLVED; duplicate resolution returns 409
             EdgeFencingConflictSupport.ConflictStore reloadedWsStore =

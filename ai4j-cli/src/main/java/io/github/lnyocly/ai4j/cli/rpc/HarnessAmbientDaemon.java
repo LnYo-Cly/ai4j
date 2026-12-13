@@ -96,6 +96,8 @@ final class HarnessAmbientDaemon implements Closeable {
     private final Runnable onStateChanged;
     private final ProactiveSentinelBridge proactiveSentinel;
     private final HarnessDreamEngine dreamEngine;
+    private final io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker;
+    private final AtomicLong lastStorageMaintenanceAtMs = new AtomicLong(0L);
     private volatile DoAnythingScheduleRunner doAnythingRunner;
 
     private final Object lock = new Object();
@@ -181,12 +183,12 @@ final class HarnessAmbientDaemon implements Closeable {
         this.onStateChanged = onStateChanged;
         this.proactiveSentinel = new ProactiveSentinelBridge(this.workspacePath, this.controlPlane, modelClientSupplier);
         this.dreamEngine = new HarnessDreamEngine(this.workspacePath, this.controlPlane, modelClientSupplier);
+        this.dutyCircuitBreaker = DaemonDutyRoutes.createDutyService(this.workspacePath);
         this.doAnythingRunner = new DoAnythingScheduleRunner(
                 this.workspacePath,
-                this.controlPlane == null || this.controlPlane.getDecisionsRuntime() == null
-                        ? null
-                        : this.controlPlane.getDecisionsRuntime().getCredentialStore()
+                this.controlPlane == null || this.controlPlane.getDecisionsRuntime() == null ? null : this.controlPlane.getDecisionsRuntime().getCredentialStore()
         );
+        this.doAnythingRunner.setDutyCircuitBreaker(this.dutyCircuitBreaker);
         this.scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
             @Override
             public Thread newThread(Runnable r) {
@@ -200,19 +202,11 @@ final class HarnessAmbientDaemon implements Closeable {
         rescheduleLocked();
     }
 
-    ProactiveSentinelBridge getProactiveSentinel() {
-        return proactiveSentinel;
-    }
-
-    HarnessDreamEngine getDreamEngine() {
-        return dreamEngine;
-    }
-
-    void setDoAnythingScheduleRunner(DoAnythingScheduleRunner runner) {
-        if (runner != null) {
-            this.doAnythingRunner = runner;
-        }
-    }
+    ProactiveSentinelBridge getProactiveSentinel() { return proactiveSentinel; }
+    HarnessDreamEngine getDreamEngine() { return dreamEngine; }
+    io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService getDutyCircuitBreaker() { return dutyCircuitBreaker; }
+    Map<String, Object> runIdleMaintenanceNow() { return DaemonDutyRoutes.maybeRunIdleStorageMaintenance(controlPlane, lastStorageMaintenanceAtMs, 0L, true, Instant.now(), null); }
+    void setDoAnythingScheduleRunner(DoAnythingScheduleRunner runner) { if (runner != null) { runner.setDutyCircuitBreaker(this.dutyCircuitBreaker); this.doAnythingRunner = runner; } }
 
     QuietHoursPolicy currentQuietHoursPolicy() {
         return QuietHoursPolicy.builder()
@@ -287,6 +281,7 @@ final class HarnessAmbientDaemon implements Closeable {
             out.put("morningBriefAutoSend", Boolean.valueOf(morningBriefAutoSend));
             out.put("systemOne", proactiveSentinel.statusSnapshot());
             out.put("dream", dreamEngine.statusSnapshot());
+            out.put("duty", dutyCircuitBreaker.statusSnapshot(now));
             return out;
         }
     }
@@ -494,9 +489,8 @@ final class HarnessAmbientDaemon implements Closeable {
             throw new IllegalArgumentException("scheduleId is required.");
         }
         String tickKey = params == null ? null : trimToNull(CliJson.getString(params, "tickKey"));
-        if (tickKey == null) {
-            tickKey = "manual-" + System.currentTimeMillis();
-        }
+        if (tickKey == null) { tickKey = "manual-" + System.currentTimeMillis(); }
+        dutyCircuitBreaker.assertAllowedOrThrow(scheduleId, scheduleId, Instant.now(), ScheduleAutomationAndChannelSupport.forWorkspace(workspacePath).getPermissionGuard());
         ScheduleRunRecord run = executeSchedule(scheduleId, tickKey, true);
         notifyChanged();
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -542,14 +536,22 @@ final class HarnessAmbientDaemon implements Closeable {
                     notes.add("Deferred REMEDIATE schedule during quiet hours: " + sched.getName());
                     continue;
                 }
+                io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService.DutyEvaluationResult dutyEval =
+                        DaemonDutyRoutes.evaluateScheduleBeforeRun(dutyCircuitBreaker, sched, effectiveNow, workspacePath);
+                if (dutyEval != null && !dutyEval.isAllowed()) {
+                    notes.add("Schedule " + sched.getName() + " blocked (" + dutyEval.getCode() + "): " + dutyEval.getReason());
+                    continue;
+                }
                 String tickKey = computeTickKey(sched, effectiveNow);
                 try {
                     ScheduleRunRecord run = executeSchedule(sched.getScheduleId(), tickKey, false);
+                    DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, sched, run, null, effectiveNow);
                     if (run != null) {
                         schedulesTriggered++;
                         notes.add("Schedule " + sched.getName() + ": " + run.getStatus());
                     }
                 } catch (RuntimeException ex) {
+                    DaemonDutyRoutes.recordScheduleOutcome(dutyCircuitBreaker, sched, null, ex, effectiveNow);
                     notes.add("Schedule " + sched.getName() + " skipped/failed: " + ex.getMessage());
                 }
             }
@@ -587,6 +589,7 @@ final class HarnessAmbientDaemon implements Closeable {
                 notes.add("Morning Brief delivered");
             }
             lastTickWasQuiet = quietNow;
+            DaemonDutyRoutes.maybeRunIdleStorageMaintenance(controlPlane, lastStorageMaintenanceAtMs, DaemonDutyRoutes.DEFAULT_IDLE_MAINTENANCE_INTERVAL_MS, false, effectiveNow, notes);
         } catch (RuntimeException ex) {
             error = ex.getMessage() == null ? ex.toString() : ex.getMessage();
         }
@@ -1203,14 +1206,15 @@ final class HarnessAmbientDaemon implements Closeable {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (IOException | RuntimeException ignored) {
         }
     }
 
     private void saveConfigLocked() {
         try {
-            if (configFile.getParent() != null) {
-                Files.createDirectories(configFile.getParent());
+            Path parent = configFile.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
             }
             Map<String, Object> root = new LinkedHashMap<String, Object>();
             root.put("enabled", Boolean.valueOf(enabled));
@@ -1470,31 +1474,8 @@ final class HarnessAmbientDaemon implements Closeable {
         return out;
     }
 
-    private static String trimToNull(String s) {
-        if (s == null) {
-            return null;
-        }
-        String t = s.trim();
-        return t.isEmpty() ? null : t;
-    }
-
-    private static String truncate(String s, int max) {
-        if (s == null) return "";
-        if (s.length() <= max) return s;
-        return s.substring(0, max) + "...";
-    }
-
-    private static String escapeJson(String s) {
-        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    private static final class ShellOutcome {
-        final int exitCode;
-        final String output;
-
-        ShellOutcome(int exitCode, String output) {
-            this.exitCode = exitCode;
-            this.output = output == null ? "" : output;
-        }
-    }
+    private static String trimToNull(String s) { if (s == null) return null; String t = s.trim(); return t.isEmpty() ? null : t; }
+    private static String truncate(String s, int max) { return s == null ? "" : (s.length() <= max ? s : s.substring(0, max) + "..."); }
+    private static String escapeJson(String s) { return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\""); }
+    private static final class ShellOutcome { final int exitCode; final String output; ShellOutcome(int exitCode, String output) { this.exitCode = exitCode; this.output = output == null ? "" : output; } }
 }

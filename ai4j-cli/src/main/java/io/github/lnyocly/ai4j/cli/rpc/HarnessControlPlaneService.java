@@ -129,6 +129,7 @@ final class HarnessControlPlaneService implements Closeable {
     private final Path settingsFile;
     private final Path goalFile;
     private final Path remoteNodesFile;
+    private final LocalSqliteStoreBootstrap.BootstrapResult storageBootstrap;
     private final HarnessStore store;
     private final HarnessBlobStore blobStore;
     private final HarnessCommandGateway gateway;
@@ -186,7 +187,8 @@ final class HarnessControlPlaneService implements Closeable {
         this.goalFile = this.storeDir.resolve("goal.json");
         loadSettingsAndGoal();
 
-        this.store = HarnessControlPlaneStoreSupport.resolveStore(this.storeDir, this.scopeKey, customStore);
+        this.storageBootstrap = HarnessControlPlaneStoreSupport.resolveBootstrap(this.storeDir, this.scopeKey, customStore);
+        this.store = this.storageBootstrap.harnessStore();
         this.blobStore = blobStore;
         HarnessContract contract = new HarnessContract() {
             @Override
@@ -992,6 +994,7 @@ final class HarnessControlPlaneService implements Closeable {
         out.put("orphans", toPlainObject(orphans));
         out.put("remoteNodes", listAllNodesWithLocal());
         out.put("events", projectedEvents);
+        out.put("storage", storageStatus());
         decisionsRuntime.enrichOverview(out, state, rawEvents);
         HarnessOverlapBridgeSupport.enrichOverview(out, agenda);
         return out;
@@ -2241,8 +2244,9 @@ final class HarnessControlPlaneService implements Closeable {
             if (Files.isDirectory(artifacts)) {
                 try (DirectoryStream<Path> ds = Files.newDirectoryStream(artifacts)) {
                     for (Path p : ds) {
-                        if (Files.isRegularFile(p) && !p.getFileName().toString().startsWith(".")) {
-                            names.add("artifacts/" + p.getFileName().toString());
+                        Path fnPath = p.getFileName();
+                        if (Files.isRegularFile(p) && fnPath != null && !fnPath.toString().startsWith(".")) {
+                            names.add("artifacts/" + fnPath.toString());
                         }
                         if (names.size() >= 12) break;
                     }
@@ -2250,8 +2254,9 @@ final class HarnessControlPlaneService implements Closeable {
             }
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(taskDir)) {
                 for (Path p : ds) {
-                    if (Files.isRegularFile(p)) {
-                        String fn = p.getFileName().toString();
+                    Path fnPath = Files.isRegularFile(p) ? p.getFileName() : null;
+                    if (fnPath != null) {
+                        String fn = fnPath.toString();
                         String lower = fn.toLowerCase(Locale.ROOT);
                         if (!fn.startsWith(".") && (lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".md"))) {
                             names.add(fn);
@@ -2430,9 +2435,14 @@ final class HarnessControlPlaneService implements Closeable {
         return out;
     }
 
+    Map<String, Object> storageStatus() { return storageBootstrap.statusSnapshot(); }
+    Map<String, Object> runStorageMaintenance() { return storageBootstrap.runMaintenance(); }
+    LocalSqliteStoreBootstrap.BootstrapResult getStorageBootstrap() { return storageBootstrap; }
+
     @Override
     public void close() {
         decisionsRuntime.close();
         gateway.close();
+        storageBootstrap.close();
     }
 }

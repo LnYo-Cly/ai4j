@@ -400,11 +400,11 @@ final class HarnessCenterPeerHandler {
         if (fallbackPeerInboxStore != null) {
             return fallbackPeerInboxStore;
         }
-        if (!(support.gateway.getStore() instanceof JdbcHarnessStore)) {
+        JdbcHarnessStore jdbcStore = support.jdbcStoreOrNull();
+        if (jdbcStore == null) {
             throw new HarnessValidationException(
                     "JdbcHarnessStore (DataSource) or explicit PeerInboxStore is required for PeerInbox operations");
         }
-        JdbcHarnessStore jdbcStore = (JdbcHarnessStore) support.gateway.getStore();
         synchronized (this) {
             if (fallbackPeerInboxStore == null) {
                 fallbackPeerInboxStore = new JdbcPeerInboxStore(

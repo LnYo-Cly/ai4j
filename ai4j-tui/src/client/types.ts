@@ -598,7 +598,7 @@ export interface CompactSessionResult {
   session: SessionSnapshot
 }
 
-export interface Ai4jBackendClient {
+export interface Ai4jBackendClient extends Partial<import("./dutyAndGovernanceClient.js").DutyGovernanceApiClient> {
   readonly transportLabel: string
   readonly daemonUrl?: string; readonly daemonToken?: string
   readonly knowledgeClient?: import("./knowledgeClient.js").KnowledgeApiClient; readonly a2uiClient?: import("./a2uiClient.js").A2uiApiClient
@@ -650,12 +650,7 @@ export interface Ai4jBackendClient {
   approveAndCompleteHarnessTask?(taskId: string, submissionId: string, submissionDigest?: string): Promise<void>
   reworkHarnessSubmission?(submissionId: string): Promise<void>
   resolveHarnessDecision?(decisionId: string, status: "ACCEPTED" | "REJECTED", rationale?: string): Promise<void>
-  answerHarnessEscalation?(input: {
-    escalationId: string
-    answer?: string
-    selectedOption?: string
-    rationale?: string
-  }): Promise<void>
+  answerHarnessEscalation?(input: { escalationId: string; answer?: string; selectedOption?: string; rationale?: string }): Promise<void>
   probeRemoteNode?(id: string): Promise<void>
   clearSession(): Promise<SessionSnapshot>
   shutdownDaemon?(): Promise<void>

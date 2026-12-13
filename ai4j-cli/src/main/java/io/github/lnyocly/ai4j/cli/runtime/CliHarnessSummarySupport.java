@@ -3,14 +3,20 @@ package io.github.lnyocly.ai4j.cli.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
-import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
-import io.github.lnyocly.ai4j.harness.FileHarnessStore;
+import io.github.lnyocly.ai4j.cli.rpc.LocalSqliteStoreBootstrap;
+import io.github.lnyocly.ai4j.harness.ContentPinnedConsentRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
+import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
+import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
+import io.github.lnyocly.ai4j.harness.WorkRecord;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -92,7 +98,8 @@ public final class CliHarnessSummarySupport {
         if (root == null) {
             return false;
         }
-        return Files.isRegularFile(root.resolve(".ai4j").resolve("harness").resolve("state.json"));
+        return LocalSqliteStoreBootstrap.hasSqliteLedger(root)
+                || LocalSqliteStoreBootstrap.hasLegacyFileLedger(root.resolve(".ai4j").resolve("harness"));
     }
 
     public static String cycleSection(String currentSection, int delta) {
@@ -150,7 +157,8 @@ public final class CliHarnessSummarySupport {
                 : (Files.isRegularFile(pkgDir.resolve("task_plan.md")) ? pkgDir.resolve("task_plan.md") : null);
         if (previewTarget != null) {
             lines.add("");
-            lines.add("--- " + previewTarget.getFileName().toString() + " ---");
+            Path previewName = previewTarget.getFileName();
+            lines.add("--- " + (previewName != null ? previewName.toString() : "preview") + " ---");
             try {
                 List<String> fileLines = Files.readAllLines(previewTarget, StandardCharsets.UTF_8);
                 int added = 0;
@@ -181,7 +189,7 @@ public final class CliHarnessSummarySupport {
             return "harness: no workspace configured.";
         }
         Path builtinDir = workspaceRoot.resolve(".ai4j").resolve("harness");
-        if (!Files.isRegularFile(builtinDir.resolve("state.json"))) {
+        if (!hasNativeLedger(workspaceRoot)) {
             return "harness: no active project ledger detected in this workspace.";
         }
         Snapshot snap = loadSnapshot(false);
@@ -227,24 +235,7 @@ public final class CliHarnessSummarySupport {
             }
         } catch (Exception ignored) {
         }
-        String harnessId = "ws-" + Integer.toHexString(
-                workspaceRoot.toString().replace('\\', '/').toLowerCase(Locale.ROOT).hashCode());
-        try {
-            Path stateFile = storeDir.resolve("state.json");
-            if (Files.isRegularFile(stateFile)) {
-                ObjectNode st = CliJson.parseObjectOrNull(new String(Files.readAllBytes(stateFile), StandardCharsets.UTF_8));
-                String fromState = textOf(st, "harnessId");
-                if (fromState != null) {
-                    harnessId = fromState;
-                }
-            }
-        } catch (Exception ignored) {
-        }
         final boolean requireStrict = strict;
-        FileHarnessStore store = new FileHarnessStore(FileHarnessConfig.builder()
-                .directory(storeDir)
-                .harnessId(harnessId)
-                .build());
         HarnessContract contract = new HarnessContract() {
             @Override
             public boolean requiresApprovedReview(TaskRecord task, SubmissionRecord submission) {
@@ -268,8 +259,8 @@ public final class CliHarnessSummarySupport {
                 return HarnessContract.super.mayComplete(actor, submission);
             }
         };
-        HarnessCommandGateway gw = new HarnessCommandGateway(store, contract, HarnessActor.human("owner"));
-        try {
+        try (LocalSqliteStoreBootstrap.BootstrapResult boot = LocalSqliteStoreBootstrap.openForWorkspace(workspaceRoot);
+             HarnessCommandGateway gw = new HarnessCommandGateway(boot.harnessStore(), contract, HarnessActor.human("owner"))) {
             TaskRecord rec = gw.getTask(target.taskId);
             if (rec == null) {
                 return "harness: task not found in builtin store: " + target.taskId;
@@ -285,8 +276,6 @@ public final class CliHarnessSummarySupport {
             return "Completed task #" + shortId(target.taskId) + " (" + clip(target.title, 60) + ").";
         } catch (Exception ex) {
             return "harness: task complete rejected for #" + shortId(target.taskId) + " — " + ex.getMessage();
-        } finally {
-            gw.close();
         }
     }
 
@@ -343,7 +332,7 @@ public final class CliHarnessSummarySupport {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (IOException | RuntimeException ignored) {
         }
         return result;
     }
@@ -505,8 +494,20 @@ public final class CliHarnessSummarySupport {
     }
 
     private static Snapshot loadFromNativeState(Path root) {
+        Path harnessDir = root.resolve(".ai4j").resolve("harness");
+        if (!LocalSqliteStoreBootstrap.isLegacyFileModeRequested()
+                && (LocalSqliteStoreBootstrap.hasSqliteLedger(root)
+                || LocalSqliteStoreBootstrap.hasLegacyFileLedger(harnessDir))) {
+            try {
+                Snapshot sqliteSnap = loadFromSqliteStore(root);
+                if (sqliteSnap != null && sqliteSnap.isAvailable()) {
+                    return sqliteSnap;
+                }
+            } catch (Exception ignored) {
+                // Fall back to lenient legacy JSON reader (e.g., lightweight synthetic state.json fixtures).
+            }
+        }
         try {
-            Path harnessDir = root.resolve(".ai4j").resolve("harness");
             Path stateFile = harnessDir.resolve("state.json");
             if (!Files.isRegularFile(stateFile)) {
                 return Snapshot.EMPTY;
@@ -627,9 +628,10 @@ public final class CliHarnessSummarySupport {
             }
 
             List<DayDigest> dailyDigests = buildBuiltinDailyDigests(harnessDir.resolve("events.jsonl"), titlesById, entityToTask);
+            Path rootName = root.getFileName();
             return new Snapshot(
                     true,
-                    root.getFileName() != null ? root.getFileName().toString() : "workspace",
+                    rootName != null ? rootName.toString() : "workspace",
                     total,
                     done,
                     active,
@@ -642,8 +644,173 @@ public final class CliHarnessSummarySupport {
                     works,
                     dailyDigests
             );
-        } catch (Exception ignored) {
+        } catch (IOException | RuntimeException ignored) {
             return Snapshot.EMPTY;
+        }
+    }
+
+    private static Snapshot loadFromSqliteStore(Path root) {
+        try (LocalSqliteStoreBootstrap.BootstrapResult boot = LocalSqliteStoreBootstrap.openForWorkspace(root);
+             HarnessCommandGateway gw = new HarnessCommandGateway(boot.harnessStore())) {
+            HarnessState state = gw.getState();
+            if (state == null || state.getTasks() == null || state.getTasks().isEmpty()) {
+                return Snapshot.EMPTY;
+            }
+            int total = 0;
+            int done = 0;
+            int active = 0;
+            int inReview = 0;
+            int blocked = 0;
+            List<TaskItem> allTasks = new ArrayList<TaskItem>();
+            List<TaskItem> attention = new ArrayList<TaskItem>();
+            List<TaskItem> activeList = new ArrayList<TaskItem>();
+            Map<String, String> titlesById = new LinkedHashMap<String, String>();
+            Map<String, String> statusById = new LinkedHashMap<String, String>();
+            Map<String, String> workByTaskId = new LinkedHashMap<String, String>();
+
+            for (TaskRecord row : state.getTasks().values()) {
+                if (row == null) continue;
+                total++;
+                String id = row.getTaskId();
+                String title = firstNonBlank(row.getTitle(), id);
+                String status = normalizeStatus(row.getStatus() == null ? null : row.getStatus().name());
+                boolean pinned = row.getMetadata() != null && Boolean.TRUE.equals(row.getMetadata().get("pinned"));
+                long updatedAt = row.getUpdatedAtEpochMs();
+                String workId = row.getWorkId();
+                if (id != null) {
+                    titlesById.put(id, title);
+                    statusById.put(id, status);
+                    if (workId != null) {
+                        workByTaskId.put(id, workId);
+                    }
+                }
+                TaskItem item = new TaskItem(id, title, status, pinned, updatedAt);
+                allTasks.add(item);
+                if ("DONE".equals(status)) done++;
+                else if ("IN_REVIEW".equals(status)) {
+                    inReview++;
+                    attention.add(item);
+                } else if ("BLOCKED".equals(status)) {
+                    blocked++;
+                    attention.add(item);
+                } else if ("ACTIVE".equals(status)) {
+                    active++;
+                    activeList.add(item);
+                }
+            }
+            if (total == 0) {
+                return Snapshot.EMPTY;
+            }
+            Collections.sort(attention, PIN_RECENT_ORDER);
+            Collections.sort(activeList, PIN_RECENT_ORDER);
+
+            List<WorkItem> works = new ArrayList<WorkItem>();
+            if (state.getWorks() != null) {
+                for (WorkRecord w : state.getWorks().values()) {
+                    if (w == null) continue;
+                    String wid = w.getWorkId();
+                    String wTitle = firstNonBlank(w.getTitle(), wid);
+                    int wTotal = 0;
+                    int wDone = 0;
+                    java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+                    if (w.getTaskIds() != null) {
+                        for (String tid : w.getTaskIds()) {
+                            if (tid != null && seen.add(tid)) {
+                                wTotal++;
+                                if ("DONE".equals(statusById.get(tid))) wDone++;
+                            }
+                        }
+                    }
+                    if (wid != null) {
+                        for (Map.Entry<String, String> entry : workByTaskId.entrySet()) {
+                            if (wid.equals(entry.getValue()) && seen.add(entry.getKey())) {
+                                wTotal++;
+                                if ("DONE".equals(statusById.get(entry.getKey()))) wDone++;
+                            }
+                        }
+                    }
+                    works.add(new WorkItem(wTitle, wDone, wTotal));
+                }
+            }
+
+            Map<String, String> entityToTask = new LinkedHashMap<String, String>();
+            for (String tid : titlesById.keySet()) {
+                entityToTask.put(tid, tid);
+            }
+            if (state.getExecutions() != null) {
+                for (ExecutionRecord ex : state.getExecutions().values()) {
+                    if (ex != null && ex.getExecutionId() != null && ex.getTaskId() != null) {
+                        entityToTask.put(ex.getExecutionId(), ex.getTaskId());
+                    }
+                }
+            }
+            Map<String, String> subToTask = new LinkedHashMap<String, String>();
+            if (state.getSubmissions() != null) {
+                for (SubmissionRecord sub : state.getSubmissions().values()) {
+                    if (sub != null && sub.getSubmissionId() != null && sub.getTaskId() != null) {
+                        entityToTask.put(sub.getSubmissionId(), sub.getTaskId());
+                        subToTask.put(sub.getSubmissionId(), sub.getTaskId());
+                    }
+                }
+            }
+            if (state.getExecutionReviews() != null) {
+                for (ExecutionReviewRecord rev : state.getExecutionReviews().values()) {
+                    if (rev != null && rev.getReviewId() != null && rev.getSubmissionId() != null
+                            && subToTask.containsKey(rev.getSubmissionId())) {
+                        entityToTask.put(rev.getReviewId(), subToTask.get(rev.getSubmissionId()));
+                    }
+                }
+            }
+            if (state.getConsents() != null) {
+                for (ContentPinnedConsentRecord con : state.getConsents().values()) {
+                    if (con != null && con.getConsentId() != null && con.getSubmissionId() != null
+                            && subToTask.containsKey(con.getSubmissionId())) {
+                        entityToTask.put(con.getConsentId(), subToTask.get(con.getSubmissionId()));
+                    }
+                }
+            }
+
+            List<HarnessEventRecord> events = gw.eventsSince(0L, 400);
+            com.fasterxml.jackson.databind.node.ArrayNode arr = CliJson.newArray();
+            if (events != null) {
+                int start = Math.max(0, events.size() - 300);
+                for (int i = start; i < events.size(); i++) {
+                    HarnessEventRecord ev = events.get(i);
+                    if (ev == null || ev.getEventType() == null || ev.getTimestampEpochMs() <= 0L) continue;
+                    String tid = ev.getEntityId() == null ? null : entityToTask.get(ev.getEntityId());
+                    if (tid == null && ev.getPayload() != null) {
+                        Object payloadTask = ev.getPayload().get("taskId");
+                        if (payloadTask != null) {
+                            tid = String.valueOf(payloadTask);
+                        } else if (ev.getPayload().get("submissionId") != null) {
+                            tid = entityToTask.get(String.valueOf(ev.getPayload().get("submissionId")));
+                        }
+                    }
+                    if (tid == null) continue;
+                    ObjectNode norm = CliJson.newObject();
+                    norm.put("type", ev.getEventType());
+                    norm.put("occurredAt", Instant.ofEpochMilli(ev.getTimestampEpochMs()).toString());
+                    norm.putArray("entityRefs").add("task/" + tid);
+                    arr.add(norm);
+                }
+            }
+            List<DayDigest> dailyDigests = buildDailyDigests(arr, titlesById);
+            Path fn = root.getFileName();
+            return new Snapshot(
+                    true,
+                    fn != null ? fn.toString() : "workspace",
+                    total,
+                    done,
+                    active,
+                    inReview,
+                    blocked,
+                    inReview + blocked,
+                    allTasks,
+                    attention,
+                    activeList,
+                    works,
+                    dailyDigests
+            );
         }
     }
 
@@ -700,7 +867,7 @@ public final class CliHarnessSummarySupport {
                 arr.add(norm);
             }
             return buildDailyDigests(arr, titlesById);
-        } catch (Exception ignored) {
+        } catch (IOException | RuntimeException ignored) {
             return Collections.emptyList();
         }
     }
