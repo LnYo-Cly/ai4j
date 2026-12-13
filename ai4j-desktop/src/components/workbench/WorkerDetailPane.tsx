@@ -24,7 +24,7 @@ export interface WorkerDetailPaneProps {
   onSelectWorkerId?: (workerId: string | null) => void; initialViewMode?: WorkerPaneViewMode
   viewMode?: WorkerPaneViewMode; onViewModeChange?: (mode: WorkerPaneViewMode) => void; hideToolbar?: boolean
   harnessOverview?: HarnessOverview | null; harnessBlueprints?: HarnessBlueprint[]; harnessSquadRuns?: HarnessSquadRun[]
-  activeGoal?: ActiveGoal | null; workspaceName?: string; activeModel?: string; onRefreshAgents?: () => void; onFollowUpAgent?: (prompt: string) => void
+  activeGoal?: ActiveGoal | null; workspaceName?: string; activeModel?: string; liveStreamText?: string; onRefreshAgents?: () => void; onFollowUpAgent?: (prompt: string) => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void; onToast?: (msg: string) => void
 }
 
@@ -163,7 +163,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   for (const a of activities) counts[normalizeWorkerStatus(a.status)] += 1
   const q = listFilter.query.trim().toLowerCase()
   const filtered = activities.filter((a) => (listFilter.status === "all" || normalizeWorkerStatus(a.status) === listFilter.status) && (!q || [a.id, a.label, a.role || "", a.summary || "", a.taskId || "", a.runtimeInstanceId || "", a.runtimeType || ""].join(" ").toLowerCase().includes(q)))
-  const outputText = (worker?.liveOutput || worker?.outputPreview || "").trim()
+  const outputText = (p.liveStreamText || worker?.liveOutput || worker?.outputPreview || "").trim()
   const entityMeta = resolveAgentEntityKind(worker)
 
   return (
@@ -216,13 +216,13 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
         </div>
       )}
       {viewMode === "canvas" ? (
-        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
           <OrchestrationCanvas compact agents={p.agents} blueprints={p.harnessBlueprints ?? []} squadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.activeModel} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onOpenFile={p.onOpenFile} onFollowUpAgent={p.onFollowUpAgent} />
         </Suspense>
       ) : viewMode === "channel" ? (
         <AgentChannelTimeline activities={activities} harnessOverview={p.harnessOverview} sentSteers={sentSteers} selectedWorkerId={worker?.id ?? null} onSelectWorker={selectWorker} onSendDirectSteer={handleChannelDirectSteer} />
       ) : viewMode === "list" ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-xs">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-[13px]">
           <div className="shrink-0 space-y-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-1">
               {(["all", "running", "completed", "failed"] as const).map((id) => (
@@ -250,7 +250,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
           </div>
         </div>
       ) : !worker ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-[var(--ai4j-text-dim)]"><Bot className="h-6 w-6 opacity-60" /><span>{t("overviewPanel.workerSlotEmpty")}</span></div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-[13px] text-[var(--ai4j-text-dim)]"><Bot className="h-6 w-6 opacity-60" /><span>{t("overviewPanel.workerSlotEmpty")}</span></div>
       ) : (
         <>
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 py-2">
@@ -260,9 +260,9 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</span>
-                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
+                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
                   {worktreePath && (
                     <span data-testid="worker-worktree-badge" title={worktreePath} className="inline-flex max-w-[220px] items-center gap-1 truncate rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-secondary)]">
                       <FolderGit2 className="h-3 w-3 shrink-0" />
@@ -277,7 +277,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
             </div>
             <StatusBadge status={status} spin className="shrink-0" />
           </div>
-          <div data-testid="worker-transcript" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-xs sm:px-3.5">
+          <div data-testid="worker-transcript" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-[13px] sm:px-3.5">
             {worker.summary && <div className="ml-auto max-w-[92%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 leading-relaxed text-[var(--ai4j-text-primary)]"><div className="mb-0.5 font-medium text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerTaskPrompt")}</div><div className="whitespace-pre-wrap break-words">{worker.summary}</div></div>}
             <AgentLoopFoldBlock steps={loopSteps} running={isRunning} liveTitle={isRunning && loopSteps.length === 0 ? t("overviewPanel.workerWaitingOutput") : undefined} elapsedSec={elapsedSec} totalDurationMs={worker.durationMs} onOpenFile={p.onOpenFile} />
             {workerSteers.map((st) => <div key={st.id} data-testid="worker-steer-sent-item" className="ml-auto flex max-w-[92%] items-start gap-1.5 rounded-2xl border border-blue-500/25 bg-blue-500/10 px-3 py-1.5 text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{st.text}</span><span className="shrink-0 font-mono text-[var(--ai4j-text-dim)]">{st.timestamp}</span></div>)}
@@ -298,7 +298,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
                   void handleSendSteer()
                 }
               }} className="text-[14px]" />
-              <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+              <div className="mt-2 flex items-center justify-between gap-2 text-[13px]">
                 <div className="flex min-w-0 items-center gap-1">{!isRunning && p.onFollowUpAgent && <button type="button" onClick={() => p.onFollowUpAgent?.(worker.label || worker.id)} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]"><MessageSquare className="h-3 w-3 shrink-0" /><span className="truncate">{t("overviewPanel.workerFollowUpMain")}</span></button>}</div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button type="button" disabled aria-disabled="true" data-testid="worker-locked-model" title={t("overviewPanel.workerModelLockedHint")} aria-label={`${t("overviewPanel.workerModelLocked")}: ${lockedModel.label}`} className="inline-flex h-7 max-w-[156px] cursor-not-allowed items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 font-medium text-[var(--ai4j-text-muted)] opacity-85 sm:max-w-[200px] sm:px-2.5"><Lock className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="truncate font-mono">{lockedModel.label}</span></button>

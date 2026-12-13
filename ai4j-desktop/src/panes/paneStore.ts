@@ -249,13 +249,13 @@ export class PaneStore {
       this.splitPaneId = descriptor.id
     } else if (opts.focus !== false) {
       this.activePaneId = descriptor.id
-      if (this.splitPaneId === descriptor.id) this.splitPaneId = null
+      if (this.splitPaneId === descriptor.id || opts.split === false) this.splitPaneId = null
     }
     this.emitLayout()
     return descriptor
   }
 
-  focusPane(paneId: string): void {
+  focusPane(paneId: string, opts?: { forceFull?: boolean }): void {
     const exists = this.tabs.some((t) => t.id === paneId)
     if (!exists) return
     if (paneId === PRIMARY_CHAT_PANE_ID) {
@@ -264,11 +264,11 @@ export class PaneStore {
       this.emitLayout()
       return
     }
-    if (this.splitPaneId === paneId && this.activePaneId === PRIMARY_CHAT_PANE_ID) {
+    if (!opts?.forceFull && this.splitPaneId === paneId && this.activePaneId === PRIMARY_CHAT_PANE_ID) {
       return
     }
     this.activePaneId = paneId
-    if (this.splitPaneId === paneId) this.splitPaneId = null
+    if (this.splitPaneId === paneId || opts?.forceFull) this.splitPaneId = null
     this.emitLayout()
   }
 

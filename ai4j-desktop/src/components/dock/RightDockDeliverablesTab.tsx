@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Globe, Loader2 } from "lucide-react"
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, Globe, Loader2 } from "lucide-react"
 import { type MouseEvent, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -35,7 +35,7 @@ const onDownload = (url: string, name: string) => (e: MouseEvent) => {
 }
 
 const SimpleTable = ({ rows, sticky, nowrap }: { rows: string[][]; sticky?: boolean; nowrap?: boolean }) => (
-  <table className="w-full border-collapse text-xs">
+  <table className="w-full border-collapse text-[13px]">
     <tbody>
       {rows.map((row, ri) => (
         <tr key={ri} className={ri === 0 ? cn(sticky && "sticky top-0", "bg-[var(--ai4j-surface-2)]", sticky ? "font-semibold" : "font-medium") : "border-t border-[var(--ai4j-border-subtle)]"}>
@@ -47,7 +47,7 @@ const SimpleTable = ({ rows, sticky, nowrap }: { rows: string[][]; sticky?: bool
 )
 
 const LivePreviewBtn = ({ label, compact, onClick }: { label: string; compact?: boolean; onClick: () => void }) => (
-  <button type="button" onClick={onClick} className={cn("inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] text-xs font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-85", compact ? "px-1.5 py-0.5" : "px-2 py-0.5")}>
+  <button type="button" onClick={onClick} className={cn("inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] text-[13px] font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-85", compact ? "px-1.5 py-0.5" : "px-2 py-0.5")}>
     <Globe className="h-3 w-3" /><span>{label}</span>
   </button>
 )
@@ -71,6 +71,16 @@ export function RightDockDeliverablesTab({
   const [docLoading, setDocLoading] = useState(false)
   const [slideIdx, setSlideIdx] = useState(0)
   const [sheetIdx, setSheetIdx] = useState(0)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+
+  const handleCopyDeliverable = (d: DeliverableItem) => {
+    const text = (docPreview?.content || d.content || d.summary || d.path || d.title || "").trim()
+    if (!text) return
+    void navigator.clipboard?.writeText(text)
+    setCopiedId(d.id)
+    onToast?.(t("chatModern.copied"))
+    window.setTimeout(() => setCopiedId((cur) => (cur === d.id ? null : cur)), 1400)
+  }
 
   useEffect(() => {
     const p = selectedDeliverable?.path?.trim()
@@ -91,14 +101,14 @@ export function RightDockDeliverablesTab({
   }, [client, selectedDeliverable?.id, selectedDeliverable?.path])
 
   const renderPreview = (d: DeliverableItem, meta: ReturnType<typeof resolveArtifactMeta>, rawUrl: string | null, downloadUrl: string | null) => {
-    if (docLoading) return <div className="flex h-40 items-center justify-center gap-2 text-xs text-[var(--ai4j-text-dim)]"><Loader2 className="h-4 w-4 animate-spin" /><span>{t("rightDock.deliverables.parsingPreview")}</span></div>
+    if (docLoading) return <div className="flex h-40 items-center justify-center gap-2 text-[13px] text-[var(--ai4j-text-dim)]"><Loader2 className="h-4 w-4 animate-spin" /><span>{t("rightDock.deliverables.parsingPreview")}</span></div>
     if (docPreview?.kind === "pptx" && docPreview.slides?.length) {
       const slides = docPreview.slides
       const safe = Math.min(slideIdx, slides.length - 1)
       const cur = slides[safe]
       const navCls = "cursor-pointer rounded border border-[var(--ai4j-border-default)] p-1 text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] disabled:opacity-35"
       return (
-        <div className="space-y-2.5 text-xs">
+        <div className="space-y-2.5 text-[13px]">
           <div className="flex items-center justify-between text-[var(--ai4j-text-muted)]">
             <span>{t("rightDock.deliverables.slideCounter", { current: safe + 1, total: slides.length })}</span>
             <div className="flex items-center gap-1">
@@ -147,7 +157,7 @@ export function RightDockDeliverablesTab({
         <div className="space-y-2">
           {sheets.length > 1 && (
             <div className="flex gap-1 overflow-x-auto">
-              {sheets.map((s, si) => <button key={s.name} type="button" onClick={() => setSheetIdx(si)} className={cn("cursor-pointer rounded-md px-2 py-0.5 text-xs", si === safe ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{s.name}</button>)}
+              {sheets.map((s, si) => <button key={s.name} type="button" onClick={() => setSheetIdx(si)} className={cn("cursor-pointer rounded-md px-2 py-0.5 text-[13px]", si === safe ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{s.name}</button>)}
             </div>
           )}
           <div className="max-h-[500px] overflow-auto rounded-lg border border-[var(--ai4j-border-default)]"><SimpleTable rows={sheets[safe].rows} sticky nowrap /></div>
@@ -161,7 +171,7 @@ export function RightDockDeliverablesTab({
       return (
         <div className="flex flex-col items-center gap-2">
           <img src={rawUrl} alt={d.title} onClick={() => onZoomImage?.({ src: rawUrl, name: d.title, path: d.path, downloadUrl: downloadUrl ?? undefined })} className="max-h-[480px] w-auto max-w-full cursor-zoom-in rounded-xl border border-[var(--ai4j-border-default)] object-contain shadow-2xs" />
-          {d.summary && <div className="text-xs text-[var(--ai4j-text-muted)]">{d.summary}</div>}
+          {d.summary && <div className="text-[13px] text-[var(--ai4j-text-muted)]">{d.summary}</div>}
         </div>
       )
     }
@@ -175,10 +185,10 @@ export function RightDockDeliverablesTab({
     if (["ppt", "doc", "sheet"].includes(meta.kind)) {
       return (
         <div className="space-y-3">
-          <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-center text-xs">
+          <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-center text-[13px]">
             <div className={cn("mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-2xl", meta.iconBgClass)}>{meta.icon}</div>
             <div className="font-semibold text-[var(--ai4j-text-primary)]">{d.title}</div>
-            <div className="mt-1 text-[var(--ai4j-text-muted)]">{d.summary || t("rightDock.deliverables.generatedArtifact", { badge: meta.badge })}</div>
+            {d.summary && <div className="mt-1 text-[var(--ai4j-text-muted)]">{d.summary}</div>}
             {downloadUrl && (
               <button type="button" onClick={onDownload(downloadUrl, d.path || d.title)} className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90">
                 <Download className="h-3.5 w-3.5" /><span>{t("rightDock.deliverables.downloadBadgeFile", { badge: meta.badge })}</span>
@@ -203,7 +213,7 @@ export function RightDockDeliverablesTab({
   return (
     <div className="flex h-full flex-col">
       {deliverables.length > 0 && (
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-2.5 py-1.5 text-xs">
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-2.5 py-1.5 text-[13px]">
           {deliverables.map((d) => {
             const dv = normalizeDeliverableItem(d)
             return (
@@ -215,7 +225,7 @@ export function RightDockDeliverablesTab({
           })}
         </div>
       )}
-      <div className="flex-1 overflow-y-auto p-3 text-xs">
+      <div className="flex-1 overflow-y-auto p-3 text-[13px]">
         {sel && selMeta && selView ? (
           <div className="flex flex-col gap-3" data-testid="deliverables-detail-pane" data-availability-scope={selView.availabilityScope}>
             <div className="flex flex-col gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
@@ -230,6 +240,15 @@ export function RightDockDeliverablesTab({
                   {selSize && <div className="mt-1 font-mono tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</div>}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="deliverable-copy-btn"
+                    onClick={() => handleCopyDeliverable(sel)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                  >
+                    {copiedId === sel.id ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                    <span>{t(copiedId === sel.id ? "turnActions.copied" : "turnActions.copy")}</span>
+                  </button>
                   {selView.isShareableUrl && selView.accessibleLocation && (
                     <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
                       <ExternalLink className="h-3 w-3" /><span>{t("rightDock.deliverables.openPublishedLink")}</span>
@@ -269,7 +288,6 @@ export function RightDockDeliverablesTab({
           <div className="flex h-40 flex-col items-center justify-center text-center text-[var(--ai4j-text-dim)]">
             <FileText className="mb-2 h-5 w-5 opacity-50" />
             <div>{t("rightDock.deliverables.emptyTitle")}</div>
-            <div className="mt-1">{t("rightDock.deliverables.emptyHint")}</div>
           </div>
         )}
       </div>

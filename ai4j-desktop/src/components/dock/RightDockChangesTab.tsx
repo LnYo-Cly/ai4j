@@ -34,12 +34,12 @@ export interface RightDockChangesTabProps {
   onMarkAllReviewed: (reviewed: boolean) => void
 }
 
-const ROW_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+const ROW_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 const SearchGroup = ({ title, count, children }: { title: string; count: number; children: ReactNode }) =>
   count === 0 ? null : (
     <div>
-      <div className="mb-1 px-1.5 text-xs font-medium text-[var(--ai4j-text-dim)]">{title}</div>
+      <div className="mb-1 px-1.5 text-[13px] font-medium text-[var(--ai4j-text-dim)]">{title}</div>
       <div className="space-y-0.5">{children}</div>
     </div>
   )
@@ -119,7 +119,7 @@ export function RightDockChangesTab({
       {q ? (
         <div className="space-y-3">
           {looksLikeUrlOrHtml && (
-            <button type="button" onClick={() => onOpenInLivePreview(q)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] px-3 py-2 text-left text-xs font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-90">
+            <button type="button" onClick={() => onOpenInLivePreview(q)} className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] px-3 py-2 text-left text-[13px] font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-90">
               <Globe className="h-4 w-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{t("dock.openInPreview", { target: q })}</span>
               <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
@@ -137,11 +137,11 @@ export function RightDockChangesTab({
           <SearchGroup title={t("rightDock.overview.jobsCount", { count: matchedJobs.length })} count={matchedJobs.length}>
             {matchedJobs.map((j) => <SearchRow key={j.jobId} mono text={j.command} query={q} onClick={() => openJob(j)} icon={<Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />} />)}
           </SearchGroup>
-          {noSearchHits && <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-6 text-center text-xs text-[var(--ai4j-text-dim)]">{t("rightDock.overview.noSearchResults", { query: q })}</div>}
+          {noSearchHits && <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-6 text-center text-[13px] text-[var(--ai4j-text-dim)]">{t("rightDock.overview.noSearchResults", { query: q })}</div>}
         </div>
       ) : (
         <>
-          <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-xs">
+          <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[13px]">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
               <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-[var(--ai4j-text-primary)]">
                 <FileDiff className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
@@ -164,7 +164,6 @@ export function RightDockChangesTab({
             {modifiedFiles.length === 0 ? (
               <div className="flex flex-col items-center px-4 py-8 text-center">
                 <div className="font-medium text-[var(--ai4j-text-secondary)]">{t("dock.noModifiedFiles")}</div>
-                <p className="mt-1 max-w-[260px] leading-relaxed text-[var(--ai4j-text-dim)]">{t("dock.noModifiedHint")}</p>
                 <button type="button" data-testid="dock-empty-browse-files-btn" onClick={() => onSelectTab("files")} className="mt-3.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-1.5 font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
                   <FolderOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
                   <span>{t("dockWave3.browseWorkspaceFiles")}</span>
@@ -207,7 +206,7 @@ export function RightDockChangesTab({
             )}
           </div>
           {activeGoal && (
-            <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-xs text-[var(--ai4j-text-secondary)]">
+            <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[13px] text-[var(--ai4j-text-secondary)]">
               <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
               <span className="min-w-0 flex-1 leading-snug">{activeGoal.title}</span>
             </div>

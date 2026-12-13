@@ -39,6 +39,48 @@ export function estimateTurnHeightPx(turn: ChatTurn): number {
   return Math.min(720, Math.max(112, base))
 }
 
+export function resolveTurnHeightPx(
+  turn: ChatTurn,
+  measuredHeights?: ReadonlyMap<string, number>,
+): number {
+  const measured = measuredHeights?.get(turn.id)
+  return measured && measured > 20 ? measured : estimateTurnHeightPx(turn)
+}
+
+export interface EstimatedTurnOffset {
+  index: number
+  offsetPx: number
+  heightPx: number
+  totalHeightPx: number
+}
+
+export function estimateTurnOffset(
+  turns: ReadonlyArray<ChatTurn>,
+  targetTurnId: string,
+  measuredHeights?: ReadonlyMap<string, number>,
+): EstimatedTurnOffset | null {
+  let targetIndex = -1
+  let targetOffset = 0
+  let targetHeight = 0
+  let running = 0
+  for (let i = 0; i < turns.length; i++) {
+    const h = resolveTurnHeightPx(turns[i], measuredHeights)
+    if (turns[i].id === targetTurnId) {
+      targetIndex = i
+      targetOffset = running
+      targetHeight = h
+    }
+    running += h
+  }
+  if (targetIndex < 0) return null
+  return {
+    index: targetIndex,
+    offsetPx: Math.round(targetOffset),
+    heightPx: Math.round(targetHeight),
+    totalHeightPx: Math.round(running),
+  }
+}
+
 export function computeVirtualTurnWindow(input: VirtualWindowInput): VirtualWindowRange {
   const { turns, measuredHeights } = input
   const count = turns.length
@@ -60,9 +102,7 @@ export function computeVirtualTurnWindow(input: VirtualWindowInput): VirtualWind
   const offsets = new Array<number>(count + 1)
   offsets[0] = 0
   for (let i = 0; i < count; i++) {
-    const turn = turns[i]
-    const measured = measuredHeights.get(turn.id)
-    const h = measured && measured > 20 ? measured : estimateTurnHeightPx(turn)
+    const h = resolveTurnHeightPx(turns[i], measuredHeights)
     heights[i] = h
     offsets[i + 1] = offsets[i] + h
   }

@@ -12,7 +12,7 @@ import type { PendingApproval, PendingQuestion, QueuedPromptItem } from "@/types
 
 type HighRiskConfirm = { approvalId: string; decision: "allow" | "always" }
 type A2uiForward = Pick<React.ComponentProps<typeof A2uiSurfaceRenderer>, "onOpenFile">
-interface ComposerInteractionCardsProps extends A2uiForward {
+export interface ComposerInteractionCardsProps extends A2uiForward {
   queuedPrompts: QueuedPromptItem[]
   queuedTrayExpanded: boolean
   onToggleQueuedTray: () => void

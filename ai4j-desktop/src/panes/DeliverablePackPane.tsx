@@ -1,4 +1,4 @@
-import { CheckCircle2, Download, FileCode, FileText, Loader2, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react"
+import { Check, CheckCircle2, Copy, Download, FileCode, FileText, Loader2, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -74,7 +74,10 @@ export function DeliverablePackPane({
   onToast,
 }: DeliverablePackPaneProps) {
   const { t } = useTranslation()
-  const ha = useMemo(() => injectedHaClient ?? (client ? createNativeHaClient(client) : null), [client, injectedHaClient])
+  const ha = useMemo(
+    () => injectedHaClient ?? (client && typeof (client as { request?: unknown }).request === "function" ? createNativeHaClient(client) : null),
+    [client, injectedHaClient],
+  )
   const active = selectedDeliverable ?? deliverables[0] ?? null
   const activeDeliverableId = active?.id ?? null
   const activeView = active ? normalizeDeliverableItem(active) : null
@@ -99,6 +102,7 @@ export function DeliverablePackPane({
   const [verifyErrorByDeliverableId, setVerifyErrorByDeliverableId] = useState<Record<string, string | null>>({})
   const [verifyingDeliverableId, setVerifyingDeliverableId] = useState<string | null>(null)
   const [issuingDeliverableId, setIssuingDeliverableId] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
 
   const matchedCertificate = useMemo(() => {
     if (!active) return null
@@ -206,6 +210,16 @@ export function DeliverablePackPane({
     }
   }
 
+  const handleCopyDeliverable = () => {
+    if (!active) return
+    const text = (resolvedTextContent || active.path || active.title || "").trim()
+    if (!text) return
+    void navigator.clipboard?.writeText(text)
+    setCopiedId(active.id)
+    onToast?.(t("chatModern.copied"))
+    window.setTimeout(() => setCopiedId((cur) => (cur === active.id ? null : cur)), 1400)
+  }
+
   const handleExportOfflineHtml = () => {
     if (!active) return
     const html = buildOfflineDeliverableHtml({
@@ -277,6 +291,10 @@ export function DeliverablePackPane({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="outline" data-testid="deliverable-copy-btn" onClick={handleCopyDeliverable}>
+                {copiedId === active.id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{t(copiedId === active.id ? "turnActions.copied" : "turnActions.copy")}</span>
+              </Button>
               <Button size="sm" variant="outline" data-testid="deliverable-export-offline-html" onClick={handleExportOfflineHtml}>
                 <Download className="h-3.5 w-3.5" />
                 <span>{t("ade.exportOfflineHtml")}</span>

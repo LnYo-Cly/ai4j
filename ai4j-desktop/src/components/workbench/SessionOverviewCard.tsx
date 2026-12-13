@@ -29,15 +29,15 @@ export interface SessionOverviewCardProps {
 }
 
 type SectionKey = "workers" | "jobs" | "deliverables" | "files" | "tasks" | "skills"
-const ROW_CLS = "ai4j-interactive flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.99]"
-const QUICK_CLS = "ai4j-interactive flex cursor-pointer flex-col gap-1 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 text-left text-xs hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] active:scale-[0.985]"
-const PENDING_CLS = "ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-xs hover:bg-[var(--ai4j-surface-0)]"
+const ROW_CLS = "ai4j-interactive flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.99]"
+const QUICK_CLS = "ai4j-interactive flex cursor-pointer flex-col gap-1 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 text-left text-[13px] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] active:scale-[0.985]"
+const PENDING_CLS = "ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[13px] hover:bg-[var(--ai4j-surface-0)]"
 
 function SectionBlock({ testId, title, count, extra, open, onToggle, children }: { testId: string; title: string; count: number; extra?: React.ReactNode; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   return (
     <section data-testid={testId} className="border-t border-[var(--ai4j-border-subtle)] pt-2">
       <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
-        <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-xs font-semibold text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]">
+        <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] font-semibold text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]">
           <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-90")} />
           <span className="truncate">{title}</span><span className="font-mono font-normal tabular-nums text-[var(--ai4j-text-dim)]">{count}</span>
         </button>
@@ -98,11 +98,11 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
         <span className="text-[13px] font-semibold tracking-tight">{t("overviewPanel.title")}</span>
         <div className="flex items-center gap-1">
-          <button type="button" onClick={() => jump("changes")} className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]">{t("overviewPanel.openSidePanel")}</button>
+          <button type="button" onClick={() => jump("changes")} className="cursor-pointer rounded-md px-1.5 py-0.5 text-[13px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]">{t("overviewPanel.openSidePanel")}</button>
           {p.mobileSheet && p.onClose && <button type="button" data-testid="mobile-overview-close" onClick={p.onClose} aria-label={t("common.close")} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><X className="h-4 w-4" /></button>}
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-xs">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-[13px]">
         {pendingCount > 0 && (
           <section data-testid="overview-pending-section" className="rounded-xl border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/70 p-2.5">
             <div className="flex items-center justify-between gap-2">
