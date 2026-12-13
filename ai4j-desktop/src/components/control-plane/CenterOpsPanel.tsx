@@ -240,8 +240,9 @@ export function CenterOpsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProfile.id])
   const activeSseProjectId = (currentScopeFilter || boundScope || "").trim() || undefined
+  const isCenterDisconnected = activeConnectivity === "disconnected"
   useEffect(() => {
-    if (!state.principal || !client.getAccessToken() || activeConnectivity === "disconnected") return
+    if (!state.principal || !client.getAccessToken() || isCenterDisconnected) return
     const handle = client.subscribeEvents({
       projectId: activeSseProjectId,
       tenantId: state.principal.tenantId,
@@ -256,7 +257,7 @@ export function CenterOpsPanel({
     })
     return () => handle.close()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, state.principal?.principalId, state.principal?.tenantId, activeConnectivity, activeSseProjectId])
+  }, [client, state.principal?.principalId, state.principal?.tenantId, isCenterDisconnected, activeSseProjectId])
 
   const runAction = async <T,>(key: string, entityId: string | null, fn: () => Promise<T>, toastMsg?: (res: T) => string, reload = false): Promise<T | null> => {
     patchUi({ busyAction: key })
@@ -361,7 +362,7 @@ export function CenterOpsPanel({
   const blockerTree = useMemo(() => buildWorkBlockerTree(scoped.works, scoped.tasks, scoped.execs, scoped.agenda), [scoped])
   const selectedTask = useMemo(() => (currentSelectedTaskId ? scoped.tasks.find((i) => i.taskId === currentSelectedTaskId) : null) ?? scoped.tasks[0] ?? null, [currentSelectedTaskId, scoped.tasks])
   const selectedTaskExecs = useMemo(() => (selectedTask ? scoped.execs.filter((e) => e.taskId === selectedTask.taskId) : []), [selectedTask, scoped.execs])
-  const effectiveSseStatus = activeConnectivity === "disconnected" ? "disconnected" : state.sseStatus
+  const effectiveSseStatus = isCenterDisconnected ? "disconnected" : state.sseStatus
   const sseDot = effectiveSseStatus === "connected" ? "bg-[var(--radix-green-9)]" : effectiveSseStatus === "reconnecting" || effectiveSseStatus === "connecting" ? "bg-[var(--radix-amber-9)]" : "bg-[var(--radix-gray-8)]"
   const showingPublicBoard = Boolean(!state.principal && ui.publicBoard?.enabled && !ui.showAuthShell)
   const activeAccessRevoked = accessRevokedByScope[activeScopeKey] ?? null
