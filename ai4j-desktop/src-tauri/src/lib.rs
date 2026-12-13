@@ -18,6 +18,7 @@ mod standalone_service;
 mod updater;
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
+static QUIT_CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn mark_quitting() {
     QUITTING.store(true, Ordering::SeqCst);
@@ -39,6 +40,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const HEALTH_POLL_TIMEOUT: Duration = Duration::from_secs(20);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(150);
+const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
+const SHUTDOWN_POLL_TIMEOUT: Duration = Duration::from_secs(4);
+const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(100);
+const CHILD_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,7 +179,11 @@ impl DaemonProcessState {
                             lock.port,
                             &active_token,
                         );
-                        std::thread::sleep(Duration::from_millis(600));
+                        let _ = wait_for_daemon_shutdown(
+                            Some(lock.pid),
+                            lock.port,
+                            SHUTDOWN_POLL_TIMEOUT,
+                        );
                     } else {
                         if let Ok(mut guard) = self.inner.lock() {
                             guard.child = None;
@@ -223,7 +232,7 @@ impl DaemonProcessState {
         let workspace_dir = resolve_default_workspace().map(normalize_windows_path);
 
         let mut cmd = Command::new(&java_path);
-        apply_optimal_jvm_flags(&mut cmd, java_major_version, &jar_path);
+        apply_optimal_jvm_flags(&mut cmd, java_major_version, &jar_path, bundled_jre);
         // SECURITY MANDATE (T25): Never pass `--no-auth`. Always pass `--token-file` and `--lock-file`.
         let launch_args = standalone_service::build_daemon_launch_args(
             mode,
@@ -347,31 +356,134 @@ impl DaemonProcessState {
     }
 
     pub fn restart(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
-        if self.lifecycle_mode() == standalone_service::HostLifecycleMode::StandaloneLocalService {
+        let (has_managed_child, old_port, old_token, old_lock_path) = {
             if let Ok(guard) = self.inner.lock() {
-                if guard.port > 0 {
-                    if let Some(tok) = guard.auth_token.as_deref() {
-                        let _ = standalone_service::request_graceful_shutdown_for_upgrade(
-                            guard.port, tok,
-                        );
+                let tok = guard.auth_token.clone().or_else(|| {
+                    guard
+                        .token_path
+                        .as_deref()
+                        .and_then(|p| standalone_service::read_token_file(Path::new(p)))
+                });
+                (
+                    guard.child.is_some(),
+                    guard.port,
+                    tok,
+                    guard.lock_path.clone(),
+                )
+            } else {
+                (false, 0, None, None)
+            }
+        };
+
+        if has_managed_child {
+            // Stop the currently running managed child regardless of whether the configured
+            // lifecycle mode was just switched to StandaloneLocalService.
+            self.stop_managed_child();
+            if old_port > 0 {
+                let _ = wait_for_daemon_shutdown(None, old_port, SHUTDOWN_POLL_TIMEOUT);
+            }
+        } else {
+            let mut target_port = old_port;
+            let mut target_token = old_token;
+            let mut target_pid = old_lock_path
+                .as_deref()
+                .and_then(|lp| standalone_service::read_lock_file(Path::new(lp)).ok().flatten())
+                .filter(|lock| target_port == 0 || lock.port == target_port)
+                .map(|lock| lock.pid);
+
+            if target_port == 0
+                && self.lifecycle_mode()
+                    == standalone_service::HostLifecycleMode::StandaloneLocalService
+            {
+                if let Ok(ai4j_dir) = standalone_service::default_ai4j_dir() {
+                    let lock_path = standalone_service::lock_file_path(&ai4j_dir);
+                    if let Ok(Some(lock)) = standalone_service::read_lock_file(&lock_path) {
+                        if standalone_service::is_pid_alive(lock.pid) {
+                            target_port = lock.port;
+                            target_pid = Some(lock.pid);
+                            if target_token.is_none() {
+                                let tok_path = if lock.token_path.trim().is_empty() {
+                                    standalone_service::token_file_path(&ai4j_dir)
+                                } else {
+                                    PathBuf::from(lock.token_path.trim())
+                                };
+                                target_token = standalone_service::read_token_file(&tok_path);
+                            }
+                        }
                     }
                 }
             }
-            std::thread::sleep(Duration::from_millis(400));
-        } else {
-            self.stop_managed_child();
+
+            if target_port > 0 {
+                if let Some(tok) = target_token.as_deref().filter(|t| !t.trim().is_empty()) {
+                    let _ = standalone_service::request_graceful_shutdown_for_upgrade(
+                        target_port,
+                        tok,
+                    );
+                }
+                let _ = wait_for_daemon_shutdown(target_pid, target_port, SHUTDOWN_POLL_TIMEOUT);
+            }
+
+            if let Ok(mut guard) = self.inner.lock() {
+                guard.ready = false;
+                guard.detached = false;
+                guard.port = 0;
+            }
         }
         self.start(app)
     }
 
     /// Terminate only a desktop-managed child process.
+    /// Attempts a short-timeout graceful `POST /shutdown` first so SQLite, lockfiles,
+    /// and MCP child processes flush cleanly before falling back to `child.kill()`.
     pub fn stop_managed_child(&self) {
-        if let Ok(mut guard) = self.inner.lock() {
+        let (child_opt, port, token) = {
+            let Ok(mut guard) = self.inner.lock() else {
+                return;
+            };
             guard.ready = false;
-            if let Some(mut child) = guard.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
+            let child = guard.child.take();
+            let port = guard.port;
+            let token = guard.auth_token.clone().or_else(|| {
+                guard
+                    .token_path
+                    .as_deref()
+                    .and_then(|p| standalone_service::read_token_file(Path::new(p)))
+            });
+            (child, port, token)
+        };
+
+        let Some(mut child) = child_opt else {
+            return;
+        };
+
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+
+        if port > 0 {
+            if let Some(tok) = token.as_deref().filter(|t| !t.trim().is_empty()) {
+                let shutdown_sent = standalone_service::request_graceful_shutdown_with_timeout(
+                    port,
+                    tok,
+                    Duration::from_millis(600),
+                )
+                .unwrap_or(false);
+                if shutdown_sent {
+                    let deadline = Instant::now() + GRACEFUL_SHUTDOWN_TIMEOUT;
+                    while Instant::now() < deadline {
+                        if matches!(child.try_wait(), Ok(Some(_))) {
+                            return;
+                        }
+                        std::thread::sleep(CHILD_EXIT_POLL_INTERVAL);
+                    }
+                }
             }
+        }
+
+        if !matches!(child.try_wait(), Ok(Some(_))) {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 
@@ -520,6 +632,27 @@ fn wait_for_detached_health(pid: u32, port: u16, timeout: Duration) -> bool {
     false
 }
 
+fn is_loopback_port_available(port: u16) -> bool {
+    port == 0 || TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn wait_for_daemon_shutdown(pid: Option<u32>, port: u16, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let pid_exited = pid
+            .map(|p| !standalone_service::is_pid_alive(p))
+            .unwrap_or(true);
+        let port_released = is_loopback_port_available(port);
+        if pid_exited && port_released {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(SHUTDOWN_POLL_INTERVAL);
+    }
+}
+
 fn pick_standalone_port() -> Result<u16, String> {
     if let Ok(raw) = env::var("AI4J_DAEMON_PORT") {
         let trimmed = raw.trim();
@@ -657,44 +790,82 @@ fn parse_java_major(raw: &str) -> Option<u32> {
         .and_then(|s| s.parse::<u32>().ok())
 }
 
-/// Configure JVM performance flags tuned for the detected runtime generation:
+/// Collect JVM performance flags tuned for the detected runtime generation:
 /// - JDK 25+ LTS: G1GC (default, preserving CompressedOops for lean desktop RAM) +
 ///   Compact Object Headers (JEP 519) + periodic idle heap uncommit (JEP 346) +
 ///   native access for JLine + Leyden AOT Cache (JEP 483/514/515, full AOT-linked classes)
-///   when `ai4j-cli.aot` exists.
+///   strictly when `bundled_jre == true` (unless `AI4J_AOT_CACHE` is explicitly set).
 /// - JDK 21-24: G1GC with periodic idle heap uncommit.
-fn apply_optimal_jvm_flags(cmd: &mut Command, java_major: Option<u32>, jar_path: &Path) {
-    cmd.arg("-Dfile.encoding=UTF-8");
+fn collect_optimal_jvm_flags_with_overrides(
+    java_major: Option<u32>,
+    jar_path: &Path,
+    bundled_jre: bool,
+    explicit_aot_cache: Option<&str>,
+    extra_jvm_opts: Option<&str>,
+) -> Vec<String> {
+    let mut flags = vec!["-Dfile.encoding=UTF-8".to_string()];
 
     if let Some(major) = java_major {
         if major >= 25 {
-            cmd.arg("-XX:+UseCompactObjectHeaders")
-                .arg("-XX:G1PeriodicGCInterval=60000")
-                .arg("--enable-native-access=ALL-UNNAMED");
+            flags.push("-XX:+UseCompactObjectHeaders".to_string());
+            flags.push("-XX:G1PeriodicGCInterval=60000".to_string());
+            flags.push("--enable-native-access=ALL-UNNAMED".to_string());
 
-            let aot_cache = env::var("AI4J_AOT_CACHE")
-                .ok()
-                .map(|v| PathBuf::from(v.trim()))
-                .filter(|p| p.is_file())
-                .or_else(|| {
-                    jar_path
-                        .parent()
-                        .map(|dir| dir.join("ai4j-cli.aot"))
-                        .filter(|p| p.is_file())
-                });
-            if let Some(cache_path) = aot_cache {
+            let explicit_cache = explicit_aot_cache
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .filter(|p| p.is_file());
+            let bundled_cache = if bundled_jre {
+                jar_path
+                    .parent()
+                    .map(|dir| dir.join("ai4j-cli.aot"))
+                    .filter(|p| p.is_file())
+            } else {
+                None
+            };
+            if let Some(cache_path) = explicit_cache.or(bundled_cache) {
                 let normalized = normalize_windows_path(cache_path);
-                cmd.arg(format!("-XX:AOTCache={}", normalized.display()));
+                flags.push(format!("-XX:AOTCache={}", normalized.display()));
             }
         } else if major >= 21 {
-            cmd.arg("-XX:G1PeriodicGCInterval=60000");
+            flags.push("-XX:G1PeriodicGCInterval=60000".to_string());
         }
     }
 
-    if let Ok(extra_opts) = env::var("AI4J_JVM_OPTS") {
+    if let Some(extra_opts) = extra_jvm_opts {
         for opt in extra_opts.split_whitespace() {
-            cmd.arg(opt);
+            flags.push(opt.to_string());
         }
+    }
+
+    flags
+}
+
+fn collect_optimal_jvm_flags(
+    java_major: Option<u32>,
+    jar_path: &Path,
+    bundled_jre: bool,
+) -> Vec<String> {
+    let explicit_aot = env::var("AI4J_AOT_CACHE").ok();
+    let extra_opts = env::var("AI4J_JVM_OPTS").ok();
+    collect_optimal_jvm_flags_with_overrides(
+        java_major,
+        jar_path,
+        bundled_jre,
+        explicit_aot.as_deref(),
+        extra_opts.as_deref(),
+    )
+}
+
+fn apply_optimal_jvm_flags(
+    cmd: &mut Command,
+    java_major: Option<u32>,
+    jar_path: &Path,
+    bundled_jre: bool,
+) {
+    for flag in collect_optimal_jvm_flags(java_major, jar_path, bundled_jre) {
+        cmd.arg(flag);
     }
 }
 
@@ -1026,23 +1197,20 @@ fn build_service_descriptor_spec(
     app: &AppHandle,
     ai4j_dir: &Path,
 ) -> standalone_service::ServiceDescriptorSpec {
-    let java_path = resolve_java_binary(app)
-        .map(|(p, _)| normalize_windows_path(p).to_string_lossy().to_string())
-        .unwrap_or_else(|| java_executable_name().to_string());
-    let jar_path = resolve_cli_jar(app)
-        .map(|p| normalize_windows_path(p).to_string_lossy().to_string())
-        .unwrap_or_else(|| {
-            ai4j_dir
-                .join("runtime")
-                .join("ai4j-cli.jar")
-                .to_string_lossy()
-                .to_string()
-        });
+    let (java_path_buf, bundled_jre) = resolve_java_binary(app)
+        .map(|(p, bundled)| (normalize_windows_path(p), bundled))
+        .unwrap_or_else(|| (PathBuf::from(java_executable_name()), false));
+    let jar_path_buf = resolve_cli_jar(app)
+        .map(normalize_windows_path)
+        .unwrap_or_else(|| ai4j_dir.join("runtime").join("ai4j-cli.jar"));
+    let java_major = detect_java_major_version(&java_path_buf);
+    let jvm_args = collect_optimal_jvm_flags(java_major, &jar_path_buf, bundled_jre);
     let workspace_dir = resolve_default_workspace()
         .map(|p| normalize_windows_path(p).to_string_lossy().to_string());
     standalone_service::ServiceDescriptorSpec {
-        java_path,
-        jar_path,
+        java_path: java_path_buf.to_string_lossy().to_string(),
+        jar_path: jar_path_buf.to_string_lossy().to_string(),
+        jvm_args,
         workspace_dir,
         host: "127.0.0.1".to_string(),
         port: standalone_service::DEFAULT_STANDALONE_PORT,
@@ -1102,9 +1270,8 @@ fn set_host_lifecycle_mode(
     get_host_lifecycle_mode(app, state)
 }
 
-#[tauri::command]
-fn get_quit_impact_summary(
-    state: State<'_, DaemonProcessState>,
+fn compute_quit_impact_summary(
+    state: &DaemonProcessState,
 ) -> standalone_service::QuitImpactSummary {
     let info = state.info();
     let (active_run_count, impacted_schedules) = if info.running && info.port > 0 {
@@ -1126,6 +1293,24 @@ fn get_quit_impact_summary(
         active_run_count,
         impacted_schedules,
     )
+}
+
+fn should_prompt_quit_impact(
+    summary: &standalone_service::QuitImpactSummary,
+    has_main_window: bool,
+) -> bool {
+    has_main_window
+        && summary.will_kill_daemon
+        && (summary.active_run_count > 0
+            || summary.enabled_schedule_count > 0
+            || summary.recommended_action == "hide_to_tray")
+}
+
+#[tauri::command]
+fn get_quit_impact_summary(
+    state: State<'_, DaemonProcessState>,
+) -> standalone_service::QuitImpactSummary {
+    compute_quit_impact_summary(&state)
 }
 
 #[tauri::command]
@@ -1395,11 +1580,37 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = app.emit("studio://check-update", ());
             }
             "quit" => {
-                mark_quitting();
-                if let Some(state) = app.try_state::<DaemonProcessState>() {
-                    state.stop_for_desktop_exit();
+                if is_quitting() || QUIT_CHECK_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+                    return;
                 }
-                app.exit(0);
+                let app_handle = app.clone();
+                std::thread::spawn(move || {
+                    struct QuitCheckResetGuard;
+                    impl Drop for QuitCheckResetGuard {
+                        fn drop(&mut self) {
+                            QUIT_CHECK_IN_FLIGHT.store(false, Ordering::SeqCst);
+                        }
+                    }
+                    let _reset = QuitCheckResetGuard;
+
+                    let has_main_window = app_handle.get_webview_window("main").is_some();
+                    if let Some(state) = app_handle.try_state::<DaemonProcessState>() {
+                        let info = state.info();
+                        if has_main_window && info.running && !info.detached {
+                            let summary = compute_quit_impact_summary(&state);
+                            if should_prompt_quit_impact(&summary, has_main_window) {
+                                focus_main_window(&app_handle);
+                                let _ = app_handle.emit("studio://request-quit", &summary);
+                                return;
+                            }
+                        }
+                        mark_quitting();
+                        state.stop_for_desktop_exit();
+                    } else {
+                        mark_quitting();
+                    }
+                    app_handle.exit(0);
+                });
             }
             _ => {}
         })
@@ -1661,5 +1872,220 @@ mod tests {
         assert_eq!(auth.port, 18123);
         assert_eq!(auth.auth_mode, "tauri");
         assert_eq!(auth.auth_token.as_deref(), Some("tauri-ipc-secret-token-123"));
+    }
+
+    #[test]
+    fn apply_optimal_jvm_flags_gates_aot_cache_on_bundled_jre_unless_env_explicit() {
+        let dir = env::temp_dir().join(format!("ai4j-aot-gating-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        let jar = dir.join("ai4j-cli.jar");
+        let bundled_aot = dir.join("ai4j-cli.aot");
+        let explicit_aot = dir.join("custom.aot");
+        std::fs::write(&jar, b"jar").expect("write jar");
+        std::fs::write(&bundled_aot, b"aot").expect("write bundled aot");
+        std::fs::write(&explicit_aot, b"explicit").expect("write explicit aot");
+
+        // 1. Bundled JDK 25 uses sibling ai4j-cli.aot via apply_optimal_jvm_flags
+        let mut bundled_cmd = Command::new("java");
+        apply_optimal_jvm_flags(&mut bundled_cmd, Some(25), &jar, true);
+        let bundled_args: Vec<String> = bundled_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(bundled_args.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+        assert!(bundled_args.contains(&"-XX:G1PeriodicGCInterval=60000".to_string()));
+        assert!(bundled_args.contains(&"--enable-native-access=ALL-UNNAMED".to_string()));
+        if env::var("AI4J_AOT_CACHE").is_err() {
+            assert!(
+                bundled_args
+                    .iter()
+                    .any(|a| a == &format!("-XX:AOTCache={}", normalize_windows_path(bundled_aot.clone()).display())),
+                "bundled JDK 25 must pass sibling -XX:AOTCache: {:?}",
+                bundled_args
+            );
+        }
+
+        // 2. System JDK 25 (bundled_jre = false) must NOT pass sibling ai4j-cli.aot
+        let mut system_cmd = Command::new("java");
+        apply_optimal_jvm_flags(&mut system_cmd, Some(25), &jar, false);
+        let system_args: Vec<String> = system_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(system_args.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+        if env::var("AI4J_AOT_CACHE").is_err() {
+            assert!(
+                !system_args.iter().any(|a| a.starts_with("-XX:AOTCache=")),
+                "system JDK 25 must NOT pass bundled -XX:AOTCache: {:?}",
+                system_args
+            );
+        }
+
+        // 3. Explicit AI4J_AOT_CACHE override works even when bundled_jre == false
+        let explicit_str = explicit_aot.to_string_lossy().to_string();
+        let override_args = collect_optimal_jvm_flags_with_overrides(
+            Some(25),
+            &jar,
+            false,
+            Some(&explicit_str),
+            None,
+        );
+        assert!(
+            override_args.iter().any(|a| {
+                a == &format!(
+                    "-XX:AOTCache={}",
+                    normalize_windows_path(explicit_aot.clone()).display()
+                )
+            }),
+            "explicit AI4J_AOT_CACHE must override bundled_jre gate: {:?}",
+            override_args
+        );
+
+        // 4. System JDK 25 with no explicit override omits -XX:AOTCache deterministically
+        let no_override_sys =
+            collect_optimal_jvm_flags_with_overrides(Some(25), &jar, false, None, None);
+        assert!(
+            !no_override_sys.iter().any(|a| a.starts_with("-XX:AOTCache=")),
+            "system JDK 25 without override must omit -XX:AOTCache: {:?}",
+            no_override_sys
+        );
+
+        // 5. JDK 21 never passes JDK 25 flags or AOTCache
+        let jdk21_args = collect_optimal_jvm_flags_with_overrides(Some(21), &jar, true, None, None);
+        assert!(jdk21_args.contains(&"-XX:G1PeriodicGCInterval=60000".to_string()));
+        assert!(!jdk21_args.contains(&"-XX:+UseCompactObjectHeaders".to_string()));
+        assert!(!jdk21_args.iter().any(|a| a.starts_with("-XX:AOTCache=")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_managed_child_sends_graceful_shutdown_before_kill() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock daemon");
+        let port = listener.local_addr().expect("addr").port();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"shutdown\":true}",
+                );
+                let _ = tx.send(req);
+            }
+        });
+
+        #[cfg(target_os = "windows")]
+        let child = {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "ping -n 3 127.0.0.1 >nul"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            cmd.spawn().expect("spawn short managed child")
+        };
+        #[cfg(not(target_os = "windows"))]
+        let child = Command::new("sleep")
+            .arg("2")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn short managed child");
+        let child_pid = child.id();
+
+        let state = DaemonProcessState::new();
+        {
+            let mut guard = state.inner.lock().expect("lock");
+            guard.child = Some(child);
+            guard.port = port;
+            guard.ready = true;
+            guard.detached = false;
+            guard.auth_token = Some("graceful-shutdown-secret".to_string());
+        }
+
+        state.stop_managed_child();
+        let _ = server.join();
+
+        let req = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("expected POST /shutdown before kill");
+        assert!(req.starts_with("POST /shutdown HTTP/1.1"), "unexpected request: {}", req);
+        assert!(
+            req.contains("Authorization: Bearer graceful-shutdown-secret"),
+            "missing bearer token: {}",
+            req
+        );
+        assert!(!standalone_service::is_pid_alive(child_pid));
+    }
+
+    #[test]
+    fn wait_for_daemon_shutdown_polls_until_port_releases() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind temp listener");
+        let port = listener.local_addr().expect("addr").port();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(listener);
+        });
+
+        let start = Instant::now();
+        let released = wait_for_daemon_shutdown(None, port, Duration::from_secs(3));
+        let elapsed = start.elapsed();
+        let _ = releaser.join();
+
+        assert!(released, "expected port release before timeout");
+        assert!(
+            elapsed >= Duration::from_millis(150) && elapsed < Duration::from_secs(2),
+            "expected bounded poll after port release, took {:?}",
+            elapsed
+        );
+    }
+
+    #[test]
+    fn should_prompt_quit_impact_guards_active_runs_and_schedules() {
+        let sched = standalone_service::ImpactedScheduleSummary {
+            id: "s-1".to_string(),
+            name: "Nightly audit".to_string(),
+            active_run: false,
+            next_run_at: None,
+            host_location: "desktop_managed".to_string(),
+        };
+
+        let with_runs = standalone_service::build_quit_impact_summary(
+            standalone_service::HostLifecycleMode::DesktopManaged,
+            true,
+            1,
+            vec![],
+        );
+        assert!(should_prompt_quit_impact(&with_runs, true));
+        assert!(!should_prompt_quit_impact(&with_runs, false));
+
+        let with_schedules = standalone_service::build_quit_impact_summary(
+            standalone_service::HostLifecycleMode::DesktopManaged,
+            true,
+            0,
+            vec![sched.clone()],
+        );
+        assert!(should_prompt_quit_impact(&with_schedules, true));
+
+        let idle_managed = standalone_service::build_quit_impact_summary(
+            standalone_service::HostLifecycleMode::DesktopManaged,
+            true,
+            0,
+            vec![],
+        );
+        assert!(!should_prompt_quit_impact(&idle_managed, true));
+
+        let standalone_active = standalone_service::build_quit_impact_summary(
+            standalone_service::HostLifecycleMode::StandaloneLocalService,
+            true,
+            2,
+            vec![sched],
+        );
+        assert!(!should_prompt_quit_impact(&standalone_active, true));
     }
 }

@@ -165,8 +165,89 @@ if (( COPY_CLI_JAR == 1 )); then
   echo "==> Copied CLI JAR -> ${TARGET_JAR} (${JAR_SIZE_MB} MB)"
 fi
 
+align_file_mtime_even_second_utc() {
+  local target_file="$1"
+  local required="${2:-0}"
+  if [[ ! -f "${target_file}" ]]; then
+    if (( required == 1 )); then
+      echo "ERROR: Required file missing for even-second UTC mtime alignment: ${target_file}" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  if [[ ! -w "${target_file}" ]]; then
+    if (( required == 1 )); then
+      echo "ERROR: Required file is not writable for even-second UTC mtime alignment: ${target_file}" >&2
+      exit 1
+    fi
+    return 0
+  fi
+
+  local py_bin=""
+  if command -v python3 >/dev/null 2>&1; then
+    py_bin="python3"
+  elif command -v python >/dev/null 2>&1; then
+    py_bin="python"
+  fi
+
+  if [[ -n "${py_bin}" ]]; then
+    "${py_bin}" - "${target_file}" <<'PY'
+import os
+import sys
+
+p = sys.argv[1]
+st = os.stat(p)
+even = int(st.st_mtime) - (int(st.st_mtime) % 2)
+even_ns = even * 1_000_000_000
+os.utime(p, ns=(even_ns, even_ns))
+st2 = os.stat(p)
+if st2.st_mtime_ns != even_ns or (int(st2.st_mtime) % 2) != 0:
+    sys.stderr.write(
+        f"ERROR: Even-second UTC mtime alignment failed for {p} (st_mtime_ns={st2.st_mtime_ns})\n"
+    )
+    sys.exit(1)
+PY
+    return 0
+  fi
+
+  # Portable fallback when python3/python is unavailable (GNU stat/date on Linux, BSD stat/date on macOS).
+  local mtime_sec=""
+  if mtime_sec="$(stat -c %Y "${target_file}" 2>/dev/null)"; then
+    :
+  elif mtime_sec="$(stat -f %m "${target_file}" 2>/dev/null)"; then
+    :
+  else
+    echo "ERROR: Neither python3/python nor stat is available to align mtime of ${target_file}" >&2
+    exit 1
+  fi
+
+  local even_sec=$(( mtime_sec - (mtime_sec % 2) ))
+  local stamp=""
+  if stamp="$(TZ=UTC date -d "@${even_sec}" '+%Y%m%d%H%M.%S' 2>/dev/null)"; then
+    TZ=UTC touch -t "${stamp}" "${target_file}"
+  elif stamp="$(TZ=UTC date -r "${even_sec}" '+%Y%m%d%H%M.%S' 2>/dev/null)"; then
+    TZ=UTC touch -t "${stamp}" "${target_file}"
+  else
+    echo "ERROR: Could not format even-second UTC timestamp for touch fallback on ${target_file}" >&2
+    exit 1
+  fi
+
+  local verify_sec=""
+  if verify_sec="$(stat -c %Y "${target_file}" 2>/dev/null)"; then
+    :
+  else
+    verify_sec="$(stat -f %m "${target_file}")"
+  fi
+  if (( verify_sec % 2 != 0 )); then
+    echo "ERROR: Even-second UTC mtime alignment failed for ${target_file} (mtime=${verify_sec})" >&2
+    exit 1
+  fi
+}
+
 if (( BUILD_AOT_CACHE == 1 )); then
-  RUNTIME_DIR="$(dirname "${OUTPUT_DIR}")"
+  ABS_OUTPUT_DIR="$(cd "${OUTPUT_DIR}" && pwd)"
+  RUNTIME_DIR="$(dirname "${ABS_OUTPUT_DIR}")"
+  JAVA_BIN="${ABS_OUTPUT_DIR}/bin/java"
   RUNTIME_JAR="${RUNTIME_DIR}/ai4j-cli.jar"
   AOT_CACHE_FILE="${RUNTIME_DIR}/ai4j-cli.aot"
   if (( JDK_MAJOR < 25 )); then
@@ -174,20 +255,34 @@ if (( BUILD_AOT_CACHE == 1 )); then
   elif [[ ! -f "${RUNTIME_JAR}" ]]; then
     echo "==> Skipping AOT cache generation (${RUNTIME_JAR} not found)."
   else
+    # Snap JAR and modules image timestamps to exact even UTC seconds (.000000000Z)
+    # so archive/installer timestamp truncation (tar/cpio/HFS+/ZIP/DOS 2s) never invalidates AOT.
+    align_file_mtime_even_second_utc "${RUNTIME_JAR}" 1
+    for extra_jar in "${RUNTIME_DIR}"/*.jar; do
+      if [[ -f "${extra_jar}" && "${extra_jar}" != "${RUNTIME_JAR}" ]]; then
+        align_file_mtime_even_second_utc "${extra_jar}" 0
+      fi
+    done
+    align_file_mtime_even_second_utc "${ABS_OUTPUT_DIR}/lib/modules" 0
+    echo "==> Aligned mtime to even UTC second: ${RUNTIME_JAR}"
+
     echo "==> Generating JDK ${JDK_MAJOR} Leyden AOT startup cache -> ${AOT_CACHE_FILE}"
     rm -f "${AOT_CACHE_FILE}"
     WARMUP_WS="$(mktemp -d)"
     trap 'rm -rf "${WARMUP_WS}"' EXIT
-    "${OUTPUT_DIR}/bin/java" \
-      -Dfile.encoding=UTF-8 \
-      -XX:+UseCompactObjectHeaders \
-      -XX:G1PeriodicGCInterval=60000 \
-      --enable-native-access=ALL-UNNAMED \
-      "-XX:AOTCacheOutput=${AOT_CACHE_FILE}" \
-      -jar "${RUNTIME_JAR}" \
-      serve --host 127.0.0.1 --port 0 --no-auth --no-daemon-file --no-session --workspace "${WARMUP_WS}" --warmup-exit >/dev/null
-    rm -rf "${WARMUP_WS}"
-    trap - EXIT
+    # Keep an explicit directory prefix on -jar (${RUNTIME_JAR}) so HotSpot JDK 25 computes
+    # a non-empty dumptime Longest Common Prefix and relocates cleanly to any install path.
+    (
+      cd "${RUNTIME_DIR}"
+      "${JAVA_BIN}" \
+        -Dfile.encoding=UTF-8 \
+        -XX:+UseCompactObjectHeaders \
+        -XX:G1PeriodicGCInterval=60000 \
+        --enable-native-access=ALL-UNNAMED \
+        "-XX:AOTCacheOutput=${AOT_CACHE_FILE}" \
+        -jar "${RUNTIME_JAR}" \
+        serve --host 127.0.0.1 --port 0 --no-auth --no-daemon-file --no-session --workspace "${WARMUP_WS}" --warmup-exit >/dev/null
+    )
     if [[ ! -f "${AOT_CACHE_FILE}" ]]; then
       echo "ERROR: AOT cache file ${AOT_CACHE_FILE} was not generated." >&2
       exit 1
@@ -195,6 +290,34 @@ if (( BUILD_AOT_CACHE == 1 )); then
     AOT_SIZE_KB="$(du -sk "${AOT_CACHE_FILE}" | awk '{print $1}')"
     AOT_SIZE_MB="$(awk "BEGIN {printf \"%.2f\", ${AOT_SIZE_KB} / 1024}")"
     echo "==> Generated AOT cache: ${AOT_CACHE_FILE} (${AOT_SIZE_MB} MB)"
+
+    # Verify from an external working directory that AOT cache maps with zero [error][aot] lines.
+    echo "==> Smoke-checking AOT cache load -> ${AOT_CACHE_FILE}"
+    SMOKE_OUTPUT=""
+    if ! SMOKE_OUTPUT="$(
+      cd "${WARMUP_WS}"
+      "${JAVA_BIN}" \
+        -Dfile.encoding=UTF-8 \
+        -XX:+UseCompactObjectHeaders \
+        -XX:G1PeriodicGCInterval=60000 \
+        --enable-native-access=ALL-UNNAMED \
+        "-XX:AOTCache=${AOT_CACHE_FILE}" \
+        -Xlog:aot=error \
+        -jar "${RUNTIME_JAR}" \
+        --help 2>&1
+    )"; then
+      echo "ERROR: AOT cache smoke check exited non-zero:" >&2
+      echo "${SMOKE_OUTPUT}" >&2
+      exit 1
+    fi
+    if printf '%s\n' "${SMOKE_OUTPUT}" | grep -Eq '\[error[[:space:]]*\]\[aot'; then
+      echo "ERROR: AOT cache smoke check reported [error][aot]:" >&2
+      printf '%s\n' "${SMOKE_OUTPUT}" | grep -E '\[error[[:space:]]*\]\[aot' >&2
+      exit 1
+    fi
+    echo "==> AOT cache smoke check PASSED (0 [error][aot] lines)."
+    rm -rf "${WARMUP_WS}"
+    trap - EXIT
   fi
 fi
 

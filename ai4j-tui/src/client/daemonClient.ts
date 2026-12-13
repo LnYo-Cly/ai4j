@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import {
   buildWorkspaceHeaders,
   loopbackFetch as sharedLoopbackFetch,
@@ -156,92 +157,73 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   private async spawnSharedDaemon(): Promise<{ url: string; token?: string }> {
     const javaExe = findJavaExecutable()
     const jarPath = this.options.jarPath ?? locateAi4jCliJar()
+    const infoPath = this.options.daemonInfoFile ?? defaultDaemonInfoPath()
+    const logDir = dirname(infoPath)
+    const logPath = join(logDir, "tui-daemon.log")
     const args = [
       javaExe,
       "-Dfile.encoding=UTF-8",
       "-Dai4j.terminal.encoding=UTF-8",
       "-Djava.net.useSystemProxies=true",
-      "-jar",
-      jarPath,
-      "serve",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--workspace",
-      this.options.workspace,
-      ...(this.options.daemonInfoFile ? ["--daemon-file", this.options.daemonInfoFile] : []),
+      "-jar", jarPath, "serve",
+      "--host", "127.0.0.1", "--port", "0",
+      "--workspace", this.options.workspace,
+      "--daemon-file", infoPath,
       ...(this.options.extraJavaArgs ?? []),
     ]
 
-    const proc = Bun.spawn(args, {
-      cwd: this.options.workspace,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: {
-        ...process.env,
-        NO_PROXY: "127.0.0.1,localhost",
-        no_proxy: "127.0.0.1,localhost",
-      },
-    })
+    // Redirect detached daemon stdout/stderr to a log file (or "ignore" fallback) instead of
+    // unread pipes so daemon logs never fill the OS pipe buffer and stall the shared JVM.
+    let logFd: number | undefined
+    try {
+      mkdirSync(logDir, { recursive: true })
+      logFd = openSync(logPath, "w")
+    } catch { logFd = undefined }
 
-    const ready = await this.readReadyLine(proc.stdout, proc.stderr)
+    let proc: ReturnType<typeof Bun.spawn>
+    try {
+      proc = Bun.spawn(args, {
+        cwd: this.options.workspace,
+        stdin: "ignore",
+        stdout: logFd ?? "ignore",
+        stderr: logFd ?? "ignore",
+        env: { ...process.env, NO_PROXY: "127.0.0.1,localhost", no_proxy: "127.0.0.1,localhost" },
+      })
+    } finally {
+      if (logFd !== undefined) {
+        try { closeSync(logFd) } catch { /* ignore close errors */ }
+      }
+    }
+
+    const ready = await this.waitForDaemonReady(proc, logPath)
     // Detach so this shared JVM daemon stays warm for other open terminal windows
     proc.unref()
     return ready
   }
 
-  private async readReadyLine(
-    stdout: ReadableStream<Uint8Array>,
-    stderr: ReadableStream<Uint8Array>,
+  private async waitForDaemonReady(
+    proc: ReturnType<typeof Bun.spawn>,
+    logPath: string,
   ): Promise<{ url: string; token?: string }> {
-    const reader = stdout.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ""
     const deadline = Date.now() + 20000
-
-    try {
-      while (Date.now() < deadline) {
-        const chunk = await Promise.race([
-          reader.read(),
-          Bun.sleep(Math.max(50, deadline - Date.now())).then(() => ({ done: true as const, value: undefined })),
-        ])
-        if (chunk.done) {
-          break
-        }
-        buffer += decoder.decode(chunk.value, { stream: true })
-        const lines = buffer.split(/\r?\n/)
-        buffer = lines.pop() ?? ""
-        for (const line of lines) {
-          const trimmed = line.trim()
-          if (!trimmed.startsWith("{")) continue
-          try {
-            const msg = JSON.parse(trimmed) as { type?: string; url?: string; token?: string }
-            if (msg.type === "ready" && msg.url) {
-              return { url: msg.url.replace(/\/+$/, ""), token: msg.token }
-            }
-          } catch {
-            // ignore non-JSON lines
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock()
+    while (Date.now() < deadline) {
+      const ready = await this.discoverExistingDaemon()
+      if (ready) return ready
+      if (proc.exitCode !== null) break
+      await Bun.sleep(Math.min(100, Math.max(10, deadline - Date.now())))
     }
 
     let errSnippet = ""
     try {
-      const errReader = stderr.getReader()
-      const res = await Promise.race([errReader.read(), Bun.sleep(200).then(() => null)])
-      if (res && !res.done && res.value) {
-        errSnippet = new TextDecoder().decode(res.value).trim()
+      if (existsSync(logPath)) {
+        const raw = readFileSync(logPath, "utf8").trim()
+        errSnippet = raw.length > 600 ? raw.slice(-600) : raw
       }
-      errReader.releaseLock()
-    } catch {
-      // ignore
-    }
-    throw new Error(`Timed out waiting for ai4j-cli serve ready banner${errSnippet ? `: ${errSnippet}` : ""}`)
+    } catch { /* ignore log read errors */ }
+    const reason = proc.exitCode !== null
+      ? `ai4j-cli serve exited with code ${proc.exitCode}`
+      : "Timed out waiting for ai4j-cli serve daemon readiness"
+    throw new Error(`${reason}${errSnippet ? `: ${errSnippet}` : ""}`)
   }
 
   private async requestSseTicket(signal?: AbortSignal): Promise<string | undefined> {
