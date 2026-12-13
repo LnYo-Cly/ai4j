@@ -59,7 +59,7 @@ public final class ResponsesNativeClient {
 
     /** Build a client over a default shared OkHttp stack. */
     public static ResponsesNativeClient of(String baseUrl, String apiKey) {
-        return new ResponsesNativeClient(baseUrl, apiKey, new Configuration());
+        return new ResponsesNativeClient(baseUrl, apiKey, NativeProtocolSupport.defaultConfiguration());
     }
 
     /** Build a client over the caller's shared OkHttp stack. */

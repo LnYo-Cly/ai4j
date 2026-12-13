@@ -41,6 +41,15 @@ final class NativeProtocolSupport {
     private NativeProtocolSupport() {
     }
 
+    private static final class DefaultConfigurationHolder {
+        private static final Configuration INSTANCE = new Configuration();
+    }
+
+    /** Lazy, process-shared default OkHttp stack for convenience {@code of(...)} factories. */
+    static Configuration defaultConfiguration() {
+        return DefaultConfigurationHolder.INSTANCE;
+    }
+
     static Endpoint endpoint(Protocol protocol, String baseUrl, Credentials credentials) {
         return Endpoint.builder(protocol)
                 .name("native-" + protocol.name().toLowerCase(Locale.ROOT))

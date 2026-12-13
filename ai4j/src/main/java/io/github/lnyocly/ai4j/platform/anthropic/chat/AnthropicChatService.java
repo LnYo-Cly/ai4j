@@ -205,6 +205,7 @@ public class AnthropicChatService implements IChatService,
             @Override
             public void onOpen(@NotNull EventSource eventSource, @NotNull Response response) {
                 bridge.attach(eventSource);
+                parser.onOpen(eventSource, response);
                 eventSourceListener.onOpen(eventSource, response);
             }
 
@@ -212,6 +213,7 @@ public class AnthropicChatService implements IChatService,
             public void onEvent(@NotNull EventSource eventSource, @Nullable String id, @Nullable String type, @NotNull String data) {
                 bridge.attach(eventSource);
                 if ("[DONE]".equalsIgnoreCase(data)) {
+                    bridge.markDoneSeen();
                     eventSourceListener.onEvent(eventSource, id, type, data);
                     return;
                 }
@@ -220,12 +222,21 @@ public class AnthropicChatService implements IChatService,
 
             @Override
             public void onClosed(@NotNull EventSource eventSource) {
-                eventSourceListener.onClosed(eventSource);
+                bridge.attach(eventSource);
+                if (!bridge.isDoneSeen()) {
+                    parser.onClosed(eventSource);
+                }
+                if (!bridge.hasFailed()) {
+                    eventSourceListener.onClosed(eventSource);
+                }
             }
 
             @Override
             public void onFailure(@NotNull EventSource eventSource, @Nullable Throwable t, @Nullable Response response) {
-                eventSourceListener.onFailure(eventSource, t, response);
+                bridge.attach(eventSource);
+                if (!bridge.hasFailed()) {
+                    eventSourceListener.onFailure(eventSource, t, response);
+                }
             }
         };
     }
@@ -238,6 +249,8 @@ public class AnthropicChatService implements IChatService,
         private String modelName;
         private EventSource eventSource;
         private AnthropicUsage usage;
+        private volatile boolean failed;
+        private volatile boolean doneSeen;
 
         OpenAiChunkBridge(SseListener sse) {
             this.sse = sse;
@@ -245,6 +258,18 @@ public class AnthropicChatService implements IChatService,
 
         void attach(EventSource eventSource) {
             this.eventSource = eventSource;
+        }
+
+        void markDoneSeen() {
+            this.doneSeen = true;
+        }
+
+        boolean isDoneSeen() {
+            return doneSeen;
+        }
+
+        boolean hasFailed() {
+            return failed;
         }
 
         @Override
@@ -281,7 +306,14 @@ public class AnthropicChatService implements IChatService,
 
         @Override
         public void onComplete() {
+            this.doneSeen = true;
             sse.onEvent(eventSource, null, null, "[DONE]");
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            this.failed = true;
+            sse.onFailure(eventSource, t, null);
         }
 
         private void emit(String json) {

@@ -10,6 +10,7 @@ import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicContentBlo
 import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicMessage;
 import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicOutputTokensDetails;
 import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicUsage;
+import io.github.lnyocly.ai4j.platform.anthropic.errors.AnthropicApiException;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletion;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletionResponse;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
@@ -346,6 +347,30 @@ public class AnthropicChatServiceTest {
         Map<String, Object> function = (Map<String, Object>) toolCalls.get(0).get("function");
         Assert.assertEquals("get_weather", function.get("name"));
         Assert.assertTrue(((String) function.get("arguments")).contains("北京"));
+    }
+
+    @Test
+    public void shouldPropagateInBandErrorFrameAndTruncatedCloseToSseListener() {
+        AnthropicChatService service = newService();
+
+        CapturingListener errorCapture = new CapturingListener();
+        EventSourceListener errorTranslator = service.convertEventSource(errorCapture);
+        feed(errorTranslator, "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_e\",\"model\":\"claude-test\"}}");
+        errorTranslator.onEvent(null, null, "error",
+                "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}");
+        errorTranslator.onClosed(null);
+
+        Assert.assertTrue(errorCapture.getFailure() instanceof AnthropicApiException.AnthropicOverloadedException);
+        Assert.assertEquals("Overloaded", errorCapture.getFailure().getMessage());
+
+        CapturingListener truncatedCapture = new CapturingListener();
+        EventSourceListener truncatedTranslator = service.convertEventSource(truncatedCapture);
+        feed(truncatedTranslator, "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_t2\",\"model\":\"claude-test\"}}");
+        feed(truncatedTranslator, "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}");
+        truncatedTranslator.onClosed(null);
+
+        Assert.assertTrue(truncatedCapture.getFailure() instanceof AnthropicApiException);
+        Assert.assertEquals("incomplete_stream", ((AnthropicApiException) truncatedCapture.getFailure()).getType());
     }
 
     // ---------- registration ----------

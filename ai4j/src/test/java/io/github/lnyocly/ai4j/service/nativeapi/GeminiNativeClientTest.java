@@ -162,4 +162,21 @@ public class GeminiNativeClientTest {
         Assert.assertTrue(truncated.await(5, TimeUnit.SECONDS));
         Assert.assertEquals(ModelCallStatus.FAILED, truncated.status());
     }
+
+    @Test
+    public void convenienceNativeClientFactoriesShareSingleDefaultConfiguration() {
+        Configuration first = NativeProtocolSupport.defaultConfiguration();
+        Configuration second = NativeProtocolSupport.defaultConfiguration();
+        Assert.assertNotNull(first);
+        Assert.assertSame(first, second);
+        Assert.assertSame(first.getOkHttpClient(), second.getOkHttpClient());
+
+        Assert.assertNotNull(ChatCompletionsNativeClient.of("https://unit.test", "k"));
+        Assert.assertNotNull(ResponsesNativeClient.of("https://unit.test", "k"));
+        Assert.assertNotNull(MessagesNativeClient.of("https://unit.test", "k"));
+        Assert.assertNotNull(GeminiNativeClient.of("k"));
+        Assert.assertNotNull(GeminiNativeClient.of("https://unit.test", "k"));
+        Assert.assertNotNull(GeminiNativeClient.ofBearer("https://unit.test", "tok"));
+        Assert.assertSame(first, NativeProtocolSupport.defaultConfiguration());
+    }
 }

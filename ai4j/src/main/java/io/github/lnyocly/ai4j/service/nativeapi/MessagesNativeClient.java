@@ -62,7 +62,7 @@ public final class MessagesNativeClient {
 
     /** Build a client over a default shared OkHttp stack. */
     public static MessagesNativeClient of(String baseUrl, String apiKey) {
-        return new MessagesNativeClient(baseUrl, apiKey, new Configuration());
+        return new MessagesNativeClient(baseUrl, apiKey, NativeProtocolSupport.defaultConfiguration());
     }
 
     /** Build a client over the caller's shared OkHttp stack. */

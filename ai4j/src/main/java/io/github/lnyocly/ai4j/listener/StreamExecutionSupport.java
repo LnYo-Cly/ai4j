@@ -7,8 +7,8 @@ public final class StreamExecutionSupport {
     public static final String DEFAULT_MAX_RETRIES_PROPERTY = "ai4j.stream.default.max-retries";
     public static final String DEFAULT_RETRY_BACKOFF_PROPERTY = "ai4j.stream.default.retry-backoff-ms";
 
-    public static final long DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 30_000L;
-    public static final long DEFAULT_IDLE_TIMEOUT_MS = 30_000L;
+    public static final long DEFAULT_FIRST_TOKEN_TIMEOUT_MS = 180_000L;
+    public static final long DEFAULT_IDLE_TIMEOUT_MS = 180_000L;
     public static final int DEFAULT_MAX_RETRIES = 0;
     public static final long DEFAULT_RETRY_BACKOFF_MS = 0L;
 
@@ -35,36 +35,30 @@ public final class StreamExecutionSupport {
         int attempt = 1;
         while (true) {
             listener.clearFailure();
+            boolean started = false;
             try {
                 starter.start();
+                started = true;
             } catch (Exception ex) {
                 listener.recordFailure(ex);
             }
 
-            listener.awaitCompletion(resolved);
+            if (started) {
+                listener.awaitCompletion(resolved);
+            }
 
             Throwable failure = listener.getFailure();
             if (failure == null || listener.isCancelRequested() || Thread.currentThread().isInterrupted()) {
                 return;
             }
             if (listener.hasReceivedEvent() || attempt >= maxAttempts) {
-                if (failure instanceof Exception) {
-                    throw (Exception) failure;
-                }
-                if (failure instanceof Error) {
-                    throw (Error) failure;
-                }
-                throw new RuntimeException(failure);
+                dispatchTerminalFailure(listener, failure);
+                rethrowFailure(failure);
             }
             if (listener instanceof RetryEligibility
                     && !((RetryEligibility) listener).allowsRetry(failure)) {
-                if (failure instanceof Exception) {
-                    throw (Exception) failure;
-                }
-                if (failure instanceof Error) {
-                    throw (Error) failure;
-                }
-                throw new RuntimeException(failure);
+                dispatchTerminalFailure(listener, failure);
+                rethrowFailure(failure);
             }
 
             int nextAttempt = attempt + 1;
@@ -81,6 +75,28 @@ public final class StreamExecutionSupport {
             }
             attempt = nextAttempt;
         }
+    }
+
+    private static void dispatchTerminalFailure(ManagedStreamListener listener, Throwable failure) {
+        if (listener instanceof AbstractManagedStreamListener) {
+            try {
+                ((AbstractManagedStreamListener) listener).dispatchFailure();
+            } catch (Throwable callbackError) {
+                if (failure != null && callbackError != failure) {
+                    failure.addSuppressed(callbackError);
+                }
+            }
+        }
+    }
+
+    private static void rethrowFailure(Throwable failure) throws Exception {
+        if (failure instanceof Exception) {
+            throw (Exception) failure;
+        }
+        if (failure instanceof Error) {
+            throw (Error) failure;
+        }
+        throw new RuntimeException(failure);
     }
 
     static StreamExecutionOptions resolveOptions(StreamExecutionOptions options) {

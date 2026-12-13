@@ -1,14 +1,31 @@
 package io.github.lnyocly.listener;
 
 import io.github.lnyocly.ai4j.listener.ManagedStreamListener;
+import io.github.lnyocly.ai4j.listener.ResponseSseListener;
+import io.github.lnyocly.ai4j.listener.SseListener;
 import io.github.lnyocly.ai4j.listener.StreamExecutionOptions;
 import io.github.lnyocly.ai4j.listener.StreamExecutionSupport;
+import io.github.lnyocly.ai4j.model.ModelCallStatus;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletion;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
+import io.github.lnyocly.ai4j.service.nativeapi.ChatCompletionsNativeClient;
+import io.github.lnyocly.ai4j.service.nativeapi.NativeSseListener;
+import io.github.lnyocly.ai4j.service.nativeapi.NativeStreamCall;
+import okhttp3.MediaType;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okhttp3.sse.EventSource;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class StreamExecutionSupportTest {
 
@@ -72,10 +89,141 @@ public class StreamExecutionSupportTest {
         });
 
         Assert.assertNotNull(listener.awaitedOptions);
+        Assert.assertEquals(180_000L, StreamExecutionSupport.DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
+        Assert.assertEquals(180_000L, StreamExecutionSupport.DEFAULT_IDLE_TIMEOUT_MS);
         Assert.assertEquals(StreamExecutionSupport.DEFAULT_FIRST_TOKEN_TIMEOUT_MS, listener.awaitedOptions.getFirstTokenTimeoutMs());
         Assert.assertEquals(StreamExecutionSupport.DEFAULT_IDLE_TIMEOUT_MS, listener.awaitedOptions.getIdleTimeoutMs());
         Assert.assertEquals(StreamExecutionSupport.DEFAULT_MAX_RETRIES, listener.awaitedOptions.getMaxRetries());
         Assert.assertEquals(StreamExecutionSupport.DEFAULT_RETRY_BACKOFF_MS, listener.awaitedOptions.getRetryBackoffMs());
+    }
+
+    @Test(timeout = 5_000L)
+    public void shouldFailImmediatelyWithoutDeadlockOnSyncStartFailureAndDispatchSseError() throws Exception {
+        final AtomicInteger errorInvocations = new AtomicInteger();
+        final AtomicReference<Throwable> seenError = new AtomicReference<Throwable>();
+        final SseListener listener = new SseListener() {
+            @Override
+            protected void send() {
+            }
+
+            @Override
+            protected void error(Throwable t, Response response) {
+                errorInvocations.incrementAndGet();
+                seenError.set(t);
+            }
+        };
+
+        final IllegalArgumentException startFailure = new IllegalArgumentException("malformed baseUrl");
+        StreamExecutionOptions zeroTimeouts = StreamExecutionOptions.builder()
+                .firstTokenTimeoutMs(0L)
+                .idleTimeoutMs(0L)
+                .maxRetries(0)
+                .build();
+
+        try {
+            StreamExecutionSupport.execute(listener, zeroTimeouts, new StreamExecutionSupport.StreamStarter() {
+                @Override
+                public void start() {
+                    throw startFailure;
+                }
+            });
+            Assert.fail("Expected synchronous start failure to be rethrown");
+        } catch (IllegalArgumentException actual) {
+            Assert.assertSame(startFailure, actual);
+        }
+
+        Assert.assertEquals("SseListener.error must run once on terminal failure", 1, errorInvocations.get());
+        Assert.assertSame(startFailure, seenError.get());
+        listener.dispatchFailure();
+        Assert.assertEquals("dispatchFailure must remain idempotent", 1, errorInvocations.get());
+    }
+
+    @Test(timeout = 5_000L)
+    public void shouldDispatchResponseSseListenerErrorOnlyOnTerminalAttempt() throws Exception {
+        final AtomicInteger errorInvocations = new AtomicInteger();
+        final AtomicReference<Response> seenResponse = new AtomicReference<Response>();
+        final ResponseSseListener listener = new ResponseSseListener() {
+            @Override
+            protected void onEvent() {
+            }
+
+            @Override
+            protected void error(Throwable t, Response response) {
+                errorInvocations.incrementAndGet();
+                seenResponse.set(response);
+            }
+        };
+
+        final Request request = new Request.Builder().url("https://example.com/v1/responses").build();
+        final Response failedResponse = new Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(503)
+                .message("Service Unavailable")
+                .body(ResponseBody.create("{\"error\":{\"message\":\"unavailable\"}}", MediaType.get("application/json")))
+                .build();
+        final EventSource stubEventSource = new EventSource() {
+            @Override
+            public Request request() {
+                return request;
+            }
+
+            @Override
+            public void cancel() {
+            }
+        };
+        final AtomicInteger attempts = new AtomicInteger();
+
+        try {
+            StreamExecutionSupport.execute(
+                    listener,
+                    StreamExecutionOptions.builder().maxRetries(1).retryBackoffMs(0L).build(),
+                    new StreamExecutionSupport.StreamStarter() {
+                        @Override
+                        public void start() {
+                            attempts.incrementAndGet();
+                            listener.onFailure(stubEventSource, new RuntimeException("attempt failed"), failedResponse);
+                        }
+                    });
+            Assert.fail("Expected RuntimeException");
+        } catch (RuntimeException expected) {
+            Assert.assertEquals("attempt failed", expected.getMessage());
+        }
+
+        Assert.assertEquals(2, attempts.get());
+        Assert.assertEquals("error callback must run once on terminal failure, not on retried attempts",
+                1, errorInvocations.get());
+        Assert.assertSame(failedResponse, seenResponse.get());
+    }
+
+    @Test(timeout = 5_000L)
+    public void shouldNotDeadlockNativeClientStreamOnSyncRequestBuildFailure() throws Exception {
+        ChatCompletionsNativeClient client = ChatCompletionsNativeClient.of("not-a-valid-url", "test-key");
+        ChatCompletion req = ChatCompletion.builder()
+                .model("gpt-4o-mini")
+                .message(ChatMessage.withUser("hi"))
+                .build();
+        final CountDownLatch callbackLatch = new CountDownLatch(1);
+        final AtomicReference<Throwable> callbackFailure = new AtomicReference<Throwable>();
+        NativeStreamCall call = client.chatCompletionStream(req, new NativeSseListener() {
+            @Override
+            public void onEvent(String id, String type, String data) {
+            }
+
+            @Override
+            public void onFailure(Throwable failure) {
+                callbackFailure.set(failure);
+                callbackLatch.countDown();
+            }
+        });
+
+        Assert.assertTrue("stream with zero timeouts must settle immediately on sync build error",
+                call.await(3, TimeUnit.SECONDS));
+        Assert.assertTrue("onFailure callback must be delivered promptly",
+                callbackLatch.await(3, TimeUnit.SECONDS));
+        Assert.assertEquals(ModelCallStatus.FAILED, call.status());
+        Assert.assertNotNull(call.failure());
+        Assert.assertNotNull(callbackFailure.get());
     }
 
     @Test

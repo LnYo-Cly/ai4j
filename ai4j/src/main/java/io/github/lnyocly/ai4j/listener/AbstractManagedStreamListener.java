@@ -11,6 +11,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public abstract class AbstractManagedStreamListener extends EventSourceListener implements ManagedStreamListener {
 
@@ -23,6 +24,7 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
     private volatile boolean cancelRequested = false;
     private volatile Throwable failure;
     private volatile Response failureResponse;
+    private final AtomicBoolean failureDispatched = new AtomicBoolean(false);
     private volatile long openedAtEpochMs;
     private volatile long lastActivityAtEpochMs;
     private volatile boolean receivedEvent;
@@ -59,6 +61,9 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
     @Override
     public void awaitCompletion(StreamExecutionOptions options) throws InterruptedException {
         CountDownLatch latch = countDownLatch;
+        if (cancelRequested || failure != null) {
+            return;
+        }
         long firstTokenTimeoutMs = options == null ? 0L : options.normalizedFirstTokenTimeoutMs();
         long idleTimeoutMs = options == null ? 0L : options.normalizedIdleTimeoutMs();
         if (openedAtEpochMs <= 0L) {
@@ -70,7 +75,7 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
             if (latch.await(100L, TimeUnit.MILLISECONDS)) {
                 return;
             }
-            if (cancelRequested) {
+            if (cancelRequested || failure != null) {
                 return;
             }
             if (Thread.currentThread().isInterrupted()) {
@@ -84,7 +89,7 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
                     && now - openedAtEpochMs >= firstTokenTimeoutMs) {
                 recordFailure(new TimeoutException(
                         "Timed out waiting for first model stream event after " + firstTokenTimeoutMs + " ms"
-                ));
+                ), null);
                 cancelActiveEventSource();
                 finishAttempt(latch);
                 return;
@@ -95,7 +100,7 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
                     && now - lastActivityAtEpochMs >= idleTimeoutMs) {
                 recordFailure(new TimeoutException(
                         "Timed out waiting for model stream activity after " + idleTimeoutMs + " ms"
-                ));
+                ), null);
                 cancelActiveEventSource();
                 finishAttempt(latch);
                 return;
@@ -116,6 +121,9 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
     @Override
     public void recordFailure(Throwable failure) {
         recordFailure(failure, null);
+        if (failure != null) {
+            finishAttempt();
+        }
     }
 
     public void dispatchFailure() {
@@ -123,8 +131,10 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
         if (currentFailure == null) {
             return;
         }
+        if (!failureDispatched.compareAndSet(false, true)) {
+            return;
+        }
         Response response = failureResponse;
-        clearFailure();
         error(currentFailure, response);
     }
 
@@ -132,6 +142,7 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
     public void clearFailure() {
         failure = null;
         failureResponse = null;
+        failureDispatched.set(false);
     }
 
     @Override
@@ -221,6 +232,7 @@ public abstract class AbstractManagedStreamListener extends EventSourceListener 
     private void recordFailure(Throwable failure, Response response) {
         this.failure = failure;
         this.failureResponse = response;
+        this.failureDispatched.set(false);
     }
 
     private synchronized CountDownLatch advanceLatch(CountDownLatch expected) {

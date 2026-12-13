@@ -175,7 +175,7 @@ public final class OkHttpModelTransport implements ModelTransport {
                             }
                         });
             } catch (Throwable failure) {
-                channel.onFailure(failure, listener.getFailureResponse(), listener.failureBody());
+                listener.dispatchFailureFallback(failure);
             } finally {
                 completion.countDown();
             }

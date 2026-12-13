@@ -9,7 +9,6 @@ import io.github.lnyocly.ai4j.document.mineru.MinerUService;
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
 import io.github.lnyocly.ai4j.extension.ExtensionRuntimeSnapshot;
 import io.github.lnyocly.ai4j.interceptor.ContentTypeInterceptor;
-import io.github.lnyocly.ai4j.interceptor.ErrorInterceptor;
 import io.github.lnyocly.ai4j.network.ConnectionPoolProvider;
 import io.github.lnyocly.ai4j.network.DispatcherProvider;
 import io.github.lnyocly.ai4j.service.AiConfig;
@@ -428,7 +427,6 @@ public class AiConfigAutoConfiguration implements InitializingBean {
         OkHttpClient.Builder okHttpBuilder = new OkHttpClient
                 .Builder()
                 .addInterceptor(httpLoggingInterceptor)
-                .addInterceptor(new ErrorInterceptor())
                 .addInterceptor(new ContentTypeInterceptor())
                 .connectTimeout(okHttpConfigProperties.getConnectTimeout(), okHttpConfigProperties.getTimeUnit())
                 .writeTimeout(okHttpConfigProperties.getWriteTimeout(), okHttpConfigProperties.getTimeUnit())

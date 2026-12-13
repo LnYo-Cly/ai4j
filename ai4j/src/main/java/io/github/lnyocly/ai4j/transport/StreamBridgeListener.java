@@ -9,6 +9,8 @@ import okhttp3.sse.EventSource;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
  * Bridges OkHttp SSE callbacks into the shared
  * {@link AbstractManagedStreamListener} lifecycle and forwards raw events to a
@@ -22,6 +24,7 @@ import org.jetbrains.annotations.Nullable;
 final class StreamBridgeListener extends AbstractManagedStreamListener implements RetryEligibility {
 
     private final SseChannel channel;
+    private final AtomicBoolean channelFailureDispatched = new AtomicBoolean(false);
     private volatile String failureBody;
 
     StreamBridgeListener(SseChannel channel) {
@@ -78,6 +81,7 @@ final class StreamBridgeListener extends AbstractManagedStreamListener implement
     @Override
     protected void resetRetryState() {
         failureBody = null;
+        channelFailureDispatched.set(false);
     }
 
     private static String readBodySafely(Response response) {
@@ -91,7 +95,17 @@ final class StreamBridgeListener extends AbstractManagedStreamListener implement
 
     @Override
     protected void error(Throwable t, Response response) {
-        channel.onFailure(t, response);
+        dispatchChannelFailure(t, response);
+    }
+
+    void dispatchFailureFallback(Throwable failure) {
+        dispatchChannelFailure(failure, getFailureResponse());
+    }
+
+    private void dispatchChannelFailure(Throwable failure, Response response) {
+        if (channelFailureDispatched.compareAndSet(false, true)) {
+            channel.onFailure(failure, response, failureBody);
+        }
     }
 
     @Override

@@ -322,67 +322,68 @@ public class OllamaAiChatService implements IChatService, ParameterConvert<Ollam
 
             Request request = builder.build();
 
-            Response execute = okHttpClient.newCall(request).execute();
-            if (execute.isSuccessful() && execute.body() != null){
-                OllamaChatCompletionResponse ollamaChatCompletionResponse = JsonCodec.fromJson(execute.body().string(), OllamaChatCompletionResponse.class);
+            try (Response execute = okHttpClient.newCall(request).execute()) {
+                if (execute.isSuccessful() && execute.body() != null){
+                    OllamaChatCompletionResponse ollamaChatCompletionResponse = JsonCodec.fromJson(execute.body().string(), OllamaChatCompletionResponse.class);
 
 
-                finishReason = ollamaChatCompletionResponse.getDoneReason();
+                    finishReason = ollamaChatCompletionResponse.getDoneReason();
 
-                allUsage.setCompletionTokens(allUsage.getCompletionTokens() + ollamaChatCompletionResponse.getEvalCount());
-                allUsage.setTotalTokens(allUsage.getTotalTokens() + ollamaChatCompletionResponse.getEvalCount() + ollamaChatCompletionResponse.getPromptEvalCount());
-                allUsage.setPromptTokens(allUsage.getPromptTokens() +  ollamaChatCompletionResponse.getPromptEvalCount());
+                    allUsage.setCompletionTokens(allUsage.getCompletionTokens() + ollamaChatCompletionResponse.getEvalCount());
+                    allUsage.setTotalTokens(allUsage.getTotalTokens() + ollamaChatCompletionResponse.getEvalCount() + ollamaChatCompletionResponse.getPromptEvalCount());
+                    allUsage.setPromptTokens(allUsage.getPromptTokens() +  ollamaChatCompletionResponse.getPromptEvalCount());
 
-                List<ToolCall> functions = ollamaChatCompletionResponse.getMessage().getToolCalls();
-                if(functions!=null && !functions.isEmpty()){
-                    finishReason = "tool_calls";
-                }
+                    List<ToolCall> functions = ollamaChatCompletionResponse.getMessage().getToolCalls();
+                    if(functions!=null && !functions.isEmpty()){
+                        finishReason = "tool_calls";
+                    }
 
-                // 判断是否为函数调用返回
-                if("tool_calls".equals(finishReason)){
-                    if (passThroughToolCalls) {
-                        ollamaChatCompletionResponse.setDoneReason("tool_calls");
+                    // 判断是否为函数调用返回
+                    if("tool_calls".equals(finishReason)){
+                        if (passThroughToolCalls) {
+                            ollamaChatCompletionResponse.setDoneReason("tool_calls");
+                            ollamaChatCompletionResponse.setEvalCount(allUsage.getCompletionTokens());
+                            ollamaChatCompletionResponse.setPromptEvalCount(allUsage.getPromptTokens());
+                            return this.convertChatCompletionResponse(ollamaChatCompletionResponse);
+                        }
+                        OllamaMessage message = ollamaChatCompletionResponse.getMessage();
+
+                        List<ToolCall> toolCalls = message.getToolCalls();
+
+                        List<OllamaMessage> messages = new ArrayList<>(ollamaChatCompletion.getMessages());
+                        messages.add(message);
+
+                        // 添加 tool 消息
+                        for (ToolCall toolCall : toolCalls) {
+                            String functionName = toolCall.getFunction().getName();
+                            String arguments = toolCall.getFunction().getArguments();
+                            String functionResponse = ToolUtil.invoke(functionName, arguments);
+
+                            OllamaMessage ollamaMessage = new OllamaMessage();
+                            ollamaMessage.setRole("tool");
+                            ollamaMessage.setContent(functionResponse);
+
+                            messages.add(ollamaMessage);
+                        }
+                        ollamaChatCompletion.setMessages(messages);
+
+                    }else{// 其他情况直接返回
+
+                        // 设置包含tool的总token数
                         ollamaChatCompletionResponse.setEvalCount(allUsage.getCompletionTokens());
                         ollamaChatCompletionResponse.setPromptEvalCount(allUsage.getPromptTokens());
+
+                        // 恢复原始请求数据
+                        chatCompletion.setMessages(ollamaMessagesToChatMessages(ollamaChatCompletion.getMessages()));
+                        chatCompletion.setTools(ollamaChatCompletion.getTools());
+
                         return this.convertChatCompletionResponse(ollamaChatCompletionResponse);
+
                     }
-                    OllamaMessage message = ollamaChatCompletionResponse.getMessage();
 
-                    List<ToolCall> toolCalls = message.getToolCalls();
-
-                    List<OllamaMessage> messages = new ArrayList<>(ollamaChatCompletion.getMessages());
-                    messages.add(message);
-
-                    // 添加 tool 消息
-                    for (ToolCall toolCall : toolCalls) {
-                        String functionName = toolCall.getFunction().getName();
-                        String arguments = toolCall.getFunction().getArguments();
-                        String functionResponse = ToolUtil.invoke(functionName, arguments);
-
-                        OllamaMessage ollamaMessage = new OllamaMessage();
-                        ollamaMessage.setRole("tool");
-                        ollamaMessage.setContent(functionResponse);
-
-                        messages.add(ollamaMessage);
-                    }
-                    ollamaChatCompletion.setMessages(messages);
-
-                }else{// 其他情况直接返回
-
-                    // 设置包含tool的总token数
-                    ollamaChatCompletionResponse.setEvalCount(allUsage.getCompletionTokens());
-                    ollamaChatCompletionResponse.setPromptEvalCount(allUsage.getPromptTokens());
-
-                    // 恢复原始请求数据
-                    chatCompletion.setMessages(ollamaMessagesToChatMessages(ollamaChatCompletion.getMessages()));
-                    chatCompletion.setTools(ollamaChatCompletion.getTools());
-
-                    return this.convertChatCompletionResponse(ollamaChatCompletionResponse);
-
+                } else {
+                    throw HttpErrorDecoder.decode(execute);
                 }
-
-            } else {
-                throw HttpErrorDecoder.decode(execute);
             }
 
         }

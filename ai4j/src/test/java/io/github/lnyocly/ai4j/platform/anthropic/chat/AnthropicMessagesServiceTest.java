@@ -1,17 +1,28 @@
 package io.github.lnyocly.ai4j.platform.anthropic.chat;
 
 import io.github.lnyocly.ai4j.config.AnthropicConfig;
+import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicChatCompletion;
+import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicMessage;
 import io.github.lnyocly.ai4j.platform.anthropic.chat.entity.AnthropicUsage;
+import io.github.lnyocly.ai4j.platform.anthropic.errors.AnthropicApiException;
 import io.github.lnyocly.ai4j.platform.anthropic.stream.AnthropicStreamHandler;
 import io.github.lnyocly.ai4j.service.Configuration;
 import io.github.lnyocly.ai4j.service.PlatformType;
 import io.github.lnyocly.ai4j.service.factory.AiService;
+import okhttp3.Request;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.sse.EventSource;
 import okhttp3.sse.EventSourceListener;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class AnthropicMessagesServiceTest {
 
@@ -159,5 +170,131 @@ public class AnthropicMessagesServiceTest {
         Assert.assertEquals(8L, usage.getOutputTokens());
         Assert.assertEquals(Long.valueOf(70L), usage.getCacheReadInputTokens());
         Assert.assertEquals(Long.valueOf(30L), usage.getCacheCreationInputTokens());
+    }
+
+    @Test
+    public void shouldHandleInBandSseErrorFrameCancelEventSourceAndReleaseCompleteSink() {
+        AnthropicMessagesService service = newService();
+        Capture capture = new Capture();
+        final AtomicInteger completeCount = new AtomicInteger();
+        final AtomicReference<Throwable> errorRef = new AtomicReference<Throwable>();
+        final AtomicBoolean cancelled = new AtomicBoolean();
+        EventSource stubSource = new EventSource() {
+            @Override
+            public Request request() {
+                return new Request.Builder().url("https://unit.test/v1/messages").build();
+            }
+
+            @Override
+            public void cancel() {
+                cancelled.set(true);
+            }
+        };
+
+        EventSourceListener listener = service.toEventListener(capture, new Runnable() {
+            @Override
+            public void run() {
+                completeCount.incrementAndGet();
+            }
+        }, errorRef);
+
+        listener.onEvent(stubSource, null, "error",
+                "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}");
+        // Follow-up transport failure/close after cancel must not overwrite the in-band error
+        listener.onFailure(stubSource, new RuntimeException("canceled"), null);
+        listener.onClosed(stubSource);
+
+        Assert.assertTrue("in-band error must cancel active EventSource", cancelled.get());
+        Assert.assertEquals("completeSink must run once", 1, completeCount.get());
+        Assert.assertTrue(errorRef.get() instanceof AnthropicApiException.AnthropicOverloadedException);
+        Assert.assertEquals("Overloaded", errorRef.get().getMessage());
+        Assert.assertSame(errorRef.get(), capture.error);
+        Assert.assertFalse(capture.completed);
+    }
+
+    @Test(timeout = 5_000L)
+    public void shouldFailMessagesStreamImmediatelyOnInBandErrorFrame() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.start();
+        try {
+            server.enqueue(new MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setHeader("request-id", "req_anthropic_err")
+                    .setBody("event: message_start\n"
+                            + "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_err\",\"model\":\"claude-test\"}}\n\n"
+                            + "event: error\n"
+                            + "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"));
+
+            AnthropicConfig config = new AnthropicConfig();
+            config.setApiHost(server.url("/").toString());
+            config.setApiKey("test-key");
+            Configuration configuration = new Configuration();
+            configuration.setAnthropicConfig(config);
+            AnthropicMessagesService service = new AnthropicMessagesService(configuration);
+
+            AnthropicChatCompletion request = new AnthropicChatCompletion();
+            request.setModel("claude-test");
+            request.setMaxTokens(64);
+            AnthropicMessage user = new AnthropicMessage();
+            user.setRole("user");
+            user.setContent("hi");
+            request.setMessages(Collections.singletonList(user));
+
+            Capture capture = new Capture();
+            try {
+                service.messagesStream(request, capture);
+                Assert.fail("Expected AnthropicOverloadedException");
+            } catch (AnthropicApiException.AnthropicOverloadedException expected) {
+                Assert.assertEquals("overloaded_error", expected.getType());
+                Assert.assertEquals("Overloaded", expected.getMessage());
+                Assert.assertEquals("req_anthropic_err", expected.getRequestId());
+            }
+            Assert.assertTrue(capture.error instanceof AnthropicApiException.AnthropicOverloadedException);
+            Assert.assertFalse(capture.completed);
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @Test(timeout = 5_000L)
+    public void shouldFailMessagesStreamImmediatelyWhenClosedWithoutMessageStop() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.start();
+        try {
+            server.enqueue(new MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("event: message_start\n"
+                            + "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_trunc\",\"model\":\"claude-test\"}}\n\n"
+                            + "event: content_block_delta\n"
+                            + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n"));
+
+            AnthropicConfig config = new AnthropicConfig();
+            config.setApiHost(server.url("/").toString());
+            config.setApiKey("test-key");
+            Configuration configuration = new Configuration();
+            configuration.setAnthropicConfig(config);
+            AnthropicMessagesService service = new AnthropicMessagesService(configuration);
+
+            AnthropicChatCompletion request = new AnthropicChatCompletion();
+            request.setModel("claude-test");
+            request.setMaxTokens(64);
+            AnthropicMessage user = new AnthropicMessage();
+            user.setRole("user");
+            user.setContent("hi");
+            request.setMessages(Collections.singletonList(user));
+
+            Capture capture = new Capture();
+            try {
+                service.messagesStream(request, capture);
+                Assert.fail("Expected incomplete_stream AnthropicApiException");
+            } catch (AnthropicApiException expected) {
+                Assert.assertEquals("incomplete_stream", expected.getType());
+            }
+            Assert.assertEquals("partial", capture.text.toString());
+            Assert.assertNotNull(capture.error);
+            Assert.assertFalse(capture.completed);
+        } finally {
+            server.shutdown();
+        }
     }
 }

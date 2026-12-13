@@ -1,6 +1,9 @@
 package io.github.lnyocly.interceptor;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.lnyocly.ai4j.exception.AiAuthException;
+import io.github.lnyocly.ai4j.exception.AiRateLimitException;
+import io.github.lnyocly.ai4j.exception.AiServerErrorException;
 import io.github.lnyocly.ai4j.exception.CommonException;
 import io.github.lnyocly.ai4j.interceptor.ErrorInterceptor;
 import okhttp3.Call;
@@ -137,8 +140,9 @@ public class ErrorInterceptorTest {
                     request,
                     buildResponse(request, 401, "Unauthorized",
                             "{\"error\":{\"message\":\"unauthorized\"}}", "application/json")));
-            Assert.fail("Expected CommonException");
-        } catch (CommonException expected) {
+            Assert.fail("Expected AiAuthException");
+        } catch (AiAuthException expected) {
+            Assert.assertEquals(401, expected.getStatusCode());
             Assert.assertEquals("unauthorized", expected.getMessage());
             Assert.assertEquals(1, jsonErrorInterceptor.parseCount.get());
         }
@@ -148,8 +152,9 @@ public class ErrorInterceptorTest {
             rawErrorInterceptor.intercept(new FixedResponseChain(
                     request,
                     buildResponse(request, 502, "Bad Gateway", "Bad Gateway", "text/plain")));
-            Assert.fail("Expected CommonException");
-        } catch (CommonException expected) {
+            Assert.fail("Expected AiServerErrorException");
+        } catch (AiServerErrorException expected) {
+            Assert.assertEquals(502, expected.getStatusCode());
             Assert.assertEquals("Bad Gateway", expected.getMessage());
             Assert.assertEquals(0, rawErrorInterceptor.parseCount.get());
         }
@@ -159,10 +164,53 @@ public class ErrorInterceptorTest {
             emptyErrorInterceptor.intercept(new FixedResponseChain(
                     request,
                     buildResponse(request, 503, "Service Unavailable", "   ", "text/plain")));
-            Assert.fail("Expected CommonException");
-        } catch (CommonException expected) {
+            Assert.fail("Expected AiServerErrorException");
+        } catch (AiServerErrorException expected) {
+            Assert.assertEquals(503, expected.getStatusCode());
             Assert.assertEquals("503 Service Unavailable", expected.getMessage());
             Assert.assertEquals(0, emptyErrorInterceptor.parseCount.get());
+        }
+    }
+
+    @Test
+    public void test_non_2xx_preserves_rate_limit_and_falls_back_to_raw_body_when_message_missing() throws Exception {
+        ErrorInterceptor interceptor = new ErrorInterceptor();
+        Request request = new Request.Builder().url("https://example.com/test").build();
+
+        String openAiNoMessage = "{\"error\":{\"code\":\"rate_limit_exceeded\"}}";
+        try {
+            interceptor.intercept(new FixedResponseChain(
+                    request, buildResponse(request, 429, "Too Many Requests", openAiNoMessage, "application/json")));
+            Assert.fail("Expected AiRateLimitException");
+        } catch (AiRateLimitException expected) {
+            Assert.assertEquals(429, expected.getStatusCode());
+            Assert.assertEquals(openAiNoMessage, expected.getMessage());
+        }
+
+        try {
+            interceptor.intercept(new FixedResponseChain(
+                    request, buildResponse(request, 200, "OK", openAiNoMessage, "application/json")));
+            Assert.fail("Expected CommonException");
+        } catch (CommonException expected) {
+            Assert.assertEquals(openAiNoMessage, expected.getMessage());
+        }
+
+        String hunyuanNoMessage = "{\"Response\":{\"Error\":{\"Code\":\"LimitExceeded\"}}}";
+        try {
+            interceptor.intercept(new FixedResponseChain(
+                    request, buildResponse(request, 500, "Internal Server Error", hunyuanNoMessage, "application/json")));
+            Assert.fail("Expected AiServerErrorException");
+        } catch (AiServerErrorException expected) {
+            Assert.assertEquals(500, expected.getStatusCode());
+            Assert.assertEquals(hunyuanNoMessage, expected.getMessage());
+        }
+
+        try {
+            interceptor.intercept(new FixedResponseChain(
+                    request, buildResponse(request, 200, "OK", hunyuanNoMessage, "application/json")));
+            Assert.fail("Expected CommonException");
+        } catch (CommonException expected) {
+            Assert.assertEquals(hunyuanNoMessage, expected.getMessage());
         }
     }
 

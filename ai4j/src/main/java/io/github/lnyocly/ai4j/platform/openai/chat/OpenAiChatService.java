@@ -90,49 +90,50 @@ public class OpenAiChatService implements IChatService {
                         .post(jsonBody(requestString))
                         .build();
 
-                Response execute = okHttpClient.newCall(request).execute();
-                if (execute.isSuccessful() && execute.body() != null){
-                    ChatCompletionResponse chatCompletionResponse = mapper.readValue(execute.body().string(), ChatCompletionResponse.class);
+                try (Response execute = okHttpClient.newCall(request).execute()) {
+                    if (execute.isSuccessful() && execute.body() != null){
+                        ChatCompletionResponse chatCompletionResponse = mapper.readValue(execute.body().string(), ChatCompletionResponse.class);
 
-                    Choice choice = chatCompletionResponse.getChoices().get(0);
-                    finishReason = choice.getFinishReason();
+                        Choice choice = chatCompletionResponse.getChoices().get(0);
+                        finishReason = choice.getFinishReason();
 
-                    Usage usage = chatCompletionResponse.getUsage();
-                    allUsage.merge(usage);
+                        Usage usage = chatCompletionResponse.getUsage();
+                        allUsage.merge(usage);
 
-                    // 判断是否为函数调用返回
-                    if("tool_calls".equals(finishReason)){
-                        if (passThroughToolCalls) {
+                        // 判断是否为函数调用返回
+                        if("tool_calls".equals(finishReason)){
+                            if (passThroughToolCalls) {
+                                chatCompletionResponse.setUsage(allUsage);
+                                return chatCompletionResponse;
+                            }
+                            ChatMessage message = choice.getMessage();
+                            List<ToolCall> toolCalls = message.getToolCalls();
+
+                            List<ChatMessage> messages = new ArrayList<>(chatCompletion.getMessages());
+                            messages.add(message);
+
+                            // 添加 tool 消息
+                            for (ToolCall toolCall : toolCalls) {
+                                String functionName = toolCall.getFunction().getName();
+                                String arguments = toolCall.getFunction().getArguments();
+                                String functionResponse = ToolUtil.invoke(functionName, arguments);
+
+                                messages.add(ChatMessage.withTool(functionResponse, toolCall.getId()));
+                            }
+                            chatCompletion.setMessages(messages);
+
+                        }else{
+                            // 其他情况直接返回
                             chatCompletionResponse.setUsage(allUsage);
+
+
                             return chatCompletionResponse;
+
                         }
-                        ChatMessage message = choice.getMessage();
-                        List<ToolCall> toolCalls = message.getToolCalls();
-
-                        List<ChatMessage> messages = new ArrayList<>(chatCompletion.getMessages());
-                        messages.add(message);
-
-                        // 添加 tool 消息
-                        for (ToolCall toolCall : toolCalls) {
-                            String functionName = toolCall.getFunction().getName();
-                            String arguments = toolCall.getFunction().getArguments();
-                            String functionResponse = ToolUtil.invoke(functionName, arguments);
-
-                            messages.add(ChatMessage.withTool(functionResponse, toolCall.getId()));
-                        }
-                        chatCompletion.setMessages(messages);
 
                     }else{
-                        // 其他情况直接返回
-                        chatCompletionResponse.setUsage(allUsage);
-
-
-                        return chatCompletionResponse;
-
+                        throw HttpErrorDecoder.decode(execute);
                     }
-
-                }else{
-                    throw HttpErrorDecoder.decode(execute);
                 }
 
             }

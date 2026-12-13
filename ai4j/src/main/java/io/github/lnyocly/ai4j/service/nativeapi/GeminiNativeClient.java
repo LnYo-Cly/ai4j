@@ -57,12 +57,12 @@ public final class GeminiNativeClient {
 
     /** Build a Gemini native client against the official Google endpoint using {@code x-goog-api-key}. */
     public static GeminiNativeClient of(String apiKey) {
-        return of(DEFAULT_BASE_URL, apiKey, new Configuration());
+        return of(DEFAULT_BASE_URL, apiKey, NativeProtocolSupport.defaultConfiguration());
     }
 
     /** Build a client over a default shared OkHttp stack using {@code x-goog-api-key}. */
     public static GeminiNativeClient of(String baseUrl, String apiKey) {
-        return of(baseUrl, apiKey, new Configuration());
+        return of(baseUrl, apiKey, NativeProtocolSupport.defaultConfiguration());
     }
 
     /** Build a client over the caller's shared OkHttp stack using {@code x-goog-api-key}. */
@@ -76,7 +76,7 @@ public final class GeminiNativeClient {
 
     /** Build a client using Bearer token authentication (e.g. OAuth / Vertex proxy). */
     public static GeminiNativeClient ofBearer(String baseUrl, String bearerToken) {
-        return ofBearer(baseUrl, bearerToken, new Configuration());
+        return ofBearer(baseUrl, bearerToken, NativeProtocolSupport.defaultConfiguration());
     }
 
     /** Build a client using Bearer token authentication over a shared {@link Configuration}. */

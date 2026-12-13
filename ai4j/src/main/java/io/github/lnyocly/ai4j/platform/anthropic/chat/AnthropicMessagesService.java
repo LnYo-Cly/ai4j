@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -157,26 +158,50 @@ public class AnthropicMessagesService implements IMessagesService {
         return new EventSourceListener() {
             private final Map<Integer, String[]> toolBlocks = new HashMap<Integer, String[]>();
             private final Map<Integer, StringBuilder> toolInputs = new HashMap<Integer, StringBuilder>();
+            private final AtomicBoolean terminated = new AtomicBoolean(false);
+            private volatile String requestId;
 
             @Override
             public void onOpen(@NotNull EventSource eventSource, @NotNull Response response) {
+                if (response != null) {
+                    this.requestId = response.header("request-id");
+                }
             }
 
             @Override
             public void onClosed(@NotNull EventSource eventSource) {
+                if (!terminated.compareAndSet(false, true)) {
+                    return;
+                }
+                AnthropicApiException incomplete = new AnthropicApiException(
+                        0,
+                        "incomplete_stream",
+                        "anthropic stream closed before message_stop",
+                        requestId
+                );
+                if (errorRef != null) {
+                    errorRef.compareAndSet(null, incomplete);
+                }
+                safeError(handler, incomplete);
+                if (completeSink != null) {
+                    completeSink.run();
+                }
             }
 
             @Override
             public void onFailure(@NotNull EventSource eventSource, @Nullable Throwable t, @Nullable Response response) {
+                if (!terminated.compareAndSet(false, true)) {
+                    return;
+                }
                 Throwable resolved = t;
                 if (resolved == null && response != null) {
                     resolved = decodeError(response);
                 }
                 if (resolved == null) {
-                    resolved = new AnthropicApiException(0, null, "anthropic stream failed", null);
+                    resolved = new AnthropicApiException(0, null, "anthropic stream failed", requestId);
                 }
                 if (errorRef != null) {
-                    errorRef.set(resolved);
+                    errorRef.compareAndSet(null, resolved);
                 }
                 safeError(handler, resolved);
                 if (completeSink != null) {
@@ -193,10 +218,30 @@ public class AnthropicMessagesService implements IMessagesService {
                 try {
                     node = objectMapper.readTree(data);
                 } catch (JsonProcessingException e) {
-                    safeError(handler, new AnthropicApiException(0, "parse_error", "anthropic stream json parse error", null, e));
+                    safeError(handler, new AnthropicApiException(0, "parse_error", "anthropic stream json parse error", requestId, e));
                     return;
                 }
                 String eventType = node.path("type").asText();
+                if ("error".equals(eventType) || "error".equals(type)) {
+                    if (!terminated.compareAndSet(false, true)) {
+                        return;
+                    }
+                    AnthropicApiException apiError = decodeStreamError(node, data, requestId);
+                    if (errorRef != null) {
+                        errorRef.compareAndSet(null, apiError);
+                    }
+                    safeError(handler, apiError);
+                    if (eventSource != null) {
+                        try {
+                            eventSource.cancel();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (completeSink != null) {
+                        completeSink.run();
+                    }
+                    return;
+                }
                 if ("message_start".equals(eventType)) {
                     JsonNode message = node.path("message");
                     safeStart(handler, message.path("id").asText(null), message.path("model").asText(null));
@@ -243,9 +288,11 @@ public class AnthropicMessagesService implements IMessagesService {
                     long in = usage == null ? 0L : usage.getInputTokens();
                     handler.onStopReason(stopReason, in, out);
                 } else if ("message_stop".equals(eventType)) {
-                    handler.onComplete();
-                    if (completeSink != null) {
-                        completeSink.run();
+                    if (terminated.compareAndSet(false, true)) {
+                        handler.onComplete();
+                        if (completeSink != null) {
+                            completeSink.run();
+                        }
                     }
                 }
             }
@@ -279,6 +326,28 @@ public class AnthropicMessagesService implements IMessagesService {
     }
 
     // ---- helpers ----
+
+    private AnthropicApiException decodeStreamError(JsonNode node, String rawData, String requestId) {
+        JsonNode err = node.path("error");
+        String errType = null;
+        String errMessage = null;
+        if (err.isObject()) {
+            errType = err.path("type").asText(null);
+            errMessage = err.path("message").asText(null);
+        } else if (err.isTextual()) {
+            errMessage = err.asText();
+        }
+        if (errMessage == null || errMessage.trim().isEmpty()) {
+            errMessage = node.path("message").asText(null);
+        }
+        if (errMessage == null || errMessage.trim().isEmpty()) {
+            errMessage = (rawData != null && !rawData.trim().isEmpty()) ? rawData.trim() : "anthropic stream error";
+        }
+        if (errType == null || errType.trim().isEmpty()) {
+            errType = "stream_error";
+        }
+        return AnthropicApiException.of(0, errType, errMessage, requestId);
+    }
 
     private AnthropicApiException decodeError(Response response) {
         int status = response.code();

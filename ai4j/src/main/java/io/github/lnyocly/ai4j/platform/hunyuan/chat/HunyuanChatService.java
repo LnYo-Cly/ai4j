@@ -204,64 +204,65 @@ public class HunyuanChatService implements IChatService, ParameterConvert<Hunyua
                     .post(RequestBody.create(requestString, JSON_MEDIA_TYPE))
                     .build();
 
-            Response execute = okHttpClient.newCall(request).execute();
-            if (execute.isSuccessful() && execute.body() != null){
-                String responseString = execute.body().string();
-                responseString = HunyuanJsonUtil.toSnakeCaseJson(responseString);
-                JsonNode responseNode = JsonCodec.readTree(responseString).get("response");
-                responseString = responseNode == null ? "{}" : responseNode.toString();
+            try (Response execute = okHttpClient.newCall(request).execute()) {
+                if (execute.isSuccessful() && execute.body() != null){
+                    String responseString = execute.body().string();
+                    responseString = HunyuanJsonUtil.toSnakeCaseJson(responseString);
+                    JsonNode responseNode = JsonCodec.readTree(responseString).get("response");
+                    responseString = responseNode == null ? "{}" : responseNode.toString();
 
-                HunyuanChatCompletionResponse hunyuanChatCompletionResponse = mapper.readValue(responseString, HunyuanChatCompletionResponse.class);
+                    HunyuanChatCompletionResponse hunyuanChatCompletionResponse = mapper.readValue(responseString, HunyuanChatCompletionResponse.class);
 
-                Choice choice = hunyuanChatCompletionResponse.getChoices().get(0);
-                finishReason = choice.getFinishReason();
+                    Choice choice = hunyuanChatCompletionResponse.getChoices().get(0);
+                    finishReason = choice.getFinishReason();
 
-                Usage usage = hunyuanChatCompletionResponse.getUsage();
-                allUsage.setCompletionTokens(allUsage.getCompletionTokens() + usage.getCompletionTokens());
-                allUsage.setTotalTokens(allUsage.getTotalTokens() + usage.getTotalTokens());
-                allUsage.setPromptTokens(allUsage.getPromptTokens() + usage.getPromptTokens());
+                    Usage usage = hunyuanChatCompletionResponse.getUsage();
+                    allUsage.setCompletionTokens(allUsage.getCompletionTokens() + usage.getCompletionTokens());
+                    allUsage.setTotalTokens(allUsage.getTotalTokens() + usage.getTotalTokens());
+                    allUsage.setPromptTokens(allUsage.getPromptTokens() + usage.getPromptTokens());
 
-                // 判断是否为函数调用返回
-                if("tool_calls".equals(finishReason)){
-                    if (passThroughToolCalls) {
+                    // 判断是否为函数调用返回
+                    if("tool_calls".equals(finishReason)){
+                        if (passThroughToolCalls) {
+                            hunyuanChatCompletionResponse.setUsage(allUsage);
+                            hunyuanChatCompletionResponse.setObject("chat.completion");
+                            hunyuanChatCompletionResponse.setModel(hunyuanChatCompletion.getModel());
+                            return this.convertChatCompletionResponse(hunyuanChatCompletionResponse);
+                        }
+                        ChatMessage message = choice.getMessage();
+                        List<ToolCall> toolCalls = message.getToolCalls();
+
+                        List<ChatMessage> messages = new ArrayList<>(hunyuanChatCompletion.getMessages());
+                        messages.add(message);
+
+                        // 添加 tool 消息
+                        for (ToolCall toolCall : toolCalls) {
+                            String functionName = toolCall.getFunction().getName();
+                            String arguments = toolCall.getFunction().getArguments();
+                            String functionResponse = ToolUtil.invoke(functionName, arguments);
+
+                            messages.add(ChatMessage.withTool(functionResponse, toolCall.getId()));
+                        }
+                        hunyuanChatCompletion.setMessages(messages);
+
+                    }else{// 其他情况直接返回
+
+                        // 设置包含tool的总token数
                         hunyuanChatCompletionResponse.setUsage(allUsage);
                         hunyuanChatCompletionResponse.setObject("chat.completion");
                         hunyuanChatCompletionResponse.setModel(hunyuanChatCompletion.getModel());
+
+                        // 恢复原始请求数据
+                        chatCompletion.setMessages(hunyuanChatCompletion.getMessages());
+                        chatCompletion.setTools(hunyuanChatCompletion.getTools());
+
                         return this.convertChatCompletionResponse(hunyuanChatCompletionResponse);
+
                     }
-                    ChatMessage message = choice.getMessage();
-                    List<ToolCall> toolCalls = message.getToolCalls();
 
-                    List<ChatMessage> messages = new ArrayList<>(hunyuanChatCompletion.getMessages());
-                    messages.add(message);
-
-                    // 添加 tool 消息
-                    for (ToolCall toolCall : toolCalls) {
-                        String functionName = toolCall.getFunction().getName();
-                        String arguments = toolCall.getFunction().getArguments();
-                        String functionResponse = ToolUtil.invoke(functionName, arguments);
-
-                        messages.add(ChatMessage.withTool(functionResponse, toolCall.getId()));
-                    }
-                    hunyuanChatCompletion.setMessages(messages);
-
-                }else{// 其他情况直接返回
-
-                    // 设置包含tool的总token数
-                    hunyuanChatCompletionResponse.setUsage(allUsage);
-                    hunyuanChatCompletionResponse.setObject("chat.completion");
-                    hunyuanChatCompletionResponse.setModel(hunyuanChatCompletion.getModel());
-
-                    // 恢复原始请求数据
-                    chatCompletion.setMessages(hunyuanChatCompletion.getMessages());
-                    chatCompletion.setTools(hunyuanChatCompletion.getTools());
-
-                    return this.convertChatCompletionResponse(hunyuanChatCompletionResponse);
-
+                } else {
+                    throw HttpErrorDecoder.decode(execute);
                 }
-
-            } else {
-                throw HttpErrorDecoder.decode(execute);
             }
 
         }

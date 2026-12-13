@@ -3,7 +3,9 @@ package io.github.lnyocly.ai4j.interceptor;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.codec.JsonCodecException;
+import io.github.lnyocly.ai4j.exception.AiHttpException;
 import io.github.lnyocly.ai4j.exception.CommonException;
+import io.github.lnyocly.ai4j.exception.HttpErrorDecoder;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.Interceptor;
 import okhttp3.MediaType;
@@ -44,7 +46,8 @@ public class ErrorInterceptor implements Interceptor {
         String trimmed = content.trim();
 
         if (!response.isSuccessful() && response.code() != 100 && response.code() != 101) {
-            throw buildCommonException(response.code(), response.message(), content, trimmed);
+            response.close();
+            throw buildHttpException(response.code(), response.message(), content, trimmed);
         }
 
         // Fast-skip JSON parsing on 2xx responses that do not look like a JSON object.
@@ -56,6 +59,7 @@ public class ErrorInterceptor implements Interceptor {
         if (root != null && containsStructuredError(root)) {
             String errorMessage = extractStructuredErrorMessage(root, content);
             log.error("AI request failed: {}", errorMessage);
+            response.close();
             throw new CommonException(errorMessage);
         }
 
@@ -69,11 +73,13 @@ public class ErrorInterceptor implements Interceptor {
         return JsonCodec.readTree(trimmedJson);
     }
 
-    private CommonException buildCommonException(int code, String message, String payload, String trimmedPayload) {
+    private AiHttpException buildHttpException(int code, String message, String payload, String trimmedPayload) {
         if (trimmedPayload.isEmpty()) {
-            String errorMsg = code + " " + message;
+            String errorMsg = (message != null && !message.isEmpty())
+                    ? (code + " " + message)
+                    : ("HTTP " + code);
             log.error("AI request failed: {}", errorMsg);
-            return new CommonException(errorMsg);
+            return HttpErrorDecoder.decode(code, errorMsg);
         }
 
         if (trimmedPayload.charAt(0) == '{') {
@@ -81,12 +87,12 @@ public class ErrorInterceptor implements Interceptor {
             if (root != null) {
                 String errorMsg = extractStructuredErrorMessage(root, payload);
                 log.error("AI request failed: {}", errorMsg);
-                return new CommonException(errorMsg);
+                return HttpErrorDecoder.decode(code, errorMsg);
             }
         }
 
         log.error("AI request failed: {}", payload);
-        return new CommonException(payload);
+        return HttpErrorDecoder.decode(code, payload);
     }
 
     private JsonNode tryParseJsonObject(String trimmed) {
@@ -134,9 +140,12 @@ public class ErrorInterceptor implements Interceptor {
             if (openAiError.isObject()) {
                 JsonNode messageNode = openAiError.get("message");
                 if (messageNode != null && !messageNode.isNull()) {
-                    return messageNode.isTextual() ? messageNode.asText() : messageNode.toString();
+                    String text = messageNode.isTextual() ? messageNode.asText() : messageNode.toString();
+                    if (!text.trim().isEmpty()) {
+                        return text;
+                    }
                 }
-                return null;
+                return rawPayload;
             }
             if (openAiError.isTextual() && !openAiError.asText().trim().isEmpty()) {
                 return rawPayload;
@@ -150,9 +159,12 @@ public class ErrorInterceptor implements Interceptor {
                 if (hunyuanError.isObject()) {
                     JsonNode messageNode = hunyuanError.get("Message");
                     if (messageNode != null && !messageNode.isNull()) {
-                        return messageNode.isTextual() ? messageNode.asText() : messageNode.toString();
+                        String text = messageNode.isTextual() ? messageNode.asText() : messageNode.toString();
+                        if (!text.trim().isEmpty()) {
+                            return text;
+                        }
                     }
-                    return null;
+                    return rawPayload;
                 }
                 if (hunyuanError.isTextual() && !hunyuanError.asText().trim().isEmpty()) {
                     return rawPayload;

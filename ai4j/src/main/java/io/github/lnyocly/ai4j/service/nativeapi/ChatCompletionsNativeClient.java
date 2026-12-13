@@ -65,7 +65,7 @@ public final class ChatCompletionsNativeClient {
 
     /** Build a client over a default shared OkHttp stack. */
     public static ChatCompletionsNativeClient of(String baseUrl, String apiKey) {
-        return new ChatCompletionsNativeClient(baseUrl, apiKey, new Configuration());
+        return new ChatCompletionsNativeClient(baseUrl, apiKey, NativeProtocolSupport.defaultConfiguration());
     }
 
     /** Build a client over the caller's shared OkHttp stack. */
