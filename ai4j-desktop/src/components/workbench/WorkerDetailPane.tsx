@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, RefreshCw, Search, Users, X } from "lucide-react"
+import { AlertCircle, ArrowUp, Bot, ChevronLeft, Cpu, FileDiff, FolderGit2, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, Plus, RefreshCw, Search, Send, Users, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -19,7 +19,8 @@ export type WorkerPaneViewMode = "detail" | "list" | "canvas" | "channel"
 type StatusFilter = "all" | NormalizedWorkerStatus
 
 export interface WorkerDetailPaneProps {
-  client: Pick<DesktopDaemonClient, "steerExecution">; agents: AgentsSnapshot | null; selectedWorkerId?: string | null
+  client: Pick<DesktopDaemonClient, "steerExecution"> & Partial<Pick<DesktopDaemonClient, "dispatchWorker">>
+  agents: AgentsSnapshot | null; selectedWorkerId?: string | null
   onSelectWorkerId?: (workerId: string | null) => void; initialViewMode?: WorkerPaneViewMode
   viewMode?: WorkerPaneViewMode; onViewModeChange?: (mode: WorkerPaneViewMode) => void; hideToolbar?: boolean
   harnessOverview?: HarnessOverview | null; harnessBlueprints?: HarnessBlueprint[]; harnessSquadRuns?: HarnessSquadRun[]
@@ -48,6 +49,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   const [activeId, setActiveId] = useState<string | null>(p.selectedWorkerId ?? null)
   const [listFilter, setListFilter] = useState<{ status: StatusFilter; query: string }>({ status: "all", query: "" })
   const [steer, setSteer] = useState<{ draft: string; busy: boolean; error: string | null }>({ draft: "", busy: false, error: null })
+  const [dispatchBar, setDispatchBar] = useState<{ open: boolean; draft: string; busy: boolean }>({ open: false, draft: "", busy: false })
   const [sentSteers, setSentSteers] = useState<Record<string, Array<{ id: string; text: string; timestamp: string }>>>({})
   const [nowMs, setNowMs] = useState(() => Date.now())
   const composerRef = useRef<InlineTokenComposerHandle | null>(null)
@@ -73,6 +75,39 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   const resolvedExec = useMemo(() => resolveWorkerExecution(worker, p.harnessOverview ?? null), [worker, p.harnessOverview])
   const lockedModel = useMemo(() => resolveWorkerLockedModel(worker, p.harnessOverview?.runtimes ?? [], p.activeModel), [worker, p.harnessOverview?.runtimes, p.activeModel])
   const canSteer = Boolean(isRunning && resolvedExec.executionId)
+  const worktreePath = useMemo(() => {
+    const direct = (worker as { worktreePath?: string | null } | null)?.worktreePath
+    if (direct?.trim()) return direct.trim()
+    const execWt = (resolvedExec.execution as { worktreePath?: string | null } | null | undefined)?.worktreePath
+    if (execWt?.trim()) return execWt.trim()
+    if (worker?.taskId) {
+      const tk = (p.harnessOverview?.tasks ?? []).find((t) => t.taskId === worker.taskId)
+      const metaWt = typeof tk?.metadata?.worktreePath === "string" ? tk.metadata.worktreePath.trim() : ""
+      if (metaWt) return metaWt
+      if (tk?.packagePath?.trim()) return tk.packagePath.trim()
+    }
+    return null
+  }, [worker, resolvedExec.execution, p.harnessOverview?.tasks])
+
+  const handleQuickDispatchWorker = async () => {
+    const text = dispatchBar.draft.trim()
+    if (!text || !p.client.dispatchWorker || dispatchBar.busy) return
+    setDispatchBar((prev) => ({ ...prev, busy: true }))
+    try {
+      await p.client.dispatchWorker({
+        taskId: worker?.taskId ?? undefined,
+        instructions: text,
+        worktree: true,
+        async: true,
+      })
+      setDispatchBar({ open: false, draft: "", busy: false })
+      p.onToast?.(t("ade.workerDispatchSent"))
+      p.onRefreshAgents?.()
+    } catch (err) {
+      setDispatchBar((prev) => ({ ...prev, busy: false }))
+      p.onToast?.(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   useEffect(() => {
     setSteer((prev) => ({ ...prev, draft: "", error: null }))
@@ -136,7 +171,48 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
       {!p.hideToolbar && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
           <SegmentedControl<WorkerPaneViewMode> size="xs" value={viewMode} onValueChange={setViewMode} options={[{ value: "detail", label: t("overviewPanel.workerViewDetail") }, { value: "list", label: t("overviewPanel.workerViewList"), count: activities.length }, { value: "canvas", label: t("overviewPanel.workerViewCanvas") }, { value: "channel", label: t("overviewPanel.workerViewChannel") }]} />
-          {p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3.5 w-3.5" /></button>}
+          <div className="flex shrink-0 items-center gap-1">
+            {p.client.dispatchWorker && (
+              <button
+                type="button"
+                data-testid="worker-quick-dispatch-btn"
+                onClick={() => setDispatchBar((prev) => ({ ...prev, open: !prev.open }))}
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 font-mono text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]"
+              >
+                <Plus className="h-3 w-3" />
+                <span>{t("ade.workerQuickDispatch")}</span>
+              </button>
+            )}
+            {p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3.5 w-3.5" /></button>}
+          </div>
+        </div>
+      )}
+      {dispatchBar.open && p.client.dispatchWorker && (
+        <div data-testid="worker-dispatch-form" className="flex shrink-0 items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-xs">
+          <input
+            type="text"
+            data-testid="worker-dispatch-input"
+            value={dispatchBar.draft}
+            onChange={(e) => setDispatchBar((prev) => ({ ...prev, draft: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault()
+                void handleQuickDispatchWorker()
+              }
+            }}
+            placeholder={t("ade.workerDispatchPlaceholder")}
+            className="h-7 min-w-0 flex-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-xs text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
+          />
+          <button
+            type="button"
+            data-testid="worker-dispatch-submit-btn"
+            disabled={!dispatchBar.draft.trim() || dispatchBar.busy}
+            onClick={() => void handleQuickDispatchWorker()}
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[var(--ai4j-accent)] px-2.5 font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {dispatchBar.busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+            <span>{t("ade.workerDispatchSubmit")}</span>
+          </button>
         </div>
       )}
       {viewMode === "canvas" ? (
@@ -186,7 +262,13 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
                   <span className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</span>
                   <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
+                  {worktreePath && (
+                    <span data-testid="worker-worktree-badge" title={worktreePath} className="inline-flex max-w-[220px] items-center gap-1 truncate rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-secondary)]">
+                      <FolderGit2 className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{worktreePath}</span>
+                    </span>
+                  )}
                   {worker.taskId && <span>{worker.taskId}</span>}
                   {worker.durationMs && worker.durationMs > 0 ? <><span>{formatDuration(worker.durationMs)}</span></> : null}
                   {startedAtMs && <><span>{formatRelativeTime(startedAtMs)}</span></>}

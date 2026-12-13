@@ -23,14 +23,18 @@ import type { NavPage, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
 
 const AsyncDecisionList = lazy(() => import("@/components/workbench/AsyncDecisionList").then((m) => ({ default: m.AsyncDecisionList })))
+const DeliverablePackPane = lazy(() => import("@/panes/DeliverablePackPane").then((m) => ({ default: m.DeliverablePackPane })))
+const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").then((m) => ({ default: m.DocSyncConflictPane })))
+const DutyGovernancePane = lazy(() => import("@/panes/DutyGovernancePane").then((m) => ({ default: m.DutyGovernancePane })))
+const FleetTopologyPane = lazy(() => import("@/panes/FleetTopologyPane").then((m) => ({ default: m.FleetTopologyPane })))
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
 const ModelsAndRuntimesPanel = lazy(() => import("@/components/settings/ModelsAndRuntimesPanel").then((m) => ({ default: m.ModelsAndRuntimesPanel })))
+const PeerHandoffAndDossierSection = lazy(() => import("@/components/workbench/PeerHandoffAndDossierSection").then((m) => ({ default: m.PeerHandoffAndDossierSection })))
 const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
 const ProjectArchivePane = lazy(() => import("@/panes/ProjectArchivePane").then((m) => ({ default: m.ProjectArchivePane })))
 const RagModelsSection = lazy(() => import("@/components/settings/RagModelsSection").then((m) => ({ default: m.RagModelsSection })))
-const RightDockDeliverablesTab = lazy(() => import("@/components/dock/RightDockDeliverablesTab").then((m) => ({ default: m.RightDockDeliverablesTab })))
 const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })))
 const StatsView = lazy(() => import("@/components/StatsView").then((m) => ({ default: m.StatsView })))
 const TrajectoryView = lazy(() => import("@/components/TrajectoryView").then((m) => ({ default: m.TrajectoryView })))
@@ -185,6 +189,9 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
 
   const renderNeedsYouView = () => (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
+      <Suspense fallback={null}>
+        <PeerHandoffAndDossierSection client={client} onToast={showToast} onChanged={() => { void iceberg.refreshGlobalInbox(); void daemon.refreshHarnessOverview() }} />
+      </Suspense>
       <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
     </div>
   )
@@ -235,11 +242,15 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
         <Suspense fallback={fallback}>
           <ProjectArchivePane
             workspaceName={workspaceName} overview={session.harnessOverview} deliverables={session.deliverables} loading={session.harnessLoading}
+            client={client} onToast={showToast}
             onRefresh={() => void daemon.refreshHarnessOverview()}
             onOpenDeliverable={(item) => {
               set.setSelectedDeliverable(item)
               p.paneStore?.openPane({ id: `deliverable:${item.id}`, kind: "deliverable", title: item.title || t("panes.deliverablePaneTitle"), workspacePath: session.activeWorkspacePath, resourceId: item.id }, { split: !p.isCompactCenter })
             }}
+            onOpenDocSync={() => p.paneStore?.openPane({ id: "docsync", kind: "docsync", title: t("ade.docSyncTitle"), workspacePath: session.activeWorkspacePath }, { split: !p.isCompactCenter })}
+            onOpenDuty={() => p.paneStore?.openPane({ id: "duty", kind: "duty", title: t("ade.dutyTitle"), workspacePath: session.activeWorkspacePath }, { split: !p.isCompactCenter })}
+            onOpenTopology={() => p.paneStore?.openPane({ id: "fleet-topology", kind: "fleet-topology", title: t("ade.fleetTopologyTitle"), workspacePath: session.activeWorkspacePath }, { split: !p.isCompactCenter })}
             onOpenMemory={() => p.paneStore?.openPane({ id: "memory", kind: "memory", title: t("sidebar.memoryExplorer"), workspacePath: session.activeWorkspacePath }, { split: !p.isCompactCenter })}
             onOpenTrajectory={() => p.paneStore?.openPane({ id: "trajectory", kind: "trajectory", title: t("header.trajectoryTitle"), workspacePath: session.activeWorkspacePath }, { split: !p.isCompactCenter })}
             onOpenFleet={openControlPlane}
@@ -247,6 +258,9 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
         </Suspense>
       )
     }
+    if (pane.kind === "docsync") return <Suspense fallback={fallback}><DocSyncConflictPane client={client} onToast={showToast} /></Suspense>
+    if (pane.kind === "fleet-topology") return <Suspense fallback={fallback}><FleetTopologyPane client={client} onToast={showToast} /></Suspense>
+    if (pane.kind === "duty") return <Suspense fallback={fallback}><DutyGovernancePane client={client} onToast={showToast} /></Suspense>
     if (pane.kind === "sandbox-plugin") {
       if (pane.pluginId && slotRegistry.getKeyed("main.panel", pane.pluginId)) {
         return <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><SlotKeyedView entry={slotRegistry.getKeyed("main.panel", pane.pluginId)} slotId="main.panel" props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} /></div>
@@ -282,10 +296,12 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     if (pane.kind === "deliverable") {
       return (
         <Suspense fallback={fallback}>
-          <RightDockDeliverablesTab
-            client={client} deliverables={session.deliverables} selectedDeliverable={session.selectedDeliverable} previewFile={fileTabs.previewFile}
-            onSelectDeliverable={set.setSelectedDeliverable} onOpenFile={(fp) => void fileTabs.handleOpenWorkspaceFileCb(fp)}
-            onOpenInLivePreview={() => {}} onZoomImage={(img) => p.onZoomImage(img)} onToast={showToast}
+          <DeliverablePackPane
+            client={client} workspaceName={workspaceName} deliverables={session.deliverables}
+            selectedDeliverable={session.selectedDeliverable} tasks={session.harnessOverview?.tasks ?? []}
+            onSelectDeliverable={set.setSelectedDeliverable}
+            onOpenFile={(fp) => void fileTabs.handleOpenWorkspaceFileCb(fp)}
+            onToast={showToast}
           />
         </Suspense>
       )

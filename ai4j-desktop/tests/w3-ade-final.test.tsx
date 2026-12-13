@@ -1,0 +1,546 @@
+import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import React from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { I18nextProvider } from "react-i18next"
+import { HttpStatusError, type HttpTransport } from "../src/api/http"
+import { createNativeHaClient } from "../src/api/nativeHaClient"
+import { ExecutionModeToggle, GovernedContractConfirmBar } from "../src/components/workbench/ExecutionModeBar"
+import { PeerHandoffAndDossierSection } from "../src/components/workbench/PeerHandoffAndDossierSection"
+import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
+import i18n from "../src/i18n"
+import { adeFinalEn, adeFinalZh } from "../src/i18n/locales/viewsAdeFinal"
+import { buildOfflineDeliverableHtml, sanitizeOfflineFileName } from "../src/lib/deliverableOfflineHtml"
+import { ArchiveCausalGraph } from "../src/panes/ArchiveCausalGraph"
+import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
+import { DocSyncConflictPane } from "../src/panes/DocSyncConflictPane"
+import { DutyGovernancePane } from "../src/panes/DutyGovernancePane"
+import { FleetTopologyPane } from "../src/panes/FleetTopologyPane"
+import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
+
+const DESKTOP_ROOT = resolve(import.meta.dir, "..")
+const SRC_ROOT = resolve(DESKTOP_ROOT, "src")
+
+interface RecordedCall {
+  method: string
+  path: string
+  body?: unknown
+}
+
+function createMockTransport(
+  handler: (method: string, path: string, body?: unknown) => unknown | Promise<unknown>,
+): { transport: HttpTransport; calls: RecordedCall[] } {
+  const calls: RecordedCall[] = []
+  const transport: HttpTransport = {
+    async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+      calls.push({ method, path, body })
+      return (await handler(method, path, body)) as T
+    },
+  }
+  return { transport, calls }
+}
+
+describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
+  test("nativeHaClient wires all existing + Track I routes with exact paths, payloads, and 404 fallback", async () => {
+    const { transport, calls } = createMockTransport((method, path) => {
+      if (path === "/harness/duty/status") return { ok: true, globalPaused: false, quietNow: false, openCircuitsCount: 0, policy: { globalMaxRunsPerDay: 50 }, globalUsageToday: { runs: 2, tokens: 1000, costUsd: 0.2 }, schedules: [] }
+      if (path === "/harness/duty/pause-all") return { ok: true, globalPaused: true }
+      if (path === "/harness/duty/resume-all") return { ok: true, globalPaused: false }
+      if (path === "/harness/duty/policy") return { ok: true }
+      if (path === "/harness/duty/circuit/reset") return { ok: true, scheduleId: "sched_1", circuitStatus: "HEALTHY" }
+      if (path === "/harness/storage/status") return { ok: true, mode: "sqlite", dialect: "SQLITE", sqlite: true }
+      if (path.startsWith("/harness/delegations") && method === "GET") return { delegations: [{ tokenId: "dt_1", allowedActions: ["harness.conflict.resolve"], expiresAtEpochMs: 2_000_000, revoked: false }] }
+      if (path === "/harness/delegations" && method === "POST") return { ok: true, tokenId: "dt_2" }
+      if (path === "/harness/delegations/revoke") return { ok: true, revoked: true, tokenId: "dt_1" }
+      if (path === "/harness/steer") return { steer: { steerId: "st_1" } }
+      if (path === "/harness/worker/dispatch") return { ok: true, activityId: "act_1" }
+      if (path === "/harness/decision/reckon") return { decision: { decisionId: "dec_1", reckonStatus: "CONFIRMED" } }
+      if (path.startsWith("/harness/projections/tasks")) return { tasks: [{ taskId: "t_1", title: "T1", status: "ACTIVE" }], count: 1 }
+      if (path.startsWith("/harness/projections/works")) return { works: [{ workId: "w_1", title: "W1", status: "ACTIVE", totalTasks: 2, completedTasks: 1, runningTasks: 1, blockedTasks: 0, failedTasks: 0, openEscalations: 0, progressRatio: 0.5 }], count: 1 }
+      if (path.startsWith("/harness/projections/workers")) return { workers: [{ workerId: "wk_1", status: "READY", activeExecutions: 1, maxConcurrentExecutions: 2 }], count: 1 }
+      if (path.startsWith("/harness/projections/fleet")) return { fleet: { totalNodes: 2, activeNodes: 2, pendingApprovalNodes: 0, drainingNodes: 0, revokedNodes: 0, totalRuntimeInstances: 2, readyRuntimeInstances: 2, busyRuntimeInstances: 1, totalCapacitySlots: 6, usedCapacitySlots: 2, workers: [] } }
+      if (path.startsWith("/harness/projections/evidence")) return { evidence: [{ evidenceId: "ev_1", taskId: "t_1" }], count: 1 }
+      if (path.startsWith("/harness/attention")) return { summary: { totalNeedsYouCount: 1 }, needsYou: [{ itemId: "ny_1", kind: "PENDING_HANDOFF", urgency: "HIGH", title: "Accept handoff" }] }
+      if (path.startsWith("/harness/dossier") && method === "GET") return { slots: [{ slotId: "slot_1", title: "Summary", watermark: 3, contentMarkdown: "Ready" }], sources: [] }
+      if (path === "/harness/dossier/slot") return { slot: { slotId: "slot_1", title: "Summary", watermark: 4, contentMarkdown: "Updated" } }
+      if (path.startsWith("/harness/capabilities")) return { taskId: "t_1", capabilities: [{ action: "complete", available: false, reasonCode: "CONSENT_MISSING", explanation: "Needs human sign-off", nextStep: "Sign consent" }] }
+      if (path.startsWith("/harness/explain") && method === "GET") throw new HttpStatusError(404, "Not Found")
+      if (path === "/harness/explain" && method === "POST") return { ref: "task/t_1", explanation: { blocked: true, summary: "Waiting on gate" } }
+      if (path.startsWith("/harness/peer/packets")) return { packets: [{ packetId: "cpkt_1", executionId: "ex_1", stewardshipEpoch: 2, status: "HANDOFF_PENDING" }], count: 1 }
+      if (path === "/harness/peer/checkpoint" || path === "/harness/peer/handoff" || path === "/harness/peer/accept" || path === "/harness/peer/takeover") {
+        return { packet: { packetId: "cpkt_1", executionId: "ex_1", stewardshipEpoch: 3, status: "ACCEPTED" } }
+      }
+      if (path.startsWith("/harness/audit/certificates")) return { certificates: [{ certificateId: "cert_1", taskId: "t_1", allGatesPassed: true, auditRootHash: "abc123" }], count: 1 }
+      if (path === "/harness/audit/certificate") return { certificate: { certificateId: "cert_1", taskId: "t_1", allGatesPassed: true }, verification: { valid: true, verifiedSliceCount: 1, verifiedEntryCount: 5, certificateVerified: true, failures: [] } }
+      if (path === "/harness/audit/export") return { manifest: { sliceId: "sl_1", firstSeq: 1, lastSeq: 5, entryCount: 5 }, entryCount: 5 }
+      if (path === "/harness/audit/verify") return { verification: { valid: true, verifiedSliceCount: 1, verifiedEntryCount: 5, certificateVerified: true, latestRootHash: "root_hash_ok", failures: [] } }
+      if (path.startsWith("/harness/runtime-instances") && method === "GET") return { instances: [{ instanceId: "rt_1", status: "READY", maxConcurrentExecutions: 4, activeExecutions: 1 }], count: 1 }
+      if (path.startsWith("/harness/runtime-instances/")) return { instance: { instanceId: "rt_2", status: "READY", maxConcurrentExecutions: 2, activeExecutions: 0 } }
+      if (path.startsWith("/harness/docsync/status")) return { report: { gitLocked: false, cleanCount: 3, localModifiedCount: 1, centerModifiedCount: 0, conflictCount: 0, frontmatterViolationCount: 0, missingLocalCount: 0, entries: [] }, enabled: true, pausedByGitLock: false }
+      if (path === "/harness/docsync/materialize") return { result: { pausedByGitLock: false, materializedCount: 3, unchangedCount: 0 } }
+      if (path === "/harness/docsync/sync") return { dryRun: false, result: { pausedByGitLock: false, clean: true, pushedToCenterCount: 1, pulledToLocalCount: 0, conflictCount: 0, frontmatterViolationCount: 0 } }
+      if (path === "/harness/docsync/conflicts/resolve") return { result: { docId: "doc_1", strategy: "resolve", resultingStatus: "CLEAN" } }
+      if (path.startsWith("/harness/docsync/conflicts")) return { conflicts: [{ docId: "doc_1", entityType: "task", entityId: "t_1", relativePath: "tasks/t_1.md", status: "CONFLICT" }], count: 1 }
+      if (path === "/harness/public-ledger/export") return { result: { pausedByGitLock: false, exportedCount: 4, redactedCount: 1 }, publicDir: ".harness-public" }
+      if (path === "/harness/public-ledger/import") return { result: { pausedByGitLock: false, importedCount: 2, updatedCount: 1, unchangedCount: 1, skippedNonWhitelistedCount: 0 }, publicDir: ".harness-public" }
+      throw new HttpStatusError(404, `Unhandled ${method} ${path}`)
+    })
+
+    const ha = createNativeHaClient(transport)
+    expect((await ha.getDutyStatus())?.globalPaused).toBe(false)
+    expect((await ha.pauseAllDuty("maintenance")).globalPaused).toBe(true)
+    expect((await ha.resumeAllDuty()).globalPaused).toBe(false)
+    expect((await ha.updateDutyPolicy({ globalMaxRunsPerDay: 25 })).ok).toBe(true)
+    expect((await ha.resetDutyCircuit("sched_1")).circuitStatus).toBe("HEALTHY")
+    expect((await ha.getStorageStatus())?.dialect).toBe("SQLITE")
+    expect(await ha.listDelegations()).toHaveLength(1)
+    expect((await ha.issueDelegation({ runtimeSessionId: "s1", allowedActions: ["harness.conflict.resolve"] })).tokenId).toBe("dt_2")
+    expect((await ha.revokeDelegation("dt_1", "done")).revoked).toBe(true)
+    expect(await ha.steerExecution("ex_1", "use SQLite")).toHaveProperty("steer")
+    expect(await ha.dispatchWorker({ instructions: "run tests", worktree: true })).toHaveProperty("ok", true)
+    expect(await ha.reckonDecision({ decisionId: "dec_1", satisfied: true })).toHaveProperty("decision")
+
+    expect(await ha.getProjectedTasks("ws")).toHaveLength(1)
+    expect(await ha.getProjectedWorks("ws")).toHaveLength(1)
+    expect(await ha.getProjectedWorkers("ws")).toHaveLength(1)
+    expect((await ha.getProjectedFleet("ws"))?.activeNodes).toBe(2)
+    expect(await ha.getProjectedEvidence({ taskId: "t_1" })).toHaveLength(1)
+    expect((await ha.getAttention("ws")).needsYou).toHaveLength(1)
+    expect((await ha.getDossier({ limit: 5 })).slots).toHaveLength(1)
+    expect((await ha.upsertDossierSlot({ title: "S", summary: "ok" })).slot?.watermark).toBe(4)
+    expect(await ha.getTaskCapabilities("t_1")).toHaveLength(1)
+
+    // Verify GET /harness/explain?ref=... falls back cleanly to POST /harness/explain on 404
+    const exp = await ha.explainRef("task/t_1")
+    expect(exp.explanation?.blocked).toBe(true)
+    expect(calls.some((c) => c.method === "GET" && c.path === "/harness/explain?ref=task%2Ft_1")).toBe(true)
+    expect(calls.some((c) => c.method === "POST" && c.path === "/harness/explain")).toBe(true)
+
+    expect(await ha.listPeerPackets({ executionId: "ex_1" })).toHaveLength(1)
+    expect((await ha.checkpointPeer({ executionId: "ex_1", wipCommitSha: "abc" })).packet.packetId).toBe("cpkt_1")
+    expect((await ha.handoffPeer({ executionId: "ex_1", summary: "handoff" })).packet.packetId).toBe("cpkt_1")
+    expect((await ha.acceptPeerHandoff({ packetId: "cpkt_1" })).packet.status).toBe("ACCEPTED")
+    expect((await ha.forceTakeoverPeer({ executionId: "ex_1", humanConfirmed: true, reason: "node offline" })).packet.stewardshipEpoch).toBe(3)
+
+    expect(await ha.listAuditCertificates()).toHaveLength(1)
+    expect((await ha.issueAuditCertificate({ taskId: "t_1" })).certificate?.certificateId).toBe("cert_1")
+    expect((await ha.exportAuditSlice({ limit: 20 })).entryCount).toBe(5)
+    expect((await ha.verifyAuditOffline({})).verification.valid).toBe(true)
+
+    expect(await ha.listRuntimeInstances()).toHaveLength(1)
+    expect((await ha.registerRuntimeInstance({ displayName: "runner-2", runtimeKind: "acp" })).instance.instanceId).toBe("rt_2")
+    expect((await ha.heartbeatRuntimeInstance({ instanceId: "rt_2" })).instance.status).toBe("READY")
+    expect((await ha.deregisterRuntimeInstance({ instanceId: "rt_2" })).instance.instanceId).toBe("rt_2")
+
+    expect((await ha.getDocSyncStatus())?.report.cleanCount).toBe(3)
+    expect((await ha.materializeDocSync()).result.materializedCount).toBe(3)
+    expect((await ha.syncDocSync()).result?.pushedToCenterCount).toBe(1)
+    expect(await ha.listDocSyncConflicts()).toHaveLength(1)
+    expect((await ha.resolveDocSyncConflict({ docId: "doc_1", strategy: "resolve", resolvedBody: "merged" })).result.resultingStatus).toBe("CLEAN")
+    expect((await ha.exportPublicLedger()).result.exportedCount).toBe(4)
+    expect((await ha.importPublicLedger()).result.importedCount).toBe(2)
+
+    // Graceful 404 fallback on mock server without Track I routes
+    const missing = createNativeHaClient(createMockTransport(() => { throw new HttpStatusError(404, "Not Found") }).transport)
+    expect(await missing.getDutyStatus()).toBeNull()
+    expect(await missing.getStorageStatus()).toBeNull()
+    expect(await missing.listPeerPackets()).toEqual([])
+    expect(await missing.getDocSyncStatus()).toBeNull()
+    expect(await missing.listRuntimeInstances()).toEqual([])
+  })
+
+  test("DeliverablePackPane enforces zero-script sandbox iframe, offline HTML export hygiene, and audit-verify states", async () => {
+    await i18n.changeLanguage("en")
+    const deliverable = {
+      id: "del_html_1",
+      title: "Release Report <script>alert(1)</script>",
+      kind: "report" as const,
+      path: "reports/release.html",
+      content: "<!doctype html><html><body><h1>Benchmark</h1><script>alert('xss')</script></body></html>",
+      summary: "P99 reduced to 18ms",
+      submissionVersion: "v2",
+    }
+    const cert = {
+      certificateId: "cert_99",
+      taskId: "task_1",
+      taskTitle: "Optimize query",
+      allGatesPassed: true,
+      auditRootHash: "abcdef1234567890abcdef1234567890",
+      completionDigest: "99887766554433221100fedcba987654",
+      issuedBy: "human:owner",
+    }
+
+    // 1. Standalone Offline HTML export contains embedded CSS, CSP, certificate proofs, escaped XSS, and 0 external CDNs/scripts
+    const exportedHtml = buildOfflineDeliverableHtml({
+      deliverable,
+      workspaceName: "orders",
+      certificate: cert,
+      verification: { valid: true, verifiedSliceCount: 1, verifiedEntryCount: 12, certificateVerified: true, latestRootHash: cert.auditRootHash, failures: [] },
+      exportedAtIso: "2026-12-13T00:00:00Z",
+    })
+    expect(exportedHtml).toContain("<!DOCTYPE html>")
+    expect(exportedHtml).toContain("default-src 'none'")
+    expect(exportedHtml).toContain("AUDIT VERIFIED (12 entries)")
+    expect(exportedHtml).toContain(cert.auditRootHash)
+    expect(exportedHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
+    expect(exportedHtml).not.toMatch(/<script\b/i)
+    expect(exportedHtml).not.toMatch(/https?:\/\//i)
+    expect(sanitizeOfflineFileName("Release Report / v2")).toBe("Release-Report-v2.offline.html")
+
+    // 2. DeliverablePackPane renders strictly `<iframe ... sandbox=""` (NO allow-scripts!) + verified audit state
+    const verifiedMarkup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <DeliverablePackPane
+          workspaceName="orders"
+          deliverables={[deliverable]}
+          selectedDeliverable={deliverable}
+          initialCertificate={cert}
+          initialVerification={{ valid: true, verifiedSliceCount: 1, verifiedEntryCount: 12, certificateVerified: true, latestRootHash: cert.auditRootHash, failures: [] }}
+          onSelectDeliverable={() => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(verifiedMarkup).toContain('data-testid="deliverable-pack-pane"')
+    expect(verifiedMarkup).toContain('data-testid="deliverable-sandbox-iframe"')
+    expect(verifiedMarkup).toContain('sandbox=""')
+    expect(verifiedMarkup).not.toContain("allow-scripts")
+    expect(verifiedMarkup).toContain('data-audit-state="verified"')
+    expect(verifiedMarkup).toContain("12 entries verified")
+    expect(verifiedMarkup).toContain("abcdef1234…567890")
+    expect(verifiedMarkup).toContain('data-testid="deliverable-export-offline-html"')
+
+    // 3. Tampered audit verification surfaces failure reasons fail-closed
+    const tamperedMarkup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <DeliverablePackPane
+          workspaceName="orders"
+          deliverables={[deliverable]}
+          selectedDeliverable={deliverable}
+          initialCertificate={cert}
+          initialVerification={{ valid: false, verifiedSliceCount: 0, verifiedEntryCount: 0, certificateVerified: false, failures: ["slice[0] entriesDigest mismatch"] }}
+          onSelectDeliverable={() => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(tamperedMarkup).toContain('data-audit-state="tampered"')
+    expect(tamperedMarkup).toContain("slice[0] entriesDigest mismatch")
+  })
+
+  test("DocSyncConflictPane renders git-lock pause badge, 3-way Base/Local/Center merge editor, and public ledger controls", async () => {
+    await i18n.changeLanguage("en")
+    const markup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <DocSyncConflictPane
+          initialStatus={{
+            enabled: true,
+            pausedByGitLock: true,
+            docsDir: ".ai4j/docsync",
+            report: {
+              gitLocked: true,
+              cleanCount: 4,
+              localModifiedCount: 2,
+              centerModifiedCount: 1,
+              conflictCount: 1,
+              frontmatterViolationCount: 0,
+              missingLocalCount: 0,
+              entries: [],
+            },
+          }}
+          initialConflicts={[
+            {
+              docId: "doc_plan_1",
+              entityType: "task",
+              entityId: "t_1",
+              relativePath: "tasks/t_1.md",
+              status: "CONFLICT",
+              conflictBaseBody: "Base paragraph v1",
+              conflictLocalBody: "Local editor update",
+              conflictCenterBody: "Center ledger update",
+            },
+          ]}
+        />
+      </I18nextProvider>,
+    )
+    expect(markup).toContain('data-testid="docsync-conflict-pane"')
+    expect(markup).toContain('data-testid="docsync-git-lock-badge"')
+    expect(markup).toContain('data-testid="docsync-three-way-editor"')
+    expect(markup).toContain("Base paragraph v1")
+    expect(markup).toContain("Local editor update")
+    expect(markup).toContain("Center ledger update")
+    expect(markup).toContain('data-testid="docsync-resolve-btn"')
+    expect(markup).toContain('data-testid="docsync-discard-local-btn"')
+    expect(markup).toContain('data-testid="docsync-overwrite-center-btn"')
+    expect(markup).toContain('data-testid="public-ledger-export-btn"')
+    expect(markup).toContain('data-testid="public-ledger-import-btn"')
+  })
+
+  test("DutyGovernancePane renders global kill-switch state, daily budgets, circuit reset, delegation revoke table, and SQLite health", async () => {
+    await i18n.changeLanguage("en")
+    const baseDuty = {
+      ok: true,
+      globalPaused: true,
+      globalPauseReason: "Owner emergency pause",
+      quietNow: true,
+      openCircuitsCount: 1,
+      policy: {
+        globalMaxRunsPerDay: 40,
+        globalMaxTokensPerDay: 200_000,
+        globalMaxCostUsdPerDay: 15,
+        defaultScheduleMaxRunsPerDay: 10,
+        defaultScheduleMaxTokensPerDay: 50_000,
+        defaultScheduleMaxCostUsdPerDay: 5,
+        maxConsecutiveFailures: 3,
+        globalPaused: true,
+        quietHours: { enabled: true, startHour: 23, endHour: 8, bypassForCritical: true },
+      },
+      globalUsageToday: { runs: 12, tokens: 48_000, costUsd: 3.45 },
+      schedules: [
+        {
+          scheduleId: "sched_patrol",
+          scheduleName: "Nightly Patrol",
+          circuitStatus: "PAUSED_CIRCUIT_OPEN",
+          consecutiveFailures: 3,
+          maxConsecutiveFailures: 3,
+          runsToday: 4,
+          maxRunsPerDay: 10,
+          tokensToday: 12_000,
+          maxTokensPerDay: 50_000,
+          costUsdToday: 0.8,
+          maxCostUsdPerDay: 5,
+        },
+      ],
+    }
+
+    const markup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <DutyGovernancePane
+          initialDuty={baseDuty}
+          initialDelegations={[
+            {
+              tokenId: "dt_alpha",
+              runtimeSessionId: "sess_99",
+              allowedActions: ["harness.conflict.resolve", "harness.worktree.merge"],
+              expiresAtEpochMs: Date.now() + 3_600_000,
+              revoked: false,
+            },
+          ]}
+          initialStorage={{
+            mode: "sqlite",
+            dialect: "SQLITE",
+            sqlite: true,
+            databaseSizeBytes: 512 * 1024,
+            walSizeBytes: 64 * 1024,
+            journalMode: "wal",
+            maintenanceRunCount: 7,
+          }}
+        />
+      </I18nextProvider>,
+    )
+    expect(markup).toContain('data-testid="duty-governance-pane"')
+    expect(markup).toContain('data-duty-state="paused"')
+    expect(markup).toContain("Owner emergency pause")
+    expect(markup).toContain("Resume all")
+    expect(markup).toContain("12/40")
+    expect(markup).toContain("tabular-nums")
+    expect(markup).toContain('data-testid="duty-reset-circuit-sched_patrol"')
+    expect(markup).toContain('data-testid="delegation-row-dt_alpha"')
+    expect(markup).toContain('data-testid="delegation-revoke-dt_alpha"')
+    expect(markup).toContain("harness.conflict.resolve")
+    expect(markup).toContain("SQLITE · WAL")
+    expect(markup).toContain("512.0 KB")
+  })
+
+  test("PeerHandoffAndDossierSection renders ContinuationPacket cards + Dossier briefings and collapses cleanly when empty", async () => {
+    await i18n.changeLanguage("en")
+    const emptyMarkup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <PeerHandoffAndDossierSection initialPackets={[]} initialDossierSlots={[]} />
+      </I18nextProvider>,
+    )
+    expect(emptyMarkup).toBe("")
+
+    const markup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <PeerHandoffAndDossierSection
+          initialDossierSlots={[
+            { slotId: "slot_arch", title: "Migration State", watermark: 14, contentMarkdown: "SQLite WAL enabled across all workspaces" },
+          ]}
+          initialPackets={[
+            {
+              packetId: "cpkt_77",
+              executionId: "ex_77",
+              stewardshipEpoch: 4,
+              status: "HANDOFF_PENDING",
+              branchName: "feature/sqlite-wal",
+              wipCommitSha: "9091a4b2c3d4e5f6",
+              materializeWorktree: { enabled: true, targetWorktreePath: ".worktrees/task_77" },
+              summary: "Ready for peer continuation",
+            },
+          ]}
+        />
+      </I18nextProvider>,
+    )
+    expect(markup).toContain('data-testid="dossier-briefing-card-slot_arch"')
+    expect(markup).toContain("#14")
+    expect(markup).toContain('data-testid="peer-handoff-card-cpkt_77"')
+    expect(markup).toContain("feature/sqlite-wal")
+    expect(markup).toContain("9091a4b2c3")
+    expect(markup).toContain(".worktrees/task_77")
+    expect(markup).toContain('data-testid="peer-accept-cpkt_77"')
+    expect(markup).toContain('data-testid="peer-takeover-cpkt_77"')
+  })
+
+  test("FleetTopologyPane renders strictly real-state SVG nodes (0 synthetic nodes when empty) and one-screen pairing", async () => {
+    await i18n.changeLanguage("en")
+    const emptyHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <FleetTopologyPane initialFleet={null} initialInstances={[]} />
+      </I18nextProvider>,
+    )
+    expect(emptyHtml).toContain('data-testid="fleet-topology-empty"')
+    expect(emptyHtml).not.toContain('data-testid="fleet-topology-svg"')
+
+    const populatedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <FleetTopologyPane
+          initialFleet={{
+            totalNodes: 2,
+            activeNodes: 2,
+            pendingApprovalNodes: 0,
+            drainingNodes: 0,
+            revokedNodes: 0,
+            totalRuntimeInstances: 2,
+            readyRuntimeInstances: 1,
+            busyRuntimeInstances: 1,
+            totalCapacitySlots: 8,
+            usedCapacitySlots: 3,
+            workers: [],
+            receiptFacets: { accepted: true, durable: true, projected: true, centerConfirmed: true, replicaCaughtUp: true, revision: 9 },
+          }}
+          initialInstances={[
+            { instanceId: "rt_mac", displayName: "Mac Studio ACP", runtimeKind: "acp", model: "claude-sonnet", status: "READY", permissionMode: "SAFE", isolationMode: "WORKTREE", activeExecutions: 1, maxConcurrentExecutions: 4 },
+            { instanceId: "rt_gpu", displayName: "Linux GPU Runner", runtimeKind: "a2a", model: "gpt-5", status: "BUSY", permissionMode: "AUTO", isolationMode: "CONTAINER", activeExecutions: 2, maxConcurrentExecutions: 4 },
+          ]}
+        />
+      </I18nextProvider>,
+    )
+    expect(populatedHtml).toContain('data-testid="fleet-topology-svg"')
+    expect(populatedHtml).toContain('data-testid="fleet-node-rt_mac"')
+    expect(populatedHtml).toContain('data-testid="fleet-node-rt_gpu"')
+    expect(populatedHtml).toContain('data-testid="fleet-receipt-facets"')
+    expect(populatedHtml).toContain('data-testid="fleet-pairing-section"')
+    expect(populatedHtml).toContain("1/4")
+    expect(populatedHtml).toContain("2/4")
+  })
+
+  test("Direct vs Governed Work, Worker worktree/@worker dispatch, ProjectArchive causal graph, bilingual parity & security guardrails", async () => {
+    await i18n.changeLanguage("en")
+    const modeHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <div>
+          <ExecutionModeToggle mode="governed" onChangeMode={() => {}} />
+          <GovernedContractConfirmBar
+            contract={{ title: "Add audit verifier", goal: "Verify exported JSONL hash chains", scopeLabel: "ai4j-sdk" }}
+            onConfirm={() => {}}
+            onCancel={() => {}}
+          />
+        </div>
+      </I18nextProvider>,
+    )
+    expect(modeHtml).toContain('data-testid="composer-exec-mode-direct"')
+    expect(modeHtml).toContain('data-testid="composer-exec-mode-governed"')
+    expect(modeHtml).toContain('data-testid="governed-contract-bar"')
+    expect(modeHtml).toContain('data-testid="governed-contract-confirm"')
+
+    const workerHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <WorkerDetailPane
+          client={{ steerExecution: async () => ({ steer: {} }), dispatchWorker: async () => ({ ok: true }) }}
+          agents={{
+            subagentTotal: 0, subagentRunning: 0, teamTotal: 0, teamRunning: 0, workerTotal: 1, workerRunning: 1,
+            activities: [{ id: "w1", category: "worker", label: "Worker W1", status: "running", taskId: "t1", executionId: "ex1" }],
+          }}
+          harnessOverview={{
+            verticals: [], stats: { totalTasks: 1, activeTasks: 1, inReviewTasks: 0, doneTasks: 0, awaitingRuling: 0, openEscalations: 0, facts: 0, decisions: 0, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 1, writerEpoch: 1 },
+            tasks: [{ taskId: "t1", title: "Task 1", status: "ACTIVE", metadata: { worktreePath: ".worktrees/task_w1" } }],
+            executions: [{ executionId: "ex1", taskId: "t1", status: "RUNNING" }],
+            submissions: [], executionReviews: [], consents: [], escalations: [], facts: [], decisions: [], evidence: [], relations: [], works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
+          }}
+        />
+      </I18nextProvider>,
+    )
+    expect(workerHtml).toContain('data-testid="worker-worktree-badge"')
+    expect(workerHtml).toContain(".worktrees/task_w1")
+    expect(workerHtml).toContain('data-testid="worker-quick-dispatch-btn"')
+
+    const graphHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ArchiveCausalGraph
+          tasks={[
+            { taskId: "t1", title: "Schema migration", status: "DONE" },
+            { taskId: "t2", title: "HTTP routes", status: "ACTIVE" },
+          ]}
+          relations={[{ relationId: "r1", type: "BLOCKS", fromKind: "task", fromId: "t1", toKind: "task", toId: "t2" }]}
+        />
+      </I18nextProvider>,
+    )
+    expect(graphHtml).toContain('data-testid="archive-causal-svg"')
+    expect(graphHtml).toContain('data-testid="causal-node-t1"')
+    expect(graphHtml).toContain('data-testid="causal-node-t2"')
+    expect(graphHtml).toContain("BLOCKS")
+
+    const archiveHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ProjectArchivePane
+          workspaceName="ai4j-sdk"
+          overview={{
+            verticals: [], stats: { totalTasks: 1, activeTasks: 0, inReviewTasks: 0, doneTasks: 1, awaitingRuling: 0, openEscalations: 0, facts: 0, decisions: 0, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 1, writerEpoch: 1 },
+            tasks: [{ taskId: "t1", title: "Land SQLite", status: "DONE", version: 2 }],
+            executions: [], submissions: [], executionReviews: [], consents: [], escalations: [], facts: [], decisions: [], evidence: [], relations: [], works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
+          }}
+          deliverables={[]}
+          onRefresh={() => {}}
+          onOpenDocSync={() => {}}
+          onOpenDuty={() => {}}
+          onOpenTopology={() => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(archiveHtml).toContain('data-testid="receipt-facet-chips"')
+    expect(archiveHtml).toContain('data-testid="archive-open-docsync"')
+    expect(archiveHtml).toContain('data-testid="archive-open-duty"')
+    expect(archiveHtml).toContain('data-testid="archive-open-topology"')
+
+    // Strict 1:1 zh-CN / en key parity for all new ade.* strings
+    expect(Object.keys(adeFinalZh.ade).sort()).toEqual(Object.keys(adeFinalEn.ade).sort())
+
+    // Security & code-splitting guardrails across all newly added files
+    const newFiles = [
+      "api/nativeHaTypes.ts",
+      "api/nativeHaClient.ts",
+      "lib/deliverableOfflineHtml.ts",
+      "panes/DeliverablePackPane.tsx",
+      "panes/DocSyncConflictPane.tsx",
+      "panes/FleetTopologyPane.tsx",
+      "panes/DutyGovernancePane.tsx",
+      "panes/ArchiveCausalGraph.tsx",
+      "components/workbench/ExecutionModeBar.tsx",
+      "components/workbench/PeerHandoffAndDossierSection.tsx",
+    ]
+    for (const rel of newFiles) {
+      const src = readFileSync(resolve(SRC_ROOT, rel), "utf8")
+      expect(src, rel).not.toContain("window.__TAURI__")
+      expect(src, rel).not.toContain("__AI4J_BOOTSTRAP__.token")
+      expect(src, rel).not.toContain("@vite-ignore")
+      expect(src, rel).not.toContain("text-[12px]")
+      expect(src, rel).not.toContain("transition-all")
+      expect(src, rel).not.toContain("Sparkles")
+    }
+    const appSecondarySrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
+    for (const lazyPane of ["DeliverablePackPane", "DocSyncConflictPane", "FleetTopologyPane", "DutyGovernancePane", "PeerHandoffAndDossierSection"]) {
+      expect(appSecondarySrc).toContain(lazyPane)
+      expect(appSecondarySrc).toContain(`import(`)
+    }
+  })
+})

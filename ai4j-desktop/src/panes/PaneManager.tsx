@@ -1,6 +1,6 @@
 import {
   Archive, BellDot, BookOpen, Bot, Brain, Columns2, FileCode, FileText, GitBranch,
-  MessageSquare, Puzzle, Settings, ShieldCheck, X,
+  GitMerge, MessageSquare, Network, Puzzle, Settings, ShieldAlert, ShieldCheck, X,
 } from "lucide-react"
 import React from "react"
 import { useTranslation } from "react-i18next"
@@ -33,6 +33,9 @@ const PANE_ICON_MAP: Record<PaneKind, typeof MessageSquare> = {
   archive: Archive,
   knowledge: BookOpen,
   fleet: ShieldCheck,
+  "fleet-topology": Network,
+  docsync: GitMerge,
+  duty: ShieldAlert,
   "sandbox-plugin": Puzzle,
   settings: Settings,
   "needs-you": BellDot,

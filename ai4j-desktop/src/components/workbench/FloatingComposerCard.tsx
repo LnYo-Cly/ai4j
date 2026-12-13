@@ -10,6 +10,12 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
 import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
+import {
+  ExecutionModeToggle,
+  GovernedContractConfirmBar,
+  type ComposerExecutionMode,
+  type PendingFrozenContract,
+} from "@/components/workbench/ExecutionModeBar"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
 import type { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
@@ -50,6 +56,9 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const navHistRef = useRef(false)
   const [kbMountOpen, setKbMountOpen] = useState(false)
+  const [executionMode, setExecutionMode] = useState<ComposerExecutionMode>("direct")
+  const [pendingContract, setPendingContract] = useState<PendingFrozenContract | null>(null)
+  const [contractStarting, setContractStarting] = useState(false)
   const goalIme = useImeGuard()
   const historyRef = session.refs.promptHistoryStateRef
   const atPopupLen = composer.atFiles.length + composer.atMcpResources.length
@@ -80,6 +89,37 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
       const picked = idx < composer.atFiles.length ? composer.atFiles[idx].path : composer.atMcpResources[idx - composer.atFiles.length]?.name ? `mcp:${composer.atMcpResources[idx - composer.atFiles.length].name}` : null
       if (picked) composer.pickMentionedFile(picked)
     } else if (composer.hashMatch !== null && composer.hashDatasets.length) composer.pickKnowledgeDataset(composer.hashDatasets[idx])
+  }
+
+  const handleSubmitOrStage = () => {
+    const snapText = (composerRef.current?.getSnapshot().inlineText ?? composer.input).trim()
+    if (executionMode === "governed" && snapText && !pendingContract) {
+      setPendingContract({
+        title: snapText.split(/\r?\n/)[0].slice(0, 72),
+        goal: snapText,
+        scopeLabel: session.rawWorkspaceName || "workspace",
+      })
+      return
+    }
+    void composer.handleSend()
+  }
+
+  const handleConfirmContract = async () => {
+    if (!pendingContract || contractStarting) return
+    setContractStarting(true)
+    try {
+      await client.createHarnessTask({
+        title: pendingContract.title,
+        goal: pendingContract.goal,
+        autoStart: true,
+        primarySessionId: session.activeSessionId ?? undefined,
+      }).catch(() => null)
+      setPendingContract(null)
+      showToast(t("ade.contractStartedToast"))
+      await composer.handleSend()
+    } finally {
+      setContractStarting(false)
+    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -119,12 +159,20 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
-      void composer.handleSend()
+      handleSubmitOrStage()
     }
   }
 
   const fusedControls = (
     <>
+      <ExecutionModeToggle
+        mode={executionMode}
+        onChangeMode={(next) => {
+          setExecutionMode(next)
+          if (next === "direct") setPendingContract(null)
+        }}
+        disabled={session.busy}
+      />
       <PermissionDropdownButton approvalMode={session.approvalMode} switching={actions.approvalSwitching} compact onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)} />
       <SlotListView registry={p.slotRegistry} slotId="composer.dock" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
     </>
@@ -164,6 +212,15 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
         onRemoveAttachment={(idx) => composer.setAttachments((prev) => prev.filter((_, i) => i !== idx))}
         onPreviewImage={(img) => p.onPreviewImage({ src: img.src, name: img.name, path: img.path })}
       />
+
+      {pendingContract && (
+        <GovernedContractConfirmBar
+          contract={pendingContract}
+          busy={contractStarting}
+          onConfirm={() => void handleConfirmContract()}
+          onCancel={() => setPendingContract(null)}
+        />
+      )}
 
       <InlineTokenComposer
         ref={composerRef} initialValue={composer.input} minRows={p.isEmptyLanding ? 2 : 1} onPaste={composer.handleComposerPaste} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
@@ -275,7 +332,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
               data-testid="composer-send-btn"
               aria-label={session.busy ? t("composer.enqueue") : t("composer.send")}
               disabled={!composer.hasComposerPayload}
-              onClick={() => void composer.handleSend()}
+              onClick={() => handleSubmitOrStage()}
               className="ai4j-interactive flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:bg-[var(--ai4j-accent-hover)] disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-muted)] disabled:shadow-none"
               title={session.busy ? `${t("composer.enqueue")} (Enter)` : `${t("composer.send")} (Enter)`}
             >
