@@ -42,6 +42,18 @@ const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DaemonSessionAuth {
+    pub url: String,
+    pub port: u16,
+    pub running: bool,
+    pub ready: bool,
+    pub auth_token: Option<String>,
+    pub auth_mode: String,
+    pub lifecycle_mode: standalone_service::HostLifecycleMode,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DaemonInfo {
     pub url: String,
     pub port: u16,
@@ -444,6 +456,29 @@ impl DaemonProcessState {
             detached: guard.detached,
             token_path: guard.token_path.clone(),
             lock_path: guard.lock_path.clone(),
+        }
+    }
+
+    /// Return the local daemon session token directly over Tauri IPC for private in-memory
+    /// storage in the frontend client (never injected into HTML, window globals, or localStorage).
+    pub fn session_auth(&self) -> DaemonSessionAuth {
+        let info = self.info();
+        let resolved_token = info
+            .auth_token
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                info.token_path
+                    .as_deref()
+                    .and_then(|p| standalone_service::read_token_file(Path::new(p)))
+            });
+        DaemonSessionAuth {
+            url: info.url,
+            port: info.port,
+            running: info.running,
+            ready: info.ready,
+            auth_token: resolved_token,
+            auth_mode: "tauri".to_string(),
+            lifecycle_mode: info.lifecycle_mode,
         }
     }
 
@@ -975,6 +1010,11 @@ fn get_daemon_info(state: State<'_, DaemonProcessState>) -> DaemonInfo {
 }
 
 #[tauri::command]
+fn get_daemon_session_token(state: State<'_, DaemonProcessState>) -> DaemonSessionAuth {
+    state.session_auth()
+}
+
+#[tauri::command]
 fn restart_daemon(
     app: AppHandle,
     state: State<'_, DaemonProcessState>,
@@ -1394,6 +1434,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_daemon_info,
+            get_daemon_session_token,
             restart_daemon,
             get_host_lifecycle_mode,
             set_host_lifecycle_mode,
@@ -1602,5 +1643,23 @@ mod tests {
             !standalone_service::is_pid_alive(child_pid),
             "managed child process must be terminated on desktop exit"
         );
+    }
+
+    #[test]
+    fn session_auth_returns_in_memory_token_with_tauri_auth_mode() {
+        let state = DaemonProcessState::new();
+        {
+            let mut guard = state.inner.lock().expect("lock");
+            guard.port = 18123;
+            guard.ready = true;
+            guard.detached = true;
+            guard.auth_token = Some("tauri-ipc-secret-token-123".to_string());
+            guard.lifecycle_mode = standalone_service::HostLifecycleMode::StandaloneLocalService;
+        }
+        let auth = state.session_auth();
+        assert_eq!(auth.url, "http://127.0.0.1:18123");
+        assert_eq!(auth.port, 18123);
+        assert_eq!(auth.auth_mode, "tauri");
+        assert_eq!(auth.auth_token.as_deref(), Some("tauri-ipc-secret-token-123"));
     }
 }

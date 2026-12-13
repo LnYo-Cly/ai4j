@@ -81,6 +81,16 @@ export interface QuitImpactSummary {
   summaryMessage: string
 }
 
+export interface TauriDaemonSessionAuth {
+  url?: string
+  port?: number
+  running?: boolean
+  ready?: boolean
+  authToken?: string | null
+  authMode?: "tauri" | string
+  lifecycleMode?: HostLifecycleMode
+}
+
 export interface TauriDaemonHandshakeInfo {
   url?: string
   port?: number
@@ -176,6 +186,29 @@ export function hasTauriIpc(): boolean {
   return hasTauriInvoke()
 }
 
+export async function invokeGetDaemonSessionToken(): Promise<TauriDaemonSessionAuth | null> {
+  const invoke = getTauriInvoke()
+  if (!invoke) return null
+  try {
+    const res = await invoke<TauriDaemonSessionAuth>("get_daemon_session_token")
+    if (res && (res.authToken || res.url)) return res
+  } catch {
+    // Fallback to get_daemon_info for older hosts or test mocks
+  }
+  const info = await invokeGetDaemonInfoWithToken()
+  return info
+    ? {
+        url: info.url,
+        port: info.port,
+        running: info.running,
+        ready: info.ready,
+        authToken: info.authToken,
+        authMode: "tauri",
+        lifecycleMode: info.lifecycleMode,
+      }
+    : null
+}
+
 export async function invokeGetDaemonInfoWithToken(): Promise<TauriDaemonHandshakeInfo | null> {
   const invoke = getTauriInvoke()
   if (!invoke) return null
@@ -241,19 +274,25 @@ export async function invokeConfirmFullQuit(): Promise<boolean> {
 }
 
 export async function syncLocalDaemonTokenHandshake(
-  client: Pick<DesktopDaemonClient, "getTarget" | "setTarget">,
+  client: Pick<DesktopDaemonClient, "getTarget" | "setTarget"> & {
+    setTauriSessionAuth?: (url: string, token: string) => void
+  },
 ): Promise<HostLifecycleMode | null> {
   if (!hasTauriIpc() || client.getTarget?.().isLocal === false) return null
+  const applyAuth = (url: string, token: string) => {
+    if (typeof client.setTauriSessionAuth === "function") client.setTauriSessionAuth(url, token)
+    else client.setTarget?.(url, token)
+  }
   const discovered = await invokeDiscoverStandaloneDaemonLock()
   if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
-    client.setTarget?.(discovered.lock.url, discovered.authToken)
+    applyAuth(discovered.lock.url, discovered.authToken)
     return discovered.lock.mode
   }
-  const nativeInfo = await invokeGetDaemonInfoWithToken()
-  if (nativeInfo?.url && nativeInfo.authToken) {
-    client.setTarget?.(nativeInfo.url, nativeInfo.authToken)
+  const sessionAuth = await invokeGetDaemonSessionToken()
+  if (sessionAuth?.url && sessionAuth.authToken) {
+    applyAuth(sessionAuth.url, sessionAuth.authToken)
   }
-  return nativeInfo?.lifecycleMode ?? null
+  return sessionAuth?.lifecycleMode ?? null
 }
 
 export function isDaemonAuthMismatchError(err: unknown): boolean {

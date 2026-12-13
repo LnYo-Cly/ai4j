@@ -1,11 +1,12 @@
 export const DEVICE_TOKEN_STORAGE_KEY = "ai4j_studio_device_token"
 export type QueryParams = Record<string, string | number | boolean | undefined | null>
 export interface HttpTransport { request<T>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<T> }
-export interface WindowBootstrap { baseUrl?: string; token?: string; workspace?: string | null }
+export type DaemonAuthMode = "cookie" | "tauri" | "bearer" | "none"
+export interface WindowBootstrap { baseUrl?: string; authMode?: DaemonAuthMode; workspace?: string | null }
 export interface ParsedSseMessage { id?: string; event: string; data: string }
 export interface RequestJsonOptions {
   method?: string; headers?: Record<string, string>; body?: unknown
-  signal?: AbortSignal; cache?: RequestCache; fetchImpl?: typeof fetch
+  signal?: AbortSignal; cache?: RequestCache; credentials?: RequestCredentials; fetchImpl?: typeof fetch
   retryGet?: boolean; strictJson?: boolean; requireObject?: boolean; requireJsonContentType?: boolean; errorPrefix?: string
   onHttpError?: (status: number, parsed: unknown, rawText: string, statusText: string) => Error
 }
@@ -39,9 +40,11 @@ export function writeStoredDeviceToken(token: string | null) {
     else window.localStorage.removeItem(DEVICE_TOKEN_STORAGE_KEY)
   } catch { /* ignore storage errors */ }
 }
-export function readDefaultDaemonConfig(): { baseUrl: string; token: string } {
+export function readDefaultDaemonConfig(): { baseUrl: string; token: string; authMode: DaemonAuthMode } {
   const boot = readWindowBootstrap()
-  return { baseUrl: normalizeBaseUrl(boot.baseUrl, "/api"), token: (readStoredDeviceToken() || boot.token || "").trim() }
+  const deviceToken = readStoredDeviceToken().trim()
+  const authMode: DaemonAuthMode = deviceToken ? "bearer" : (boot.authMode ?? "cookie")
+  return { baseUrl: normalizeBaseUrl(boot.baseUrl, "/api"), token: deviceToken, authMode }
 }
 
 export class HttpStatusError extends Error {
@@ -77,7 +80,10 @@ export async function requestJson<T>(url: string, opts: RequestJsonOptions = {})
   let lastError: unknown = null
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetchFn(url, { method, headers, body: bodyStr, signal: opts.signal, cache: opts.cache })
+      const res = await fetchFn(url, {
+        method, headers, body: bodyStr, signal: opts.signal, cache: opts.cache,
+        ...(opts.credentials ? { credentials: opts.credentials } : {}),
+      })
       if (attempt < maxAttempts && (res.status === 502 || res.status === 503 || res.status === 504)) {
         await new Promise((r) => setTimeout(r, 300 * attempt))
         continue
@@ -117,10 +123,11 @@ export function createJsonTransport(opts?: { baseUrl?: string; token?: string; f
   const defaults = readDefaultDaemonConfig()
   const baseUrl = normalizeBaseUrl(opts?.baseUrl ?? defaults.baseUrl, "/api")
   const token = (opts?.token ?? defaults.token).trim()
+  const credentials: RequestCredentials | undefined = !token && defaults.authMode === "cookie" ? "include" : undefined
   return {
     request<T>(method: string, path: string, body?: unknown, reqOpts?: { signal?: AbortSignal }): Promise<T> {
       const headers: Record<string, string> = { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }
-      return requestJson<T>(`${baseUrl}${path}`, { method, headers, body, signal: reqOpts?.signal, fetchImpl: opts?.fetchImpl, errorPrefix: opts?.errorPrefix })
+      return requestJson<T>(`${baseUrl}${path}`, { method, headers, body, signal: reqOpts?.signal, credentials, fetchImpl: opts?.fetchImpl, errorPrefix: opts?.errorPrefix })
     },
   }
 }

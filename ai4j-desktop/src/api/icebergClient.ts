@@ -47,9 +47,8 @@ export async function approveAndCompleteTaskAsOwner(
     submissionDigest: (input.submissionDigest || "").trim() || undefined,
     approved: true,
     rationale: (input.rationale || "").trim() || "Approved by human owner",
-    actor: HUMAN_OWNER_ACTOR,
   })
-  const completeRes = await client.completeHarnessTask(taskId, submissionId, HUMAN_OWNER_ACTOR)
+  const completeRes = await client.completeHarnessTask(taskId, submissionId)
   return { consent: consentRes.consent, task: completeRes.task, deliveryCertificate: completeRes.deliveryCertificate }
 }
 
@@ -68,7 +67,6 @@ export async function rejectTaskForRework(
         submissionDigest: (input.submissionDigest || "").trim() || undefined,
         approved: false,
         rationale: reason,
-        actor: HUMAN_OWNER_ACTOR,
       })
     } catch { /* transition proceeds even if rejection consent already exists */ }
   }

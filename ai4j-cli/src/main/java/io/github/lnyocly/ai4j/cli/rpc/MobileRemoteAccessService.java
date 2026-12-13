@@ -291,33 +291,27 @@ public final class MobileRemoteAccessService {
         return out;
     }
 
-    public boolean validateDeviceToken(String bearerToken, String remoteAddress) {
-        if (isBlank(bearerToken)) {
-            return false;
-        }
+    public boolean validateDeviceToken(String bearerToken, String remoteAddress) { return authenticateDeviceToken(bearerToken, remoteAddress) != null; }
+
+    /** Authenticates a paired mobile device bearer token and returns its bound {@code deviceId}, or {@code null}. */
+    public String authenticateDeviceToken(String bearerToken, String remoteAddress) {
+        if (isBlank(bearerToken)) return null;
         byte[] candidateHashBytes = sha256Hex(bearerToken.trim()).getBytes(StandardCharsets.UTF_8);
         long now = clockEpochMs.getAsLong();
         synchronized (lock) {
             for (PairedDeviceRecord rec : pairedDevices.values()) {
-                if (rec.revoked || isBlank(rec.tokenHash)) {
-                    continue;
-                }
+                if (rec.revoked || isBlank(rec.tokenHash)) continue;
                 byte[] storedHashBytes = rec.tokenHash.getBytes(StandardCharsets.UTF_8);
                 if (MessageDigest.isEqual(candidateHashBytes, storedHashBytes)) {
-                    boolean addrChanged = !isBlank(remoteAddress)
-                            && !remoteAddress.trim().equals(rec.remoteAddress);
+                    boolean addrChanged = !isBlank(remoteAddress) && !remoteAddress.trim().equals(rec.remoteAddress);
                     boolean timeChanged = (now - rec.lastSeenAtEpochMs) >= 10_000L;
                     rec.lastSeenAtEpochMs = now;
-                    if (!isBlank(remoteAddress)) {
-                        rec.remoteAddress = remoteAddress.trim();
-                    }
-                    if (addrChanged || timeChanged) {
-                        saveDevicesLocked();
-                    }
-                    return true;
+                    if (!isBlank(remoteAddress)) rec.remoteAddress = remoteAddress.trim();
+                    if (addrChanged || timeChanged) saveDevicesLocked();
+                    return rec.deviceId;
                 }
             }
-            return false;
+            return null;
         }
     }
 

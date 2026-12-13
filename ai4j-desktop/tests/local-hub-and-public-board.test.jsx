@@ -290,7 +290,7 @@ test("webHostedHub detects same-origin Hub vs Tauri vs local ai4j-cli serve clea
 
   expect(
     isSameOriginWebHostedCandidate({
-      __AI4J_BOOTSTRAP__: { baseUrl: "/api", token: "abc" },
+      __AI4J_BOOTSTRAP__: { baseUrl: "/api", authMode: "cookie" },
       location: { origin: "http://127.0.0.1:4199", protocol: "http:" },
     }),
   ).toBe(false)

@@ -210,7 +210,8 @@ public class HarnessModeControlPlaneTest {
             assertEquals(200, http(baseUrl + "/harness/decision/resolve", "POST", token,
                     "{\"decisionId\":\"" + decisionId + "\",\"status\":\"ACCEPTED\",\"rationale\":\"Owner approved\"}").code);
 
-            HttpResult subRes = http(baseUrl + "/harness/task/submit", "POST", token,
+            DaemonAuthManager.IssuedScopedCredential agentCred = server.issueAgentCredential("hy4", "sess-hy4", 60_000L);
+            HttpResult subRes = http(baseUrl + "/harness/task/submit", "POST", agentCred.getToken(),
                     "{\"taskId\":\"" + taskId + "\",\"completionClaim\":\"Ops SLA audit report ready\"}");
             assertEquals(200, subRes.code);
             ObjectNode subObj = CliJson.parseObject(subRes.body);
@@ -221,24 +222,24 @@ public class HarnessModeControlPlaneTest {
 
             // 4. Governance Gate: completion MUST fail before Human Content-Pinned Consent
             HttpResult blockedComplete = http(baseUrl + "/harness/task/complete", "POST", token,
-                    "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionId + "\",\"actor\":\"human:owner\"}");
+                    "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionId + "\"}");
             assertTrue("Expected 400 or 409 before consent, got " + blockedComplete.code,
                     blockedComplete.code == 400 || blockedComplete.code == 409);
 
-            // 5. Governance Gate: Agent MUST NOT sign ContentPinnedConsent
-            HttpResult agentConsent = http(baseUrl + "/harness/consent/sign", "POST", token,
+            // 5. Governance Gate: Scoped Agent credential MUST NOT sign ContentPinnedConsent even if spoofing actor="human:owner"
+            HttpResult agentConsent = http(baseUrl + "/harness/consent/sign", "POST", agentCred.getToken(),
                     "{\"submissionId\":\"" + submissionId + "\",\"submissionDigest\":\"" + digest
-                            + "\",\"approved\":true,\"actor\":\"agent:hy4\"}");
-            assertEquals(400, agentConsent.code);
+                            + "\",\"approved\":true,\"actor\":\"human:owner\"}");
+            assertEquals(403, agentConsent.code);
 
             // 6. Independent Execution Review + Human Owner ContentPinnedConsent + Complete -> Delivery Certificate
             assertEquals(200, http(baseUrl + "/harness/review/submit", "POST", token,
-                    "{\"submissionId\":\"" + submissionId + "\",\"verdict\":\"APPROVED\",\"actor\":\"human:reviewer\"}").code);
+                    "{\"submissionId\":\"" + submissionId + "\",\"verdict\":\"APPROVED\"}").code);
             assertEquals(200, http(baseUrl + "/harness/consent/sign", "POST", token,
                     "{\"submissionId\":\"" + submissionId + "\",\"submissionDigest\":\"" + digest
-                            + "\",\"approved\":true,\"actor\":\"human:owner\"}").code);
+                            + "\",\"approved\":true}").code);
             HttpResult doneRes = http(baseUrl + "/harness/task/complete", "POST", token,
-                    "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionId + "\",\"actor\":\"human:owner\"}");
+                    "{\"taskId\":\"" + taskId + "\",\"submissionId\":\"" + submissionId + "\"}");
             assertEquals(200, doneRes.code);
             ObjectNode doneJson = CliJson.parseObject(doneRes.body);
             assertEquals("DONE", doneJson.path("task").path("status").asText());

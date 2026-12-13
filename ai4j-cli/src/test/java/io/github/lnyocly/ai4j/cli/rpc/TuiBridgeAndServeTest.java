@@ -203,8 +203,12 @@ public class TuiBridgeAndServeTest {
             assertEquals(200, cfg.status);
             assertEquals("ollama", CliJson.getString(CliJson.parseObject(cfg.body), "provider"));
 
-            // 4. Open SSE stream for wsA and verify initial ready + live mode change event
-            String sseUrl = daemon.getUrl() + "/event?token=" + URLEncoder.encode(token, "UTF-8")
+            // 4. Open SSE stream for wsA using a short-lived ticket and verify initial ready + live mode change event
+            HttpResult ticketRes = httpRequest("POST", daemon.getUrl() + "/events/ticket", token, wsA.toString(), "{}");
+            assertEquals(200, ticketRes.status);
+            String sseTicket = CliJson.parseObject(ticketRes.body).path("ticket").asText();
+            assertFalse(sseTicket.isEmpty());
+            String sseUrl = daemon.getUrl() + "/event?ticket=" + URLEncoder.encode(sseTicket, "UTF-8")
                     + "&workspace=" + URLEncoder.encode(wsA.toString(), "UTF-8");
             HttpURLConnection sseConn = (HttpURLConnection) new URL(sseUrl).openConnection();
             sseConn.setConnectTimeout(3000);
@@ -431,12 +435,19 @@ public class TuiBridgeAndServeTest {
         server.setWebRootDir(webDir);
         server.start();
         try {
-            // 1. GET / serves index.html with loopback bootstrap token automatically injected
-            HttpResult ui = httpRequest("GET", server.getUrl() + "/", null, null, null);
-            assertEquals(200, ui.status);
-            assertTrue(ui.body.contains("window.__AI4J_BOOTSTRAP__"));
-            assertTrue(ui.body.contains("secret-web-tok"));
-            assertTrue(ui.body.contains("\"/api\""));
+            // 1. GET / serves index.html with authMode=cookie, HttpOnly cookie, and ZERO plaintext token in HTML
+            String loopbackUi = rawHttpExchange(
+                    "127.0.0.1",
+                    server.getPort(),
+                    "GET / HTTP/1.1\r\nHost: 127.0.0.1:" + server.getPort() + "\r\nConnection: close\r\n\r\n"
+            );
+            assertTrue(loopbackUi.startsWith("HTTP/1.1 200"));
+            assertTrue(loopbackUi.contains("window.__AI4J_BOOTSTRAP__"));
+            assertTrue(loopbackUi.contains("\"authMode\":\"cookie\""));
+            assertTrue(loopbackUi.contains("Set-Cookie: ai4j_session="));
+            assertTrue(loopbackUi.contains("HttpOnly; SameSite=Strict; Path=/"));
+            assertFalse("Plaintext daemon authToken must NEVER appear in index.html", loopbackUi.contains("secret-web-tok"));
+            assertTrue(loopbackUi.contains("\"/api\""));
 
             // 2. /api/initialize and /api/session/trajectory work identically to direct routes
             HttpResult init = httpRequest("GET", server.getUrl() + "/api/initialize", "secret-web-tok", null, null);

@@ -61,7 +61,7 @@ final class HarnessDecisionsRoutes {
         if (runtime == null) {
             throw new IllegalStateException("Harness decisions runtime is not initialized");
         }
-        HarnessActor actor = HarnessActor.human("owner");
+        HarnessActor actor = DaemonAuthContext.resolveCurrentActor(HarnessActor.owner("owner"));
         if ("harness.decisions.providers.list".equals(method)) {
             return runtime.listProvidersPayload();
         }

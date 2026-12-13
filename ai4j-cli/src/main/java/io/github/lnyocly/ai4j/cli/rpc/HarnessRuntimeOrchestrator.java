@@ -966,7 +966,6 @@ final class HarnessRuntimeOrchestrator {
                 ObjectNode subP = CliJson.newObject();
                 subP.put("taskId", taskId);
                 subP.put("executionId", executionId);
-                subP.put("actor", "agent:worker:" + workerName);
                 if (handle != null && handle.leaseId != null) {
                     subP.put("leaseId", handle.leaseId);
                 }
@@ -990,7 +989,8 @@ final class HarnessRuntimeOrchestrator {
                     evArr.add(eid);
                 }
                 subP.set("evidenceIds", evArr); HarnessOverlapBridgeSupport.attachSubmissionDeliverables(subP, diffInfo);
-                Map<String, Object> subRes = controlPlane.submitTask(subP);
+                Map<String, Object> subRes;
+                try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.agent("worker:" + workerName))) { subRes = controlPlane.submitTask(subP); }
                 @SuppressWarnings("unchecked")
                 Map<String, Object> sm = (Map<String, Object>) subRes.get("submission");
                 submissionMap = sm;

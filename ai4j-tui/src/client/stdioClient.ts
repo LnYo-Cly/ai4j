@@ -302,19 +302,16 @@ export class StdioBackendClient implements Ai4jBackendClient {
       submissionId,
       verdict: "APPROVED",
       rationale: "Approved from OpenTUI Harness Control Modal",
-      actor: "human:reviewer",
     })
     await this.call("harness.consent.sign", {
       submissionId,
       submissionDigest,
       approved: true,
       rationale: "Owner consent signed from OpenTUI",
-      actor: "human:owner",
     })
     await this.call("harness.task.complete", {
       taskId,
       submissionId,
-      actor: "human:owner",
     })
   }
 
@@ -323,7 +320,6 @@ export class StdioBackendClient implements Ai4jBackendClient {
       submissionId,
       verdict: "CHANGES_REQUESTED",
       rationale: "Changes requested from OpenTUI",
-      actor: "human:reviewer",
     })
   }
 

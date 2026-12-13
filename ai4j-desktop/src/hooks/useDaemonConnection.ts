@@ -5,7 +5,7 @@ import {
   fetchQuitImpactSummary,
   hasTauriIpc,
   invokeDiscoverStandaloneDaemonLock,
-  invokeGetDaemonInfoWithToken,
+  invokeGetDaemonSessionToken,
   isDaemonAuthMismatchError,
   type HostLifecycleMode,
   type QuitImpactSummary,
@@ -130,15 +130,19 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       await client.ensureTauriDaemonReady()
       const isLocalTarget = client.getTarget?.().isLocal !== false
       if (hasTauriIpc() && isLocalTarget && !manualTokenOverrideRef.current) {
+        const applyTauriAuth = (url: string, tok: string) => {
+          if (typeof client.setTauriSessionAuth === "function") client.setTauriSessionAuth(url, tok)
+          else client.setTarget?.(url, tok)
+        }
         const discovered = await invokeDiscoverStandaloneDaemonLock()
         if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
-          client.setTarget?.(discovered.lock.url, discovered.authToken)
+          applyTauriAuth(discovered.lock.url, discovered.authToken)
           setHostLifecycleMode(discovered.lock.mode)
         } else {
-          const nativeInfo = await invokeGetDaemonInfoWithToken()
-          if (nativeInfo?.lifecycleMode) setHostLifecycleMode(nativeInfo.lifecycleMode)
-          if (nativeInfo?.url && nativeInfo.authToken) {
-            client.setTarget?.(nativeInfo.url, nativeInfo.authToken)
+          const sessionAuth = await invokeGetDaemonSessionToken()
+          if (sessionAuth?.lifecycleMode) setHostLifecycleMode(sessionAuth.lifecycleMode)
+          if (sessionAuth?.url && sessionAuth.authToken) {
+            applyTauriAuth(sessionAuth.url, sessionAuth.authToken)
           }
         }
       }
@@ -257,14 +261,18 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     }
     manualTokenOverrideRef.current = null
     if (hasTauriIpc() && isLocalTarget) {
+      const applyTauriAuth = (url: string, tok: string) => {
+        if (typeof client.setTauriSessionAuth === "function") client.setTauriSessionAuth(url, tok)
+        else client.setTarget?.(url, tok)
+      }
       const discovered = await invokeDiscoverStandaloneDaemonLock()
       if (discovered?.lock?.url && discovered.authToken) {
-        client.setTarget?.(discovered.lock.url, discovered.authToken)
+        applyTauriAuth(discovered.lock.url, discovered.authToken)
         setHostLifecycleMode(discovered.lock.mode)
       } else {
-        const nativeInfo = await invokeGetDaemonInfoWithToken()
-        if (nativeInfo?.url && nativeInfo.authToken) {
-          client.setTarget?.(nativeInfo.url, nativeInfo.authToken)
+        const sessionAuth = await invokeGetDaemonSessionToken()
+        if (sessionAuth?.url && sessionAuth.authToken) {
+          applyTauriAuth(sessionAuth.url, sessionAuth.authToken)
         }
       }
     }

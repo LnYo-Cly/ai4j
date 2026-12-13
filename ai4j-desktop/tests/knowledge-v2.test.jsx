@@ -209,7 +209,7 @@ test("1. KnowledgeV2ApiClient propagates getAuthToken(), blocks localStorage lea
   const captured = []
 
   globalThis.window = makeMockWindow(
-    { baseUrl: "http://127.0.0.1:18100/api", token: "boot-token-v2" },
+    { baseUrl: "http://127.0.0.1:18100/api", authMode: "cookie" },
     { [DEVICE_TOKEN_STORAGE_KEY]: "local-device-secret-do-not-leak" },
   )
 
@@ -236,7 +236,7 @@ test("1. KnowledgeV2ApiClient propagates getAuthToken(), blocks localStorage lea
   }
 
   try {
-    const daemon = new DesktopDaemonClient()
+    const daemon = new DesktopDaemonClient("http://127.0.0.1:18100/api", "boot-token-v2")
     daemon.setWorkspace("/repo/demo")
     const kbV2 = new KnowledgeV2ApiClient(daemon)
 

@@ -651,8 +651,9 @@ final class HarnessAmbientDaemon implements Closeable {
     }
 
     Map<String, Object> adoptDreamProposal(ObjectNode params) {
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.dream.proposal.adopt");
         String proposalId = params == null ? null : CliJson.getString(params, "proposalId");
-        return dreamEngine.adoptProposal(proposalId, HarnessActor.human("owner"), params != null && params.path("bypassGate").asBoolean(false));
+        return dreamEngine.adoptProposal(proposalId, DaemonAuthContext.resolveCurrentActor(HarnessActor.owner("owner")), params != null && params.path("bypassGate").asBoolean(false));
     }
 
     Map<String, Object> dismissDreamProposal(ObjectNode params) {
@@ -664,7 +665,7 @@ final class HarnessAmbientDaemon implements Closeable {
         String statement = params == null ? null : CliJson.getString(params, "statement");
         String subjectKey = params == null ? null : CliJson.getString(params, "subjectKey");
         String taskId = params == null ? null : CliJson.getString(params, "taskId");
-        dreamEngine.captureExplicitNote(statement, subjectKey, taskId, HarnessActor.human("owner"));
+        dreamEngine.captureExplicitNote(statement, subjectKey, taskId, DaemonAuthContext.resolveCurrentActor(HarnessActor.owner("owner")));
         notifyChanged();
         return dreamEngine.statusSnapshot();
     }
@@ -959,8 +960,7 @@ final class HarnessAmbientDaemon implements Closeable {
                         answerParams.put("answer", callback.getSelectedOptionId() != null
                                 ? callback.getSelectedOptionId()
                                 : (callback.getComment() != null ? callback.getComment() : "approved"));
-                        answerParams.put("actor", "owner:" + (callback.getResponderId() == null ? "im" : callback.getResponderId()));
-                        controlPlane.answerEscalation(answerParams);
+                        try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.owner(callback.getResponderId() == null ? "im" : callback.getResponderId(), "channel"))) { controlPlane.answerEscalation(answerParams); }
                     } catch (RuntimeException ignored) {
                     }
                 }
@@ -986,8 +986,7 @@ final class HarnessAmbientDaemon implements Closeable {
                                 + (message.getSenderId() == null ? "owner" : message.getSenderId())
                                 + "] " + message.getText());
                         factParams.put("source", "channel:" + message.getEndpointId());
-                        factParams.put("actor", "human:" + (message.getSenderId() == null ? "owner" : message.getSenderId()));
-                        controlPlane.recordFact(factParams);
+                        try (DaemonAuthContext.Scope ignored = DaemonAuthContext.enter(DaemonAuthContext.owner(message.getSenderId() == null ? "owner" : message.getSenderId(), "channel"))) { controlPlane.recordFact(factParams); }
                     } catch (RuntimeException ignored) {
                     }
                 }

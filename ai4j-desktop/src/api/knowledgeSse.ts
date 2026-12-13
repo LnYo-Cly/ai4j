@@ -7,6 +7,7 @@ export interface SseClientTarget {
   getTarget(): { baseUrl: string; isLocal: boolean }
   getWorkspace(): string | null
   getAuthToken(): string
+  getAuthMode?(): string
 }
 
 export const isStreamAbortError = (err: unknown, signal?: AbortSignal): boolean =>
@@ -92,7 +93,15 @@ export async function runCancellableSsePost<TResult, TProgress>(
   let streamError: string | null = null
 
   try {
-    const res = await fetch(url, { method: "POST", headers: buildKnowledgeStreamHeaders(client), body: JSON.stringify(opts.body ?? {}), signal: opts.signal })
+    const credentials: RequestCredentials | undefined =
+      !client.getAuthToken() && client.getAuthMode?.() === "cookie" && client.getTarget().isLocal ? "include" : undefined
+    const res = await fetch(url, {
+      method: "POST",
+      headers: buildKnowledgeStreamHeaders(client),
+      body: JSON.stringify(opts.body ?? {}),
+      ...(credentials ? { credentials } : {}),
+      signal: opts.signal,
+    })
     if (!res.ok) throw new Error(extractErrorMessage(await res.text().catch(() => ""), res.status))
     if (!(res.headers.get("content-type") || "").toLowerCase().includes("text/event-stream") || !res.body) {
       const text = await res.text()

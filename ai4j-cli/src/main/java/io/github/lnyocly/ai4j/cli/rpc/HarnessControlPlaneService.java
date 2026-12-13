@@ -63,6 +63,7 @@ import io.github.lnyocly.ai4j.harness.ScheduleMode;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleSpec;
+import io.github.lnyocly.ai4j.harness.auth.DelegatedExecutionTokenService;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinRequest;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinResponse;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
@@ -131,6 +132,7 @@ final class HarnessControlPlaneService implements Closeable {
     private final HarnessStore store;
     private final HarnessBlobStore blobStore;
     private final HarnessCommandGateway gateway;
+    private final DelegatedExecutionTokenService delegationService;
     private final FleetCenterService fleetCenter;
     private final HarnessDecisionsRuntimeService decisionsRuntime;
     private final RuntimeDispatchGuard dispatchGuard = new RuntimeDispatchGuard();
@@ -193,6 +195,11 @@ final class HarnessControlPlaneService implements Closeable {
             }
 
             @Override
+            public boolean requiresIndependentReview(TaskRecord task, SubmissionRecord submission) {
+                return isReviewRequired() || isConsentRequired();
+            }
+
+            @Override
             public boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
                 return false;
             }
@@ -204,12 +211,6 @@ final class HarnessControlPlaneService implements Closeable {
 
             @Override
             public boolean mayComplete(HarnessActor actor, SubmissionRecord submission) {
-                if (actor == null) {
-                    return false;
-                }
-                if (!isConsentRequired()) {
-                    return true;
-                }
                 return HarnessContract.super.mayComplete(actor, submission);
             }
 
@@ -223,6 +224,7 @@ final class HarnessControlPlaneService implements Closeable {
         if (this.blobStore != null) {
             this.gateway.setBlobStore(this.blobStore);
         }
+        this.delegationService = new DelegatedExecutionTokenService(this.store);
         this.fleetCenter = new FleetCenterService(this.gateway);
         this.decisionsRuntime = new HarnessDecisionsRuntimeService(this);
         this.toolRegistry = new HarnessToolRegistry(null);
@@ -269,6 +271,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     HarnessDecisionsRuntimeService getDecisionsRuntime() { return decisionsRuntime; }
+    DelegatedExecutionTokenService getDelegationService() { return delegationService; }
     RuntimeDispatchGuard getDispatchGuard() { return dispatchGuard; }
 
     String getScopeKey() {
@@ -317,6 +320,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> updateCloseoutSettings(ObjectNode params) {
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.settings.update");
         String prof = optionalString(params, "profile");
         if (prof != null) {
             String norm = prof.trim().toLowerCase(Locale.ROOT);
@@ -1190,6 +1194,7 @@ final class HarnessControlPlaneService implements Closeable {
     // ---- Governance: Typed Execution Review, Content-Pinned Consent & Completion ----
 
     Map<String, Object> submitExecutionReview(ObjectNode params) {
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.review.submit");
         String submissionId = requiredString(params, "submissionId");
         String verdictRaw = requiredString(params, "verdict");
         ReviewVerdict verdict = ReviewVerdict.valueOf(verdictRaw.trim().toUpperCase(Locale.ROOT));
@@ -1242,6 +1247,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> signConsent(ObjectNode params) {
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.consent.sign");
         String submissionId = requiredString(params, "submissionId");
         HarnessState state = gateway.getState();
         SubmissionRecord sub = state.getSubmissions().get(submissionId);
@@ -1293,6 +1299,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> completeTask(ObjectNode params) {
+        DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.task.complete");
         String taskId = requiredString(params, "taskId");
         TaskRecord task = gateway.getTask(taskId);
         if (task == null) {
@@ -1530,10 +1537,11 @@ final class HarnessControlPlaneService implements Closeable {
         String summary = optionalString(params, "summary");
         boolean autoRevokeRules = params == null || !params.has("autoRevokeRules")
                 || params.get("autoRevokeRules").asBoolean(true);
-        HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
-        if (actor.isAgent()) {
-            // HA invariant: an Agent cannot self-reckon a Decision
-            throw new IllegalArgumentException("Decision reckon requires a non-Agent principal (human/owner/system).");
+        HarnessActor actor = resolveActor(params, HarnessActor.owner("owner"));
+        if (actor == null || !actor.isPrivilegedSupervisor(true)) {
+            throw new io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException(
+                    io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException.ERROR_WORKER_PRIVILEGE_DENIED,
+                    "Decision reckon requires a human/owner/system principal");
         }
         List<DecisionFulfillment> fulfillments = new ArrayList<DecisionFulfillment>();
         if (params != null && params.has("fulfillments") && params.get("fulfillments").isArray()) {
@@ -2132,26 +2140,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     private static HarnessActor resolveActor(ObjectNode params, HarnessActor fallback) {
-        String actorRaw = optionalString(params, "actor");
-        if (actorRaw == null) {
-            return fallback;
-        }
-        if (actorRaw.startsWith("human:")) {
-            return HarnessActor.human(actorRaw.substring("human:".length()));
-        }
-        if (actorRaw.startsWith("owner:")) {
-            return HarnessActor.owner(actorRaw.substring("owner:".length()));
-        }
-        if (actorRaw.startsWith("agent:")) {
-            return HarnessActor.agent(actorRaw.substring("agent:".length()));
-        }
-        if (actorRaw.startsWith("system:")) {
-            return HarnessActor.system(actorRaw.substring("system:".length()));
-        }
-        if (actorRaw.startsWith("worker:")) {
-            return HarnessActor.worker(actorRaw.substring("worker:".length()));
-        }
-        return HarnessActor.human(actorRaw);
+        return DaemonAuthContext.resolveCurrentActor(fallback);
     }
 
     private static String requiredString(ObjectNode params, String key) {
