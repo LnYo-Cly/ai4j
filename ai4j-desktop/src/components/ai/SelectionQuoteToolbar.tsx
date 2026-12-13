@@ -2,14 +2,16 @@ import { MessageSquareQuote, X } from "lucide-react"
 import { useCallback, useEffect, useState, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
+import { extractSelectedTextInContainer } from "@/lib/selectionText"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
+
+export { extractSelectedTextInContainer }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "")
 export const QUOTE_SHORTCUT_LABEL = IS_MAC ? "⌘L" : "Ctrl+L"
 export const SIDE_QUESTION_SHORTCUT_LABEL = IS_MAC ? "⌘E" : "Ctrl+E"
 const DOC_SELECTION_EVENTS = ["mouseup", "keyup", "selectionchange"] as const
-const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true'], [data-no-quote-toolbar]"
 const TOOLBAR_BTN = "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-white cursor-pointer"
 const CHIP_ICON_BTN = "shrink-0 rounded p-0.5 text-blue-400 transition-colors hover:bg-blue-200/60 hover:text-blue-700 dark:hover:bg-blue-900/70 dark:hover:text-blue-200 cursor-pointer"
 
@@ -36,18 +38,6 @@ export function QuotedTurnCard({ quote, compact = false }: { quote: string; comp
       <div className={cn("whitespace-pre-wrap break-words [overflow-wrap:anywhere]", !expanded && "line-clamp-2")}><span className="mr-1 font-serif font-bold text-[var(--ai4j-accent)]">“</span>{quote}</div>
     </button>
   )
-}
-
-export function extractSelectedTextInContainer(container: HTMLElement | null): string | null {
-  if (!container) return null
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null
-  const text = sel.toString().trim()
-  if (!text) return null
-  const range = sel.getRangeAt(0)
-  const isEd = (n: Node | null) => Boolean((n instanceof HTMLElement ? n : n?.parentElement)?.closest(EDITABLE_SELECTOR))
-  if (!container.contains(range.commonAncestorContainer) || isEd(range.startContainer) || isEd(range.endContainer)) return null
-  return text
 }
 
 function computeSelectionAnchor(container: HTMLElement | null): { text: string; top: number; left: number } | null {

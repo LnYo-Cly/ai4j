@@ -2,13 +2,14 @@ import {
   Activity, Bot, CheckCircle2, ChevronRight, Cpu, FileDiff, KeyRound, LayoutGrid, List,
   Loader2, Network, Play, Plus, ShieldCheck, Trash2, Users,
 } from "lucide-react"
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
-import { OrchestrationCanvas } from "@/components/ai/OrchestrationCanvas"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+
+const OrchestrationCanvas = lazy(() => import("@/components/ai/OrchestrationCanvas").then((m) => ({ default: m.OrchestrationCanvas })))
 import { cn, formatDuration } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
 import { A2aInboundServerCard } from "./A2aInboundServerCard"
@@ -90,12 +91,14 @@ export function HarnessLiveFloorTab({ ctx, topBarLeft }: { ctx: HarnessSubViewCo
           onToast={onToast}
         />
       ) : viewMode === "canvas" ? (
-        <OrchestrationCanvas
-          agents={overview?.agents ?? null} blueprints={overview?.agentBlueprints ?? []} squadRuns={overview?.squadRuns ?? []}
-          activeGoal={overview?.activeGoal} workspaceName={workspaceName} activeModel={activeModel} client={client}
-          onOpenFile={onOpenFile} onInspectAgent={(agentId) => onNavigate("agentSquad", { agentId })}
-          onFollowUpAgent={onSwitchToHarnessChat} onToast={onToast}
-        />
+        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+          <OrchestrationCanvas
+            agents={overview?.agents ?? null} blueprints={overview?.agentBlueprints ?? []} squadRuns={overview?.squadRuns ?? []}
+            activeGoal={overview?.activeGoal} workspaceName={workspaceName} activeModel={activeModel} client={client}
+            onOpenFile={onOpenFile} onInspectAgent={(agentId) => onNavigate("agentSquad", { agentId })}
+            onFollowUpAgent={onSwitchToHarnessChat} onToast={onToast}
+          />
+        </Suspense>
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="flex w-[320px] shrink-0 flex-col border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">

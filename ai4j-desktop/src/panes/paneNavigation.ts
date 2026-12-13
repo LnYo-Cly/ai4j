@@ -1,0 +1,123 @@
+import { useCallback, useEffect, useMemo, type Dispatch, type SetStateAction } from "react"
+import type { TFunction } from "i18next"
+import type { ChatTurn, NavPage, WorkbenchTab } from "@/types"
+import { createPaneStore, usePaneLayout } from "./paneStore"
+import { PRIMARY_CHAT_PANE_ID, type OpenPaneInput } from "./paneTypes"
+
+export function hasSessionGoalInteraction(turns: ReadonlyArray<ChatTurn>, editingGoal: boolean): boolean {
+  if (editingGoal) return true
+  return turns.some((turn) =>
+    (turn.role === "user" && /^\s*\/goal\b/i.test(turn.text)) ||
+    (turn.role === "assistant" && [...(turn.tools || []), ...(turn.timeline || []).filter((i) => i.kind === "tool").map((i) => i.tool)].some((tl) => {
+      const v = (tl.verb || "").toLowerCase()
+      const r = (tl.rawName || "").toLowerCase()
+      return v === "goal" || v === "harnessgoal" || r === "goal_manage" || r === "harness_goal_manage"
+    })),
+  )
+}
+
+export function buildSyncConflictMessages(t: TFunction) {
+  return {
+    branchCreated: (b: string) => t("overviewPanel.conflictBranchCreated", { branch: b }),
+    branchFallback: t("overviewPanel.conflictBranchFallback"),
+    adoptedRemote: t("overviewPanel.conflictAdoptedRemote"),
+    keptLocal: t("overviewPanel.conflictKeptLocal"),
+    acceptedSyncing: t("overviewPanel.conflictAcceptedSyncing"),
+    fieldsMerged: t("overviewPanel.conflictFieldsMerged"),
+    resolutionFailed: (error: string) => t("overviewPanel.conflictResolutionFailed", { error }),
+  }
+}
+
+export function resolveNavPaneDescriptor(
+  page: NavPage,
+  tab: WorkbenchTab | undefined,
+  t: TFunction,
+  workspacePath: string | null,
+): OpenPaneInput | null {
+  if (page === "workbench") {
+    if (tab === "trajectory") {
+      return { id: "trajectory", kind: "trajectory", title: t("header.trajectoryTitle"), workspacePath }
+    }
+    return { id: PRIMARY_CHAT_PANE_ID, kind: "chat", title: t("panes.chatTab"), closable: false, workspacePath }
+  }
+  if (page === "inbox") return { id: "needs-you", kind: "needs-you", title: t("panes.needsYou"), workspacePath }
+  if (page === "knowledge") return { id: "knowledge", kind: "knowledge", title: t("knowledge.navTitle"), workspacePath }
+  if (page === "plugins") return { id: "sandbox-plugin", kind: "sandbox-plugin", title: t("iceberg.navCapabilities"), workspacePath }
+  if (page === "harness") return { id: "fleet", kind: "fleet", title: t("iceberg.openControlPlane"), workspacePath }
+  if (page === "memory") return { id: "memory", kind: "memory", title: t("sidebar.memoryExplorer"), workspacePath }
+  if (page.startsWith("plugin:")) {
+    const pluginId = page.slice(7)
+    return { id: `plugin:${pluginId}`, kind: "sandbox-plugin", title: pluginId, pluginId, workspacePath }
+  }
+  return null
+}
+
+export interface UseAppPaneControllerParams {
+  t: TFunction
+  activeWorkspacePath: string | null
+  turnsCount: number
+  isCompactViewport: boolean
+  setNavPage: (next: NavPage | ((prev: NavPage) => NavPage)) => void
+  setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
+  setSettingsModalOpen: Dispatch<SetStateAction<boolean>>
+  closePalette: () => void
+  closeMobile: () => void
+  onRefreshHarnessOverview: () => Promise<void> | void
+  onRefreshGlobalInbox: () => Promise<void> | void
+  onRefreshDatasets: () => Promise<void> | void
+}
+
+export function useAppPaneController(p: UseAppPaneControllerParams) {
+  const paneStore = useMemo(() => createPaneStore(), [])
+  const paneLayout = usePaneLayout(paneStore)
+  useEffect(() => paneStore.setPrimaryChatTitle(p.t("panes.chatTab")), [paneStore, p.t])
+  useEffect(() => paneStore.resetForWorkspace(p.activeWorkspacePath), [paneStore, p.activeWorkspacePath])
+
+  const canSplitBesideChat = !p.isCompactViewport && p.turnsCount > 0
+
+  const handleNavigate = useCallback((page: NavPage, tab?: WorkbenchTab) => {
+    p.closePalette()
+    if (page === "settings") {
+      p.setSettingsModalOpen((v) => !v)
+      return p.closeMobile()
+    }
+    if (page === "models") {
+      p.setNavPage("models")
+      return p.closeMobile()
+    }
+    if (page === "harness") void p.onRefreshHarnessOverview()
+    if (page === "inbox") void p.onRefreshGlobalInbox()
+    if (page === "knowledge") void p.onRefreshDatasets()
+    const desc = resolveNavPaneDescriptor(page, tab, p.t, p.activeWorkspacePath)
+    if (desc && desc.id !== PRIMARY_CHAT_PANE_ID && canSplitBesideChat) {
+      p.setNavPage("workbench")
+      p.setWorkbenchTab("chat")
+      paneStore.openPane(desc, { split: true })
+    } else if (desc && desc.id === PRIMARY_CHAT_PANE_ID) {
+      p.setNavPage("workbench")
+      p.setWorkbenchTab("chat")
+      paneStore.focusPane(PRIMARY_CHAT_PANE_ID)
+    } else {
+      p.setNavPage(page)
+      if (tab) p.setWorkbenchTab(tab)
+      else if (page === "workbench") p.setWorkbenchTab("chat")
+    }
+    p.closeMobile()
+  }, [canSplitBesideChat, p, paneStore])
+
+  const handleOpenProjectArchive = useCallback(() => {
+    p.closePalette()
+    p.setNavPage("workbench")
+    void p.onRefreshHarnessOverview()
+    paneStore.openPane(
+      { id: "archive", kind: "archive", title: p.t("panes.projectArchive"), workspacePath: p.activeWorkspacePath },
+      { split: canSplitBesideChat },
+    )
+    p.closeMobile()
+  }, [canSplitBesideChat, p, paneStore])
+
+  const activePaneKind = paneLayout.tabs.find((tab) => tab.id === paneLayout.activePaneId)?.kind ?? "chat"
+  const splitPaneKind = paneLayout.splitPaneId ? (paneLayout.tabs.find((tab) => tab.id === paneLayout.splitPaneId)?.kind ?? null) : null
+
+  return { paneStore, paneLayout, activePaneKind, splitPaneKind, handleNavigate, handleOpenProjectArchive }
+}

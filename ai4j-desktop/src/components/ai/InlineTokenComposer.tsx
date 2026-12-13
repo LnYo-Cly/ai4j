@@ -11,7 +11,7 @@ export type InlineComposerSnapshot = SerializedEditorSnapshot
 
 export interface InlineTokenComposerHandle {
   focus: (atEnd?: boolean) => void; clear: () => void
-  setPlainText: (text: string, caretPos?: "start" | "end") => void
+  setPlainText: (text: string, caretPos?: "start" | "end" | "none") => void
   insertTokenAtCaret: (token: InlineTokenData, replaceTrigger?: "/" | "@" | "#") => void
   insertQuoteToken: (quote: QuotedSnippet) => void
   removeTriggerBeforeCaret: (trigger: "/" | "@" | "#") => void
@@ -21,6 +21,7 @@ export interface InlineTokenComposerHandle {
 
 interface InlineTokenComposerProps {
   placeholder: string; minRows?: number; disabled?: boolean; className?: string
+  initialValue?: string
   onSnapshotChange: (snapshot: InlineComposerSnapshot) => void
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void
   onPaste?: (e: React.ClipboardEvent<HTMLDivElement>) => void
@@ -31,7 +32,7 @@ interface InlineTokenComposerProps {
 const isTokenEl = (node: Node | null | undefined): node is HTMLElement => node?.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).dataset.inlineToken === "1"
 
 export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineTokenComposerProps>(function InlineTokenComposer(props, ref) {
-    const { placeholder, minRows = 1, disabled = false, className, onSnapshotChange, onKeyDown, onPaste, onOpenFile, onSendQuoteToSideQuestion } = props
+    const { placeholder, minRows = 1, disabled = false, className, initialValue, onSnapshotChange, onKeyDown, onPaste, onOpenFile, onSendQuoteToSideQuestion } = props
     const { t } = useTranslation()
     const editorRef = useRef<HTMLDivElement | null>(null)
     const imeGuard = useImeGuard()
@@ -66,13 +67,13 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
       emitSnapshot()
       if (focusEditor) editorRef.current?.focus()
     }
-    const resetEditor = (text?: string, caretPos?: "start" | "end") => {
+    const resetEditor = (text?: string, caretPos?: "start" | "end" | "none") => {
       const editor = editorRef.current
       if (!editor) return
       resetIme()
       editor.innerHTML = ""
       if (text) editor.appendChild(document.createTextNode(text))
-      if (caretPos) moveCaret(caretPos)
+      if (caretPos === "start" || caretPos === "end") moveCaret(caretPos)
       else {
         lastRangeRef.current = null
         setHoveredQuote(null)
@@ -90,7 +91,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     useImperativeHandle(ref, () => ({
       focus: (atEnd = true) => (atEnd ? moveCaret("end") : editorRef.current?.focus()),
       clear: () => resetEditor(),
-      setPlainText: (text: string, caretPos: "start" | "end" = "end") => resetEditor(text, caretPos),
+      setPlainText: (text: string, caretPos: "start" | "end" | "none" = "end") => resetEditor(text, caretPos),
       insertTokenAtCaret(token: InlineTokenData, replaceTrigger?: "/" | "@" | "#") {
         const editor = editorRef.current
         if (!editor) return
@@ -147,6 +148,17 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
       isCaretOnFirstLine: () => isEditorCaretOnFirstLine(editorRef.current),
       isCaretOnLastLine: () => isEditorCaretOnLastLine(editorRef.current),
     }))
+
+    useEffect(() => {
+      const editor = editorRef.current
+      if (!editor || !initialValue) return
+      if (!editor.textContent && editor.childNodes.length === 0) {
+        editor.appendChild(document.createTextNode(initialValue))
+        setIsEmpty(false)
+      }
+      // Run on mount only so remounting across landing/chat transition preserves hydrated draft without clobbering edits
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
 
     useEffect(() => {
       const editor = editorRef.current

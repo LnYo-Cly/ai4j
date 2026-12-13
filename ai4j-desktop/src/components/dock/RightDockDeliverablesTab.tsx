@@ -35,7 +35,7 @@ const onDownload = (url: string, name: string) => (e: MouseEvent) => {
 }
 
 const SimpleTable = ({ rows, sticky, nowrap }: { rows: string[][]; sticky?: boolean; nowrap?: boolean }) => (
-  <table className="w-full border-collapse text-[12px]">
+  <table className="w-full border-collapse text-xs">
     <tbody>
       {rows.map((row, ri) => (
         <tr key={ri} className={ri === 0 ? cn(sticky && "sticky top-0", "bg-[var(--ai4j-surface-2)]", sticky ? "font-semibold" : "font-medium") : "border-t border-[var(--ai4j-border-subtle)]"}>
@@ -47,7 +47,7 @@ const SimpleTable = ({ rows, sticky, nowrap }: { rows: string[][]; sticky?: bool
 )
 
 const LivePreviewBtn = ({ label, compact, onClick }: { label: string; compact?: boolean; onClick: () => void }) => (
-  <button type="button" onClick={onClick} className={cn("inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-85", compact ? "px-1.5 py-0.5 text-[12px]" : "px-2 py-0.5 text-[12px]")}>
+  <button type="button" onClick={onClick} className={cn("inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] text-xs font-medium text-[var(--ai4j-accent)] transition-opacity hover:opacity-85", compact ? "px-1.5 py-0.5" : "px-2 py-0.5")}>
     <Globe className="h-3 w-3" /><span>{label}</span>
   </button>
 )
@@ -98,8 +98,8 @@ export function RightDockDeliverablesTab({
       const cur = slides[safe]
       const navCls = "cursor-pointer rounded border border-[var(--ai4j-border-default)] p-1 text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] disabled:opacity-35"
       return (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]">
+        <div className="space-y-2.5 text-xs">
+          <div className="flex items-center justify-between text-[var(--ai4j-text-muted)]">
             <span>{t("rightDock.deliverables.slideCounter", { current: safe + 1, total: slides.length })}</span>
             <div className="flex items-center gap-1">
               <button type="button" disabled={safe <= 0} onClick={() => setSlideIdx((i) => Math.max(0, i - 1))} className={navCls}><ChevronLeft className="h-3.5 w-3.5" /></button>
@@ -107,21 +107,21 @@ export function RightDockDeliverablesTab({
             </div>
           </div>
           <div className="min-h-[210px] rounded-xl border border-orange-500/30 bg-[var(--ai4j-surface-elevated)] p-4 shadow-xs">
-            <div className="mb-2"><span className="rounded bg-orange-500/15 px-1.5 py-0.5 font-mono text-[12px] font-semibold text-orange-600 dark:text-orange-300">{t("dockWave3.slideLabel", { index: cur.index })}</span></div>
+            <div className="mb-2"><span className="rounded bg-orange-500/15 px-1.5 py-0.5 font-mono font-semibold text-orange-600 dark:text-orange-300">{t("dockWave3.slideLabel", { index: cur.index })}</span></div>
             <div className="text-[14px] font-semibold leading-snug text-[var(--ai4j-text-primary)]">{cur.title}</div>
             {cur.bullets.length > 0 && (
-              <ul className="mt-2.5 space-y-1.5 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+              <ul className="mt-2.5 space-y-1.5 leading-relaxed text-[var(--ai4j-text-secondary)]">
                 {cur.bullets.map((b, bi) => <li key={bi} className="flex items-start gap-1.5"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange-400" /><span>{b}</span></li>)}
               </ul>
             )}
           </div>
-          {cur.notes && <div className="rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-2 text-[12px] text-[var(--ai4j-text-muted)]"><span className="font-medium text-[var(--ai4j-text-secondary)]">{t("rightDock.deliverables.speakerNotes")}</span>{cur.notes}</div>}
+          {cur.notes && <div className="rounded-lg bg-[var(--ai4j-surface-2)] px-2.5 py-2 text-[var(--ai4j-text-muted)]"><span className="font-medium text-[var(--ai4j-text-secondary)]">{t("rightDock.deliverables.speakerNotes")}</span>{cur.notes}</div>}
           {slides.length > 1 && (
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {slides.map((s, si) => (
                 <button key={s.index} type="button" onClick={() => setSlideIdx(si)} className={cn("w-28 shrink-0 cursor-pointer rounded-lg border p-1.5 text-left transition-colors", si === safe ? "border-orange-500/60 bg-orange-500/10" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] hover:border-[var(--ai4j-border-strong)]")}>
-                  <div className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">#{s.index}</div>
-                  <div className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{s.title}</div>
+                  <div className="font-mono text-[var(--ai4j-text-dim)]">#{s.index}</div>
+                  <div className="truncate font-medium text-[var(--ai4j-text-primary)]">{s.title}</div>
                 </button>
               ))}
             </div>
@@ -131,7 +131,7 @@ export function RightDockDeliverablesTab({
     }
     if (docPreview?.kind === "docx" && docPreview.blocks?.length) {
       return (
-        <div className="space-y-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3.5 text-[12px] leading-relaxed">
+        <div className="space-y-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3.5 text-[13px] leading-relaxed">
           {docPreview.blocks.map((blk, bi) =>
             blk.type === "heading" ? <div key={bi} className="pt-1 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{blk.text}</div>
               : blk.type === "table" && blk.rows ? <div key={bi} className="overflow-x-auto rounded-lg border border-[var(--ai4j-border-default)]"><SimpleTable rows={blk.rows} /></div>
@@ -147,7 +147,7 @@ export function RightDockDeliverablesTab({
         <div className="space-y-2">
           {sheets.length > 1 && (
             <div className="flex gap-1 overflow-x-auto">
-              {sheets.map((s, si) => <button key={s.name} type="button" onClick={() => setSheetIdx(si)} className={cn("cursor-pointer rounded-md px-2 py-0.5 text-[12px]", si === safe ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{s.name}</button>)}
+              {sheets.map((s, si) => <button key={s.name} type="button" onClick={() => setSheetIdx(si)} className={cn("cursor-pointer rounded-md px-2 py-0.5 text-xs", si === safe ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{s.name}</button>)}
             </div>
           )}
           <div className="max-h-[500px] overflow-auto rounded-lg border border-[var(--ai4j-border-default)]"><SimpleTable rows={sheets[safe].rows} sticky nowrap /></div>
@@ -161,7 +161,7 @@ export function RightDockDeliverablesTab({
       return (
         <div className="flex flex-col items-center gap-2">
           <img src={rawUrl} alt={d.title} onClick={() => onZoomImage?.({ src: rawUrl, name: d.title, path: d.path, downloadUrl: downloadUrl ?? undefined })} className="max-h-[480px] w-auto max-w-full cursor-zoom-in rounded-xl border border-[var(--ai4j-border-default)] object-contain shadow-2xs" />
-          {d.summary && <div className="text-[12px] text-[var(--ai4j-text-muted)]">{d.summary}</div>}
+          {d.summary && <div className="text-xs text-[var(--ai4j-text-muted)]">{d.summary}</div>}
         </div>
       )
     }
@@ -175,12 +175,12 @@ export function RightDockDeliverablesTab({
     if (["ppt", "doc", "sheet"].includes(meta.kind)) {
       return (
         <div className="space-y-3">
-          <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-center">
+          <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4 text-center text-xs">
             <div className={cn("mx-auto mb-2 flex h-12 w-12 items-center justify-center rounded-2xl", meta.iconBgClass)}>{meta.icon}</div>
-            <div className="text-xs font-semibold text-[var(--ai4j-text-primary)]">{d.title}</div>
-            <div className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{d.summary || t("rightDock.deliverables.generatedArtifact", { badge: meta.badge })}</div>
+            <div className="font-semibold text-[var(--ai4j-text-primary)]">{d.title}</div>
+            <div className="mt-1 text-[var(--ai4j-text-muted)]">{d.summary || t("rightDock.deliverables.generatedArtifact", { badge: meta.badge })}</div>
             {downloadUrl && (
-              <button type="button" onClick={onDownload(downloadUrl, d.path || d.title)} className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 text-xs font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90">
+              <button type="button" onClick={onDownload(downloadUrl, d.path || d.title)} className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90">
                 <Download className="h-3.5 w-3.5" /><span>{t("rightDock.deliverables.downloadBadgeFile", { badge: meta.badge })}</span>
               </button>
             )}
@@ -203,46 +203,46 @@ export function RightDockDeliverablesTab({
   return (
     <div className="flex h-full flex-col">
       {deliverables.length > 0 && (
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-2.5 py-1.5">
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-2.5 py-1.5 text-xs">
           {deliverables.map((d) => {
             const dv = normalizeDeliverableItem(d)
             return (
-              <button key={d.id} type="button" onClick={() => onSelectDeliverable(d)} className={cn("inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[12px] transition-colors", sel?.id === d.id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+              <button key={d.id} type="button" onClick={() => onSelectDeliverable(d)} className={cn("inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition-colors", sel?.id === d.id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
                 <span>{d.kind === "plan" ? t("rightDock.deliverables.planPrefix") : ""}{d.title}</span>
-                {dv.submissionVersion && <span className="font-mono text-[12px] opacity-80">{dv.submissionVersion}</span>}
+                {dv.submissionVersion && <span className="font-mono opacity-80">{dv.submissionVersion}</span>}
               </button>
             )
           })}
         </div>
       )}
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="flex-1 overflow-y-auto p-3 text-xs">
         {sel && selMeta && selView ? (
           <div className="flex flex-col gap-3" data-testid="deliverables-detail-pane" data-availability-scope={selView.availabilityScope}>
             <div className="flex flex-col gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[12px] font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
+                    <span className={cn("shrink-0 rounded border px-1.5 py-0 font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
                     <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{selView.title}</span>
-                    {selView.submissionVersion && <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono text-[12px]">{selView.submissionVersion}</Badge>}
+                    {selView.submissionVersion && <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono">{selView.submissionVersion}</Badge>}
                     <DeliverableScopeBadge scope={selView.availabilityScope} />
                   </div>
-                  {selSize && <div className="mt-1 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</div>}
+                  {selSize && <div className="mt-1 font-mono tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</div>}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {selView.isShareableUrl && selView.accessibleLocation && (
-                    <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
+                    <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
                       <ExternalLink className="h-3 w-3" /><span>{t("rightDock.deliverables.openPublishedLink")}</span>
                     </a>
                   )}
                   {selIsHtml && selView.path && <LivePreviewBtn label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(selView.path!)} />}
                   {selDl && (
-                    <button type="button" onClick={onDownload(selDl, selView.path || selView.title)} className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+                    <button type="button" onClick={onDownload(selDl, selView.path || selView.title)} className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
                       <Download className="h-3 w-3" /><span>{t("rightDock.deliverables.download")}</span>
                     </button>
                   )}
                   {selView.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
-                    <button type="button" onClick={() => onOpenFile(selView.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
+                    <button type="button" onClick={() => onOpenFile(selView.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
                   )}
                 </div>
               </div>
@@ -253,10 +253,10 @@ export function RightDockDeliverablesTab({
         ) : previewFile ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-1.5">
-              <span className="truncate font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{previewFile.path}</span>
+              <span className="truncate font-mono font-medium text-[var(--ai4j-text-primary)]">{previewFile.path}</span>
               <div className="flex shrink-0 items-center gap-1.5">
                 {/\.(html?|xhtml)$/i.test(previewFile.path) && <LivePreviewBtn compact label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(previewFile.path)} />}
-                <span className="text-[12px] text-[var(--ai4j-text-dim)]">{(previewFile.size / 1024).toFixed(1)} KB</span>
+                <span className="text-[var(--ai4j-text-dim)]">{(previewFile.size / 1024).toFixed(1)} KB</span>
               </div>
             </div>
             {/\.(mmd|mermaid)$/i.test(previewFile.path) ? (
@@ -266,10 +266,10 @@ export function RightDockDeliverablesTab({
             )}
           </div>
         ) : (
-          <div className="flex h-40 flex-col items-center justify-center text-center text-xs text-[var(--ai4j-text-dim)]">
+          <div className="flex h-40 flex-col items-center justify-center text-center text-[var(--ai4j-text-dim)]">
             <FileText className="mb-2 h-5 w-5 opacity-50" />
             <div>{t("rightDock.deliverables.emptyTitle")}</div>
-            <div className="mt-1 text-[12px]">{t("rightDock.deliverables.emptyHint")}</div>
+            <div className="mt-1">{t("rightDock.deliverables.emptyHint")}</div>
           </div>
         )}
       </div>

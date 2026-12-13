@@ -42,6 +42,7 @@ export interface AppModalsHostProps {
   secretVaultOpen?: boolean; onOpenSecretVault: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
   onOpenPreview: () => void; workspaceName?: string; onOpenFile?: (path: string) => void; onOpenFilesPanel?: () => void
   onOpenCapabilitiesTab?: (tab: "plugins" | "mcp" | "automation" | "identities") => void
+  onOpenProjectArchive?: () => void; onToggleSplitPane?: () => void
   onNavigate: (page: NavPage, tab?: WorkbenchTab) => void; showToast: (msg: string) => void
 }
 
@@ -98,6 +99,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
             onExportMarkdown={() => void conv.exportConversationMarkdown()} onOpenDistillKnowledge={session.turns.length > 0 ? () => setModal("distill", true) : undefined}
             onOpenSecretVault={p.onOpenSecretVault} onToggleTheme={chrome.handleToggleTheme} onToggleSidebar={p.onToggleSidebar} onToggleRightDock={p.onToggleRightDock}
             onOpenPreview={p.onOpenPreview} onOpenShortcuts={() => setModal("shortcuts", true)} onNavigate={p.onNavigate}
+            onOpenProjectArchive={p.onOpenProjectArchive} onToggleSplitPane={p.onToggleSplitPane}
             onResumeSession={(sid) => void actions.handleResumeSession(sid)}
           />
         </Suspense>

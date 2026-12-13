@@ -131,12 +131,12 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
     })
 
   const draftInput = (id: string, placeholder: string) => (
-    <Input value={drafts[id]?.text ?? ""} onChange={(e) => patchDraft(id, { text: e.target.value })} placeholder={placeholder} className="h-7 min-w-[120px] flex-1 text-[12px]" />
+    <Input value={drafts[id]?.text ?? ""} onChange={(e) => patchDraft(id, { text: e.target.value })} placeholder={placeholder} className="h-7 min-w-[120px] flex-1 text-xs" />
   )
   const cpBtn = (variant: "ghost" | "outline", testId?: string) =>
     onOpenControlPlane ? <Button size="sm" variant={variant} data-testid={testId} onClick={onOpenControlPlane}><Globe className="size-3" />{t("iceberg.openControlPlane")}</Button> : null
   const errBox = (id: string) =>
-    errors[id] ? <div role="alert" className="mt-2 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-danger)]">{errors[id]}</div> : null
+    errors[id] ? <div role="alert" className="mt-2 rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-xs text-[var(--ai4j-danger)]">{errors[id]}</div> : null
   const navActions = (id: string, sessionId: string | null | undefined, wsPath: string | null | undefined, taskId: string | null | undefined, source: "local" | "center", inspectTestId?: string, extra?: ReactNode) => (
     <div className="flex items-center gap-1">
       {sessionId && onJumpToSession && <Button size="sm" variant="outline" data-testid={`decision-jump-session-${id}`} onClick={() => void onJumpToSession(sessionId, wsPath)}><MessageSquare className="size-3" />{t("overviewPanel.jumpToSession")}</Button>}
@@ -163,9 +163,9 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
         <div className="inline-flex items-center gap-1 rounded-lg bg-[var(--ai4j-surface-2)] p-0.5">
           {([["workspace", t("overviewPanel.scopeWorkspace"), wsTotal, "decisions-scope-workspace"], ["all", t("overviewPanel.scopeAll"), allTotal, "decisions-scope-all"]] as const).map(([key, label, count, testId]) => (
-            <button key={key} type="button" data-testid={testId} onClick={() => pickScope(key)} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] transition-colors", scope === key ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+            <button key={key} type="button" data-testid={testId} onClick={() => pickScope(key)} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors", scope === key ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
               <span>{label}</span>
-              <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">{count}</span>
+              <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">{count}</span>
             </button>
           ))}
         </div>
@@ -181,7 +181,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
           <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-5 py-10 text-center">
             <CheckCircle2 className="mx-auto size-5 text-[var(--ai4j-success)]" />
             <div className="mt-2.5 text-[14px] font-semibold">{t("overviewPanel.emptyDecisionsTitle")}</div>
-            <p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{t("overviewPanel.emptyDecisionsDesc")}</p>
+            <p className="mt-1 text-xs text-[var(--ai4j-text-muted)]">{t("overviewPanel.emptyDecisionsDesc")}</p>
           </div>
         ) : visibleItems.map((item) => {
           if (showSyncSurface && isSyncConflictInboxItem(item)) {
@@ -201,12 +201,12 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
                   {item.source === "center" && showSyncSurface
                     ? <Badge variant="outline" data-testid="decision-remote-badge"><Globe className="size-3" />{item.workspaceName}</Badge>
                     : <Badge variant="outline"><FolderGit2 className="size-3" /><span className="max-w-[140px] truncate">{item.workspaceName}</span></Badge>}
-                  {relTime && <span className="text-[12px] text-[var(--ai4j-text-dim)]">{relTime}</span>}
+                  {relTime && <span className="text-xs text-[var(--ai4j-text-dim)]">{relTime}</span>}
                 </div>
                 {navActions(item.id, item.primarySessionId, item.workspacePath, item.taskId, item.source, undefined, isOtherWs && item.workspacePath && onSelectWorkspace && <Button size="sm" variant="ghost" onClick={() => void onSelectWorkspace(item.workspacePath!)}><ArrowUpRight className="size-3" /></Button>)}
               </div>
               <h3 className="mt-2 text-[14px] font-semibold leading-snug">{item.title}</h3>
-              {(item.summary || item.completionClaim) && <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{item.summary || item.completionClaim}</p>}
+              {(item.summary || item.completionClaim) && <p className="mt-1 text-[13px] leading-relaxed text-[var(--ai4j-text-secondary)]">{item.summary || item.completionClaim}</p>}
               {item.category === "approval" && (
                 <div className={FOOT_BAR}>
                   {draftInput(item.id, t("iceberg.rejectPlaceholder"))}
@@ -219,7 +219,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
                   {item.options && item.options.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {item.options.map((opt) => (
-                        <button key={opt} type="button" onClick={() => patchDraft(item.id, { option: opt })} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] transition-colors", chosenOpt === opt ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent-text)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}>
+                        <button key={opt} type="button" onClick={() => patchDraft(item.id, { option: opt })} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-xs transition-colors", chosenOpt === opt ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent-text)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}>
                           {item.recommendedOption === opt && <Check className="size-3 text-[var(--ai4j-accent-text)]" />}
                           <span>{opt}</span>
                         </button>
@@ -243,7 +243,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
               )}
               {item.category === "exception" && (
                 <div className={FOOT_STACK}>
-                  {(item.blockedReason || item.error) && <div className="rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-danger)]">{item.blockedReason || item.error}</div>}
+                  {(item.blockedReason || item.error) && <div className="rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-xs text-[var(--ai4j-danger)]">{item.blockedReason || item.error}</div>}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {onSteerItem && item.executionId && <>{draftInput(item.id, t("iceberg.steerPlaceholder"))}<Button size="sm" variant="outline" disabled={isBusy || !draftText} onClick={() => void runAction(item.id, () => onSteerItem(item, draftText))}>{t("iceberg.steerSend")}</Button></>}
                     {item.source === "center" ? cpBtn("outline") : onCancelItem && (item.executionId || item.taskId) ? <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => void runAction(item.id, () => onCancelItem(item))}><Square className="size-3" />{t("iceberg.cancelWorker")}</Button> : null}
