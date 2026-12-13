@@ -101,6 +101,49 @@ AI4J 对 Agent 自演化（RSI）采取“**提议自由、合入严格门控、
 
 若上线后发现退化，直接调用 `PreCommitGoldenGate.rollback(...)`，系统会**同步撤销对应的 L1 Harness 规则并把 Skill 恢复到先前的 `v1` 基线版本**。
 
+---
+
+## 5. 24/7 值守 Agent 的 Fail-Closed 硬护栏（`ambient.duty`）
+
+当常驻 Agent 承接 7×24 定时巡检或夜间值守任务时，必须防止异常死循环、预算失控或静默时段误触发。`ai4j-ambient` 提供服务端 fail-closed 的 **`DutyCircuitBreakerService`**（配套 `DutyGuardrailPolicy` 与落盘于 `.ai4j/harness/duty-ledger.json` 的 `DutyUsageLedger`），在每次定时或手动触发前依次执行四道硬拦截：
+
+| 护栏层级 | 拒绝错误码 | 行为与默认阈值 |
+| :--- | :--- | :--- |
+| **全局一键紧急暂停开关** | `GLOBAL_DUTY_PAUSED` | Owner 执行 `pauseAll` 后立即阻断所有值守任务，并向 Needs You 写入 `CRITICAL` 级简报；需显式 `resumeAll` 才恢复。 |
+| **按计划连续失败熔断器** | `PAUSED_CIRCUIT_OPEN` | 单个定时任务连续失败达到阈值（默认 `maxConsecutiveFailures = 3`，支持按 `scheduleId` 覆写）自动开路熔断，需 Owner 排查后调用 `resetCircuit` 重置。 |
+| **静默时段硬拦截** | `QUIET_HOURS_BLOCKED` | 联动 `QuietHoursPolicy`，处于静默窗口时默认直接拒绝执行；仅当存在有效的人类单次授权覆盖（`ExecutionOverrideGrant` / `SchedulePermissionGuard`）时才允许放行。 |
+| **全局与单计划每日硬上限** | `BUDGET_EXCEEDED` | 同时约束每日运行次数、Token 消耗与估算费用（默认全局：`100` 次/天、`2,000,000` tokens/天、`$10.00`/天；默认单计划：`24` 次/天、`500,000` tokens/天、`$2.00`/天，均支持按 `scheduleId` 覆写）。 |
+
+### `OWNER_ONLY` 路由栅栏（`/harness/duty/*`）
+
+本地守护进程通过 `DaemonDutyRoutes` 与 `DaemonDelegationRoutes` 双重防御，将所有值守控制路由严格限制为**仅本地 Owner 凭据可访问（`OWNER_ONLY`）**，任何 Agent、Worker 或已配对移动端凭据调用均返回 `403`：
+
+- `GET /harness/duty/status`：查询全局暂停态、今日全局/单计划用量、各计划熔断状态、静默窗口与简报；
+- `POST /harness/duty/pause-all` / `POST /harness/duty/resume-all`：一键触发或解除全局值守紧急暂停；
+- `POST /harness/duty/policy`：更新全局或单计划每日运行次数、Token、费用上限及连续失败阈值；
+- `POST /harness/duty/circuit/reset`：按 `scheduleId` 复位已开路的计划熔断器。
+
+---
+
+## 6. 守护进程委托执行令牌与增量 AG-UI 流式端点
+
+### 6.1 会话绑定委托令牌（`DelegatedExecutionToken`）
+
+为避免向后台 Agent/Worker 下发长期高权限凭据，内核 `DelegatedExecutionTokenService` 与守护进程路由 `/harness/delegations`、`/harness/delegations/revoke` 提供闭集、短时、单会话绑定的委托授权机制：
+
+- **仅人类/Owner 可签发与撤销**：`POST /harness/delegations` 与 `POST /harness/delegations/revoke` 严格校验调用方为服务端认证的 `HUMAN` / `OWNER` 凭据（拒绝 Agent/Worker/System 自签发）；`GET /harness/delegations` 可按 `runtimeSessionId` 查看当前活动或全部历史令牌；
+- **闭集动作 + 会话绑定 + 有限有效期**：`allowedActions` 必须为非空显式动作集合（明确拒绝 `*` 通配符），令牌强绑定单个 `runtimeSessionId` 与有限过期时间；
+- **Fail-Closed 请求校验**：Agent/Worker 调用受委托门控的运维接口时须在请求头携带 `X-AI4J-Delegation-Token`，缺失、已撤销、已过期、会话不匹配或动作越界一律 `403` 拒绝；且所有人类主权动作（如 `harness.consent.sign`、`harness.task.complete`、`harness.review.submit`、`harness.delegation.issue`、`harness.peer.takeover`、`harness.docsync.conflicts.resolve` 等）**即使持有委托令牌也永不向 Agent/Worker 放行**。
+
+### 6.2 增量 `POST /ag-ui/run` SSE 端点（`AgUiProtocolAdapter`）
+
+在不改动既有 Desktop/TUI SSE 与 A2UI 协议的前提下，`ai4j-cli` 守护进程提供增量标准 **AG-UI（Agent User Interaction）** SSE 适配端点 `POST /ag-ui/run`：
+
+- **请求参数**：JSON 请求体支持 `input`、`prompt` 或 `messages`（至少包含一条非空用户消息），以及可选 `threadId`、`runId`、`state` 与 `timeoutMs`（默认 `120000ms`，范围 `500ms`–`600000ms`）；
+- **标准 AG-UI SSE 事件帧**：将内部 `TuiBridgeService` 执行事件实时转译为有序 SSE 帧流——`RUN_STARTED`、`STATE_SNAPSHOT`、`TEXT_MESSAGE_START` / `TEXT_MESSAGE_CONTENT` / `TEXT_MESSAGE_END`、`TOOL_CALL_START` / `TOOL_CALL_ARGS` / `TOOL_CALL_END`，并以 `RUN_FINISHED` 或 `RUN_ERROR` 正常收尾。
+
+---
+
 ## 下一步建议
 
 - 查看门控所依赖的 Harness 账本、Consent 摘要钉扎与 Witness 复跑原语：阅读 [Harness 2.0 治理与多节点 Fleet](/docs/agent/harness-governance-and-fleet)

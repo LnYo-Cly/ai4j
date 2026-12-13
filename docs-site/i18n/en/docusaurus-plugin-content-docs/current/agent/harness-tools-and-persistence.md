@@ -23,7 +23,7 @@ HarnessToolExecutor (routing, idempotency, Task/approval/wait constraints)
 HarnessCommandGateway (the single durable command surface)
               |
               v
-FileHarnessStore or JdbcHarnessStore
+SqliteHarnessStoreFactory (embedded SQLite) / JdbcHarnessStore / FileHarnessStore
 ```
 
 Business tools pass through the same `HarnessToolExecutor`:
@@ -224,7 +224,41 @@ The File store generates a new version on every update, appends to the journal, 
 
 Note: `harness/` at the repository root is the private Harness Anything ledger used by project maintainers, and `.harness/` is its generated projection; they are not the same as the SDK runtime's `.ai4j/harness/` and must not read or write each other.
 
-## 6. JDBC Persistence
+## 6. Embedded SQLite Persistence & Schema Evolution (Local Default)
+
+For single-machine long-running workflows and the `ai4j-cli` / AI4J Studio local daemon, **embedded SQLite** is the default local canonical store, opened via `SqliteHarnessStoreFactory` and `SqliteHarnessDataSource` (which construct a `JdbcHarnessStore` with `HarnessSqlDialect.SQLITE`):
+
+```java
+// Canonical workspace path: ~/.ai4j/workspaces/<workspaceId>/harness.db
+JdbcHarnessStore sqliteStore = SqliteHarnessStoreFactory.openForWorkspace("my-workspace");
+// Or an explicit database path and harnessId:
+// JdbcHarnessStore sqliteStore = SqliteHarnessStoreFactory.open(dbPath, "my-harness");
+
+HarnessPersistence persistence = HarnessPersistence.jdbc(sqliteStore);
+
+AgentHarness harness = AgentHarness.builder()
+        .agent(agent)
+        .persistence(persistence)
+        .build();
+```
+
+### 6.1 Hardened `SqliteHarnessDataSource` Guarantees
+
+- **WAL + FULL Durability PRAGMAs**: Initializes each database with `PRAGMA journal_mode=WAL` and `PRAGMA auto_vacuum=INCREMENTAL`, and applies `PRAGMA synchronous=FULL`, `PRAGMA foreign_keys=ON`, and `PRAGMA busy_timeout=5000` on every opened connection.
+- **Single-Writer / Concurrent-Reader Isolation**: Write connections serialize through a fair `Semaphore` using `BEGIN IMMEDIATE` transactions, while read connections open concurrently with `PRAGMA query_only=ON` and `DEFERRED` snapshot transactions — eliminating `SQLITE_BUSY` lock-upgrade deadlocks. `SqliteHarnessDataSource.openReadOnly(dbPath)` also supports strict read-only inspection without creating files or mutating PRAGMAs.
+- **Native Tmpdir Pinning & 24/7 Hygiene**: Pins `org.sqlite.tmpdir` to `~/.ai4j/native/` (configurable via `-Dai4j.sqlite.tmpdir=...`) before native extraction to prevent Windows temp-directory/AV lock failures, and exposes `checkpointAndVacuum()` (`PRAGMA wal_checkpoint(TRUNCATE)` + `PRAGMA incremental_vacuum`) for bounded long-running WAL growth.
+
+### 6.2 `HarnessSchemaMigrator` (Frozen v1 → v2) & Lossless File → SQLite Migration
+
+- **Versioned Schema Evolution (`HarnessSchemaMigrator`)**: Manages `ai4j_harness_schema_migrations` (`version`, `description`, `checksum`, `applied_at`) consistently across SQLite, H2, and PostgreSQL (`LATEST_VERSION = 2`):
+  - `v1_core_harness_schema`: provisions `heads`, `events`, `entities`, `leases`, `relations`, `blobs`, and `nodes`;
+  - `v2_indexed_queries_and_column_evolution`: adds `legacy_migrated_at` to `ai4j_harness_heads`, `ref_id` to `ai4j_harness_entities`, and composite query indexes on entities, events, and leases, with SHA-256 checksum verification and idempotent re-execution.
+- **Automatic Lossless File → SQLite / JDBC Migration (`FileToJdbcHarnessMigrator`)**:
+  - Treats legacy `.ai4j/harness/` files (`state.json`, `journal.jsonl`, `events.jsonl`, `entities.json`, `writer-epoch.json`) as strictly **read-only** (never mutates or deletes source files);
+  - Supports zero-write `dryRun=true`, runs all inserts in one ACID transaction with `ON CONFLICT DO NOTHING` idempotency, and supports post-migration round-trip verification (`verifyRoundTrip=true`) comparing every core collection;
+  - In the `ai4j-cli` local daemon, `LocalSqliteStoreBootstrap` automatically runs this migration (`HarnessSqlDialect.SQLITE`) on startup whenever a legacy `.ai4j/harness/` ledger exists and the target SQLite database is empty, atomically writing `sqlite-migration-receipt.json` on verified completion (and removing unverified SQLite artifacts on failure so retries stay safe).
+
+## 7. Centralized JDBC Persistence (PostgreSQL / H2 / MySQL, etc.)
 
 Multi-instance services use:
 
@@ -252,8 +286,24 @@ The JDBC store uses full state rows plus journal rows, and applies transactions,
 
 The current auto-DDL stores JSON state in `TEXT` columns, consistent with the SDK's existing `JdbcAgentMemory` convention and verified in H2 regression tests — suitable for MySQL, MariaDB, PostgreSQL, H2, and SQLite-class databases. For Oracle, SQL Server, or databases with different large-object types, do not assume auto-DDL works just because the JDBC connection succeeds: pre-create the two equivalent tables on the target database, or implement a `HarnessStore` for it, and treat schema initialization as part of deployment migration.
 
-## 7. There Is No Production In-Memory Harness Store
+## 8. Offline Audit Hash-Chain Verification & Public Repository Ledger Sync
+
+### 8.1 Pure-Offline Audit Verification (`HarnessOfflineAuditVerifier`)
+
+Paired with `HarnessAuditExporter`, `AuditManifest`, `AuditChainRecord`, and `DeliveryCertificateRecord`, `HarnessOfflineAuditVerifier` is a pure-offline cryptographic verifier with **zero database, zero daemon, and zero `HarnessStore` dependencies**:
+
+- Reads exported JSONL audit slices and `AuditManifest` files from disk and rejects fail-closed on any 1-byte tamper: verifies raw-byte SHA-256 `entriesDigest`, strictly monotonic `seq`, mandatory non-blank `actor` attribution, `payloadDigest`, per-entry `prevChainHash -> chainHash` links, `manifest.rootHash`, and cross-slice `prevRootHash` / `firstPrevChainHash` continuity;
+- Independently validates `DeliveryCertificateRecord` completion bindings against a manifest via `verifyDeliveryCertificate(cert, manifest)`.
+
+### 8.2 Open-Source Git Public Ledger Sync (`PublicLedgerSyncService`)
+
+When a team wants to commit shareable governance artifacts to an open-source Git repository while keeping the canonical SQLite database local, `PublicLedgerSyncService` and `PublicLedgerSanitizer` provide strictly whitelisted per-ID Markdown/JSON export and import:
+
+- **Strict 5-Pattern Whitelist**: Exports only `decisions/dec_<id>.md`, `rules/rule_<id>.md`, `facts/fact_<id>.md`, `works/work_<id>/summary.md`, and `certificates/cert_<id>.json` — never leases, sessions, heartbeats, waits, escalations, fleet nodes, delegated tokens, or runtime credentials;
+- **Fail-Closed Redaction & Git-Lock Awareness**: Supports `PRIVATE_LOCAL_ONLY`, `PUBLIC_EXPORT_REDACT` (default: redacts API keys, Bearer tokens, PEM private keys, and Windows/POSIX local paths to `[REDACTED_SECRET]` / `[REDACTED_LOCAL_PATH]` with a mandatory post-redaction residual check), and `PUBLIC_EXPORT_STRICT_REJECT` (fails closed on any violation), pausing automatically whenever `.git/index.lock` is active via `DocSyncGuard`.
+
+## 9. There Is No Production In-Memory Harness Store
 
 Long-running facts, Tasks, Executions, Waits, checkpoints, leases, and audit records cannot live only in the JVM heap — so the SDK deliberately does not ship a production `InMemoryHarnessStore`.
 
-Agent-side `AgentMemory` can still be configured the usual SDK way; it is model context state, not the Harness ledger. For long-horizon recovery, Harness must use File, JDBC, or a business-implemented durable `HarnessStore`. Tests should also use a temporary File store or a test database so that restart recovery, concurrency, and journal behavior are actually exercised.
+Agent-side `AgentMemory` can still be configured the usual SDK way; it is model context state, not the Harness ledger. For long-horizon recovery, Harness must use embedded SQLite, File, centralized JDBC, or a business-implemented durable `HarnessStore`. Tests should also use a temporary SQLite/File store or a test database so that restart recovery, concurrency, and journal behavior are actually exercised.
