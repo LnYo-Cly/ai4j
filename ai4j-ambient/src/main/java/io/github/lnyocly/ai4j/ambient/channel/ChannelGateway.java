@@ -46,7 +46,42 @@ public class ChannelGateway implements Disposable {
     private final HarnessCommandGateway harnessGateway;
     private final SupervisoryAgenda agenda;
     private final QuietHoursPolicy quietHoursPolicy;
+    private CrossChannelEscalationCoordinator escalationCoordinator;
+    private CrossChannelEscalationCoordinator fallbackCoordinator;
     private final AtomicBoolean disposed = new AtomicBoolean(false);
+
+    public synchronized void setEscalationCoordinator(CrossChannelEscalationCoordinator coordinator) {
+        this.escalationCoordinator = coordinator;
+    }
+
+    public synchronized CrossChannelEscalationCoordinator getEscalationCoordinator() {
+        return resolveEscalationCoordinator();
+    }
+
+    private synchronized CrossChannelEscalationCoordinator resolveEscalationCoordinator() {
+        if (escalationCoordinator != null) {
+            return escalationCoordinator;
+        }
+        if (harnessGateway != null) {
+            return CrossChannelEscalationCoordinator.forGateway(harnessGateway);
+        }
+        if (fallbackCoordinator == null) {
+            fallbackCoordinator = new CrossChannelEscalationCoordinator();
+        }
+        return fallbackCoordinator;
+    }
+
+    private static String deriveEscalationId(String explicitEscalationId, String cardId) {
+        String explicit = AmbientSupport.trimToNull(explicitEscalationId);
+        if (explicit != null) {
+            return explicit;
+        }
+        String normalizedCard = AmbientSupport.trimToNull(cardId);
+        if (normalizedCard != null && normalizedCard.startsWith("card_") && normalizedCard.length() > 5) {
+            return normalizedCard.substring(5);
+        }
+        return null;
+    }
 
     public ChannelGateway() {
         this(null, new SupervisoryAgenda(), QuietHoursPolicy.disabled());
@@ -301,6 +336,16 @@ public class ChannelGateway implements Disposable {
         if (stored.getWaitId() != null && !stored.getWaitId().trim().isEmpty()) {
             waitToCardIndex.put(stored.getWaitId().trim(), cardId);
         }
+        String escId = deriveEscalationId(stored.getEscalationId(), stored.getCardId());
+        CrossChannelEscalationCoordinator coordinator = resolveEscalationCoordinator();
+        if (escId != null && coordinator != null && coordinator.getEscalation(escId) == null) {
+            CrossChannelEscalationCoordinator.OverrideScope scope = "ONE_SHOT_FIX".equalsIgnoreCase(stored.getOverrideScope())
+                    ? CrossChannelEscalationCoordinator.OverrideScope.ONE_SHOT_FIX
+                    : CrossChannelEscalationCoordinator.OverrideScope.STANDARD;
+            coordinator.registerEscalation(
+                    escId, stored.getTitle(), stored.getQuestion(), stored.getTaskId(), stored.getExecutionId(),
+                    scope, CrossChannelEscalationCoordinator.DEFAULT_CHANNELS);
+        }
 
         List<ChannelEndpoint> targets = resolveCardTargets(stored.getTargetEndpointIds());
         for (ChannelEndpoint ep : targets) {
@@ -332,11 +377,24 @@ public class ChannelGateway implements Disposable {
 
         EscalationCallbackResult prior = resolvedCallbacks.get(card.getCardId());
         if (prior != null) {
+            String priorChannel = prior.getResolvedChannel();
+            String msgZh = priorChannel == null ? null
+                    : ("已由" + CrossChannelEscalationCoordinator.channelLabelZh(priorChannel) + "处理，当前卡片已失效");
+            String msgEn = priorChannel == null ? null
+                    : ("Already resolved via " + CrossChannelEscalationCoordinator.channelLabelEn(priorChannel) + "; this card is invalidated");
             return EscalationCallbackResult.builder()
                     .status(EscalationCallbackResult.Status.IGNORED_DUPLICATE)
                     .cardId(card.getCardId())
+                    .escalationId(prior.getEscalationId())
                     .waitId(card.getWaitId())
                     .selectedOptionId(prior.getSelectedOptionId())
+                    .resolvedChannel(priorChannel)
+                    .resolvedBy(prior.getResolvedBy())
+                    .authoritativeVersion(prior.getAuthoritativeVersion())
+                    .httpStatus(409)
+                    .errorCode(CrossChannelEscalationCoordinator.ERROR_ALREADY_RESOLVED)
+                    .localizedMessageZh(msgZh)
+                    .localizedMessageEn(msgEn)
                     .reason("callback ignored: card already resolved")
                     .wakeup(prior.getWakeup())
                     .agendaItem(prior.getAgendaItem())
@@ -384,6 +442,69 @@ public class ChannelGateway implements Disposable {
             actorId = "owner";
         }
         HarnessActor effectiveActor = responderActor != null ? responderActor : HarnessActor.human(actorId);
+        String resolvedChannel = resolveEndpointChannel(callback.getEndpointId());
+        String explicitEscId = AmbientSupport.trimToNull(callback.getEscalationId());
+        if (explicitEscId == null) {
+            explicitEscId = AmbientSupport.trimToNull(card.getEscalationId());
+        }
+        String escalationId = deriveEscalationId(explicitEscId, card.getCardId());
+        CrossChannelEscalationCoordinator coordinator = resolveEscalationCoordinator();
+        long authoritativeVersion = 0L;
+        if (escalationId != null && coordinator != null) {
+            if (coordinator.getEscalation(escalationId) == null) {
+                CrossChannelEscalationCoordinator.OverrideScope regScope =
+                        "ONE_SHOT_FIX".equalsIgnoreCase(card.getOverrideScope())
+                                ? CrossChannelEscalationCoordinator.OverrideScope.ONE_SHOT_FIX
+                                : CrossChannelEscalationCoordinator.OverrideScope.STANDARD;
+                coordinator.registerEscalation(
+                        escalationId, card.getTitle(), card.getQuestion(), card.getTaskId(), card.getExecutionId(),
+                        regScope, CrossChannelEscalationCoordinator.DEFAULT_CHANNELS);
+            }
+            long expectedVersion = callback.getExpectedVersion() > 0L
+                    ? callback.getExpectedVersion()
+                    : (card.getExpectedVersion() > 0L ? card.getExpectedVersion() : 1L);
+            String rawScope = AmbientSupport.trimToNull(callback.getOverrideScope());
+            if (rawScope == null) {
+                rawScope = AmbientSupport.trimToNull(card.getOverrideScope());
+            }
+            CrossChannelEscalationCoordinator.OverrideScope scope = "ONE_SHOT_FIX".equalsIgnoreCase(rawScope)
+                    ? CrossChannelEscalationCoordinator.OverrideScope.ONE_SHOT_FIX
+                    : CrossChannelEscalationCoordinator.OverrideScope.STANDARD;
+            CrossChannelEscalationCoordinator.ResolutionResult coordRes = coordinator.resolve(
+                    CrossChannelEscalationCoordinator.ResolveRequest.builder()
+                            .escalationId(escalationId)
+                            .expectedVersion(expectedVersion)
+                            .action(selectedOption)
+                            .actorId(actorId)
+                            .channel(resolvedChannel)
+                            .overrideScope(scope)
+                            .reason(callback.getComment())
+                            .nowEpochMs(respondedAt.toEpochMilli())
+                            .build()
+            );
+            if (!coordRes.isAccepted()) {
+                CrossChannelEscalationCoordinator.EscalationState st = coordRes.getEscalation();
+                boolean alreadyResolved = CrossChannelEscalationCoordinator.ERROR_ALREADY_RESOLVED.equals(coordRes.getErrorCode());
+                return EscalationCallbackResult.builder()
+                        .status(alreadyResolved
+                                ? EscalationCallbackResult.Status.IGNORED_DUPLICATE
+                                : EscalationCallbackResult.Status.CONFLICT_STALE_VERSION)
+                        .cardId(card.getCardId())
+                        .escalationId(escalationId)
+                        .waitId(card.getWaitId())
+                        .selectedOptionId(st == null ? selectedOption : st.getResolutionAction())
+                        .resolvedChannel(st == null ? null : st.getResolvedChannel())
+                        .resolvedBy(st == null ? null : st.getResolvedBy())
+                        .authoritativeVersion(st == null ? 0L : st.getVersion())
+                        .httpStatus(coordRes.getHttpStatus())
+                        .errorCode(coordRes.getErrorCode())
+                        .localizedMessageZh(coordRes.getLocalizedMessageZh())
+                        .localizedMessageEn(coordRes.getLocalizedMessageEn())
+                        .reason(coordRes.getLocalizedMessageEn() == null ? coordRes.getErrorCode() : coordRes.getLocalizedMessageEn())
+                        .build();
+            }
+            authoritativeVersion = coordRes.getEscalation() == null ? 0L : coordRes.getEscalation().getVersion();
+        }
 
         SupervisoryAgenda.AgendaItem updatedItem = null;
         if (agenda != null && card.getAgendaItemId() != null) {
@@ -404,14 +525,20 @@ public class ChannelGateway implements Disposable {
             deliveryPayload.put("comment", callback.getComment());
             deliveryPayload.put("endpointId", callback.getEndpointId());
             deliveryPayload.put("responderId", actorId);
+            deliveryPayload.put("resolvedChannel", resolvedChannel);
             wakeup = harnessGateway.deliverWait(card.getWaitId(), deliveryPayload, effectiveActor);
         }
 
         EscalationCallbackResult applied = EscalationCallbackResult.builder()
                 .status(EscalationCallbackResult.Status.APPLIED)
                 .cardId(card.getCardId())
+                .escalationId(escalationId)
                 .waitId(card.getWaitId())
                 .selectedOptionId(selectedOption)
+                .resolvedChannel(resolvedChannel)
+                .resolvedBy(actorId)
+                .authoritativeVersion(authoritativeVersion)
+                .httpStatus(200)
                 .reason("escalation ruling applied")
                 .wakeup(wakeup)
                 .agendaItem(updatedItem)
@@ -437,6 +564,14 @@ public class ChannelGateway implements Disposable {
         return endpoint.getDefaultTrustLevel() == null
                 ? TrustLevel.EXTERNAL_UNTRUSTED
                 : endpoint.getDefaultTrustLevel();
+    }
+
+    private String resolveEndpointChannel(String endpointId) {
+        ChannelEndpoint ep = endpointId == null ? null : endpoints.get(endpointId);
+        if (ep != null && ep.getChannelType() != null) {
+            return CrossChannelEscalationCoordinator.normalizeChannel(ep.getChannelType().name());
+        }
+        return CrossChannelEscalationCoordinator.normalizeChannel(endpointId);
     }
 
     private boolean isAuthorizedResponder(String endpointId, String responderId, HarnessActor actor) {
@@ -584,6 +719,7 @@ public class ChannelGateway implements Disposable {
         public enum Status {
             APPLIED,
             IGNORED_DUPLICATE,
+            CONFLICT_STALE_VERSION,
             REJECTED_UNAUTHORIZED,
             INVALID_OPTION,
             UNKNOWN_CARD
@@ -591,8 +727,16 @@ public class ChannelGateway implements Disposable {
 
         private Status status;
         private String cardId;
+        private String escalationId;
         private String waitId;
         private String selectedOptionId;
+        private String resolvedChannel;
+        private String resolvedBy;
+        private long authoritativeVersion;
+        private int httpStatus;
+        private String errorCode;
+        private String localizedMessageZh;
+        private String localizedMessageEn;
         private String reason;
         private WakeupRecord wakeup;
         private SupervisoryAgenda.AgendaItem agendaItem;

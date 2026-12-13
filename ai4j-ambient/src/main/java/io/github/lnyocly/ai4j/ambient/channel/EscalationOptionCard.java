@@ -18,6 +18,9 @@ import java.util.List;
 public class EscalationOptionCard {
 
     private String cardId;
+    private String escalationId;
+    private long expectedVersion;
+    private String overrideScope;
     private String waitId;
     private String taskId;
     private String executionId;
@@ -42,5 +45,6 @@ public class EscalationOptionCard {
         private String label;
         private String description;
         private boolean recommended;
+        private String overrideScope;
     }
 }

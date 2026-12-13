@@ -156,7 +156,7 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
                     if (option == null || ChannelHttpSupport.trimToNull(option.getOptionId()) == null) {
                         continue;
                     }
-                    String token = callbackCodec.encode(card.getCardId(), option.getOptionId());
+                    String token = callbackCodec.encodeForCard(card, option);
                     ObjectNode btn = btns.addObject();
                     btn.put("title", firstNonBlank(option.getLabel(), option.getOptionId()));
                     btn.put("actionURL", "dtmd://dingtalkclient/sendMessage?content="
@@ -178,7 +178,7 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
                 if (option == null || ChannelHttpSupport.trimToNull(option.getOptionId()) == null || idx > 5) {
                     continue;
                 }
-                String token = callbackCodec.encode(card.getCardId(), option.getOptionId());
+                String token = callbackCodec.encodeForCard(card, option);
                 msgParam.put("actionTitle" + idx, firstNonBlank(option.getLabel(), option.getOptionId()));
                 msgParam.put("actionURL" + idx, "dtmd://dingtalkclient/sendMessage?content="
                         + ChannelCryptoSupport.urlEncodeUtf8(token));
@@ -364,16 +364,28 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
                 root.path("optionId").asText(null),
                 firstArrayText(contentNode.path("cardPrivateData").path("actionIds"))
         );
-        if (cardId == null || optionId == null) {
-            String token = firstNonBlank(contentNode.path("token").asText(null), root.path("token").asText(null));
-            CardCallbackCodec.CardOptionBinding decoded = callbackCodec.decode(token);
-            if (decoded != null) {
-                if (cardId == null) {
-                    cardId = decoded.getCardId();
-                }
-                if (optionId == null) {
-                    optionId = decoded.getOptionId();
-                }
+        String escalationId = firstNonBlank(contentNode.path("escalationId").asText(null), root.path("escalationId").asText(null));
+        long expectedVersion = contentNode.has("expectedVersion")
+                ? contentNode.path("expectedVersion").asLong(0L)
+                : root.path("expectedVersion").asLong(0L);
+        String overrideScope = firstNonBlank(contentNode.path("overrideScope").asText(null), root.path("overrideScope").asText(null));
+        String token = firstNonBlank(contentNode.path("token").asText(null), root.path("token").asText(null));
+        CardCallbackCodec.CardOptionBinding decoded = callbackCodec.decode(token);
+        if (decoded != null) {
+            if (cardId == null) {
+                cardId = decoded.getCardId();
+            }
+            if (optionId == null) {
+                optionId = decoded.getOptionId();
+            }
+            if (escalationId == null) {
+                escalationId = decoded.getEscalationId();
+            }
+            if (expectedVersion <= 0L) {
+                expectedVersion = decoded.getExpectedVersion();
+            }
+            if (overrideScope == null) {
+                overrideScope = decoded.getOverrideScope().name();
             }
         }
         if (cardId == null || optionId == null) {
@@ -389,6 +401,9 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
         ChannelGateway.EscalationCallbackResult result = gateway.handleEscalationCallback(
                 EscalationCallback.builder()
                         .cardId(cardId)
+                        .escalationId(escalationId)
+                        .expectedVersion(expectedVersion)
+                        .overrideScope(overrideScope)
                         .waitId(waitId)
                         .endpointId(endpointId())
                         .responderId(responderId)
@@ -398,12 +413,7 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
                         .respondedAtEpochMs(nowMs)
                         .build()
         );
-        return WebhookResponse.builder()
-                .statusCode(200)
-                .eventKind(WebhookResponse.EventKind.ESCALATION_CALLBACK)
-                .callbackResult(result)
-                .body("{\"success\":true}")
-                .build();
+        return buildCallbackWebhookResponse(result);
     }
 
     private WebhookResponse dispatchTokenCallback(JsonNode root,
@@ -421,6 +431,9 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
         ChannelGateway.EscalationCallbackResult result = gateway.handleEscalationCallback(
                 EscalationCallback.builder()
                         .cardId(binding.getCardId())
+                        .escalationId(binding.getEscalationId())
+                        .expectedVersion(binding.getExpectedVersion())
+                        .overrideScope(binding.getOverrideScope().name())
                         .endpointId(endpointId())
                         .responderId(responderId)
                         .responderActor(responderId == null ? null : HarnessActor.human(responderId))
@@ -428,11 +441,27 @@ public class DingTalkChannelAdapter implements ChannelEndpointAdapter {
                         .respondedAtEpochMs(nowMs)
                         .build()
         );
+        return buildCallbackWebhookResponse(result);
+    }
+
+    private static WebhookResponse buildCallbackWebhookResponse(ChannelGateway.EscalationCallbackResult result) {
+        boolean stale = CardCallbackCodec.isStaleOrConflict(result);
+        ObjectNode resp = JsonCodec.createObjectNode();
+        resp.put("success", !stale);
+        if (stale) {
+            String resolvedChannel = result == null ? null : ChannelHttpSupport.trimToNull(result.getResolvedChannel());
+            resp.put("errorCode", CardCallbackCodec.resolveConflictErrorCode(result));
+            resp.put("cardInvalidated", true);
+            if (resolvedChannel != null) {
+                resp.put("resolvedChannel", resolvedChannel);
+            }
+            resp.put("message", CardCallbackCodec.resolveStaleFeedback(result, resolvedChannel, java.util.Locale.CHINA));
+        }
         return WebhookResponse.builder()
                 .statusCode(200)
                 .eventKind(WebhookResponse.EventKind.ESCALATION_CALLBACK)
                 .callbackResult(result)
-                .body("{\"success\":true}")
+                .body(JsonCodec.toJson(resp))
                 .build();
     }
 
