@@ -327,7 +327,8 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 DecisionRecord cur = existing.decode(DecisionRecord.class);
                 if (cur != null) {
-                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getQuestion()).equals(safe(incoming.getQuestion()))
                             && safe(cur.getChosenOption()).equals(safe(incoming.getChosenOption()))
                             && safe(cur.getRationale()).equals(safe(incoming.getRationale()))
@@ -335,7 +336,7 @@ public class PublicLedgerSyncService {
                         return new ImportOutcome(ImportStatus.UNCHANGED, "DECISION:" + id);
                     }
                     DecisionRecord merged = cur.copy();
-                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setScopeKey(resolvedScopeKey);
                     merged.setQuestion(incoming.getQuestion());
                     merged.setChosenOption(incoming.getChosenOption());
                     merged.setStatus(incoming.getStatus());
@@ -376,7 +377,8 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 HarnessRule cur = existing.decode(HarnessRule.class);
                 if (cur != null) {
-                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getDecisionId()).equals(safe(incoming.getDecisionId()))
                             && safe(cur.getPreset()).equals(safe(incoming.getPreset()))
                             && safe(cur.getPayload()).equals(safe(incoming.getPayload()))
@@ -385,7 +387,7 @@ public class PublicLedgerSyncService {
                         return new ImportOutcome(ImportStatus.UNCHANGED, "RULE:" + id);
                     }
                     HarnessRule merged = cur.copy();
-                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setScopeKey(resolvedScopeKey);
                     merged.setDecisionId(incoming.getDecisionId());
                     merged.setKind(incoming.getKind());
                     merged.setPreset(incoming.getPreset());
@@ -422,7 +424,8 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 FactRecord cur = existing.decode(FactRecord.class);
                 if (cur != null) {
-                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getStatement()).equals(safe(incoming.getStatement()))
                             && cur.isValid() == incoming.isValid()
                             && safe(cur.getSource()).equals(safe(incoming.getSource()))
@@ -430,7 +433,7 @@ public class PublicLedgerSyncService {
                         return new ImportOutcome(ImportStatus.UNCHANGED, "FACT:" + id);
                     }
                     FactRecord merged = cur.copy();
-                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setScopeKey(resolvedScopeKey);
                     merged.setSource(incoming.getSource());
                     merged.setConfidence(incoming.getConfidence());
                     merged.setValid(incoming.isValid());
@@ -470,14 +473,15 @@ public class PublicLedgerSyncService {
             if (existing != null) {
                 WorkRecord cur = existing.decode(WorkRecord.class);
                 if (cur != null) {
-                    if (safe(cur.getScopeKey()).equals(safe(incoming.getScopeKey()))
+                    String resolvedScopeKey = resolveImportedScopeKey(cur.getScopeKey(), incoming.getScopeKey());
+                    if (safe(cur.getScopeKey()).equals(safe(resolvedScopeKey))
                             && safe(cur.getTitle()).equals(safe(incoming.getTitle()))
                             && safe(cur.getGoal()).equals(safe(incoming.getGoal()))
                             && cur.getStatus() == incoming.getStatus()) {
                         return new ImportOutcome(ImportStatus.UNCHANGED, "WORK:" + id);
                     }
                     WorkRecord merged = cur.copy();
-                    merged.setScopeKey(incoming.getScopeKey());
+                    merged.setScopeKey(resolvedScopeKey);
                     merged.setTitle(incoming.getTitle());
                     merged.setStatus(incoming.getStatus());
                     merged.setGoal(incoming.getGoal());
@@ -621,6 +625,15 @@ public class PublicLedgerSyncService {
         } catch (NumberFormatException ignored) {
             return fallback;
         }
+    }
+
+    private static String resolveImportedScopeKey(String existingScopeKey, String incomingScopeKey) {
+        if (HarnessSupport.trimToNull(existingScopeKey) != null
+                && (HarnessSupport.trimToNull(incomingScopeKey) == null
+                || incomingScopeKey.contains(PublicLedgerSanitizer.REDACTED_PATH))) {
+            return existingScopeKey;
+        }
+        return incomingScopeKey;
     }
 
     private static String safe(String value) {

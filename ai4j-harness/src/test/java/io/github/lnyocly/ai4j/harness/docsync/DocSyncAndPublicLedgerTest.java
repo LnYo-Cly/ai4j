@@ -90,6 +90,135 @@ public class DocSyncAndPublicLedgerTest {
         }
     }
 
+    @Test
+    public void publicLedgerExportAndReimportPreservesLocalPathScopeKey() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-public-local-scope-");
+        try {
+            HarnessStore store = SqliteHarnessStoreFactory.open(
+                    tmp.resolve("local.db"), tmp.resolve("native-tmp"), "tenant-local", "h-local");
+            try {
+                HarnessActor human = HarnessActor.human("human-editor");
+                HarnessContract contract = HarnessContract.builder()
+                        .requiresApprovedReview(false)
+                        .requiresCompletionEvidence(false)
+                        .build();
+                HarnessCommandGateway gateway = new HarnessCommandGateway(store, contract, human);
+                String localScope = fakeLocalWorkspaceScope();
+
+                WorkRecord work = gateway.createWork("work_local_scope", localScope,
+                        "Local Workspace Plan", "Initial local workspace goal.", null, human);
+                DecisionRecord decision = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                        .decisionId("dec_local_scope")
+                        .scopeKey(localScope)
+                        .question("Should re-import preserve local scope keys?")
+                        .chosenOption("Preserve live workspace scopeKey")
+                        .rationale("Initial local decision rationale.")
+                        .build(), human);
+                gateway.resolveDecision(decision.getDecisionId(), DecisionStatus.ACCEPTED,
+                        "Initial local decision rationale.", human);
+                HarnessRule rule = gateway.promoteLesson(decision.getDecisionId(), HarnessRuleSpec.builder()
+                        .kind(RuleKind.REQUIRE_APPROVAL_FOR_TOOL)
+                        .payload("publish_release")
+                        .build(), human);
+                FactRecord fact = gateway.recordFact(HarnessFactSpec.builder()
+                        .factId("fact_local_scope")
+                        .scopeKey(localScope)
+                        .source("audit")
+                        .statement("Initial local fact statement.")
+                        .build(), human);
+
+                Path publicDir = tmp.resolve(".harness-public");
+                PublicLedgerSyncService publicSync = new PublicLedgerSyncService(gateway, new DocSyncGuard());
+
+                PublicLedgerSyncService.PublicExportResult exported = publicSync.exportToPublicDir(
+                        publicDir, localScope, PublicLedgerSyncService.PublicSyncMode.PUBLIC_EXPORT_REDACT);
+                Assert.assertFalse(exported.isPausedByGitLock());
+                Assert.assertEquals(4, exported.getExportedCount());
+                Assert.assertEquals(4, exported.getRedactedCount());
+
+                Path workFile = publicDir.resolve("works/"
+                        + PublicLedgerSanitizer.prefixedFileStem("work_", work.getWorkId()) + "/summary.md");
+                Path decFile = publicDir.resolve("decisions/"
+                        + PublicLedgerSanitizer.prefixedFileStem("dec_", decision.getDecisionId()) + ".md");
+                Path ruleFile = publicDir.resolve("rules/"
+                        + PublicLedgerSanitizer.prefixedFileStem("rule_", rule.getRuleId()) + ".md");
+                Path factFile = publicDir.resolve("facts/"
+                        + PublicLedgerSanitizer.prefixedFileStem("fact_", fact.getFactId()) + ".md");
+
+                Assert.assertTrue(readUtf8(workFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
+                Assert.assertTrue(readUtf8(decFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
+                Assert.assertTrue(readUtf8(ruleFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
+                Assert.assertTrue(readUtf8(factFile).contains("scope_key: " + PublicLedgerSanitizer.REDACTED_PATH));
+
+                // Re-import into the same store MUST be idempotent and MUST NOT overwrite local scopeKey
+                PublicLedgerSyncService.PublicImportResult reimport =
+                        publicSync.importIntoStore(publicDir, human);
+                Assert.assertEquals(0, reimport.getImportedCount());
+                Assert.assertEquals(0, reimport.getUpdatedCount());
+                Assert.assertEquals(4, reimport.getUnchangedCount());
+
+                Assert.assertEquals(localScope, gateway.getWork(work.getWorkId()).getScopeKey());
+                Assert.assertEquals(localScope, loadDecision(gateway, decision.getDecisionId()).getScopeKey());
+                Assert.assertEquals(localScope, loadRule(gateway, rule.getRuleId()).getScopeKey());
+                Assert.assertEquals(localScope, loadFact(gateway, fact.getFactId()).getScopeKey());
+
+                // Update exported files' title/body while scope_key stays redacted -> updates apply AND preserve local scopeKey
+                writeUtf8(workFile, readUtf8(workFile)
+                        .replace("title: Local Workspace Plan", "title: Local Workspace Plan v2")
+                        .replace("Initial local workspace goal.", "Updated local workspace goal v2."));
+                writeUtf8(decFile, readUtf8(decFile)
+                        .replace("Initial local decision rationale.", "Updated local decision rationale v2."));
+                writeUtf8(ruleFile, readUtf8(ruleFile)
+                        .replace("publish_release", "publish_release_v2"));
+                writeUtf8(factFile, readUtf8(factFile)
+                        .replace("Initial local fact statement.", "Updated local fact statement v2."));
+
+                PublicLedgerSyncService.PublicImportResult updatedImport =
+                        publicSync.importIntoStore(publicDir, human);
+                Assert.assertEquals(0, updatedImport.getImportedCount());
+                Assert.assertEquals(4, updatedImport.getUpdatedCount());
+                Assert.assertEquals(0, updatedImport.getUnchangedCount());
+
+                WorkRecord updatedWork = gateway.getWork(work.getWorkId());
+                Assert.assertEquals("Local Workspace Plan v2", updatedWork.getTitle());
+                Assert.assertEquals("Updated local workspace goal v2.", updatedWork.getGoal());
+                Assert.assertEquals(localScope, updatedWork.getScopeKey());
+
+                DecisionRecord updatedDecision = loadDecision(gateway, decision.getDecisionId());
+                Assert.assertEquals("Updated local decision rationale v2.", updatedDecision.getRationale());
+                Assert.assertEquals(localScope, updatedDecision.getScopeKey());
+
+                HarnessRule updatedRule = loadRule(gateway, rule.getRuleId());
+                Assert.assertEquals("publish_release_v2", updatedRule.getPayload());
+                Assert.assertEquals(localScope, updatedRule.getScopeKey());
+
+                FactRecord updatedFact = loadFact(gateway, fact.getFactId());
+                Assert.assertEquals("Updated local fact statement v2.", updatedFact.getStatement());
+                Assert.assertEquals(localScope, updatedFact.getScopeKey());
+
+                Assert.assertEquals(localScope, gateway.incrementalStore()
+                        .getEntity(HarnessEntityIndex.TYPE_WORK, work.getWorkId()).getScopeKey());
+                Assert.assertEquals(localScope, gateway.incrementalStore()
+                        .getEntity(HarnessEntityIndex.TYPE_DECISION, decision.getDecisionId()).getScopeKey());
+                Assert.assertEquals(localScope, gateway.incrementalStore()
+                        .getEntity(HarnessEntityIndex.TYPE_RULE, rule.getRuleId()).getScopeKey());
+                Assert.assertEquals(localScope, gateway.incrementalStore()
+                        .getEntity(HarnessEntityIndex.TYPE_FACT, fact.getFactId()).getScopeKey());
+
+                // Re-importing again after update MUST once again be idempotent
+                PublicLedgerSyncService.PublicImportResult postUpdateReimport =
+                        publicSync.importIntoStore(publicDir, human);
+                Assert.assertEquals(0, postUpdateReimport.getImportedCount());
+                Assert.assertEquals(0, postUpdateReimport.getUpdatedCount());
+                Assert.assertEquals(4, postUpdateReimport.getUnchangedCount());
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
     private void runDocSyncAndPublicLedgerFlow(HarnessStore store, Path tmp) throws Exception {
         HarnessActor human = HarnessActor.human("human-editor");
         HarnessActor agent = HarnessActor.agent("agent-worker");
@@ -519,12 +648,28 @@ public class DocSyncAndPublicLedgerTest {
         return row == null ? null : row.decode(DecisionRecord.class);
     }
 
+    private static HarnessRule loadRule(HarnessCommandGateway gateway, String ruleId) {
+        io.github.lnyocly.ai4j.harness.HarnessEntityRecord row =
+                gateway.incrementalStore().getEntity(HarnessEntityIndex.TYPE_RULE, ruleId);
+        return row == null ? null : row.decode(HarnessRule.class);
+    }
+
+    private static FactRecord loadFact(HarnessCommandGateway gateway, String factId) {
+        io.github.lnyocly.ai4j.harness.HarnessEntityRecord row =
+                gateway.incrementalStore().getEntity(HarnessEntityIndex.TYPE_FACT, factId);
+        return row == null ? null : row.decode(FactRecord.class);
+    }
+
     private static String fakeOpenAiSecret() {
         return "sk-" + "proj-" + "TestKeyValue0123456789ABCDEFGH";
     }
 
     private static String fakeWindowsUserPath() {
         return "C:" + "\\Users\\" + "devuser\\" + "workspace\\secret.env";
+    }
+
+    private static String fakeLocalWorkspaceScope() {
+        return "C:/" + "Users/" + "demo/workspace/repo";
     }
 
     private static String readUtf8(Path path) throws IOException {
