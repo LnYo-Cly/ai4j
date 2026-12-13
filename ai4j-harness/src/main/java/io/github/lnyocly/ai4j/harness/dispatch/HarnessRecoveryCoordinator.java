@@ -64,12 +64,7 @@ final class HarnessRecoveryCoordinator {
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
         final String explicitReason = HarnessSupport.trimToNull(request.getReason());
 
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            return recoverExecutionIncremental((HarnessIncrementalStore) store, executionId, request, mode,
-                    effectiveNow, staleThreshold, explicitReason, effectiveActor);
-        }
-        return recoverExecutionFallback(store, executionId, request, mode,
+        return recoverExecutionIncremental(gateway.incrementalStore(), executionId, request, mode,
                 effectiveNow, staleThreshold, explicitReason, effectiveActor);
     }
 
@@ -284,110 +279,6 @@ final class HarnessRecoveryCoordinator {
         });
     }
 
-    private RecoverExecutionResult recoverExecutionFallback(HarnessStore store,
-                                                            final String executionId,
-                                                            final RecoverExecutionRequest request,
-                                                            final RecoverMode mode,
-                                                            final long effectiveNow,
-                                                            final long staleThreshold,
-                                                            final String explicitReason,
-                                                            final HarnessActor effectiveActor) {
-        RecoverExecutionResult result = HarnessSupport.write(store, new HarnessSupport.StateCommand<RecoverExecutionResult>() {
-            @Override
-            public RecoverExecutionResult apply(HarnessState state) {
-                ExecutionRecord execution = state.getExecutions().get(executionId);
-                if (execution == null) {
-                    throw new HarnessValidationException(ERROR_EXECUTION_NOT_FOUND,
-                            "execution not found: " + executionId);
-                }
-                validatePreconditions(execution, execution.getVersion(), request);
-                if (execution.getStatus() != ExecutionStatus.RUNNING) {
-                    throw new HarnessConflictException(ERROR_EXECUTION_NOT_RECOVERABLE,
-                            "only RUNNING executions can be recovered (status=" + execution.getStatus()
-                                    + "): " + executionId);
-                }
-
-                String prevLeaseId = HarnessSupport.trimToNull(execution.getLeaseId());
-                long prevFencingToken = execution.getFencingToken();
-                String prevWorkerId = HarnessSupport.trimToNull(execution.getWorkerId());
-                String prevNodeId = resolveExecutionNodeId(execution);
-
-                LeaseRecord activeLease = prevLeaseId == null ? null : state.getLeases().get(prevLeaseId);
-                FleetNodeRecord assignedNode = prevNodeId == null ? null : state.getFleetNodes().get(prevNodeId);
-                String eligibilityReason = resolveEligibilityReason(
-                        activeLease, assignedNode, staleThreshold, effectiveNow, request.isForce(), executionId);
-                String finalReason = explicitReason != null ? explicitReason : eligibilityReason;
-
-                for (LeaseRecord lease : state.getLeases().values()) {
-                    if (lease != null && lease.getReleasedAtEpochMs() <= 0L
-                            && executionId.equals(lease.getExecutionId())) {
-                        lease.setReleasedAtEpochMs(effectiveNow);
-                    }
-                }
-                if (execution.getSessionId() != null) {
-                    SessionLeaseRecord sl = state.getSessionLeases().get(execution.getSessionId());
-                    if (sl != null && sl.getReleasedAtEpochMs() <= 0L
-                            && executionId.equals(sl.getExecutionId())) {
-                        sl.setReleasedAtEpochMs(effectiveNow);
-                    }
-                }
-                for (WaitRecord wait : state.getWaits().values()) {
-                    if (wait != null && executionId.equals(wait.getExecutionId())
-                            && WaitStatus.OPEN.equals(wait.getStatus())) {
-                        wait.setStatus(WaitStatus.CANCELLED);
-                        wait.setResolvedAtEpochMs(effectiveNow);
-                    }
-                }
-
-                TaskRecord task = execution.getTaskId() == null ? null : state.getTasks().get(execution.getTaskId());
-                boolean nodeUnavailable = isNodeUnavailableOrStale(assignedNode, staleThreshold, effectiveNow);
-                boolean taskBlocked = isTaskBlockedForRequeueFallback(state, task, execution);
-                boolean shouldMarkUnknown = mode == RecoverMode.MARK_UNKNOWN || taskBlocked;
-
-                long nextExecVer = Math.max(1L, execution.getVersion()) + 1L;
-                applyExecutionRecoveryMutation(execution, request, mode, shouldMarkUnknown, nodeUnavailable,
-                        prevNodeId, finalReason, effectiveNow, nextExecVer);
-
-                if (shouldMarkUnknown && task != null
-                        && !TaskStatus.DONE.equals(task.getStatus())
-                        && !TaskStatus.CANCELLED.equals(task.getStatus())
-                        && !TaskStatus.IN_REVIEW.equals(task.getStatus())) {
-                    task.setStatus(TaskStatus.BLOCKED);
-                    task.setBlockedReason(finalReason);
-                    task.setUpdatedAtEpochMs(effectiveNow);
-                    task.setVersion(Math.max(1L, task.getVersion()) + 1L);
-                }
-                if (assignedNode != null && assignedNode.getActiveExecutions() > 0) {
-                    assignedNode.setActiveExecutions(Math.max(0, assignedNode.getActiveExecutions() - 1));
-                    assignedNode.setVersion(Math.max(1L, assignedNode.getVersion()) + 1L);
-                }
-
-                return RecoverExecutionResult.builder()
-                        .execution(execution.copy())
-                        .mode(mode)
-                        .previousLeaseId(prevLeaseId)
-                        .previousFencingToken(prevFencingToken)
-                        .previousWorkerId(prevWorkerId)
-                        .previousNodeId(prevNodeId)
-                        .recoveryReason(finalReason)
-                        .requeued(!shouldMarkUnknown)
-                        .markedUnknown(shouldMarkUnknown)
-                        .build();
-            }
-        });
-        if (result.isMarkedUnknown() && result.getExecution() != null && result.getExecution().getTaskId() != null) {
-            gateway.recordEvent("task.blocked", result.getExecution().getTaskId(),
-                    HarnessSupport.mapOf("executionId", executionId, "reason", result.getRecoveryReason()),
-                    effectiveActor);
-        }
-        gateway.recordEvent("dispatch.recovered", executionId,
-                recoveredEventPayload(mode, result.isMarkedUnknown(), result.getPreviousLeaseId(),
-                        result.getPreviousFencingToken(), result.getPreviousWorkerId(),
-                        result.getPreviousNodeId(), result.getExecution(), result.getRecoveryReason()),
-                effectiveActor);
-        return result;
-    }
-
     private static void validatePreconditions(ExecutionRecord execution,
                                               long storedEntityVersion,
                                               RecoverExecutionRequest request) {
@@ -510,25 +401,13 @@ final class HarnessRecoveryCoordinator {
         if (leaseId == null) {
             return true;
         }
-        HarnessStore store = gateway.getStore();
-        LeaseRecord lease;
-        if (store instanceof HarnessIncrementalStore) {
-            lease = ((HarnessIncrementalStore) store).getLease(leaseId);
-        } else {
-            lease = gateway.getState().getLeases().get(leaseId);
-        }
+        LeaseRecord lease = gateway.incrementalStore().getLease(leaseId);
         return lease == null || lease.getReleasedAtEpochMs() > 0L || lease.isExpired(now);
     }
 
     private Map<String, FleetNodeRecord> loadNodesMap() {
         Map<String, FleetNodeRecord> map = new LinkedHashMap<String, FleetNodeRecord>();
-        HarnessStore store = gateway.getStore();
-        List<FleetNodeRecord> nodes;
-        if (store instanceof HarnessIncrementalStore) {
-            nodes = ((HarnessIncrementalStore) store).listNodes(null);
-        } else {
-            nodes = new ArrayList<FleetNodeRecord>(gateway.getState().getFleetNodes().values());
-        }
+        List<FleetNodeRecord> nodes = gateway.incrementalStore().listNodes(null);
         if (nodes != null) {
             for (FleetNodeRecord node : nodes) {
                 if (node != null && node.getNodeId() != null) {
@@ -541,19 +420,10 @@ final class HarnessRecoveryCoordinator {
 
     private List<ExecutionRecord> loadRunningExecutions() {
         List<ExecutionRecord> result = new ArrayList<ExecutionRecord>();
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, ExecutionStatus.RUNNING.name());
-            for (HarnessEntityRecord row : rows) {
-                ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
-                if (exec != null && exec.getStatus() == ExecutionStatus.RUNNING) {
-                    result.add(exec.copy());
-                }
-            }
-            return result;
-        }
-        for (ExecutionRecord exec : gateway.getState().getExecutions().values()) {
+        List<HarnessEntityRecord> rows = gateway.incrementalStore()
+                .listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, ExecutionStatus.RUNNING.name());
+        for (HarnessEntityRecord row : rows) {
+            ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
             if (exec != null && exec.getStatus() == ExecutionStatus.RUNNING) {
                 result.add(exec.copy());
             }
@@ -582,34 +452,6 @@ final class HarnessRecoveryCoordinator {
         }
         if (task.getWorkId() != null) {
             WorkRecord work = ctx.getEntityAs(HarnessEntityIndex.TYPE_WORK, task.getWorkId(), WorkRecord.class);
-            if (work != null && work.getBudgetUsage() != null && work.getBudgetUsage().isCircuitBroken()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isTaskBlockedForRequeueFallback(HarnessState state,
-                                                           TaskRecord task,
-                                                           ExecutionRecord execution) {
-        if (task == null) {
-            return false;
-        }
-        if (execution.reviewExecution()) {
-            if (!TaskStatus.IN_REVIEW.equals(task.getStatus())) {
-                return true;
-            }
-        } else if (TaskStatus.CANCELLED.equals(task.getStatus())
-                || TaskStatus.DONE.equals(task.getStatus())
-                || TaskStatus.BLOCKED.equals(task.getStatus())
-                || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
-            return true;
-        }
-        if (task.getBudgetUsage() != null && task.getBudgetUsage().isCircuitBroken()) {
-            return true;
-        }
-        if (task.getWorkId() != null) {
-            WorkRecord work = state.getWorks().get(task.getWorkId());
             if (work != null && work.getBudgetUsage() != null && work.getBudgetUsage().isCircuitBroken()) {
                 return true;
             }

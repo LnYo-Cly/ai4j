@@ -84,6 +84,12 @@
                 <artifactId>jackson-databind</artifactId>
                 <version>2.16.0</version>
             </dependency>
+            <!-- Embedded SQLite JDBC driver (Java 8 bytecode + multi-release JDK 9/17/21 support) -->
+            <dependency>
+                <groupId>org.xerial</groupId>
+                <artifactId>sqlite-jdbc</artifactId>
+                <version>3.47.1.0</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 

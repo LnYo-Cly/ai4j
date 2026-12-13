@@ -412,7 +412,7 @@ final class JdbcHarnessTableOps {
                               HarnessSqlDialect dialect,
                               String tenantId,
                               String harnessId) throws SQLException {
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement statement = dialect.prepareInsertHeadIfAbsent(connection)) {
                 statement.setString(1, tenantId);
                 statement.setString(2, harnessId);
@@ -472,7 +472,7 @@ final class JdbcHarnessTableOps {
                                String tenantId,
                                String harnessId) throws SQLException {
         ensureHeadRow(connection, dialect, tenantId, harnessId);
-        HeadRow row = selectHead(connection, tenantId, harnessId, true);
+        HeadRow row = selectHead(connection, tenantId, harnessId, dialect.supportsForUpdate());
         return row == null ? new HeadRow(2, 0L, 0L, 0L, null, 0L, null, 0L) : row;
     }
 
@@ -589,7 +589,7 @@ final class JdbcHarnessTableOps {
                                        String tenantId,
                                        String harnessId,
                                        HarnessEventRecord event) throws SQLException {
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement statement = dialect.prepareInsertEventIfAbsent(connection)) {
                 bindEventInsert(statement, tenantId, harnessId, event);
                 return statement.executeUpdate() > 0;
@@ -712,7 +712,7 @@ final class JdbcHarnessTableOps {
                                         String harnessId,
                                         HarnessEntityRecord rawEntity) throws SQLException {
         HarnessEntityRecord entity = HarnessEntityIndex.enrichIndexes(tenantId, harnessId, rawEntity);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement statement = dialect.prepareInsertEntityIfAbsent(connection)) {
                 bindEntityInsert(statement, tenantId, harnessId, entity);
                 return statement.executeUpdate() == 1;
@@ -763,7 +763,7 @@ final class JdbcHarnessTableOps {
                              String harnessId,
                              HarnessEntityRecord rawEntity) throws SQLException {
         HarnessEntityRecord entity = HarnessEntityIndex.enrichIndexes(tenantId, harnessId, rawEntity);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement statement = dialect.prepareUpsertEntityPg(connection)) {
                 bindEntityInsert(statement, tenantId, harnessId, entity);
                 statement.executeUpdate();
@@ -1167,7 +1167,7 @@ final class JdbcHarnessTableOps {
         String metaJson = HarnessJson.toJson(relation.getMetadata() == null
                 ? Collections.<String, Object>emptyMap() : relation.getMetadata());
         String payloadJson = HarnessJson.toJson(relation);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement st = dialect.prepareUpsertRelationPg(connection)) {
                 bindRelationInsert(st, tenantId, harnessId, relation, ver, metaJson, payloadJson);
                 st.executeUpdate();
@@ -1208,7 +1208,7 @@ final class JdbcHarnessTableOps {
         String metaJson = HarnessJson.toJson(relation.getMetadata() == null
                 ? Collections.<String, Object>emptyMap() : relation.getMetadata());
         String payloadJson = HarnessJson.toJson(relation);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement st = dialect.prepareInsertRelationIfAbsentPg(connection)) {
                 bindRelationInsert(st, tenantId, harnessId, relation, 1L, metaJson, payloadJson);
                 return st.executeUpdate() > 0;
@@ -1475,7 +1475,7 @@ final class JdbcHarnessTableOps {
         List<String> normalizedTags = normalizeTags(requiredTags);
         String tagsJson = HarnessJson.toJson(normalizedTags);
         String payloadJson = HarnessJson.toJson(slot);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement st = dialect.prepareUpsertLeasePg(connection)) {
                 bindLeaseInsert(st, tenantId, harnessId, slot, taskId, scopeKey, targetNodeId,
                         "READY", priority, tagsJson, 1L, now, payloadJson);
@@ -1829,7 +1829,7 @@ final class JdbcHarnessTableOps {
                 Math.max(lease.getReleasedAtEpochMs(), HarnessSupport.now()));
         String tagsJson = HarnessJson.toJson(requiredTags == null ? Collections.<String>emptyList() : requiredTags);
         String payloadJson = HarnessJson.toJson(lease);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement st = dialect.prepareUpsertLeasePg(connection)) {
                 bindLeaseInsert(st, tenantId, harnessId, lease, taskId, scopeKey, nodeId,
                         status, priority, tagsJson, ver, updatedAt, payloadJson);
@@ -2073,7 +2073,7 @@ final class JdbcHarnessTableOps {
         String metaJson = HarnessJson.toJson(blob.getMetadata() == null
                 ? Collections.<String, Object>emptyMap() : blob.getMetadata());
         long createdAt = blob.getCreatedAtEpochMs() > 0L ? blob.getCreatedAtEpochMs() : HarnessSupport.now();
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement st = dialect.prepareUpsertBlobPg(connection)) {
                 bindBlobInsert(st, tenantId, harnessId, blob, createdAt, metaJson);
                 st.executeUpdate();
@@ -2198,7 +2198,7 @@ final class JdbcHarnessTableOps {
         long updatedAt = Math.max(node.getJoinedAtEpochMs(),
                 Math.max(node.getLastHeartbeatEpochMs(), HarnessSupport.now()));
         String payloadJson = HarnessJson.toJson(node);
-        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+        if (dialect.supportsNativeUpsert()) {
             try (PreparedStatement st = dialect.prepareUpsertNodePg(connection)) {
                 bindNodeInsert(st, tenantId, harnessId, node, topology, status, tokenHash,
                         tagsJson, agentsJson, scopesJson, updatedAt, payloadJson);

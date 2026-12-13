@@ -47,8 +47,8 @@ public final class HarnessEntityIndex {
     static final String TYPE_ORPHAN_EXPORT = "ORPHAN_EXPORT";
     static final String TYPE_TOOL_INVOCATION = "TOOL_INVOCATION";
     static final String TYPE_RULE = "RULE";
-    static final String TYPE_DECISIONS_PROVIDER = "DECISIONS_PROVIDER";
-    static final String TYPE_DECISIONS_SETTINGS = "DECISIONS_SETTINGS";
+    public static final String TYPE_DECISIONS_PROVIDER = "DECISIONS_PROVIDER";
+    public static final String TYPE_DECISIONS_SETTINGS = "DECISIONS_SETTINGS";
     public static final String TYPE_DELEGATED_TOKEN = "DELEGATED_TOKEN";
     static final String TYPE_SESSION = "SESSION";
     static final String TYPE_IDEMPOTENCY = "IDEMPOTENCY";

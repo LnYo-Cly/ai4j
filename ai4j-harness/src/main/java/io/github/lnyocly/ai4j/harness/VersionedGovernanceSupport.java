@@ -192,6 +192,66 @@ public final class VersionedGovernanceSupport {
         }
     }
 
+    static HarnessState buildScopedSubmissionState(HarnessIncrementalStore.ReadContext ctx,
+                                                   TaskRecord task,
+                                                   SubmissionRecord submission) {
+        HarnessState scoped = HarnessState.empty(ctx.getHarnessId());
+        scoped.setVersion(ctx.currentStateVersion());
+        if (task != null) {
+            scoped.getTasks().put(task.getTaskId(), task.copy());
+            for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EVIDENCE, task.getTaskId())) {
+                EvidenceRecord ev = row == null ? null : row.decode(EvidenceRecord.class);
+                if (ev != null) scoped.getEvidence().put(ev.getEvidenceId(), ev);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_ACCEPTANCE, task.getTaskId())) {
+                AcceptanceRecord acc = row == null ? null : row.decode(AcceptanceRecord.class);
+                if (acc != null) scoped.getAcceptances().put(acc.getAcceptanceId(), acc);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_GATE_RUN, task.getTaskId())) {
+                GateRunRecord run = row == null ? null : row.decode(GateRunRecord.class);
+                if (run != null) scoped.getGateRuns().put(run.getGateRunId(), run);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_DECISION, task.getTaskId())) {
+                DecisionRecord dec = row == null ? null : row.decode(DecisionRecord.class);
+                if (dec != null) scoped.getDecisions().put(dec.getDecisionId(), dec);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_FACT, task.getTaskId())) {
+                FactRecord fact = row == null ? null : row.decode(FactRecord.class);
+                if (fact != null) scoped.getFacts().put(fact.getFactId(), fact);
+            }
+        }
+        if (submission != null) {
+            String subId = submission.getSubmissionId();
+            scoped.getSubmissions().put(subId, submission.copy());
+            if (submission.getExecutionId() != null) {
+                ExecutionRecord exec = ctx.getEntityAs(
+                        HarnessEntityIndex.TYPE_EXECUTION, submission.getExecutionId(), ExecutionRecord.class);
+                if (exec != null) scoped.getExecutions().put(exec.getExecutionId(), exec);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_REVIEW, subId)) {
+                ReviewRecord rev = row == null ? null : row.decode(ReviewRecord.class);
+                if (rev != null) scoped.getReviews().put(rev.getReviewId(), rev);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_EXECUTION_REVIEW, subId)) {
+                ExecutionReviewRecord rev = row == null ? null : row.decode(ExecutionReviewRecord.class);
+                if (rev != null) scoped.getExecutionReviews().put(rev.getReviewId(), rev);
+            }
+            for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_CONSENT, subId)) {
+                ContentPinnedConsentRecord c = row == null ? null : row.decode(ContentPinnedConsentRecord.class);
+                if (c != null) scoped.getConsents().put(c.getConsentId(), c);
+            }
+            if (submission.getEvidenceIds() != null) {
+                for (String evId : submission.getEvidenceIds()) {
+                    if (evId != null && !scoped.getEvidence().containsKey(evId)) {
+                        EvidenceRecord ev = ctx.getEntityAs(HarnessEntityIndex.TYPE_EVIDENCE, evId, EvidenceRecord.class);
+                        if (ev != null) scoped.getEvidence().put(ev.getEvidenceId(), ev);
+                    }
+                }
+            }
+        }
+        return scoped;
+    }
+
     /**
      * Evaluates all required completion gates (independent review, human/owner consent,
      * witness runs, completion evidence, acceptance checks, and declared completion gates)

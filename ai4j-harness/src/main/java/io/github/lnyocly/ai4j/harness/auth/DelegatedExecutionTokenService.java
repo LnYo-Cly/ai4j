@@ -5,6 +5,7 @@ import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
 import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventJournal;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalAccess;
 import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
@@ -90,75 +91,36 @@ public final class DelegatedExecutionTokenService {
         final String requestedTokenId = HarnessSupport.trimToNull(spec.getTokenId());
         final HarnessActor cleanIssuer = HarnessSupport.copyActor(issuedBy);
 
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<DelegatedExecutionTokenRecord>() {
-                        @Override
-                        public DelegatedExecutionTokenRecord execute(HarnessIncrementalStore.WriteContext ctx) {
-                            if (idemStorageKey != null) {
-                                String existingId = ctx.getIdempotencyTarget(idemStorageKey);
-                                if (existingId != null) {
-                                    DelegatedExecutionTokenRecord existing = ctx.getEntityAs(
-                                            HarnessEntityIndex.TYPE_DELEGATED_TOKEN,
-                                            existingId,
-                                            DelegatedExecutionTokenRecord.class);
-                                    if (existing != null) {
-                                        assertIdempotentSpecMatch(existing, runtimeSessionId, normalizedActions,
-                                                scopeKey, taskId, executionId, spec.getExpiresAtEpochMs(), cleanIssuer);
-                                        return existing.copy();
-                                    }
-                                }
-                            }
-                            String tokenId = HarnessSupport.valueOrGenerated(requestedTokenId, "dtok_");
-                            if (ctx.entityExists(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, tokenId)) {
-                                throw new HarnessConflictException("delegated execution token already exists: " + tokenId);
-                            }
-                            DelegatedExecutionTokenRecord record = buildIssuedRecord(
-                                    tokenId, scopeKey, taskId, executionId, runtimeSessionId,
-                                    normalizedActions, cleanIssuer, effectiveNow, expiresAt, idempotencyKey, rationale);
-                            HarnessEntityRecord row = HarnessEntityIndex.fromDelegatedToken(
-                                    ctx.getTenantId(), ctx.getHarnessId(), record);
-                            ctx.insertEntity(row);
-                            if (idemStorageKey != null) {
-                                ctx.putIdempotency(idemStorageKey, tokenId);
-                            }
-                            ctx.appendEvent(EVENT_TOKEN_ISSUED, HarnessEntityIndex.TYPE_DELEGATED_TOKEN, tokenId, 1L,
-                                    HarnessSupport.actorKey(cleanIssuer, null),
-                                    issuedEventPayload(record), row.getPayloadJson(), idemStorageKey);
-                            return record.copy();
-                        }
-                    });
-        }
-
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<DelegatedExecutionTokenRecord>() {
-            @Override
-            public DelegatedExecutionTokenRecord apply(HarnessState state) {
-                state.ensureCollections();
-                if (idemStorageKey != null) {
-                    String existingId = state.getIdempotency().get(idemStorageKey);
-                    if (existingId != null) {
-                        DelegatedExecutionTokenRecord existing = state.getDelegatedTokens().get(existingId);
-                        if (existing != null) {
-                            assertIdempotentSpecMatch(existing, runtimeSessionId, normalizedActions,
-                                    scopeKey, taskId, executionId, spec.getExpiresAtEpochMs(), cleanIssuer);
-                            return existing.copy();
-                        }
+        return HarnessIncrementalAccess.of(store).inWriteTransaction(ctx -> {
+            if (idemStorageKey != null) {
+                String existingId = ctx.getIdempotencyTarget(idemStorageKey);
+                if (existingId != null) {
+                    DelegatedExecutionTokenRecord existing = ctx.getEntityAs(
+                            HarnessEntityIndex.TYPE_DELEGATED_TOKEN, existingId, DelegatedExecutionTokenRecord.class);
+                    if (existing != null) {
+                        assertIdempotentSpecMatch(existing, runtimeSessionId, normalizedActions,
+                                scopeKey, taskId, executionId, spec.getExpiresAtEpochMs(), cleanIssuer);
+                        return existing.copy();
                     }
                 }
-                String tokenId = HarnessSupport.valueOrGenerated(requestedTokenId, "dtok_");
-                if (state.getDelegatedTokens().containsKey(tokenId)) {
-                    throw new HarnessConflictException("delegated execution token already exists: " + tokenId);
-                }
-                DelegatedExecutionTokenRecord record = buildIssuedRecord(
-                        tokenId, scopeKey, taskId, executionId, runtimeSessionId,
-                        normalizedActions, cleanIssuer, effectiveNow, expiresAt, idempotencyKey, rationale);
-                state.getDelegatedTokens().put(tokenId, record);
-                if (idemStorageKey != null) {
-                    state.getIdempotency().put(idemStorageKey, tokenId);
-                }
-                eventJournal.addEvent(state, EVENT_TOKEN_ISSUED, tokenId, cleanIssuer, issuedEventPayload(record));
-                return record.copy();
             }
+            String tokenId = HarnessSupport.valueOrGenerated(requestedTokenId, "dtok_");
+            if (ctx.entityExists(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, tokenId)) {
+                throw new HarnessConflictException("delegated execution token already exists: " + tokenId);
+            }
+            DelegatedExecutionTokenRecord record = buildIssuedRecord(
+                    tokenId, scopeKey, taskId, executionId, runtimeSessionId,
+                    normalizedActions, cleanIssuer, effectiveNow, expiresAt, idempotencyKey, rationale);
+            HarnessEntityRecord row = HarnessEntityIndex.fromDelegatedToken(
+                    ctx.getTenantId(), ctx.getHarnessId(), record);
+            ctx.insertEntity(row);
+            if (idemStorageKey != null) {
+                ctx.putIdempotency(idemStorageKey, tokenId);
+            }
+            ctx.appendEvent(EVENT_TOKEN_ISSUED, HarnessEntityIndex.TYPE_DELEGATED_TOKEN, tokenId, 1L,
+                    HarnessSupport.actorKey(cleanIssuer, null),
+                    issuedEventPayload(record), row.getPayloadJson(), idemStorageKey);
+            return record.copy();
         });
     }
 
@@ -241,59 +203,30 @@ public final class DelegatedExecutionTokenService {
         final String cleanReason = HarnessSupport.trimToNull(reason);
         final HarnessActor cleanRevoker = HarnessSupport.copyActor(revoker);
 
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<DelegatedExecutionTokenRecord>() {
-                        @Override
-                        public DelegatedExecutionTokenRecord execute(HarnessIncrementalStore.WriteContext ctx) {
-                            HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, id);
-                            DelegatedExecutionTokenRecord current = row == null
-                                    ? null : row.decode(DelegatedExecutionTokenRecord.class);
-                            if (current == null) {
-                                throw new HarnessValidationException(ERROR_TOKEN_NOT_FOUND,
-                                        "delegated execution token not found: " + id);
-                            }
-                            if (current.isRevoked()) {
-                                return current.copy();
-                            }
-                            current.setRevoked(true);
-                            current.setRevokedAtEpochMs(effectiveNow);
-                            current.setRevokedBy(cleanRevoker);
-                            current.setRevokeReason(cleanReason);
-                            current.setVersion(Math.max(1L, current.getVersion()) + 1L);
-                            HarnessEntityRecord updated = HarnessEntityIndex.fromDelegatedToken(
-                                    ctx.getTenantId(), ctx.getHarnessId(), current);
-                            updated.setEntityVersion(Math.max(current.getVersion(), row.getEntityVersion() + 1L));
-                            ctx.updateEntityOptimistic(updated, row.getEntityVersion());
-                            ctx.appendEvent(EVENT_TOKEN_REVOKED, HarnessEntityIndex.TYPE_DELEGATED_TOKEN, id,
-                                    updated.getEntityVersion(),
-                                    HarnessSupport.actorKey(cleanRevoker, null),
-                                    revokedEventPayload(current), updated.getPayloadJson(), null);
-                            return current.copy();
-                        }
-                    });
-        }
-
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<DelegatedExecutionTokenRecord>() {
-            @Override
-            public DelegatedExecutionTokenRecord apply(HarnessState state) {
-                state.ensureCollections();
-                DelegatedExecutionTokenRecord current = state.getDelegatedTokens().get(id);
-                if (current == null) {
-                    throw new HarnessValidationException(ERROR_TOKEN_NOT_FOUND,
-                            "delegated execution token not found: " + id);
-                }
-                if (current.isRevoked()) {
-                    return current.copy();
-                }
-                current.setRevoked(true);
-                current.setRevokedAtEpochMs(effectiveNow);
-                current.setRevokedBy(cleanRevoker);
-                current.setRevokeReason(cleanReason);
-                current.setVersion(Math.max(1L, current.getVersion()) + 1L);
-                eventJournal.addEvent(state, EVENT_TOKEN_REVOKED, id, cleanRevoker, revokedEventPayload(current));
+        return HarnessIncrementalAccess.of(store).inWriteTransaction(ctx -> {
+            HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, id);
+            DelegatedExecutionTokenRecord current = row == null
+                    ? null : row.decode(DelegatedExecutionTokenRecord.class);
+            if (current == null) {
+                throw new HarnessValidationException(ERROR_TOKEN_NOT_FOUND,
+                        "delegated execution token not found: " + id);
+            }
+            if (current.isRevoked()) {
                 return current.copy();
             }
+            current.setRevoked(true);
+            current.setRevokedAtEpochMs(effectiveNow);
+            current.setRevokedBy(cleanRevoker);
+            current.setRevokeReason(cleanReason);
+            current.setVersion(Math.max(1L, current.getVersion()) + 1L);
+            HarnessEntityRecord updated = HarnessEntityIndex.fromDelegatedToken(
+                    ctx.getTenantId(), ctx.getHarnessId(), current);
+            updated.setEntityVersion(Math.max(current.getVersion(), row.getEntityVersion() + 1L));
+            ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+            ctx.appendEvent(EVENT_TOKEN_REVOKED, HarnessEntityIndex.TYPE_DELEGATED_TOKEN, id,
+                    updated.getEntityVersion(), HarnessSupport.actorKey(cleanRevoker, null),
+                    revokedEventPayload(current), updated.getPayloadJson(), null);
+            return current.copy();
         });
     }
 
@@ -302,17 +235,9 @@ public final class DelegatedExecutionTokenService {
         if (id == null) {
             return null;
         }
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessEntityRecord row = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, id);
-            DelegatedExecutionTokenRecord record = row == null ? null : row.decode(DelegatedExecutionTokenRecord.class);
-            return record == null ? null : record.copy();
-        }
-        HarnessState state = store.load();
-        if (state == null || state.getDelegatedTokens() == null) {
-            return null;
-        }
-        DelegatedExecutionTokenRecord record = state.getDelegatedTokens().get(id);
+        HarnessEntityRecord row = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, id);
+        DelegatedExecutionTokenRecord record = row == null ? null : row.decode(DelegatedExecutionTokenRecord.class);
         return record == null ? null : record.copy();
     }
 
@@ -362,24 +287,17 @@ public final class DelegatedExecutionTokenService {
 
     private List<DelegatedExecutionTokenRecord> loadDelegations(String sessionFilter, boolean activeOnlyStatus) {
         List<DelegatedExecutionTokenRecord> result = new ArrayList<DelegatedExecutionTokenRecord>();
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessIncrementalStore incremental = (HarnessIncrementalStore) store;
-            List<HarnessEntityRecord> rows = sessionFilter != null
-                    ? incremental.listEntitiesByRef(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, sessionFilter)
-                    : incremental.listEntitiesByType(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, null,
-                            activeOnlyStatus ? "ACTIVE" : null);
-            for (HarnessEntityRecord row : rows) {
-                DelegatedExecutionTokenRecord decoded = row == null
-                        ? null : row.decode(DelegatedExecutionTokenRecord.class);
-                if (decoded != null) {
-                    result.add(decoded);
-                }
+        HarnessIncrementalStore incremental = HarnessIncrementalAccess.of(store);
+        List<HarnessEntityRecord> rows = sessionFilter != null
+                ? incremental.listEntitiesByRef(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, sessionFilter)
+                : incremental.listEntitiesByType(HarnessEntityIndex.TYPE_DELEGATED_TOKEN, null,
+                        activeOnlyStatus ? "ACTIVE" : null);
+        for (HarnessEntityRecord row : rows) {
+            DelegatedExecutionTokenRecord decoded = row == null
+                    ? null : row.decode(DelegatedExecutionTokenRecord.class);
+            if (decoded != null) {
+                result.add(decoded);
             }
-            return result;
-        }
-        HarnessState state = store.load();
-        if (state != null && state.getDelegatedTokens() != null) {
-            result.addAll(state.getDelegatedTokens().values());
         }
         return result;
     }

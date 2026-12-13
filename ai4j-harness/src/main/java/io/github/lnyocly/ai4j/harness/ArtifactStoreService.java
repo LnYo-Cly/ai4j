@@ -179,14 +179,9 @@ public final class ArtifactStoreService {
         if (id == null) {
             return null;
         }
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_TYPED_ARTIFACT, id);
-            TypedArtifactRecord rec = entity == null ? null : entity.decode(TypedArtifactRecord.class);
-            return rec == null ? null : rec.copy();
-        }
-        TypedArtifactRecord rec = gateway.getState().getTypedArtifacts().get(id);
+        HarnessEntityRecord entity = gateway.incrementalStore()
+                .getEntity(HarnessEntityIndex.TYPE_TYPED_ARTIFACT, id);
+        TypedArtifactRecord rec = entity == null ? null : entity.decode(TypedArtifactRecord.class);
         return rec == null ? null : rec.copy();
     }
 
@@ -215,7 +210,7 @@ public final class ArtifactStoreService {
         }
         byte[] bytes;
         if (HarnessSupport.trimToNull(record.getBlobId()) != null
-                && gateway.getStore() instanceof HarnessIncrementalStore) {
+                && gateway.getBlobRecord(record.getBlobId()) != null) {
             bytes = gateway.readBlob(record.getBlobId());
         } else if (HarnessSupport.trimToNull(record.getSha256()) != null && gateway.getBlobStore() != null) {
             bytes = gateway.readBlobBySha256(record.getSha256());
@@ -254,33 +249,23 @@ public final class ArtifactStoreService {
             pinnedIds.addAll(submission.getArtifactIds());
         }
         Map<String, TypedArtifactRecord> byId = new LinkedHashMap<String, TypedArtifactRecord>();
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
-            List<HarnessEntityRecord> candidates = new ArrayList<HarnessEntityRecord>();
-            candidates.addAll(inc.listEntitiesByRef(HarnessEntityIndex.TYPE_TYPED_ARTIFACT, subId));
-            if (HarnessSupport.trimToNull(submission.getTaskId()) != null) {
-                candidates.addAll(inc.listEntitiesByTask(HarnessEntityIndex.TYPE_TYPED_ARTIFACT, submission.getTaskId()));
+        HarnessIncrementalStore inc = gateway.incrementalStore();
+        List<HarnessEntityRecord> candidates = new ArrayList<HarnessEntityRecord>();
+        candidates.addAll(inc.listEntitiesByRef(HarnessEntityIndex.TYPE_TYPED_ARTIFACT, subId));
+        if (HarnessSupport.trimToNull(submission.getTaskId()) != null) {
+            candidates.addAll(inc.listEntitiesByTask(HarnessEntityIndex.TYPE_TYPED_ARTIFACT, submission.getTaskId()));
+        }
+        for (HarnessEntityRecord row : candidates) {
+            TypedArtifactRecord rec = row == null ? null : row.decode(TypedArtifactRecord.class);
+            if (rec != null && matchesSubmission(rec, subId, pinnedIds)) {
+                byId.put(rec.getArtifactId(), rec.copy());
             }
-            for (HarnessEntityRecord row : candidates) {
-                TypedArtifactRecord rec = row == null ? null : row.decode(TypedArtifactRecord.class);
-                if (rec != null && matchesSubmission(rec, subId, pinnedIds)) {
-                    byId.put(rec.getArtifactId(), rec.copy());
-                }
-            }
-            for (String pinnedId : pinnedIds) {
-                if (!byId.containsKey(pinnedId)) {
-                    TypedArtifactRecord rec = getArtifact(pinnedId);
-                    if (rec != null) {
-                        byId.put(rec.getArtifactId(), rec);
-                    }
-                }
-            }
-        } else {
-            HarnessState state = gateway.getState();
-            for (TypedArtifactRecord rec : state.getTypedArtifacts().values()) {
-                if (rec != null && matchesSubmission(rec, subId, pinnedIds)) {
-                    byId.put(rec.getArtifactId(), rec.copy());
+        }
+        for (String pinnedId : pinnedIds) {
+            if (!byId.containsKey(pinnedId)) {
+                TypedArtifactRecord rec = getArtifact(pinnedId);
+                if (rec != null) {
+                    byId.put(rec.getArtifactId(), rec);
                 }
             }
         }
@@ -415,77 +400,44 @@ public final class ArtifactStoreService {
     private void persistArtifactRecord(final TypedArtifactRecord record,
                                        final SubmissionRecord linkedSubmission,
                                        final HarnessActor effectiveActor) {
-        HarnessStore store = gateway.getStore();
         final String actorKey = HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor());
-        if (store instanceof HarnessIncrementalStore) {
-            ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<Void>() {
-                        @Override
-                        public Void execute(HarnessIncrementalStore.WriteContext ctx) {
-                            HarnessEntityRecord entity = HarnessEntityIndex.fromTypedArtifact(
-                                    ctx.getTenantId(), ctx.getHarnessId(), record);
-                            ctx.upsertEntity(entity);
-                            ctx.appendEvent("artifact.published", HarnessEntityIndex.TYPE_TYPED_ARTIFACT,
-                                    record.getArtifactId(), 1L, actorKey,
-                                    HarnessSupport.mapOf("taskId", record.getTaskId(),
-                                            "submissionId", record.getSubmissionId(),
-                                            "name", record.getName(),
-                                            "availabilityScope", record.effectiveAvailabilityScope().name(),
-                                            "sha256", record.getSha256()),
-                                    entity.getPayloadJson(), null);
-                            if (linkedSubmission != null) {
-                                HarnessEntityRecord subRow = ctx.getEntity(
-                                        HarnessEntityIndex.TYPE_SUBMISSION, linkedSubmission.getSubmissionId());
-                                SubmissionRecord latestSub = subRow == null ? null : subRow.decode(SubmissionRecord.class);
-                                if (latestSub != null && HarnessSupport.trimToNull(latestSub.getSupersededBySubmissionId()) == null) {
-                                    List<String> ids = latestSub.getArtifactIds() == null
-                                            ? new ArrayList<String>() : new ArrayList<String>(latestSub.getArtifactIds());
-                                    if (!ids.contains(record.getArtifactId())) {
-                                        ids.add(record.getArtifactId());
-                                        latestSub.setArtifactIds(ids);
-                                        latestSub.setSubmissionDigest(HarnessDigests.computeSubmissionDigest(latestSub));
-                                        HarnessEntityRecord updatedSub = HarnessEntityIndex.fromSubmission(
-                                                ctx.getTenantId(), ctx.getHarnessId(), latestSub);
-                                        updatedSub.setEntityVersion(subRow.getEntityVersion() + 1L);
-                                        ctx.updateEntityOptimistic(updatedSub, subRow.getEntityVersion());
-                                        ctx.appendEvent("submission.updated", HarnessEntityIndex.TYPE_SUBMISSION,
-                                                latestSub.getSubmissionId(), updatedSub.getEntityVersion(), actorKey,
-                                                HarnessSupport.mapOf("taskId", latestSub.getTaskId(),
-                                                        "artifactId", record.getArtifactId(),
-                                                        "submissionDigest", latestSub.getSubmissionDigest()),
-                                                updatedSub.getPayloadJson(), null);
-                                    }
-                                }
-                            }
-                            return null;
-                        }
-                    });
-            return;
-        }
-        HarnessSupport.write(store, new HarnessSupport.StateCommand<Void>() {
-            @Override
-            public Void apply(HarnessState state) {
-                state.getTypedArtifacts().put(record.getArtifactId(), record);
-                if (linkedSubmission != null) {
-                    SubmissionRecord latestSub = state.getSubmissions().get(linkedSubmission.getSubmissionId());
-                    if (latestSub != null && HarnessSupport.trimToNull(latestSub.getSupersededBySubmissionId()) == null) {
-                        if (latestSub.getArtifactIds() == null) {
-                            latestSub.setArtifactIds(new ArrayList<String>());
-                        }
-                        if (!latestSub.getArtifactIds().contains(record.getArtifactId())) {
-                            latestSub.getArtifactIds().add(record.getArtifactId());
-                            latestSub.setSubmissionDigest(HarnessDigests.computeSubmissionDigest(latestSub));
-                        }
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            HarnessEntityRecord entity = HarnessEntityIndex.fromTypedArtifact(
+                    ctx.getTenantId(), ctx.getHarnessId(), record);
+            ctx.upsertEntity(entity);
+            ctx.appendEvent("artifact.published", HarnessEntityIndex.TYPE_TYPED_ARTIFACT,
+                    record.getArtifactId(), 1L, actorKey,
+                    HarnessSupport.mapOf("taskId", record.getTaskId(),
+                            "submissionId", record.getSubmissionId(),
+                            "name", record.getName(),
+                            "availabilityScope", record.effectiveAvailabilityScope().name(),
+                            "sha256", record.getSha256()),
+                    entity.getPayloadJson(), null);
+            if (linkedSubmission != null) {
+                HarnessEntityRecord subRow = ctx.getEntity(
+                        HarnessEntityIndex.TYPE_SUBMISSION, linkedSubmission.getSubmissionId());
+                SubmissionRecord latestSub = subRow == null ? null : subRow.decode(SubmissionRecord.class);
+                if (latestSub != null && HarnessSupport.trimToNull(latestSub.getSupersededBySubmissionId()) == null) {
+                    List<String> ids = latestSub.getArtifactIds() == null
+                            ? new ArrayList<String>() : new ArrayList<String>(latestSub.getArtifactIds());
+                    if (!ids.contains(record.getArtifactId())) {
+                        ids.add(record.getArtifactId());
+                        latestSub.setArtifactIds(ids);
+                        latestSub.setSubmissionDigest(HarnessDigests.computeSubmissionDigest(latestSub));
+                        HarnessEntityRecord updatedSub = HarnessEntityIndex.fromSubmission(
+                                ctx.getTenantId(), ctx.getHarnessId(), latestSub);
+                        updatedSub.setEntityVersion(subRow.getEntityVersion() + 1L);
+                        ctx.updateEntityOptimistic(updatedSub, subRow.getEntityVersion());
+                        ctx.appendEvent("submission.updated", HarnessEntityIndex.TYPE_SUBMISSION,
+                                latestSub.getSubmissionId(), updatedSub.getEntityVersion(), actorKey,
+                                HarnessSupport.mapOf("taskId", latestSub.getTaskId(),
+                                        "artifactId", record.getArtifactId(),
+                                        "submissionDigest", latestSub.getSubmissionDigest()),
+                                updatedSub.getPayloadJson(), null);
                     }
                 }
-                gateway.getEventJournal().addEvent(state, "artifact.published", record.getArtifactId(), effectiveActor,
-                        HarnessSupport.mapOf("taskId", record.getTaskId(),
-                                "submissionId", record.getSubmissionId(),
-                                "name", record.getName(),
-                                "availabilityScope", record.effectiveAvailabilityScope().name(),
-                                "sha256", record.getSha256()));
-                return null;
             }
+            return null;
         });
     }
 

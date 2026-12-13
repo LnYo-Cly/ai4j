@@ -648,21 +648,12 @@ public class HarnessDispatchService {
     private ExecutionRecord findActiveReviewExecution(String taskId,
                                                       String submissionId,
                                                       String submissionDigest) {
-        HarnessStore store = gateway.getStore();
         List<ExecutionRecord> taskExecutions = new ArrayList<ExecutionRecord>();
-        if (store instanceof HarnessIncrementalStore) {
-            for (HarnessEntityRecord row : ((HarnessIncrementalStore) store)
-                    .listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, taskId)) {
-                ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
-                if (exec != null) {
-                    taskExecutions.add(exec);
-                }
-            }
-        } else {
-            for (ExecutionRecord exec : gateway.getState().getExecutions().values()) {
-                if (exec != null && taskId.equals(exec.getTaskId())) {
-                    taskExecutions.add(exec);
-                }
+        for (HarnessEntityRecord row : gateway.incrementalStore()
+                .listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, taskId)) {
+            ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
+            if (exec != null) {
+                taskExecutions.add(exec);
             }
         }
         for (ExecutionRecord exec : taskExecutions) {
@@ -677,33 +668,16 @@ public class HarnessDispatchService {
     }
 
     private List<FleetNodeRecord> loadTenantNodes() {
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            List<FleetNodeRecord> nodes = ((HarnessIncrementalStore) store).listNodes(null);
-            return nodes == null ? Collections.<FleetNodeRecord>emptyList() : nodes;
-        }
-        return new ArrayList<FleetNodeRecord>(gateway.getState().getFleetNodes().values());
+        List<FleetNodeRecord> nodes = gateway.incrementalStore().listNodes(null);
+        return nodes == null ? Collections.<FleetNodeRecord>emptyList() : nodes;
     }
 
     private Map<String, Integer> countLiveRunningExecutionsByNode() {
         Map<String, Integer> counts = new LinkedHashMap<String, Integer>();
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, ExecutionStatus.RUNNING.name());
-            for (HarnessEntityRecord row : rows) {
-                ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
-                if (exec != null && exec.getStatus() == ExecutionStatus.RUNNING) {
-                    String nodeId = HarnessRecoveryCoordinator.resolveExecutionNodeId(exec);
-                    if (nodeId != null) {
-                        Integer prev = counts.get(nodeId);
-                        counts.put(nodeId, Integer.valueOf(prev == null ? 1 : prev.intValue() + 1));
-                    }
-                }
-            }
-            return counts;
-        }
-        for (ExecutionRecord exec : gateway.getState().getExecutions().values()) {
+        List<HarnessEntityRecord> rows = gateway.incrementalStore()
+                .listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, ExecutionStatus.RUNNING.name());
+        for (HarnessEntityRecord row : rows) {
+            ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
             if (exec != null && exec.getStatus() == ExecutionStatus.RUNNING) {
                 String nodeId = HarnessRecoveryCoordinator.resolveExecutionNodeId(exec);
                 if (nodeId != null) {
@@ -725,18 +699,7 @@ public class HarnessDispatchService {
         if (implExecId == null) {
             return null;
         }
-        List<LeaseRecord> leases;
-        HarnessStore store = gateway.getStore();
-        if (store instanceof HarnessIncrementalStore) {
-            leases = ((HarnessIncrementalStore) store).listLeasesByExecution(implExecId);
-        } else {
-            leases = new ArrayList<LeaseRecord>();
-            for (LeaseRecord lease : gateway.getState().getLeases().values()) {
-                if (lease != null && implExecId.equals(lease.getExecutionId())) {
-                    leases.add(lease);
-                }
-            }
-        }
+        List<LeaseRecord> leases = gateway.incrementalStore().listLeasesByExecution(implExecId);
         if (leases == null || leases.isEmpty()) {
             return null;
         }

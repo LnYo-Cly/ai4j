@@ -49,6 +49,7 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <spring-boot.version>2.7.18</spring-boot.version>
         <h2.version>2.2.224</h2.version>
+        <sqlite.version>3.47.1.0</sqlite.version>
         <postgresql.version>42.7.3</postgresql.version>
         <gpg.executable>gpg</gpg.executable>
         <argLine></argLine>
@@ -58,6 +59,11 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>org.xerial</groupId>
+                <artifactId>sqlite-jdbc</artifactId>
+                <version>${sqlite.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>
@@ -171,11 +177,16 @@
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
 
-        <!-- Dual-mode storage drivers: H2 single-file default + PostgreSQL 15+ FORCE RLS -->
+        <!-- Storage drivers: H2 + embedded SQLite (local->PG migration) + PostgreSQL 15+ FORCE RLS -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <version>${h2.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>${sqlite.version}</version>
         </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>

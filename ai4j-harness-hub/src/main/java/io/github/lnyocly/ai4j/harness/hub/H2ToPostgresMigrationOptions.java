@@ -8,6 +8,7 @@ import javax.sql.DataSource;
 public final class H2ToPostgresMigrationOptions {
 
     private final String fromH2;
+    private final String fromSqlite;
     private final String toPostgres;
     private final String h2Username;
     private final String h2Password;
@@ -20,6 +21,7 @@ public final class H2ToPostgresMigrationOptions {
 
     private H2ToPostgresMigrationOptions(Builder builder) {
         this.fromH2 = builder.fromH2;
+        this.fromSqlite = builder.fromSqlite;
         this.toPostgres = builder.toPostgres;
         this.h2Username = builder.h2Username;
         this.h2Password = builder.h2Password;
@@ -37,6 +39,10 @@ public final class H2ToPostgresMigrationOptions {
 
     public String getFromH2() {
         return fromH2;
+    }
+
+    public String getFromSqlite() {
+        return fromSqlite;
     }
 
     public String getToPostgres() {
@@ -77,6 +83,7 @@ public final class H2ToPostgresMigrationOptions {
 
     public static final class Builder {
         private String fromH2;
+        private String fromSqlite;
         private String toPostgres;
         private String h2Username = "sa";
         private String h2Password = "";
@@ -92,6 +99,11 @@ public final class H2ToPostgresMigrationOptions {
 
         public Builder fromH2(String fromH2) {
             this.fromH2 = fromH2;
+            return this;
+        }
+
+        public Builder fromSqlite(String fromSqlite) {
+            this.fromSqlite = fromSqlite;
             return this;
         }
 

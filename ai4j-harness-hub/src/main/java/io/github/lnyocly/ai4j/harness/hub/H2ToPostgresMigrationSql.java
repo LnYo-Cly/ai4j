@@ -16,6 +16,9 @@ final class H2ToPostgresMigrationSql {
     static final String H2_LIST_TABLES_SQL =
             "SELECT LOWER(TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = SCHEMA()";
 
+    static final String SQLITE_LIST_TABLES_SQL =
+            "SELECT LOWER(name) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
+
     static final String PG_SET_TENANT_SQL =
             "SELECT set_config('app.tenant_id', ?, true)";
 

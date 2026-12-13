@@ -96,35 +96,27 @@ public final class ExecutionCoordinationService {
 
     public List<SteerRecord> listSteers(String executionId) {
         String execKey = HarnessSupport.requireText(executionId, "execution id");
-        HarnessState state = store.load();
-        if (state == null || state.getSteers() == null) {
-            return Collections.emptyList();
-        }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByExecution(HarnessEntityIndex.TYPE_STEER, execKey);
         List<SteerRecord> result = new ArrayList<SteerRecord>();
-        for (SteerRecord steer : state.getSteers().values()) {
+        for (HarnessEntityRecord row : rows) {
+            SteerRecord steer = row == null ? null : row.decode(SteerRecord.class);
             if (steer != null && execKey.equals(steer.getExecutionId())) {
                 result.add(steer.copy());
             }
         }
-        Collections.sort(result, new Comparator<SteerRecord>() {
-            @Override
-            public int compare(SteerRecord left, SteerRecord right) {
-                return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
-            }
-        });
+        Collections.sort(result, Comparator.comparingLong(SteerRecord::getCreatedAtEpochMs));
         return result;
     }
 
     public List<SteerRecord> consumePendingSteers(String executionId, final int step) {
         final String execKey = HarnessSupport.requireText(executionId, "execution id");
-        HarnessState snapshot = store.load();
-        if (snapshot == null || snapshot.getSteers() == null || snapshot.getSteers().isEmpty()) {
-            return Collections.emptyList();
-        }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByExecution(HarnessEntityIndex.TYPE_STEER, execKey);
         boolean hasPending = false;
-        for (SteerRecord steer : snapshot.getSteers().values()) {
-            if (steer != null && execKey.equals(steer.getExecutionId())
-                    && steer.getStatus() == SteerStatus.PENDING) {
+        for (HarnessEntityRecord row : rows) {
+            SteerRecord steer = row == null ? null : row.decode(SteerRecord.class);
+            if (steer != null && execKey.equals(steer.getExecutionId()) && steer.getStatus() == SteerStatus.PENDING) {
                 hasPending = true;
                 break;
             }
@@ -132,30 +124,30 @@ public final class ExecutionCoordinationService {
         if (!hasPending) {
             return Collections.emptyList();
         }
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<List<SteerRecord>>() {
-            @Override
-            public List<SteerRecord> apply(HarnessState state) {
-                List<SteerRecord> consumed = new ArrayList<SteerRecord>();
-                long now = HarnessSupport.now();
-                for (SteerRecord steer : state.getSteers().values()) {
-                    if (steer != null && execKey.equals(steer.getExecutionId())
-                            && steer.getStatus() == SteerStatus.PENDING) {
-                        steer.setStatus(SteerStatus.APPLIED);
-                        steer.setAppliedAtEpochMs(now);
-                        steer.setAppliedStep(step);
-                        consumed.add(steer.copy());
-                        eventJournal.addEvent(state, "steer.applied", steer.getSteerId(), defaultActor,
-                                HarnessSupport.mapOf("executionId", execKey, "step", step));
-                    }
+        return HarnessIncrementalAccess.of(store).inWriteTransaction(ctx -> {
+            List<SteerRecord> consumed = new ArrayList<SteerRecord>();
+            long now = HarnessSupport.now();
+            String actorKey = HarnessSupport.actorKey(defaultActor, defaultActor);
+            for (HarnessEntityRecord row : ctx.listEntitiesByExecution(HarnessEntityIndex.TYPE_STEER, execKey)) {
+                SteerRecord steer = row == null ? null : row.decode(SteerRecord.class);
+                if (steer != null && execKey.equals(steer.getExecutionId())
+                        && steer.getStatus() == SteerStatus.PENDING) {
+                    steer.setStatus(SteerStatus.APPLIED);
+                    steer.setAppliedAtEpochMs(now);
+                    steer.setAppliedStep(step);
+                    HarnessEntityRecord updated = HarnessEntityIndex.fromSteer(
+                            ctx.getTenantId(), ctx.getHarnessId(), steer);
+                    updated.setEntityVersion(row.getEntityVersion() + 1L);
+                    ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                    ctx.appendEvent("steer.applied", HarnessEntityIndex.TYPE_STEER, steer.getSteerId(),
+                            updated.getEntityVersion(), actorKey,
+                            HarnessSupport.mapOf("executionId", execKey, "step", step),
+                            updated.getPayloadJson(), null);
+                    consumed.add(steer.copy());
                 }
-                Collections.sort(consumed, new Comparator<SteerRecord>() {
-                    @Override
-                    public int compare(SteerRecord left, SteerRecord right) {
-                        return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
-                    }
-                });
-                return consumed;
             }
+            Collections.sort(consumed, Comparator.comparingLong(SteerRecord::getCreatedAtEpochMs));
+            return consumed;
         });
     }
 
@@ -327,7 +319,9 @@ public final class ExecutionCoordinationService {
             }
         });
 
-        ExecutionRecord exe = store.load().getExecutions().get(claimedRecord.getExecutionId());
+        HarnessEntityRecord exeRow = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_EXECUTION, claimedRecord.getExecutionId());
+        ExecutionRecord exe = exeRow == null ? null : exeRow.decode(ExecutionRecord.class);
         if (exe != null && exe.getStatus() == ExecutionStatus.READY && leaseDurationMillis > 0L) {
             leaseCoordinator.claimExecution(exe.getExecutionId(), workerId, leaseDurationMillis);
         }
@@ -369,18 +363,17 @@ public final class ExecutionCoordinationService {
 
     public HandoffRecord getHandoff(String handoffId) {
         String id = HarnessSupport.requireText(handoffId, "handoff id");
-        HarnessState state = store.load();
-        HandoffRecord record = state == null ? null : state.getHandoffs().get(id);
+        HarnessEntityRecord row = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_HANDOFF, id);
+        HandoffRecord record = row == null ? null : row.decode(HandoffRecord.class);
         return record == null ? null : record.copy();
     }
 
     public List<HandoffRecord> listHandoffs(String scopeKey) {
-        HarnessState state = store.load();
-        if (state == null || state.getHandoffs() == null) {
-            return Collections.emptyList();
-        }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_HANDOFF, null, null);
         List<HandoffRecord> result = new ArrayList<HandoffRecord>();
-        for (HandoffRecord handoff : state.getHandoffs().values()) {
+        for (HarnessEntityRecord row : rows) {
+            HandoffRecord handoff = row == null ? null : row.decode(HandoffRecord.class);
             if (handoff != null && HarnessSupport.visibleScope(handoff.getScopeKey(), scopeKey)) {
                 result.add(handoff.copy());
             }
@@ -535,8 +528,8 @@ public final class ExecutionCoordinationService {
 
     public SquadRunRecord getSquadRun(String squadRunId) {
         String id = HarnessSupport.requireText(squadRunId, "squadRunId");
-        HarnessState state = store.load();
-        SquadRunRecord run = state == null ? null : state.getSquadRuns().get(id);
+        HarnessEntityRecord row = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_SQUAD_RUN, id);
+        SquadRunRecord run = row == null ? null : row.decode(SquadRunRecord.class);
         return run == null ? null : run.copy();
     }
 
@@ -681,64 +674,24 @@ public final class ExecutionCoordinationService {
         final String effectiveTitle = HarnessSupport.requireText(title, "work title");
         final String id = HarnessSupport.valueOrGenerated(workId, "work_");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<WorkRecord>() {
-                        @Override
-                        public WorkRecord execute(HarnessIncrementalStore.WriteContext ctx) {
-                            if (ctx.entityExists(HarnessEntityIndex.TYPE_WORK, id)) {
-                                throw new HarnessConflictException("work already exists: " + id);
-                            }
-                            long now = HarnessSupport.now();
-                            WorkRecord work = WorkRecord.builder()
-                                    .workId(id)
-                                    .scopeKey(HarnessSupport.normalizeScope(scopeKey))
-                                    .title(effectiveTitle)
-                                    .goal(goal)
-                                    .status(WorkStatus.OPEN)
-                                    .budgetPolicy(budgetPolicy == null ? null : budgetPolicy.copy())
-                                    .createdBy(HarnessSupport.copyActor(effectiveActor))
-                                    .createdAtEpochMs(now)
-                                    .updatedAtEpochMs(now)
-                                    .version(1L)
-                                    .metadata(HarnessSupport.copyMap(metadata))
-                                    .build();
-                            HarnessEntityRecord row = HarnessEntityIndex.fromWork(
-                                    ctx.getTenantId(), ctx.getHarnessId(), work);
-                            ctx.insertEntity(row);
-                            ctx.appendEvent("work.created", HarnessEntityIndex.TYPE_WORK, id, 1L,
-                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
-                                    HarnessSupport.mapOf("title", effectiveTitle),
-                                    row.getPayloadJson(), null);
-                            return work.copy();
-                        }
-                    });
-        }
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<WorkRecord>() {
-            @Override
-            public WorkRecord apply(HarnessState state) {
-                if (state.getWorks().containsKey(id)) {
-                    throw new HarnessConflictException("work already exists: " + id);
-                }
-                long now = HarnessSupport.now();
-                WorkRecord work = WorkRecord.builder()
-                        .workId(id)
-                        .scopeKey(HarnessSupport.normalizeScope(scopeKey))
-                        .title(effectiveTitle)
-                        .goal(goal)
-                        .status(WorkStatus.OPEN)
-                        .budgetPolicy(budgetPolicy == null ? null : budgetPolicy.copy())
-                        .createdBy(HarnessSupport.copyActor(effectiveActor))
-                        .createdAtEpochMs(now)
-                        .updatedAtEpochMs(now)
-                        .version(1L)
-                        .metadata(HarnessSupport.copyMap(metadata))
-                        .build();
-                state.getWorks().put(id, work);
-                eventJournal.addEvent(state, "work.created", id, effectiveActor,
-                        HarnessSupport.mapOf("title", effectiveTitle));
-                return work.copy();
+        return HarnessIncrementalAccess.of(store).inWriteTransaction(ctx -> {
+            if (ctx.entityExists(HarnessEntityIndex.TYPE_WORK, id)) {
+                throw new HarnessConflictException("work already exists: " + id);
             }
+            long now = HarnessSupport.now();
+            WorkRecord work = WorkRecord.builder()
+                    .workId(id).scopeKey(HarnessSupport.normalizeScope(scopeKey))
+                    .title(effectiveTitle).goal(goal).status(WorkStatus.OPEN)
+                    .budgetPolicy(budgetPolicy == null ? null : budgetPolicy.copy())
+                    .createdBy(HarnessSupport.copyActor(effectiveActor))
+                    .createdAtEpochMs(now).updatedAtEpochMs(now).version(1L)
+                    .metadata(HarnessSupport.copyMap(metadata)).build();
+            HarnessEntityRecord row = HarnessEntityIndex.fromWork(ctx.getTenantId(), ctx.getHarnessId(), work);
+            ctx.insertEntity(row);
+            ctx.appendEvent("work.created", HarnessEntityIndex.TYPE_WORK, id, 1L,
+                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                    HarnessSupport.mapOf("title", effectiveTitle), row.getPayloadJson(), null);
+            return work.copy();
         });
     }
 
@@ -746,141 +699,90 @@ public final class ExecutionCoordinationService {
         final String wId = HarnessSupport.requireText(workId, "work id");
         final String tId = HarnessSupport.requireText(taskId, "task id");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inWriteTransaction(
-                    new HarnessIncrementalStore.WriteTransactionAction<WorkRecord>() {
-                        @Override
-                        public WorkRecord execute(HarnessIncrementalStore.WriteContext ctx) {
-                            HarnessEntityRecord workRow = ctx.getEntity(HarnessEntityIndex.TYPE_WORK, wId);
-                            WorkRecord work = workRow == null ? null : workRow.decode(WorkRecord.class);
-                            if (work == null) {
-                                throw new HarnessValidationException("work not found: " + wId);
-                            }
-                            HarnessEntityRecord taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, tId);
-                            TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
-                            if (task == null) {
-                                throw new HarnessValidationException("task not found: " + tId);
-                            }
-                            HarnessSupport.assertCompatibleScope(work.getScopeKey(), task.getScopeKey(),
-                                    "work and task scopes must match");
-                            if (work.getScopeKey() == null && task.getScopeKey() != null) {
-                                work.setScopeKey(task.getScopeKey());
-                            }
-                            List<String> taskIds = work.getTaskIds() == null
-                                    ? new ArrayList<String>() : new ArrayList<String>(work.getTaskIds());
-                            if (!taskIds.contains(tId)) {
-                                taskIds.add(tId);
-                            }
-                            work.setTaskIds(taskIds);
-                            if (work.getStatus() == WorkStatus.OPEN) {
-                                work.setStatus(WorkStatus.ACTIVE);
-                            }
-                            long now = HarnessSupport.now();
-                            long expectedWorkVer = workRow.getEntityVersion();
-                            long nextWorkVer = Math.max(Math.max(1L, work.getVersion()) + 1L, expectedWorkVer + 1L);
-                            work.setUpdatedAtEpochMs(now);
-                            work.setVersion(nextWorkVer);
-                            HarnessEntityRecord updatedWork = HarnessEntityIndex.fromWork(
-                                    ctx.getTenantId(), ctx.getHarnessId(), work);
-                            updatedWork.setEntityVersion(nextWorkVer);
-                            ctx.updateEntityOptimistic(updatedWork, expectedWorkVer);
-
-                            long expectedTaskVer = taskRow.getEntityVersion();
-                            long nextTaskVer = Math.max(Math.max(1L, task.getVersion()) + 1L, expectedTaskVer + 1L);
-                            task.setWorkId(wId);
-                            task.setUpdatedAtEpochMs(now);
-                            task.setVersion(nextTaskVer);
-                            HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
-                                    ctx.getTenantId(), ctx.getHarnessId(), task);
-                            updatedTask.setEntityVersion(nextTaskVer);
-                            ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
-
-                            String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
-                            ctx.appendEvent("task.work_attached", HarnessEntityIndex.TYPE_TASK, tId, nextTaskVer,
-                                    actorKey, HarnessSupport.mapOf("workId", wId),
-                                    updatedTask.getPayloadJson(), null);
-                            ctx.appendEvent("work.task_attached", HarnessEntityIndex.TYPE_WORK, wId, nextWorkVer,
-                                    actorKey, HarnessSupport.mapOf("taskId", tId),
-                                    updatedWork.getPayloadJson(), null);
-                            return work.copy();
-                        }
-                    });
-        }
-        return HarnessSupport.write(store, new HarnessSupport.StateCommand<WorkRecord>() {
-            @Override
-            public WorkRecord apply(HarnessState state) {
-                WorkRecord work = state.getWorks().get(wId);
-                if (work == null) {
-                    throw new HarnessValidationException("work not found: " + wId);
-                }
-                TaskRecord task = HarnessSupport.requireTask(state, tId);
-                HarnessSupport.assertCompatibleScope(work.getScopeKey(), task.getScopeKey(),
-                        "work and task scopes must match");
-                if (work.getScopeKey() == null && task.getScopeKey() != null) {
-                    work.setScopeKey(task.getScopeKey());
-                }
-                List<String> taskIds = work.getTaskIds() == null
-                        ? new ArrayList<String>() : new ArrayList<String>(work.getTaskIds());
-                if (!taskIds.contains(tId)) {
-                    taskIds.add(tId);
-                }
-                work.setTaskIds(taskIds);
-                if (work.getStatus() == WorkStatus.OPEN) {
-                    work.setStatus(WorkStatus.ACTIVE);
-                }
-                long now = HarnessSupport.now();
-                work.setUpdatedAtEpochMs(now);
-                work.setVersion(Math.max(1L, work.getVersion()) + 1L);
-                task.setWorkId(wId);
-                task.setUpdatedAtEpochMs(now);
-                task.setVersion(Math.max(1L, task.getVersion()) + 1L);
-                eventJournal.addEvent(state, "task.work_attached", tId, effectiveActor,
-                        HarnessSupport.mapOf("workId", wId));
-                eventJournal.addEvent(state, "work.task_attached", wId, effectiveActor,
-                        HarnessSupport.mapOf("taskId", tId));
-                return work.copy();
+        return HarnessIncrementalAccess.of(store).inWriteTransaction(ctx -> {
+            HarnessEntityRecord workRow = ctx.getEntity(HarnessEntityIndex.TYPE_WORK, wId);
+            WorkRecord work = workRow == null ? null : workRow.decode(WorkRecord.class);
+            if (work == null) {
+                throw new HarnessValidationException("work not found: " + wId);
             }
+            HarnessEntityRecord taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, tId);
+            TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+            if (task == null) {
+                throw new HarnessValidationException("task not found: " + tId);
+            }
+            HarnessSupport.assertCompatibleScope(work.getScopeKey(), task.getScopeKey(),
+                    "work and task scopes must match");
+            if (work.getScopeKey() == null && task.getScopeKey() != null) {
+                work.setScopeKey(task.getScopeKey());
+            }
+            List<String> taskIds = work.getTaskIds() == null
+                    ? new ArrayList<String>() : new ArrayList<String>(work.getTaskIds());
+            if (!taskIds.contains(tId)) {
+                taskIds.add(tId);
+            }
+            work.setTaskIds(taskIds);
+            if (work.getStatus() == WorkStatus.OPEN) {
+                work.setStatus(WorkStatus.ACTIVE);
+            }
+            long now = HarnessSupport.now();
+            long expectedWorkVer = workRow.getEntityVersion();
+            long nextWorkVer = Math.max(Math.max(1L, work.getVersion()) + 1L, expectedWorkVer + 1L);
+            work.setUpdatedAtEpochMs(now);
+            work.setVersion(nextWorkVer);
+            HarnessEntityRecord updatedWork = HarnessEntityIndex.fromWork(
+                    ctx.getTenantId(), ctx.getHarnessId(), work);
+            updatedWork.setEntityVersion(nextWorkVer);
+            ctx.updateEntityOptimistic(updatedWork, expectedWorkVer);
+
+            long expectedTaskVer = taskRow.getEntityVersion();
+            long nextTaskVer = Math.max(Math.max(1L, task.getVersion()) + 1L, expectedTaskVer + 1L);
+            task.setWorkId(wId);
+            task.setUpdatedAtEpochMs(now);
+            task.setVersion(nextTaskVer);
+            HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                    ctx.getTenantId(), ctx.getHarnessId(), task);
+            updatedTask.setEntityVersion(nextTaskVer);
+            ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+
+            String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
+            ctx.appendEvent("task.work_attached", HarnessEntityIndex.TYPE_TASK, tId, nextTaskVer,
+                    actorKey, HarnessSupport.mapOf("workId", wId), updatedTask.getPayloadJson(), null);
+            ctx.appendEvent("work.task_attached", HarnessEntityIndex.TYPE_WORK, wId, nextWorkVer,
+                    actorKey, HarnessSupport.mapOf("taskId", tId), updatedWork.getPayloadJson(), null);
+            return work.copy();
         });
     }
 
     public WorkProgress getWorkProgress(String workId) {
         String id = HarnessSupport.requireText(workId, "work id");
-        HarnessState state = store.load();
-        WorkRecord work = state == null ? null : state.getWorks().get(id);
-        if (work == null) {
-            throw new HarnessValidationException("work not found: " + id);
-        }
-        int total = 0;
-        int done = 0;
-        int active = 0;
-        int blocked = 0;
-        int inReview = 0;
-        int cancelled = 0;
-        for (String taskId : HarnessSupport.copyList(work.getTaskIds())) {
-            TaskRecord task = state.getTasks().get(taskId);
-            if (task == null) {
-                continue;
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            WorkRecord work = ctx.getEntityAs(HarnessEntityIndex.TYPE_WORK, id, WorkRecord.class);
+            if (work == null) {
+                throw new HarnessValidationException("work not found: " + id);
             }
-            total++;
-            if (task.getStatus() == TaskStatus.DONE) done++;
-            else if (task.getStatus() == TaskStatus.CANCELLED) cancelled++;
-            else if (task.getStatus() == TaskStatus.BLOCKED) blocked++;
-            else if (task.getStatus() == TaskStatus.IN_REVIEW) inReview++;
-            else active++;
-        }
-        boolean allDone = total > 0 && done + cancelled == total && done > 0;
-        WorkStatus computedStatus = allDone ? WorkStatus.DONE : work.getStatus();
-        return WorkProgress.builder()
-                .workId(id)
-                .status(computedStatus)
-                .totalTasks(total)
-                .doneTasks(done)
-                .activeTasks(active)
-                .blockedTasks(blocked)
-                .inReviewTasks(inReview)
-                .cancelledTasks(cancelled)
-                .allDone(allDone)
-                .build();
+            int total = 0;
+            int done = 0;
+            int active = 0;
+            int blocked = 0;
+            int inReview = 0;
+            int cancelled = 0;
+            for (String taskId : HarnessSupport.copyList(work.getTaskIds())) {
+                TaskRecord task = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, taskId, TaskRecord.class);
+                if (task == null) continue;
+                total++;
+                if (task.getStatus() == TaskStatus.DONE) done++;
+                else if (task.getStatus() == TaskStatus.CANCELLED) cancelled++;
+                else if (task.getStatus() == TaskStatus.BLOCKED) blocked++;
+                else if (task.getStatus() == TaskStatus.IN_REVIEW) inReview++;
+                else active++;
+            }
+            boolean allDone = total > 0 && done + cancelled == total && done > 0;
+            WorkStatus computedStatus = allDone ? WorkStatus.DONE : work.getStatus();
+            return WorkProgress.builder()
+                    .workId(id).status(computedStatus).totalTasks(total).doneTasks(done)
+                    .activeTasks(active).blockedTasks(blocked).inReviewTasks(inReview)
+                    .cancelledTasks(cancelled).allDone(allDone).build();
+        });
     }
 
     // ---- Schedule (DETECT | REMEDIATE) with Ledger Idempotent Claim ----

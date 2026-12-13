@@ -724,7 +724,8 @@ public final class FileHarnessStore implements HarnessEventStore {
     }
 
     private void writeAtomically(Path target, byte[] bytes) throws IOException {
-        String baseName = target.getFileName() == null ? "state" : target.getFileName().toString();
+        Path fileName = target.getFileName();
+        String baseName = fileName == null ? "state" : fileName.toString();
         Path temporary = directory.resolve(baseName + ".tmp-" + Thread.currentThread().getId());
         writeChannelDurable(temporary, bytes, false,
                 StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);

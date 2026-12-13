@@ -168,43 +168,35 @@ public final class GovernanceReviewService {
 
     public List<ExecutionReviewRecord> listExecutionReviews(String submissionId) {
         String subKey = HarnessSupport.trimToNull(submissionId);
-        HarnessState state = store.load();
-        if (state == null || state.getExecutionReviews() == null) {
-            return Collections.emptyList();
-        }
+        HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        List<HarnessEntityRecord> rows = subKey != null
+                ? inc.listEntitiesByRef(HarnessEntityIndex.TYPE_EXECUTION_REVIEW, subKey)
+                : inc.listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION_REVIEW, null, null);
         List<ExecutionReviewRecord> result = new ArrayList<ExecutionReviewRecord>();
-        for (ExecutionReviewRecord review : state.getExecutionReviews().values()) {
+        for (HarnessEntityRecord row : rows) {
+            ExecutionReviewRecord review = row == null ? null : row.decode(ExecutionReviewRecord.class);
             if (review != null && (subKey == null || subKey.equals(review.getSubmissionId()))) {
                 result.add(review.copy());
             }
         }
-        Collections.sort(result, new Comparator<ExecutionReviewRecord>() {
-            @Override
-            public int compare(ExecutionReviewRecord left, ExecutionReviewRecord right) {
-                return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
-            }
-        });
+        Collections.sort(result, Comparator.comparingLong(ExecutionReviewRecord::getCreatedAtEpochMs));
         return result;
     }
 
     public List<ContentPinnedConsentRecord> listConsents(String submissionId) {
         String subKey = HarnessSupport.trimToNull(submissionId);
-        HarnessState state = store.load();
-        if (state == null || state.getConsents() == null) {
-            return Collections.emptyList();
-        }
+        HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        List<HarnessEntityRecord> rows = subKey != null
+                ? inc.listEntitiesByRef(HarnessEntityIndex.TYPE_CONSENT, subKey)
+                : inc.listEntitiesByType(HarnessEntityIndex.TYPE_CONSENT, null, null);
         List<ContentPinnedConsentRecord> result = new ArrayList<ContentPinnedConsentRecord>();
-        for (ContentPinnedConsentRecord consent : state.getConsents().values()) {
+        for (HarnessEntityRecord row : rows) {
+            ContentPinnedConsentRecord consent = row == null ? null : row.decode(ContentPinnedConsentRecord.class);
             if (consent != null && (subKey == null || subKey.equals(consent.getSubmissionId()))) {
                 result.add(consent.copy());
             }
         }
-        Collections.sort(result, new Comparator<ContentPinnedConsentRecord>() {
-            @Override
-            public int compare(ContentPinnedConsentRecord left, ContentPinnedConsentRecord right) {
-                return Long.compare(left.getConsentedAtEpochMs(), right.getConsentedAtEpochMs());
-            }
-        });
+        Collections.sort(result, Comparator.comparingLong(ContentPinnedConsentRecord::getConsentedAtEpochMs));
         return result;
     }
 
@@ -369,33 +361,28 @@ public final class GovernanceReviewService {
 
     public List<GateRunRecord> listGateRuns(String taskId) {
         String key = HarnessSupport.trimToNull(taskId);
-        HarnessState state = store.load();
-        if (state == null || state.getGateRuns() == null) {
-            return Collections.emptyList();
-        }
+        HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        List<HarnessEntityRecord> rows = key != null
+                ? inc.listEntitiesByTask(HarnessEntityIndex.TYPE_GATE_RUN, key)
+                : inc.listEntitiesByType(HarnessEntityIndex.TYPE_GATE_RUN, null, null);
         List<GateRunRecord> result = new ArrayList<GateRunRecord>();
-        for (GateRunRecord run : state.getGateRuns().values()) {
+        for (HarnessEntityRecord row : rows) {
+            GateRunRecord run = row == null ? null : row.decode(GateRunRecord.class);
             if (run != null && (key == null || key.equals(run.getTaskId()))) {
                 result.add(run.copy());
             }
         }
-        Collections.sort(result, new Comparator<GateRunRecord>() {
-            @Override
-            public int compare(GateRunRecord left, GateRunRecord right) {
-                return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
-            }
-        });
+        Collections.sort(result, Comparator.comparingLong(GateRunRecord::getCreatedAtEpochMs));
         return result;
     }
 
     public List<GateRunRecord> listGateRunsForExecution(String executionId) {
         String key = HarnessSupport.requireText(executionId, "execution id");
-        HarnessState state = store.load();
-        if (state == null || state.getGateRuns() == null) {
-            return Collections.emptyList();
-        }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByExecution(HarnessEntityIndex.TYPE_GATE_RUN, key);
         List<GateRunRecord> result = new ArrayList<GateRunRecord>();
-        for (GateRunRecord run : state.getGateRuns().values()) {
+        for (HarnessEntityRecord row : rows) {
+            GateRunRecord run = row == null ? null : row.decode(GateRunRecord.class);
             if (run != null && key.equals(run.getExecutionId())) {
                 result.add(run.copy());
             }

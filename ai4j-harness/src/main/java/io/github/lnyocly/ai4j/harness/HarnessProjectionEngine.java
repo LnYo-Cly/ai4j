@@ -38,6 +38,7 @@ public final class HarnessProjectionEngine {
         this.contract = contract == null ? HarnessContract.builder().build() : contract;
     }
 
+    @SuppressWarnings("deprecation")
     public HarnessState getState() {
         HarnessState state = store.load();
         if (state == null) {
@@ -48,55 +49,32 @@ public final class HarnessProjectionEngine {
     }
 
     public TaskRecord getTask(String taskId) {
-        if (store instanceof HarnessIncrementalStore) {
-            String id = HarnessSupport.trimToNull(taskId);
-            if (id == null) {
-                return null;
-            }
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store).getEntity(HarnessEntityIndex.TYPE_TASK, id);
-            TaskRecord task = entity == null ? null : entity.decode(TaskRecord.class);
-            return task == null ? null : task.copy();
-        }
-        TaskRecord task = getState().getTasks().get(taskId);
+        String id = HarnessSupport.trimToNull(taskId);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_TASK, id);
+        TaskRecord task = entity == null ? null : entity.decode(TaskRecord.class);
         return task == null ? null : task.copy();
     }
 
     public TaskRecord getTaskInScope(String taskId, String scopeKey) {
         TaskRecord task = getTask(taskId);
-        return task != null && HarnessSupport.visibleScope(task.getScopeKey(), scopeKey)
-                ? task : null;
+        return task != null && HarnessSupport.visibleScope(task.getScopeKey(), scopeKey) ? task : null;
     }
 
     public WorkRecord getWork(String workId) {
         String id = HarnessSupport.trimToNull(workId);
-        if (id == null) {
-            return null;
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_WORK, id);
-            WorkRecord work = entity == null ? null : entity.decode(WorkRecord.class);
-            return work == null ? null : work.copy();
-        }
-        WorkRecord work = getState().getWorks().get(id);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_WORK, id);
+        WorkRecord work = entity == null ? null : entity.decode(WorkRecord.class);
         return work == null ? null : work.copy();
     }
 
     public List<TaskRecord> listTasks(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_TASK, scopeKey, null);
-            List<TaskRecord> result = new ArrayList<TaskRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                TaskRecord task = row == null ? null : row.decode(TaskRecord.class);
-                if (task != null && HarnessSupport.visibleScope(task.getScopeKey(), scopeKey)) {
-                    result.add(task.copy());
-                }
-            }
-            return result;
-        }
-        List<TaskRecord> result = new ArrayList<TaskRecord>();
-        for (TaskRecord task : getState().getTasks().values()) {
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_TASK, scopeKey, null);
+        List<TaskRecord> result = new ArrayList<TaskRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            TaskRecord task = row == null ? null : row.decode(TaskRecord.class);
             if (task != null && HarnessSupport.visibleScope(task.getScopeKey(), scopeKey)) {
                 result.add(task.copy());
             }
@@ -119,14 +97,7 @@ public final class HarnessProjectionEngine {
                                                             String statusFilter,
                                                             String cursor,
                                                             int limit) {
-        if (store instanceof HarnessEventStore) {
-            return ((HarnessEventStore) store).listEntitiesPage(entityType, statusFilter, cursor, limit);
-        }
-        HarnessState state = getState();
-        String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
-                ? "default" : state.getHarnessId().trim();
-        Map<EntityKey, HarnessEntityRecord> projected = extractEntitiesFromState(harnessId, state);
-        return paginateEntities(projected.values(), entityType, statusFilter, cursor, limit);
+        return HarnessIncrementalAccess.of(store).listEntitiesPage(entityType, statusFilter, cursor, limit);
     }
 
     public CursorPage<HarnessEntityRecord> listEntitiesPage(String entityType,
@@ -135,36 +106,8 @@ public final class HarnessProjectionEngine {
                                                             String cursor,
                                                             int limit) {
         String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).listEntitiesPage(
-                    entityType, normalizedScope, statusFilter, cursor, limit);
-        }
-        if (normalizedScope == null) {
-            return listEntitiesPage(entityType, statusFilter, cursor, limit);
-        }
-        HarnessState state = getState();
-        String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
-                ? "default" : state.getHarnessId().trim();
-        Map<EntityKey, HarnessEntityRecord> projected = extractEntitiesFromState(harnessId, state);
-        List<HarnessEntityRecord> scoped = new ArrayList<HarnessEntityRecord>();
-        for (HarnessEntityRecord row : projected.values()) {
-            if (row == null) {
-                continue;
-            }
-            if (entityType != null && !entityType.trim().isEmpty()
-                    && !entityType.trim().equals(row.getEntityType())) {
-                continue;
-            }
-            if (statusFilter != null && !statusFilter.trim().isEmpty()
-                    && !statusFilter.trim().equals(row.getStatus())) {
-                continue;
-            }
-            HarnessEntityRecord enriched = HarnessEntityIndex.enrichIndexes(null, harnessId, row);
-            if (enriched != null && HarnessSupport.visibleScope(enriched.getScopeKey(), normalizedScope)) {
-                scoped.add(enriched);
-            }
-        }
-        return paginateEntities(scoped, entityType, statusFilter, cursor, limit);
+        return HarnessIncrementalAccess.of(store).listEntitiesPage(
+                entityType, normalizedScope, statusFilter, cursor, limit);
     }
 
     public CursorPage<WorkRecord> listWorksPage(String scopeKey,
@@ -178,17 +121,11 @@ public final class HarnessProjectionEngine {
         if (page.getItems() != null) {
             for (HarnessEntityRecord entity : page.getItems()) {
                 WorkRecord decoded = entity == null ? null : entity.decode(WorkRecord.class);
-                if (decoded != null) {
-                    works.add(decoded);
-                }
+                if (decoded != null) works.add(decoded);
             }
         }
-        return CursorPage.<WorkRecord>builder()
-                .items(works)
-                .nextCursor(page.getNextCursor())
-                .hasMore(page.isHasMore())
-                .totalCount(page.getTotalCount())
-                .build();
+        return CursorPage.<WorkRecord>builder().items(works).nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore()).totalCount(page.getTotalCount()).build();
     }
 
     public CursorPage<ExecutionRecord> listExecutionsPage(String scopeKey,
@@ -202,31 +139,19 @@ public final class HarnessProjectionEngine {
         if (page.getItems() != null) {
             for (HarnessEntityRecord entity : page.getItems()) {
                 ExecutionRecord decoded = entity == null ? null : entity.decode(ExecutionRecord.class);
-                if (decoded != null) {
-                    executions.add(decoded);
-                }
+                if (decoded != null) executions.add(decoded);
             }
         }
-        return CursorPage.<ExecutionRecord>builder()
-                .items(executions)
-                .nextCursor(page.getNextCursor())
-                .hasMore(page.isHasMore())
-                .totalCount(page.getTotalCount())
-                .build();
+        return CursorPage.<ExecutionRecord>builder().items(executions).nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore()).totalCount(page.getTotalCount()).build();
     }
 
     public SubmissionRecord getSubmission(String submissionId) {
         String id = HarnessSupport.trimToNull(submissionId);
-        if (id == null) {
-            return null;
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_SUBMISSION, id);
-            SubmissionRecord submission = entity == null ? null : entity.decode(SubmissionRecord.class);
-            return submission == null ? null : submission.copy();
-        }
-        SubmissionRecord submission = getState().getSubmissions().get(id);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_SUBMISSION, id);
+        SubmissionRecord submission = entity == null ? null : entity.decode(SubmissionRecord.class);
         return submission == null ? null : submission.copy();
     }
 
@@ -237,17 +162,11 @@ public final class HarnessProjectionEngine {
         if (page.getItems() != null) {
             for (HarnessEntityRecord entity : page.getItems()) {
                 TaskRecord decoded = entity == null ? null : entity.decode(TaskRecord.class);
-                if (decoded != null) {
-                    tasks.add(decoded);
-                }
+                if (decoded != null) tasks.add(decoded);
             }
         }
-        return CursorPage.<TaskRecord>builder()
-                .items(tasks)
-                .nextCursor(page.getNextCursor())
-                .hasMore(page.isHasMore())
-                .totalCount(page.getTotalCount())
-                .build();
+        return CursorPage.<TaskRecord>builder().items(tasks).nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore()).totalCount(page.getTotalCount()).build();
     }
 
     public CursorPage<TaskRecord> listTasksPage(String scopeKey,
@@ -258,264 +177,122 @@ public final class HarnessProjectionEngine {
         if (normalizedScope == null) {
             return listTasksPage(status, cursor, limit);
         }
-        if (store instanceof HarnessIncrementalStore) {
-            String statusFilter = status == null ? null : status.name();
-            CursorPage<HarnessEntityRecord> page = ((HarnessIncrementalStore) store)
-                    .listEntitiesPage(HarnessEntityIndex.TYPE_TASK, normalizedScope, statusFilter, cursor, limit);
-            List<TaskRecord> tasks = new ArrayList<TaskRecord>(page.size());
-            if (page.getItems() != null) {
-                for (HarnessEntityRecord item : page.getItems()) {
-                    TaskRecord decoded = item == null ? null : item.decode(TaskRecord.class);
-                    if (decoded != null) {
-                        tasks.add(decoded);
-                    }
-                }
-            }
-            return CursorPage.<TaskRecord>builder()
-                    .items(tasks)
-                    .nextCursor(page.getNextCursor())
-                    .hasMore(page.isHasMore())
-                    .totalCount(page.getTotalCount())
-                    .build();
-        }
-        List<HarnessEntityRecord> matching = new ArrayList<HarnessEntityRecord>();
-        HarnessState state = getState();
-        String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
-                ? "default" : state.getHarnessId().trim();
-        for (TaskRecord task : state.getTasks().values()) {
-            if (task == null || !HarnessSupport.visibleScope(task.getScopeKey(), normalizedScope)) {
-                continue;
-            }
-            if (status != null && !status.equals(task.getStatus())) {
-                continue;
-            }
-            matching.add(toEntityRecord(harnessId, "TASK", task.getTaskId(), task.getVersion(),
-                    task.getStatus() == null ? null : task.getStatus().name(),
-                    task.getUpdatedAtEpochMs(), task));
-        }
-        CursorPage<HarnessEntityRecord> page = paginateEntities(matching, "TASK",
-                status == null ? null : status.name(), cursor, limit);
+        String statusFilter = status == null ? null : status.name();
+        CursorPage<HarnessEntityRecord> page = HarnessIncrementalAccess.of(store)
+                .listEntitiesPage(HarnessEntityIndex.TYPE_TASK, normalizedScope, statusFilter, cursor, limit);
         List<TaskRecord> tasks = new ArrayList<TaskRecord>(page.size());
-        for (HarnessEntityRecord item : page.getItems()) {
-            TaskRecord decoded = item.decode(TaskRecord.class);
-            if (decoded != null) {
-                tasks.add(decoded);
+        if (page.getItems() != null) {
+            for (HarnessEntityRecord item : page.getItems()) {
+                TaskRecord decoded = item == null ? null : item.decode(TaskRecord.class);
+                if (decoded != null) tasks.add(decoded);
             }
         }
-        return CursorPage.<TaskRecord>builder()
-                .items(tasks)
-                .nextCursor(page.getNextCursor())
-                .hasMore(page.isHasMore())
-                .totalCount(page.getTotalCount())
-                .build();
+        return CursorPage.<TaskRecord>builder().items(tasks).nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore()).totalCount(page.getTotalCount()).build();
     }
 
     public List<TaskRecord> listRunnableTasks(final String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<List<TaskRecord>>() {
-                        @Override
-                        public List<TaskRecord> execute(HarnessIncrementalStore.ReadContext ctx) {
-                            List<TaskRecord> result = new ArrayList<TaskRecord>();
-                            List<HarnessEntityRecord> candidates = new ArrayList<HarnessEntityRecord>();
-                            candidates.addAll(ctx.listEntitiesByType(
-                                    HarnessEntityIndex.TYPE_TASK, scopeKey, TaskStatus.PLANNED.name()));
-                            candidates.addAll(ctx.listEntitiesByType(
-                                    HarnessEntityIndex.TYPE_TASK, scopeKey, TaskStatus.ACTIVE.name()));
-                            for (HarnessEntityRecord row : candidates) {
-                                TaskRecord task = row == null ? null : row.decode(TaskRecord.class);
-                                if (task == null || !isRunnableStatus(task.getStatus())
-                                        || !HarnessSupport.visibleScope(task.getScopeKey(), scopeKey)
-                                        || !dependenciesSatisfied(ctx, task.getTaskId())
-                                        || hasOutstandingExecution(ctx, task.getTaskId(), null)) {
-                                    continue;
-                                }
-                                result.add(task.copy());
-                            }
-                            return result;
-                        }
-                    });
-        }
-        HarnessState state = getState();
-        List<TaskRecord> result = new ArrayList<TaskRecord>();
-        for (TaskRecord task : state.getTasks().values()) {
-            if (task == null || !isRunnableStatus(task.getStatus())
-                    || !HarnessSupport.visibleScope(task.getScopeKey(), scopeKey)
-                    || !dependenciesSatisfied(state, task.getTaskId())
-                    || hasOutstandingExecution(state, task.getTaskId())) {
-                continue;
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            List<TaskRecord> result = new ArrayList<TaskRecord>();
+            List<HarnessEntityRecord> candidates = new ArrayList<HarnessEntityRecord>();
+            candidates.addAll(ctx.listEntitiesByType(HarnessEntityIndex.TYPE_TASK, scopeKey, TaskStatus.PLANNED.name()));
+            candidates.addAll(ctx.listEntitiesByType(HarnessEntityIndex.TYPE_TASK, scopeKey, TaskStatus.ACTIVE.name()));
+            for (HarnessEntityRecord row : candidates) {
+                TaskRecord task = row == null ? null : row.decode(TaskRecord.class);
+                if (task == null || !isRunnableStatus(task.getStatus())
+                        || !HarnessSupport.visibleScope(task.getScopeKey(), scopeKey)
+                        || !dependenciesSatisfied(ctx, task.getTaskId())
+                        || hasOutstandingExecution(ctx, task.getTaskId(), null)) {
+                    continue;
+                }
+                result.add(task.copy());
             }
-            result.add(task.copy());
-        }
-        return result;
+            return result;
+        });
     }
 
     public ExecutionRecord getExecution(String executionId) {
-        if (store instanceof HarnessIncrementalStore) {
-            String id = HarnessSupport.trimToNull(executionId);
-            if (id == null) {
-                return null;
-            }
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_EXECUTION, id);
-            ExecutionRecord execution = entity == null ? null : entity.decode(ExecutionRecord.class);
-            return execution == null ? null : execution.copy();
-        }
-        ExecutionRecord execution = getState().getExecutions().get(executionId);
+        String id = HarnessSupport.trimToNull(executionId);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_EXECUTION, id);
+        ExecutionRecord execution = entity == null ? null : entity.decode(ExecutionRecord.class);
         return execution == null ? null : execution.copy();
     }
 
     public List<ExecutionRecord> listExecutions() {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, null);
-            List<ExecutionRecord> result = new ArrayList<ExecutionRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                ExecutionRecord execution = row == null ? null : row.decode(ExecutionRecord.class);
-                if (execution != null) {
-                    result.add(execution.copy());
-                }
-            }
-            return result;
-        }
-        List<ExecutionRecord> result = new ArrayList<ExecutionRecord>();
-        for (ExecutionRecord execution : getState().getExecutions().values()) {
-            if (execution != null) {
-                result.add(execution.copy());
-            }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_EXECUTION, null, null);
+        List<ExecutionRecord> result = new ArrayList<ExecutionRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            ExecutionRecord execution = row == null ? null : row.decode(ExecutionRecord.class);
+            if (execution != null) result.add(execution.copy());
         }
         return result;
     }
 
     public WaitRecord getWait(String waitId) {
-        if (store instanceof HarnessIncrementalStore) {
-            String id = HarnessSupport.trimToNull(waitId);
-            if (id == null) {
-                return null;
-            }
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store).getEntity(HarnessEntityIndex.TYPE_WAIT, id);
-            WaitRecord wait = entity == null ? null : entity.decode(WaitRecord.class);
-            return wait == null ? null : wait.copy();
-        }
-        WaitRecord wait = getState().getWaits().get(waitId);
+        String id = HarnessSupport.trimToNull(waitId);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_WAIT, id);
+        WaitRecord wait = entity == null ? null : entity.decode(WaitRecord.class);
         return wait == null ? null : wait.copy();
     }
 
     public List<WaitRecord> listOpenWaits(String executionId) {
         final String id = HarnessSupport.trimToNull(executionId);
-        if (id == null) {
-            return Collections.emptyList();
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<List<WaitRecord>>() {
-                        @Override
-                        public List<WaitRecord> execute(HarnessIncrementalStore.ReadContext ctx) {
-                            List<WaitRecord> result = new ArrayList<WaitRecord>();
-                            for (WaitRecord wait : openWaits(ctx, id)) {
-                                result.add(wait.copy());
-                            }
-                            return result;
-                        }
-                    });
-        }
-        List<WaitRecord> result = new ArrayList<WaitRecord>();
-        for (WaitRecord wait : openWaits(getState(), id)) {
-            result.add(wait.copy());
-        }
-        return result;
+        if (id == null) return Collections.emptyList();
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            List<WaitRecord> result = new ArrayList<WaitRecord>();
+            for (WaitRecord wait : openWaits(ctx, id)) {
+                result.add(wait.copy());
+            }
+            return result;
+        });
     }
 
     public List<WaitRecord> listOpenWaitsInScope(final String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<List<WaitRecord>>() {
-                        @Override
-                        public List<WaitRecord> execute(HarnessIncrementalStore.ReadContext ctx) {
-                            List<WaitRecord> result = new ArrayList<WaitRecord>();
-                            for (HarnessEntityRecord row : ctx.listEntitiesByType(
-                                    HarnessEntityIndex.TYPE_WAIT, null, WaitStatus.OPEN.name())) {
-                                WaitRecord wait = row == null ? null : row.decode(WaitRecord.class);
-                                if (wait == null || !WaitStatus.OPEN.equals(wait.getStatus())) {
-                                    continue;
-                                }
-                                ExecutionRecord execution = wait.getExecutionId() == null ? null
-                                        : ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION,
-                                                wait.getExecutionId(), ExecutionRecord.class);
-                                if (execution != null && HarnessSupport.visibleScope(execution.getScopeKey(), scopeKey)) {
-                                    result.add(wait.copy());
-                                }
-                            }
-                            return result;
-                        }
-                    });
-        }
-        HarnessState state = getState();
-        List<WaitRecord> result = new ArrayList<WaitRecord>();
-        for (WaitRecord wait : state.getWaits().values()) {
-            ExecutionRecord execution = wait == null ? null : state.getExecutions().get(wait.getExecutionId());
-            if (wait != null && WaitStatus.OPEN.equals(wait.getStatus())
-                    && execution != null && HarnessSupport.visibleScope(execution.getScopeKey(), scopeKey)) {
-                result.add(wait.copy());
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            List<WaitRecord> result = new ArrayList<WaitRecord>();
+            for (HarnessEntityRecord row : ctx.listEntitiesByType(
+                    HarnessEntityIndex.TYPE_WAIT, null, WaitStatus.OPEN.name())) {
+                WaitRecord wait = row == null ? null : row.decode(WaitRecord.class);
+                if (wait == null || !WaitStatus.OPEN.equals(wait.getStatus())) continue;
+                ExecutionRecord execution = wait.getExecutionId() == null ? null
+                        : ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION, wait.getExecutionId(), ExecutionRecord.class);
+                if (execution != null && HarnessSupport.visibleScope(execution.getScopeKey(), scopeKey)) {
+                    result.add(wait.copy());
+                }
             }
-        }
-        return result;
+            return result;
+        });
     }
 
     public AgentSessionSnapshot getSessionSnapshot(String sessionId) {
         String id = HarnessSupport.trimToNull(sessionId);
-        if (id == null) {
-            return null;
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_SESSION, id);
-            AgentSessionSnapshot snapshot = entity == null ? null : entity.decode(AgentSessionSnapshot.class);
-            return snapshot == null ? null : HarnessJson.copy(snapshot, AgentSessionSnapshot.class);
-        }
-        AgentSessionSnapshot snapshot = getState().getSessions().get(id);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_SESSION, id);
+        AgentSessionSnapshot snapshot = entity == null ? null : entity.decode(AgentSessionSnapshot.class);
         return snapshot == null ? null : HarnessJson.copy(snapshot, AgentSessionSnapshot.class);
     }
 
     public CheckpointRecord getCheckpoint(String checkpointId) {
         String id = HarnessSupport.trimToNull(checkpointId);
-        if (id == null) {
-            return null;
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_CHECKPOINT, id);
-            CheckpointRecord checkpoint = entity == null ? null : entity.decode(CheckpointRecord.class);
-            return checkpoint == null ? null : checkpoint.copy();
-        }
-        CheckpointRecord checkpoint = getState().getCheckpoints().get(id);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store).getEntity(HarnessEntityIndex.TYPE_CHECKPOINT, id);
+        CheckpointRecord checkpoint = entity == null ? null : entity.decode(CheckpointRecord.class);
         return checkpoint == null ? null : checkpoint.copy();
     }
 
     public WakeupRecord getLatestWakeup(String executionId) {
         String id = HarnessSupport.trimToNull(executionId);
-        if (id == null) {
-            return null;
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            WakeupRecord latest = null;
-            for (HarnessEntityRecord row : ((HarnessIncrementalStore) store)
-                    .listEntitiesByExecution(HarnessEntityIndex.TYPE_WAKEUP, id)) {
-                WakeupRecord wakeup = row == null ? null : row.decode(WakeupRecord.class);
-                if (wakeup != null && id.equals(wakeup.getExecutionId())) {
-                    if (latest == null || wakeup.getDeliveredAtEpochMs() > latest.getDeliveredAtEpochMs()) {
-                        latest = wakeup;
-                    }
-                }
-            }
-            return latest == null ? null : latest.copy();
-        }
+        if (id == null) return null;
         WakeupRecord latest = null;
-        for (WakeupRecord wakeup : getState().getWakeups().values()) {
-            if (wakeup == null || !id.equals(wakeup.getExecutionId())) {
-                continue;
-            }
-            if (latest == null || wakeup.getDeliveredAtEpochMs() > latest.getDeliveredAtEpochMs()) {
+        for (HarnessEntityRecord row : HarnessIncrementalAccess.of(store)
+                .listEntitiesByExecution(HarnessEntityIndex.TYPE_WAKEUP, id)) {
+            WakeupRecord wakeup = row == null ? null : row.decode(WakeupRecord.class);
+            if (wakeup != null && id.equals(wakeup.getExecutionId())
+                    && (latest == null || wakeup.getDeliveredAtEpochMs() > latest.getDeliveredAtEpochMs())) {
                 latest = wakeup;
             }
         }
@@ -523,101 +300,51 @@ public final class HarnessProjectionEngine {
     }
 
     public List<FactRecord> listFactsInScope(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_FACT, scopeKey, null);
-            List<FactRecord> result = new ArrayList<FactRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                FactRecord fact = row == null ? null : row.decode(FactRecord.class);
-                if (fact != null && HarnessSupport.visibleScope(fact.getScopeKey(), scopeKey)) {
-                    result.add(fact.copy());
-                }
-            }
-            return result;
-        }
-        List<FactRecord> result = new ArrayList<FactRecord>();
-        for (FactRecord fact : getState().getFacts().values()) {
-            if (fact != null && HarnessSupport.visibleScope(fact.getScopeKey(), scopeKey)) {
-                result.add(fact.copy());
-            }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_FACT, scopeKey, null);
+        List<FactRecord> result = new ArrayList<FactRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            FactRecord fact = row == null ? null : row.decode(FactRecord.class);
+            if (fact != null && HarnessSupport.visibleScope(fact.getScopeKey(), scopeKey)) result.add(fact.copy());
         }
         return result;
     }
 
     public List<DecisionRecord> listDecisionsInScope(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_DECISION, scopeKey, null);
-            List<DecisionRecord> result = new ArrayList<DecisionRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                DecisionRecord decision = row == null ? null : row.decode(DecisionRecord.class);
-                if (decision != null && HarnessSupport.visibleScope(decision.getScopeKey(), scopeKey)) {
-                    result.add(decision.copy());
-                }
-            }
-            return result;
-        }
-        List<DecisionRecord> result = new ArrayList<DecisionRecord>();
-        for (DecisionRecord decision : getState().getDecisions().values()) {
-            if (decision != null && HarnessSupport.visibleScope(decision.getScopeKey(), scopeKey)) {
-                result.add(decision.copy());
-            }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_DECISION, scopeKey, null);
+        List<DecisionRecord> result = new ArrayList<DecisionRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            DecisionRecord decision = row == null ? null : row.decode(DecisionRecord.class);
+            if (decision != null && HarnessSupport.visibleScope(decision.getScopeKey(), scopeKey)) result.add(decision.copy());
         }
         return result;
     }
 
     public List<EvidenceRecord> listEvidenceInScope(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_EVIDENCE, scopeKey, null);
-            List<EvidenceRecord> result = new ArrayList<EvidenceRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                EvidenceRecord item = row == null ? null : row.decode(EvidenceRecord.class);
-                if (item != null && HarnessSupport.visibleScope(item.getScopeKey(), scopeKey)) {
-                    result.add(item.copy());
-                }
-            }
-            return result;
-        }
-        List<EvidenceRecord> result = new ArrayList<EvidenceRecord>();
-        for (EvidenceRecord item : getState().getEvidence().values()) {
-            if (item != null && HarnessSupport.visibleScope(item.getScopeKey(), scopeKey)) {
-                result.add(item.copy());
-            }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_EVIDENCE, scopeKey, null);
+        List<EvidenceRecord> result = new ArrayList<EvidenceRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            EvidenceRecord item = row == null ? null : row.decode(EvidenceRecord.class);
+            if (item != null && HarnessSupport.visibleScope(item.getScopeKey(), scopeKey)) result.add(item.copy());
         }
         return result;
     }
 
     public List<RelationRecord> listRelationsInScope(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<RelationRecord> rows = ((HarnessIncrementalStore) store).listRelations(scopeKey);
-            List<RelationRecord> result = new ArrayList<RelationRecord>(rows.size());
-            for (RelationRecord relation : rows) {
-                if (relation != null && visibleRelationScope(relation, scopeKey)) {
-                    result.add(relation.copy());
-                }
-            }
-            return result;
-        }
-        List<RelationRecord> result = new ArrayList<RelationRecord>();
-        for (RelationRecord relation : getState().getRelations().values()) {
-            if (relation != null && visibleRelationScope(relation, scopeKey)) {
-                result.add(relation.copy());
-            }
+        List<RelationRecord> rows = HarnessIncrementalAccess.of(store).listRelations(scopeKey);
+        List<RelationRecord> result = new ArrayList<RelationRecord>(rows.size());
+        for (RelationRecord relation : rows) {
+            if (relation != null && visibleRelationScope(relation, scopeKey)) result.add(relation.copy());
         }
         return result;
     }
 
     public RelationRecord getRelation(String relationId) {
-        if (store instanceof HarnessIncrementalStore) {
-            String id = HarnessSupport.trimToNull(relationId);
-            if (id == null) {
-                return null;
-            }
-            RelationRecord relation = ((HarnessIncrementalStore) store).getRelation(id);
-            return relation == null ? null : relation.copy();
-        }
-        RelationRecord relation = getState().getRelations().get(relationId);
+        String id = HarnessSupport.trimToNull(relationId);
+        if (id == null) return null;
+        RelationRecord relation = HarnessIncrementalAccess.of(store).getRelation(id);
         return relation == null ? null : relation.copy();
     }
 
@@ -627,87 +354,49 @@ public final class HarnessProjectionEngine {
     }
 
     public ToolInvocationRecord getToolInvocation(String invocationId) {
-        if (store instanceof HarnessIncrementalStore) {
-            String id = HarnessSupport.trimToNull(invocationId);
-            if (id == null) {
-                return null;
-            }
-            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
-                    .getEntity(HarnessEntityIndex.TYPE_TOOL_INVOCATION, id);
-            ToolInvocationRecord invocation = entity == null ? null : entity.decode(ToolInvocationRecord.class);
-            return invocation == null ? null : invocation.copy();
-        }
-        ToolInvocationRecord invocation = getState().getToolInvocations().get(invocationId);
+        String id = HarnessSupport.trimToNull(invocationId);
+        if (id == null) return null;
+        HarnessEntityRecord entity = HarnessIncrementalAccess.of(store)
+                .getEntity(HarnessEntityIndex.TYPE_TOOL_INVOCATION, id);
+        ToolInvocationRecord invocation = entity == null ? null : entity.decode(ToolInvocationRecord.class);
         return invocation == null ? null : invocation.copy();
     }
 
     public ToolInvocationRecord getToolInvocationInScope(String invocationId, String scopeKey) {
         ToolInvocationRecord invocation = getToolInvocation(invocationId);
-        return invocation != null && HarnessSupport.visibleScope(invocation.getScopeKey(), scopeKey)
-                ? invocation : null;
+        return invocation != null && HarnessSupport.visibleScope(invocation.getScopeKey(), scopeKey) ? invocation : null;
     }
 
     public List<ToolInvocationRecord> listToolInvocationsInScope(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_TOOL_INVOCATION, scopeKey, null);
-            List<ToolInvocationRecord> result = new ArrayList<ToolInvocationRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                ToolInvocationRecord invocation = row == null ? null : row.decode(ToolInvocationRecord.class);
-                if (invocation != null && HarnessSupport.visibleScope(invocation.getScopeKey(), scopeKey)) {
-                    result.add(invocation.copy());
-                }
-            }
-            return result;
-        }
-        List<ToolInvocationRecord> result = new ArrayList<ToolInvocationRecord>();
-        for (ToolInvocationRecord invocation : getState().getToolInvocations().values()) {
-            if (invocation != null && HarnessSupport.visibleScope(invocation.getScopeKey(), scopeKey)) {
-                result.add(invocation.copy());
-            }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_TOOL_INVOCATION, scopeKey, null);
+        List<ToolInvocationRecord> result = new ArrayList<ToolInvocationRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            ToolInvocationRecord invocation = row == null ? null : row.decode(ToolInvocationRecord.class);
+            if (invocation != null && HarnessSupport.visibleScope(invocation.getScopeKey(), scopeKey)) result.add(invocation.copy());
         }
         return result;
     }
 
     public List<HarnessRule> listLearnedRulesInScope(String scopeKey) {
-        if (store instanceof HarnessIncrementalStore) {
-            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
-                    .listEntitiesByType(HarnessEntityIndex.TYPE_RULE, scopeKey, null);
-            List<HarnessRule> result = new ArrayList<HarnessRule>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                HarnessRule rule = row == null ? null : row.decode(HarnessRule.class);
-                if (rule != null && HarnessSupport.visibleScope(rule.getScopeKey(), scopeKey)) {
-                    result.add(rule.copy());
-                }
-            }
-            return result;
-        }
-        List<HarnessRule> result = new ArrayList<HarnessRule>();
-        for (HarnessRule rule : getState().getLearnedRules().values()) {
-            if (rule != null && HarnessSupport.visibleScope(rule.getScopeKey(), scopeKey)) {
-                result.add(rule.copy());
-            }
+        List<HarnessEntityRecord> rows = HarnessIncrementalAccess.of(store)
+                .listEntitiesByType(HarnessEntityIndex.TYPE_RULE, scopeKey, null);
+        List<HarnessRule> result = new ArrayList<HarnessRule>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            HarnessRule rule = row == null ? null : row.decode(HarnessRule.class);
+            if (rule != null && HarnessSupport.visibleScope(rule.getScopeKey(), scopeKey)) result.add(rule.copy());
         }
         return result;
     }
 
     public List<AcceptanceRecord> listAcceptances(String executionId) {
-        if (store instanceof HarnessIncrementalStore) {
-            HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
-            List<HarnessEntityRecord> rows = executionId == null
-                    ? inc.listEntitiesByType(HarnessEntityIndex.TYPE_ACCEPTANCE, null, null)
-                    : inc.listEntitiesByExecution(HarnessEntityIndex.TYPE_ACCEPTANCE, executionId);
-            List<AcceptanceRecord> result = new ArrayList<AcceptanceRecord>(rows.size());
-            for (HarnessEntityRecord row : rows) {
-                AcceptanceRecord record = row == null ? null : row.decode(AcceptanceRecord.class);
-                if (record != null && (executionId == null || HarnessSupport.safeEquals(executionId, record.getExecutionId()))) {
-                    result.add(record.copy());
-                }
-            }
-            return result;
-        }
-        List<AcceptanceRecord> result = new ArrayList<AcceptanceRecord>();
-        for (AcceptanceRecord record : getState().getAcceptances().values()) {
+        HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
+        List<HarnessEntityRecord> rows = executionId == null
+                ? inc.listEntitiesByType(HarnessEntityIndex.TYPE_ACCEPTANCE, null, null)
+                : inc.listEntitiesByExecution(HarnessEntityIndex.TYPE_ACCEPTANCE, executionId);
+        List<AcceptanceRecord> result = new ArrayList<AcceptanceRecord>(rows.size());
+        for (HarnessEntityRecord row : rows) {
+            AcceptanceRecord record = row == null ? null : row.decode(AcceptanceRecord.class);
             if (record != null && (executionId == null || HarnessSupport.safeEquals(executionId, record.getExecutionId()))) {
                 result.add(record.copy());
             }
@@ -717,88 +406,60 @@ public final class HarnessProjectionEngine {
 
     public List<ExecutionRecord> listExecutionLineage(String executionId) {
         String currentId = HarnessSupport.requireText(executionId, "execution id");
-        return executionLineage(getState(), currentId);
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> executionLineage(ctx, currentId));
     }
 
     public List<AcceptanceRecord> listAcceptanceLineage(String executionId) {
-        HarnessState state = getState();
-        return acceptanceLineage(state, executionLineage(state,
-                HarnessSupport.requireText(executionId, "execution id")));
+        String currentId = HarnessSupport.requireText(executionId, "execution id");
+        return HarnessIncrementalAccess.of(store)
+                .inReadTransaction(ctx -> acceptanceLineage(ctx, executionLineage(ctx, currentId)));
     }
 
     public HarnessLineageSummary summarizeLineage(String executionId) {
-        HarnessState state = getState();
-        List<ExecutionRecord> executions = executionLineage(state,
-                HarnessSupport.requireText(executionId, "execution id"));
-        List<AcceptanceRecord> acceptances = acceptanceLineage(state, executions);
-        AcceptanceRecord finalAcceptance = acceptances.isEmpty() ? null : acceptances.get(acceptances.size() - 1);
-        HarnessAcceptanceStatus finalStatus = finalAcceptance == null ? null : finalAcceptance.getStatus();
-        ExecutionRecord targetExecution = executions.get(executions.size() - 1);
-        TaskRecord task = targetExecution.getTaskId() == null ? null : state.getTasks().get(targetExecution.getTaskId());
-        SubmissionRecord submission = latestSubmissionForExecution(state, targetExecution.getExecutionId());
-        Set<String> required = effectiveRequiredChecks(state, task, submission);
-        Map<String, AcceptanceRecord> latestByCheck = latestAcceptanceByCheck(acceptances, submission);
-        Set<String> missing = new LinkedHashSet<String>(required);
-        missing.removeAll(latestByCheck.keySet());
-        HarnessAcceptanceStatus aggregate = aggregateAcceptanceStatus(required, latestByCheck, missing);
-        boolean requiredPassed = required.isEmpty()
-                ? HarnessAcceptanceStatus.PASS == finalStatus : HarnessAcceptanceStatus.PASS == aggregate;
-        return new HarnessLineageSummary(executions, acceptances, Math.max(0, executions.size() - 1), finalStatus,
-                aggregate, requiredPassed, latestByCheck, required, missing, requiredPassed);
+        String currentId = HarnessSupport.requireText(executionId, "execution id");
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            List<ExecutionRecord> executions = executionLineage(ctx, currentId);
+            List<AcceptanceRecord> acceptances = acceptanceLineage(ctx, executions);
+            AcceptanceRecord finalAcceptance = acceptances.isEmpty() ? null : acceptances.get(acceptances.size() - 1);
+            HarnessAcceptanceStatus finalStatus = finalAcceptance == null ? null : finalAcceptance.getStatus();
+            ExecutionRecord targetExecution = executions.get(executions.size() - 1);
+            TaskRecord task = targetExecution.getTaskId() == null ? null
+                    : ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, targetExecution.getTaskId(), TaskRecord.class);
+            SubmissionRecord submission = latestSubmissionForExecution(ctx, targetExecution.getExecutionId());
+            Set<String> required = effectiveRequiredChecks(ctx, task, submission);
+            Map<String, AcceptanceRecord> latestByCheck = latestAcceptanceByCheck(acceptances, submission);
+            Set<String> missing = new LinkedHashSet<String>(required);
+            missing.removeAll(latestByCheck.keySet());
+            HarnessAcceptanceStatus aggregate = aggregateAcceptanceStatus(required, latestByCheck, missing);
+            boolean requiredPassed = required.isEmpty()
+                    ? HarnessAcceptanceStatus.PASS == finalStatus : HarnessAcceptanceStatus.PASS == aggregate;
+            return new HarnessLineageSummary(executions, acceptances, Math.max(0, executions.size() - 1), finalStatus,
+                    aggregate, requiredPassed, latestByCheck, required, missing, requiredPassed);
+        });
     }
 
     boolean hasLearnedToolRule(final String executionId, final String toolName, final RuleKind kind) {
         final String tool = HarnessSupport.trimToNull(toolName);
         final String execId = HarnessSupport.trimToNull(executionId);
-        if (tool == null || execId == null) {
-            return false;
-        }
-        if (store instanceof HarnessIncrementalStore) {
-            return ((HarnessIncrementalStore) store).inReadTransaction(
-                    new HarnessIncrementalStore.ReadTransactionAction<Boolean>() {
-                        @Override
-                        public Boolean execute(HarnessIncrementalStore.ReadContext ctx) {
-                            ExecutionRecord execution = ctx.getEntityAs(
-                                    HarnessEntityIndex.TYPE_EXECUTION, execId, ExecutionRecord.class);
-                            if (execution == null) {
-                                return Boolean.FALSE;
-                            }
-                            TaskRecord task = execution.getTaskId() == null ? null
-                                    : ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, execution.getTaskId(), TaskRecord.class);
-                            String scope = execution.getScopeKey();
-                            for (HarnessEntityRecord row : ctx.listEntitiesByType(
-                                    HarnessEntityIndex.TYPE_RULE, scope, "ENABLED")) {
-                                HarnessRule rule = row == null ? null : row.decode(HarnessRule.class);
-                                if (rule != null && rule.isEnabled() && rule.getKind() == kind
-                                        && tool.equals(rule.getPayload())
-                                        && HarnessSupport.safeEquals(HarnessSupport.normalizeScope(rule.getScopeKey()),
-                                                HarnessSupport.normalizeScope(scope))
-                                        && rule.appliesTo(task)) {
-                                    return Boolean.TRUE;
-                                }
-                            }
-                            return Boolean.FALSE;
-                        }
-                    }).booleanValue();
-        }
-        HarnessState state = getState();
-        ExecutionRecord execution = state.getExecutions().get(execId);
-        if (execution == null) {
-            return false;
-        }
-        TaskRecord task = execution.getTaskId() == null
-                ? null : state.getTasks().get(execution.getTaskId());
-        String scope = execution.getScopeKey();
-        for (HarnessRule rule : state.getLearnedRules().values()) {
-            if (rule != null && rule.isEnabled() && rule.getKind() == kind
-                    && tool.equals(rule.getPayload())
-                    && HarnessSupport.safeEquals(HarnessSupport.normalizeScope(rule.getScopeKey()),
-                    HarnessSupport.normalizeScope(scope))
-                    && rule.appliesTo(task)) {
-                return true;
+        if (tool == null || execId == null) return false;
+        return HarnessIncrementalAccess.of(store).inReadTransaction(ctx -> {
+            ExecutionRecord execution = ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION, execId, ExecutionRecord.class);
+            if (execution == null) return Boolean.FALSE;
+            TaskRecord task = execution.getTaskId() == null ? null
+                    : ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, execution.getTaskId(), TaskRecord.class);
+            String scope = execution.getScopeKey();
+            for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_RULE, scope, "ENABLED")) {
+                HarnessRule rule = row == null ? null : row.decode(HarnessRule.class);
+                if (rule != null && rule.isEnabled() && rule.getKind() == kind
+                        && tool.equals(rule.getPayload())
+                        && HarnessSupport.safeEquals(HarnessSupport.normalizeScope(rule.getScopeKey()),
+                                HarnessSupport.normalizeScope(scope))
+                        && rule.appliesTo(task)) {
+                    return Boolean.TRUE;
+                }
             }
-        }
-        return false;
+            return Boolean.FALSE;
+        }).booleanValue();
     }
 
     static List<WaitRecord> openWaits(HarnessIncrementalStore.ReadContext ctx, String executionId) {
@@ -2012,12 +1673,12 @@ public final class HarnessProjectionEngine {
         return false;
     }
 
-    private List<ExecutionRecord> executionLineage(HarnessState state, String executionId) {
+    private List<ExecutionRecord> executionLineage(HarnessIncrementalStore.ReadContext ctx, String executionId) {
         String currentId = HarnessSupport.requireText(executionId, "execution id");
         List<ExecutionRecord> reverse = new ArrayList<ExecutionRecord>();
         Set<String> seen = new HashSet<String>();
         while (currentId != null && seen.add(currentId)) {
-            ExecutionRecord current = state.getExecutions().get(currentId);
+            ExecutionRecord current = ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION, currentId, ExecutionRecord.class);
             if (current == null) {
                 throw new HarnessValidationException("execution not found: " + currentId);
             }
@@ -2028,34 +1689,32 @@ public final class HarnessProjectionEngine {
         return reverse;
     }
 
-    private List<AcceptanceRecord> acceptanceLineage(HarnessState state,
+    private List<AcceptanceRecord> acceptanceLineage(HarnessIncrementalStore.ReadContext ctx,
                                                      List<ExecutionRecord> executions) {
         List<AcceptanceRecord> result = new ArrayList<AcceptanceRecord>();
         for (ExecutionRecord execution : executions) {
-            for (AcceptanceRecord acceptance : state.getAcceptances().values()) {
+            for (HarnessEntityRecord row : ctx.listEntitiesByExecution(
+                    HarnessEntityIndex.TYPE_ACCEPTANCE, execution.getExecutionId())) {
+                AcceptanceRecord acceptance = row == null ? null : row.decode(AcceptanceRecord.class);
                 if (acceptance != null
                         && HarnessSupport.safeEquals(execution.getExecutionId(), acceptance.getExecutionId())) {
                     result.add(acceptance.copy());
                 }
             }
         }
-        Collections.sort(result, new Comparator<AcceptanceRecord>() {
-            @Override
-            public int compare(AcceptanceRecord left, AcceptanceRecord right) {
-                int byTime = Long.compare(left.getEvaluatedAtEpochMs(), right.getEvaluatedAtEpochMs());
-                return byTime != 0 ? byTime : String.valueOf(left.getAcceptanceId())
-                        .compareTo(String.valueOf(right.getAcceptanceId()));
-            }
+        Collections.sort(result, (left, right) -> {
+            int byTime = Long.compare(left.getEvaluatedAtEpochMs(), right.getEvaluatedAtEpochMs());
+            return byTime != 0 ? byTime : String.valueOf(left.getAcceptanceId())
+                    .compareTo(String.valueOf(right.getAcceptanceId()));
         });
         return result;
     }
 
-    private SubmissionRecord latestSubmissionForExecution(HarnessState state, String executionId) {
+    private SubmissionRecord latestSubmissionForExecution(HarnessIncrementalStore.ReadContext ctx, String executionId) {
         SubmissionRecord latest = null;
-        for (SubmissionRecord candidate : state.getSubmissions().values()) {
-            if (candidate == null || !HarnessSupport.safeEquals(executionId, candidate.getExecutionId())) {
-                continue;
-            }
+        for (HarnessEntityRecord row : ctx.listEntitiesByExecution(HarnessEntityIndex.TYPE_SUBMISSION, executionId)) {
+            SubmissionRecord candidate = row == null ? null : row.decode(SubmissionRecord.class);
+            if (candidate == null || !HarnessSupport.safeEquals(executionId, candidate.getExecutionId())) continue;
             if (latest == null || candidate.getCreatedAtEpochMs() > latest.getCreatedAtEpochMs()
                     || (candidate.getCreatedAtEpochMs() == latest.getCreatedAtEpochMs()
                     && String.valueOf(candidate.getSubmissionId())
