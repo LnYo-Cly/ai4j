@@ -144,10 +144,12 @@ final class DaemonPeerAndAuditRoutes {
         }
         if (PATH_AUDIT_CERTIFICATE.equals(path)) {
             if (!"POST".equals(method)) return DaemonNativeHaRoutes.methodNotAllowed(method, path);
+            DaemonNativeHaRoutes.requireOwner(authCtx, path);
             return handleIssueCertificate(body, authCtx, controlPlane, gateway);
         }
         if (PATH_AUDIT_EXPORT.equals(path)) {
             if (!"POST".equals(method)) return DaemonNativeHaRoutes.methodNotAllowed(method, path);
+            DaemonNativeHaRoutes.requireOwner(authCtx, path);
             return handleAuditExport(body, authCtx, controlPlane, gateway);
         }
         return DaemonNativeHaRoutes.error(404, "Not Found", "ROUTE_NOT_FOUND",

@@ -20,8 +20,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.Properties;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -166,6 +170,57 @@ public class DaemonNativeHaRoutesHttpTest {
             assertEquals("rti-local-1", regJson.path("instance").path("instanceId").asText());
             assertEquals("READY", regJson.path("instance").path("status").asText());
 
+            // Wire-JSON key contract assertions for /harness/projections/workers, /harness/projections/fleet, and /harness/attention
+            ObjectNode workersPopulated = CliJson.parseObject(assertOk(request(
+                    "GET", baseUrl + "/harness/projections/workers", ownerToken, null)));
+            assertTrue(workersPopulated.path("count").asInt() >= 1);
+            ObjectNode workerWire = null;
+            for (JsonNode candidate : workersPopulated.path("workers")) {
+                if ("rti-local-1".equals(candidate.path("workerId").asText()) && candidate.isObject()) {
+                    workerWire = (ObjectNode) candidate;
+                    break;
+                }
+            }
+            assertNotNull("Expected registered runtime instance rti-local-1 in /harness/projections/workers", workerWire);
+            assertWireContractKeys("WorkerViewModel", workerWire,
+                    setOf("workerId", "instanceId", "scopeKey", "displayName", "runtimeKind", "status",
+                            "permissionMode", "isolationMode", "activeExecutions", "maxConcurrentExecutions",
+                            "lastHeartbeatEpochMs", "stale", "activeExecutionIds", "tags"),
+                    setOf("workerId", "instanceId", "nodeId", "scopeKey", "displayName", "runtimeKind", "model",
+                            "status", "permissionMode", "isolationMode", "activeExecutions", "maxConcurrentExecutions",
+                            "lastHeartbeatEpochMs", "stale", "activeExecutionIds", "tags"),
+                    setOf("activeExecutionId", "activeTaskId"));
+
+            ObjectNode fleetPopulated = CliJson.parseObject(assertOk(request(
+                    "GET", baseUrl + "/harness/projections/fleet", ownerToken, null)));
+            ObjectNode fleetWire = (ObjectNode) fleetPopulated.path("fleet");
+            assertWireContractKeys("FleetViewModel", fleetWire,
+                    setOf("totalNodes", "activeNodes", "pendingApprovalNodes", "drainingNodes", "revokedNodes",
+                            "totalRuntimeInstances", "readyRuntimeInstances", "busyRuntimeInstances",
+                            "totalCapacitySlots", "usedCapacitySlots", "projectedAtEpochMs", "workers"),
+                    setOf("scopeKey", "totalNodes", "activeNodes", "pendingApprovalNodes", "drainingNodes",
+                            "revokedNodes", "totalRuntimeInstances", "readyRuntimeInstances", "busyRuntimeInstances",
+                            "totalCapacitySlots", "usedCapacitySlots", "projectedAtEpochMs", "workers"),
+                    setOf("onlineNodes", "offlineNodes", "activeExecutions"));
+            assertEquals(1, fleetWire.path("totalRuntimeInstances").asInt());
+            assertEquals(1, fleetWire.path("readyRuntimeInstances").asInt());
+            assertTrue(fleetWire.path("totalCapacitySlots").asInt() >= 2);
+            assertTrue(fleetWire.path("workers").size() >= 1);
+
+            ObjectNode attentionSummaryWire = (ObjectNode) attentionJson.path("summary");
+            assertWireContractKeys("AttentionSummary", attentionSummaryWire,
+                    setOf("totalNeedsYouCount", "openEscalationCount", "openHumanWaitCount",
+                            "pendingConsentCount", "pendingReviewCount", "pendingHandoffCount",
+                            "blockedTaskCount", "oldestOpenWaitAgeMs", "answeredEscalationCount",
+                            "averageResponseLatencyMs", "p95ResponseLatencyMs", "computedAtEpochMs",
+                            "topUrgentItems"),
+                    setOf("scopeKey", "totalNeedsYouCount", "openEscalationCount", "openHumanWaitCount",
+                            "pendingConsentCount", "pendingReviewCount", "pendingHandoffCount",
+                            "blockedTaskCount", "oldestOpenWaitAgeMs", "answeredEscalationCount",
+                            "averageResponseLatencyMs", "p95ResponseLatencyMs", "computedAtEpochMs",
+                            "topUrgentItems"),
+                    setOf("totalNeedsYou", "openEscalations", "pendingReviews", "pendingConsents", "blockedTasks"));
+
             ObjectNode listInst = CliJson.parseObject(assertOk(request(
                     "GET", baseUrl + "/harness/runtime-instances?status=READY", ownerToken, null)));
             assertEquals(1, listInst.path("count").asInt());
@@ -226,6 +281,25 @@ public class DaemonNativeHaRoutesHttpTest {
             assertEquals("HANDOFF_PENDING", hoJson.path("packet").path("status").asText());
             assertEquals(2L, hoJson.path("packet").path("stewardshipEpoch").asLong());
             String handoffPacketId = hoJson.path("packet").path("packetId").asText();
+
+            // Verify /harness/attention emits exact AttentionSummary & NeedsYouItem wire keys for a live pending handoff
+            ObjectNode attentionPending = CliJson.parseObject(assertOk(request(
+                    "GET", baseUrl + "/harness/attention", ownerToken, null)));
+            assertEquals(1, attentionPending.path("summary").path("totalNeedsYouCount").asInt());
+            assertEquals(1, attentionPending.path("summary").path("pendingHandoffCount").asInt());
+            assertEquals(1, attentionPending.path("needsYou").size());
+            ObjectNode needsYouWire = (ObjectNode) attentionPending.path("needsYou").get(0);
+            assertWireContractKeys("NeedsYouItem", needsYouWire,
+                    setOf("itemId", "kind", "urgency", "scopeKey", "taskId", "executionId",
+                            "entityRef", "title", "reason", "recommendedAction",
+                            "waitingSinceEpochMs", "waitAgeMs"),
+                    setOf("itemId", "kind", "urgency", "scopeKey", "workId", "taskId", "executionId",
+                            "entityRef", "title", "reason", "recommendedAction",
+                            "waitingSinceEpochMs", "waitAgeMs"),
+                    setOf("severity", "summary", "entityType", "entityId", "actionHint"));
+            assertEquals("PENDING_HANDOFF", needsYouWire.path("kind").asText());
+            assertEquals("HIGH", needsYouWire.path("urgency").asText());
+            assertEquals(handoffPacketId, needsYouWire.path("entityRef").asText());
 
             // 3. Peer accept by worker2 (epoch 2 -> 3)
             ObjectNode accJson = CliJson.parseObject(assertOk(request(
@@ -435,6 +509,35 @@ public class DaemonNativeHaRoutesHttpTest {
                 Collections.<String, String>emptyMap(), new Properties(),
                 "ollama", "chat", "qwen3.5:4b", null, "http://127.0.0.1:11434/",
                 ApprovalMode.SAFE, true, false, true, daemonFile);
+    }
+
+    private static Set<String> setOf(String... items) {
+        return new LinkedHashSet<String>(Arrays.asList(items));
+    }
+
+    private static void assertWireContractKeys(String modelName,
+                                               ObjectNode actualNode,
+                                               Set<String> requiredKeys,
+                                               Set<String> allowedKeys,
+                                               Set<String> forbiddenKeys) {
+        assertNotNull(modelName + " JSON object must not be null", actualNode);
+        Set<String> actualKeys = new LinkedHashSet<String>();
+        Iterator<String> it = actualNode.fieldNames();
+        while (it.hasNext()) {
+            actualKeys.add(it.next());
+        }
+        for (String req : requiredKeys) {
+            assertTrue(modelName + " missing expected wire key '" + req + "' (actual=" + actualKeys + ")",
+                    actualKeys.contains(req));
+        }
+        for (String key : actualKeys) {
+            assertTrue(modelName + " emitted unexpected wire key '" + key + "' not in TS contract " + allowedKeys,
+                    allowedKeys.contains(key));
+        }
+        for (String bad : forbiddenKeys) {
+            assertFalse(modelName + " must not emit drifted legacy key '" + bad + "'",
+                    actualKeys.contains(bad));
+        }
     }
 
     private static String assertOk(HttpRes res) {

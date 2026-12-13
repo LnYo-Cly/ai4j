@@ -6,6 +6,7 @@ import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.BlockerExplanation;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
 import io.github.lnyocly.ai4j.harness.docsync.DocSyncGuard;
 import io.github.lnyocly.ai4j.harness.docsync.DocSyncRecord;
 import io.github.lnyocly.ai4j.harness.docsync.DocSyncService;
@@ -226,6 +227,17 @@ final class DaemonProjectionRoutes {
                     DaemonNativeHaRoutes.optStr(body, "status"),
                     DaemonNativeHaRoutes.optStr(body, "statusOverride"));
             RuntimeInstanceRecord.Status statusOverride = parseRuntimeStatus(statusRaw);
+            if (statusOverride == RuntimeInstanceRecord.Status.DEREGISTERED) {
+                if (!authCtx.isOwner()) {
+                    throw new HarnessAuthorizationException(
+                            HarnessAuthorizationException.ERROR_WORKER_PRIVILEGE_DENIED,
+                            "Forbidden: deregistering a runtime instance requires local owner credential; use POST "
+                                    + PATH_RUNTIME_INSTANCES_DEREGISTER);
+                }
+                throw new IllegalArgumentException(
+                        "Cannot set status=DEREGISTERED via heartbeat; use POST "
+                                + PATH_RUNTIME_INSTANCES_DEREGISTER);
+            }
             RuntimeInstanceRecord updated = new RuntimeInstanceRegistryService(gateway)
                     .heartbeat(instanceId, activeExecutions, statusOverride, authCtx.getActor());
             Map<String, Object> out = new LinkedHashMap<String, Object>();

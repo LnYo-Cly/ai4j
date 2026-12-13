@@ -65,7 +65,7 @@ final class DaemonNativeHaRoutes {
      * Maps Wave 3-B privileged / human-sovereign REST endpoints to canonical RBAC action names
      * enforced centrally by {@link DaemonDelegationRoutes#enforceRouteAuthorization}.
      */
-    static String resolveCanonicalAction(String method, String path) {
+    static String resolveCanonicalAction(String method, String path, ObjectNode body) {
         if (path == null || !"POST".equals(method)) {
             return null;
         }
@@ -75,8 +75,21 @@ final class DaemonNativeHaRoutes {
         if (DaemonProjectionRoutes.PATH_RUNTIME_INSTANCES_DEREGISTER.equals(path)) {
             return "harness.runtime_instances.deregister";
         }
+        if (DaemonProjectionRoutes.PATH_RUNTIME_INSTANCES_HEARTBEAT.equals(path)) {
+            String statusRaw = firstNonBlank(optStr(body, "status"), optStr(body, "statusOverride"));
+            if ("DEREGISTERED".equalsIgnoreCase(statusRaw)) {
+                return "harness.runtime_instances.deregister";
+            }
+            return null;
+        }
         if (DaemonPeerAndAuditRoutes.PATH_PEER_TAKEOVER.equals(path)) {
             return "harness.peer.takeover";
+        }
+        if (DaemonPeerAndAuditRoutes.PATH_AUDIT_EXPORT.equals(path)) {
+            return "harness.audit.export";
+        }
+        if (DaemonPeerAndAuditRoutes.PATH_AUDIT_CERTIFICATE.equals(path)) {
+            return "harness.audit.certificate";
         }
         if (DaemonDocSyncRoutes.PATH_DOCSYNC_MATERIALIZE.equals(path)) {
             return "harness.docsync.materialize";
