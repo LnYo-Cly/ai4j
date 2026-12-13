@@ -528,7 +528,7 @@ public final class AgendaQueryService {
                                 if (submission == null) {
                                     continue;
                                 }
-                                boolean needsConsent = contract.requiresContentPinnedConsent(task, submission)
+                                boolean needsConsent = FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission)
                                         || GovernanceReviewService.hasExecutionReviews(ctx, submission.getSubmissionId());
                                 if (!needsConsent) {
                                     continue;
@@ -822,7 +822,7 @@ public final class AgendaQueryService {
 
         boolean hasExecReviews = GovernanceReviewService.hasExecutionReviews(ctx, submission.getSubmissionId());
         boolean hasConsents = GovernanceReviewService.hasConsents(ctx, submission.getSubmissionId());
-        boolean consentMode = contract.requiresContentPinnedConsent(task, submission) || hasExecReviews || hasConsents;
+        boolean consentMode = FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission) || hasExecReviews || hasConsents;
         if (consentMode) {
             ContentPinnedConsentRecord consent = GovernanceReviewService.latestConsentForSubmission(ctx, submission.getSubmissionId());
             if (consent == null) {
@@ -848,14 +848,14 @@ public final class AgendaQueryService {
                             .remediationHint("Provide FindingDisposition for every finding id").build());
                 }
             }
-        } else if (contract.requiresApprovedReview(task, submission)
+        } else if (FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
                 && !GovernanceReviewService.hasApprovedLegacyReview(ctx, submission.getSubmissionId())) {
             children.add(BlockerNode.builder().code("MISSING_REVIEW").entityType("SUBMISSION")
                     .entityId(submission.getSubmissionId()).message("An approved review is required before completion")
                     .remediationHint("Approve submission via reviewSubmission").build());
         }
 
-        if (contract.requiresCompletionEvidence(task, submission)
+        if (FrozenTaskContract.effectiveRequiresCompletionEvidence(contract, task, submission)
                 && (submission.getEvidenceIds() == null || submission.getEvidenceIds().isEmpty())) {
             children.add(BlockerNode.builder().code("MISSING_EVIDENCE").entityType("SUBMISSION")
                     .entityId(submission.getSubmissionId()).message("Completion evidence is required for governed task").build());
@@ -887,7 +887,7 @@ public final class AgendaQueryService {
             }
         }
 
-        Set<String> requiredWitnesses = contract.requiredWitnessGates(task, submission);
+        Set<String> requiredWitnesses = FrozenTaskContract.effectiveRequiredWitnessGates(contract, task, submission);
         if (requiredWitnesses != null) {
             for (String gateName : requiredWitnesses) {
                 GateRunRecord latest = GovernanceReviewService.latestGateRun(ctx,

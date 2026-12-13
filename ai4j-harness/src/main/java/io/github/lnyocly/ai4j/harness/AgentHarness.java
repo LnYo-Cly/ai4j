@@ -75,7 +75,7 @@ public final class AgentHarness implements AutoCloseable {
                 ? new AgentHarnessExecutionAdapter(builder.agent, builder.toolVisibility) : builder.executionAdapter;
         this.persistence = builder.persistence;
         this.store = builder.store == null
-                ? (builder.persistence == null ? null : builder.persistence.getStore())
+                ? (builder.persistence == null ? null : builder.persistence.openStore())
                 : builder.store;
         if (this.store == null) {
             throw new IllegalArgumentException("durable Harness persistence is required");
@@ -1314,7 +1314,7 @@ public final class AgentHarness implements AutoCloseable {
         heartbeatExecutor.shutdownNow();
         continuationExecutor.shutdownNow();
         gateway.close();
-        if (persistence != null && persistence.getStore() == store) {
+        if (persistence != null && persistence.ownsStore(store)) {
             persistence.close();
         }
         if (executionAdapter != null) {

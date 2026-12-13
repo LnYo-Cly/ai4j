@@ -66,6 +66,14 @@ public final class HarnessJson {
         }
     }
 
+    public static String toPrettyJson(Object value) {
+        try {
+            return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(value);
+        } catch (JsonProcessingException error) {
+            throw new HarnessStoreException("cannot encode pretty JSON", error);
+        }
+    }
+
     public static <T> T fromJson(String json, Class<T> type) {
         if (json == null || json.trim().isEmpty()) {
             return null;

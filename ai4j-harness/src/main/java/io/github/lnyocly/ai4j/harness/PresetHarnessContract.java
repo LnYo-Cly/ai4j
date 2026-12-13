@@ -51,6 +51,17 @@ public final class PresetHarnessContract implements HarnessContract {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
+    /** Returns true when {@code key} is an explicitly registered preset. */
+    public boolean hasPreset(String key) {
+        String normalized = key == null ? null : key.trim();
+        return normalized != null && !normalized.isEmpty() && presets.containsKey(normalized);
+    }
+
+    /** Policy applied when a task references an unregistered preset key. */
+    public UnknownPresetPolicy getUnknownPresetPolicy() {
+        return unknownPresetPolicy;
+    }
+
     private HarnessContract resolve(TaskRecord task) {
         String key = presetKeyOf(task);
         if (key == null) {
@@ -59,6 +70,9 @@ public final class PresetHarnessContract implements HarnessContract {
         HarnessContract preset = presets.get(key);
         if (preset != null) {
             return preset;
+        }
+        if (task != null && task.getFrozenContract() != null) {
+            return base;
         }
         return unknownPresetPolicy == UnknownPresetPolicy.FALLBACK_TO_BASE
                 ? base : failClosed(key);

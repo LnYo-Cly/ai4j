@@ -65,6 +65,14 @@ public final class HarnessPersistence implements AutoCloseable {
         return store;
     }
 
+    HarnessStore openStore() {
+        return store;
+    }
+
+    boolean ownsStore(HarnessStore candidate) {
+        return candidate != null && store == candidate;
+    }
+
     public String getHarnessId() {
         return harnessId;
     }

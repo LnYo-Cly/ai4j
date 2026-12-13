@@ -59,7 +59,9 @@ public final class HarnessEventJournal {
         HarnessSupport.requireText(event.getEntityType(), "entity type");
         HarnessSupport.requireText(event.getEntityId(), "entity id");
         HarnessSupport.requireText(event.getEventType(), "event type");
-        return HarnessIncrementalAccess.of(store).appendEventAndProject(event, entityStatus, entityPayloadJson);
+        MutationReceipt receipt = HarnessIncrementalAccess.of(store).appendEventAndProject(
+                event, entityStatus, entityPayloadJson);
+        return receipt == null ? null : receipt.withComputedFacets();
     }
 
     public MutationReceipt executeFencedMutation(String entityType,

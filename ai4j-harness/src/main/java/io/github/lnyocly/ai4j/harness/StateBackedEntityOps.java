@@ -210,6 +210,7 @@ final class StateBackedEntityOps {
         else if (HarnessEntityIndex.TYPE_RELATION.equals(entityType)) state.getRelations().remove(entityId);
         else if (HarnessEntityIndex.TYPE_LEASE.equals(entityType)) state.getLeases().remove(entityId);
         else if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) state.getFleetNodes().remove(entityId);
+        else if (HarnessEntityIndex.isExtensionEntityType(entityType)) state.getExtensionEntities().remove(versionKey(entityType, entityId));
     }
 
     static HarnessEntityRecord fromRelation(String tenantId, String harnessId, RelationRecord r) {
@@ -425,6 +426,16 @@ final class StateBackedEntityOps {
             FleetNodeRecord r = state.getFleetNodes().get(entityId);
             return r == null ? null : fromFleetNode(tenantId, harnessId, r);
         }
+        if (HarnessEntityIndex.isExtensionEntityType(entityType)) {
+            HarnessEntityRecord ext = state.getExtensionEntities().get(versionKey(entityType, entityId));
+            if (ext == null) {
+                return null;
+            }
+            HarnessEntityRecord copy = ext.copy();
+            if (copy.getTenantId() == null) copy.setTenantId(tenantId);
+            if (copy.getHarnessId() == null) copy.setHarnessId(harnessId);
+            return copy;
+        }
         return null;
     }
 
@@ -519,6 +530,15 @@ final class StateBackedEntityOps {
             for (LeaseRecord r : state.getLeases().values()) if (r != null) out.add(fromLease(tenantId, harnessId, r));
         } else if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) {
             for (FleetNodeRecord r : state.getFleetNodes().values()) if (r != null) out.add(fromFleetNode(tenantId, harnessId, r));
+        } else if (HarnessEntityIndex.isExtensionEntityType(entityType)) {
+            for (HarnessEntityRecord ext : state.getExtensionEntities().values()) {
+                if (ext != null && entityType.equals(ext.getEntityType())) {
+                    HarnessEntityRecord copy = ext.copy();
+                    if (copy.getTenantId() == null) copy.setTenantId(tenantId);
+                    if (copy.getHarnessId() == null) copy.setHarnessId(harnessId);
+                    out.add(copy);
+                }
+            }
         }
         return out;
     }

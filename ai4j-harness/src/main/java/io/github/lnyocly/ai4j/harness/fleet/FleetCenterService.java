@@ -10,8 +10,10 @@ import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessDigests;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
 import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
 import io.github.lnyocly.ai4j.harness.HarnessState;
@@ -91,39 +93,36 @@ public class FleetCenterService implements FleetTransport {
                 ? request.getMaxConcurrentExecutions() : 4;
 
         final long currentHeadSeq = latestEventSeq(0L);
-        FleetNodeRecord registered = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<FleetNodeRecord>() {
-            @Override
-            public FleetNodeRecord apply(HarnessState state) {
-                long now = HarnessSupport.now();
-                FleetNodeRecord existing = state.getFleetNodes().get(nodeId);
-                long nextVersion = existing == null ? 1L : Math.max(1L, existing.getVersion()) + 1L;
-                long joinedAt = existing == null || existing.getJoinedAtEpochMs() <= 0L
-                        ? now : existing.getJoinedAtEpochMs();
-                int activeCount = existing == null ? 0 : Math.max(0, existing.getActiveExecutions());
+        FleetNodeRecord registered = gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long now = HarnessSupport.now();
+            FleetNodeRecord existing = ctx.getNode(nodeId);
+            long nextVersion = existing == null ? 1L : Math.max(1L, existing.getVersion()) + 1L;
+            long joinedAt = existing == null || existing.getJoinedAtEpochMs() <= 0L
+                    ? now : existing.getJoinedAtEpochMs();
+            int activeCount = existing == null ? 0 : Math.max(0, existing.getActiveExecutions());
 
-                FleetNodeRecord node = FleetNodeRecord.builder()
-                        .nodeId(nodeId)
-                        .topology(topology)
-                        .displayName(HarnessSupport.trimToNull(request.getDisplayName()) == null
-                                ? nodeId : request.getDisplayName().trim())
-                        .status(FleetNodeStatus.ACTIVE)
-                        .credentialToken(issuedToken)
-                        .writerEpochAtJoin(epochValue)
-                        .lastSyncSeq(currentHeadSeq)
-                        .maxConcurrentExecutions(maxConcurrent)
-                        .activeExecutions(activeCount)
-                        .joinedAtEpochMs(joinedAt)
-                        .lastHeartbeatEpochMs(now)
-                        .unregisteredAtEpochMs(0L)
-                        .unregisterReason(null)
-                        .version(nextVersion)
-                        .tags(HarnessSupport.copyList(request.getTags()))
-                        .allowedAgents(HarnessSupport.copyList(request.getAllowedAgents()))
-                        .allowedScopeKeys(HarnessSupport.copyList(request.getAllowedScopeKeys()))
-                        .build();
-                state.getFleetNodes().put(nodeId, node);
-                return node.copy();
-            }
+            FleetNodeRecord node = FleetNodeRecord.builder()
+                    .nodeId(nodeId)
+                    .topology(topology)
+                    .displayName(HarnessSupport.trimToNull(request.getDisplayName()) == null
+                            ? nodeId : request.getDisplayName().trim())
+                    .status(FleetNodeStatus.ACTIVE)
+                    .credentialToken(issuedToken)
+                    .writerEpochAtJoin(epochValue)
+                    .lastSyncSeq(currentHeadSeq)
+                    .maxConcurrentExecutions(maxConcurrent)
+                    .activeExecutions(activeCount)
+                    .joinedAtEpochMs(joinedAt)
+                    .lastHeartbeatEpochMs(now)
+                    .unregisteredAtEpochMs(0L)
+                    .unregisterReason(null)
+                    .version(nextVersion)
+                    .tags(HarnessSupport.copyList(request.getTags()))
+                    .allowedAgents(HarnessSupport.copyList(request.getAllowedAgents()))
+                    .allowedScopeKeys(HarnessSupport.copyList(request.getAllowedScopeKeys()))
+                    .build();
+            ctx.upsertNode(node);
+            return node.copy();
         });
 
         gateway.recordEvent("fleet.node_joined", nodeId,
@@ -225,19 +224,17 @@ public class FleetCenterService implements FleetTransport {
                 ? latestEventSeq(request.getBaseSyncSeq())
                 : eventsSinceBase.get(eventsSinceBase.size() - 1).getSeq();
 
-        HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<Void>() {
-            @Override
-            public Void apply(HarnessState state) {
-                long now = HarnessSupport.now();
-                FleetNodeRecord target = state.getFleetNodes().get(nodeId);
-                if (target != null) {
-                    target.setLastSyncSeq(newBaseSeq);
-                    target.setWriterEpochAtJoin(Math.max(target.getWriterEpochAtJoin(), currentEpoch));
-                    target.setLastHeartbeatEpochMs(now);
-                    target.setVersion(Math.max(1L, target.getVersion()) + 1L);
-                }
-                return null;
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long now = HarnessSupport.now();
+            FleetNodeRecord target = ctx.getNode(nodeId);
+            if (target != null) {
+                target.setLastSyncSeq(newBaseSeq);
+                target.setWriterEpochAtJoin(Math.max(target.getWriterEpochAtJoin(), currentEpoch));
+                target.setLastHeartbeatEpochMs(now);
+                target.setVersion(Math.max(1L, target.getVersion()) + 1L);
+                ctx.upsertNode(target);
             }
+            return null;
         });
 
         List<LeaseEpochFencingSupport.FencedWriteRecord> fencedWrites = eventCatchup.getFencedRecords();
@@ -511,22 +508,19 @@ public class FleetCenterService implements FleetTransport {
         }
 
         // First mark node unregistered and invalidate credentials so it cannot issue new claims
-        FleetNodeRecord unregisteredNode = HarnessSupport.write(gateway.getStore(),
-                new HarnessSupport.StateCommand<FleetNodeRecord>() {
-                    @Override
-                    public FleetNodeRecord apply(HarnessState state) {
-                        long now = HarnessSupport.now();
-                        FleetNodeRecord node = state.getFleetNodes().get(nodeId);
-                        node.setStatus(FleetNodeStatus.UNREGISTERED);
-                        node.setCredentialToken(null);
-                        node.setUnregisteredAtEpochMs(now);
-                        node.setUnregisterReason(reason);
-                        node.setActiveExecutions(0);
-                        node.setLastHeartbeatEpochMs(now);
-                        node.setVersion(Math.max(1L, node.getVersion()) + 1L);
-                        return node.copy();
-                    }
-                });
+        FleetNodeRecord unregisteredNode = gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long now = HarnessSupport.now();
+            FleetNodeRecord node = ctx.getNode(nodeId);
+            node.setStatus(FleetNodeStatus.UNREGISTERED);
+            node.setCredentialToken(null);
+            node.setUnregisteredAtEpochMs(now);
+            node.setUnregisterReason(reason);
+            node.setActiveExecutions(0);
+            node.setLastHeartbeatEpochMs(now);
+            node.setVersion(Math.max(1L, node.getVersion()) + 1L);
+            ctx.upsertNode(node);
+            return node.copy();
+        });
 
         // Export handoffs for each non-terminal execution owned by this node
         for (ExecutionCandidate candidate : orphanCandidates) {
@@ -542,62 +536,68 @@ public class FleetCenterService implements FleetTransport {
             final String handoffId = handoff.getHandoffId();
             final ExecutionCandidate meta = preExportDetails.get(execId);
 
-            OrphanHandoffExport exportRecord = HarnessSupport.write(gateway.getStore(),
-                    new HarnessSupport.StateCommand<OrphanHandoffExport>() {
-                        @Override
-                        public OrphanHandoffExport apply(HarnessState state) {
-                            long now = HarnessSupport.now();
-                            // Ensure all active leases matching execution or worker on this node are released
-                            for (LeaseRecord lease : state.getLeases().values()) {
-                                if (lease != null && lease.getReleasedAtEpochMs() <= 0L
-                                        && execId.equals(lease.getExecutionId())) {
-                                    lease.setReleasedAtEpochMs(now);
-                                    if (!revokedLeaseIds.contains(lease.getLeaseId())) {
-                                        revokedLeaseIds.add(lease.getLeaseId());
-                                    }
-                                }
-                            }
-                            if (meta.leaseId != null && !revokedLeaseIds.contains(meta.leaseId)) {
-                                revokedLeaseIds.add(meta.leaseId);
-                            }
-                            for (SessionLeaseRecord sl : state.getSessionLeases().values()) {
-                                if (sl != null && sl.getReleasedAtEpochMs() <= 0L
-                                        && execId.equals(sl.getExecutionId())) {
-                                    sl.setReleasedAtEpochMs(now);
-                                }
-                            }
-                            ExecutionRecord exec = state.getExecutions().get(execId);
-                            if (exec != null) {
-                                // Clear dead node pinning if it explicitly targeted the unregistered node
-                                if (nodeId.equals(exec.getTargetNodeId())) {
-                                    exec.setTargetNodeId(null);
-                                }
-                                exec.setAssignedNodeId(null);
-                                exec.setUpdatedAtEpochMs(now);
-                                exec.setVersion(Math.max(1L, exec.getVersion()) + 1L);
-                            }
-
-                            String exportId = HarnessSupport.valueOrGenerated(null, "orphan_");
-                            OrphanHandoffExport export = OrphanHandoffExport.builder()
-                                    .exportId(exportId)
-                                    .scopeKey(meta.scopeKey)
-                                    .executionId(execId)
-                                    .taskId(meta.taskId)
-                                    .handoffId(handoffId)
-                                    .checkpointId(meta.checkpointId)
-                                    .previousNodeId(nodeId)
-                                    .previousWorkerId(meta.workerId)
-                                    .previousLeaseId(meta.leaseId)
-                                    .previousFencingToken(meta.fencingToken)
-                                    .fencedWriterEpoch(newEpoch)
-                                    .status(OrphanHandoffExport.Status.PENDING_TAKEOVER)
-                                    .exportedAtEpochMs(now)
-                                    .requiredTags(HarnessSupport.copyList(meta.requiredTags))
-                                    .build();
-                            state.getOrphanExports().put(exportId, export);
-                            return export.copy();
+            OrphanHandoffExport exportRecord = gateway.incrementalStore().inWriteTransaction(ctx -> {
+                long now = HarnessSupport.now();
+                // Ensure all active leases matching execution or worker on this node are released
+                for (LeaseRecord lease : ctx.listLeasesByExecution(execId)) {
+                    if (lease != null && lease.getReleasedAtEpochMs() <= 0L
+                            && execId.equals(lease.getExecutionId())) {
+                        lease.setReleasedAtEpochMs(now);
+                        ctx.upsertLease(lease, meta.taskId, meta.scopeKey, nodeId, 0, meta.requiredTags);
+                        if (!revokedLeaseIds.contains(lease.getLeaseId())) {
+                            revokedLeaseIds.add(lease.getLeaseId());
                         }
-                    });
+                    }
+                }
+                if (meta.leaseId != null && !revokedLeaseIds.contains(meta.leaseId)) {
+                    revokedLeaseIds.add(meta.leaseId);
+                }
+                for (HarnessEntityRecord slRow : ctx.listEntitiesByExecution(
+                        HarnessEntityIndex.TYPE_SESSION_LEASE, execId)) {
+                    SessionLeaseRecord sl = slRow == null ? null : slRow.decode(SessionLeaseRecord.class);
+                    if (sl != null && sl.getReleasedAtEpochMs() <= 0L && execId.equals(sl.getExecutionId())) {
+                        sl.setReleasedAtEpochMs(now);
+                        ctx.upsertEntity(HarnessEntityIndex.fromSessionLease(
+                                ctx.getTenantId(), ctx.getHarnessId(), sl));
+                    }
+                }
+                HarnessEntityRecord execRow = ctx.getEntity(HarnessEntityIndex.TYPE_EXECUTION, execId);
+                ExecutionRecord exec = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+                if (exec != null) {
+                    // Clear dead node pinning if it explicitly targeted the unregistered node
+                    if (nodeId.equals(exec.getTargetNodeId())) {
+                        exec.setTargetNodeId(null);
+                    }
+                    exec.setAssignedNodeId(null);
+                    exec.setUpdatedAtEpochMs(now);
+                    exec.setVersion(Math.max(1L, exec.getVersion()) + 1L);
+                    HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
+                            ctx.getTenantId(), ctx.getHarnessId(), exec);
+                    updatedExec.setEntityVersion(Math.max(exec.getVersion(), execRow.getEntityVersion() + 1L));
+                    ctx.updateEntityOptimistic(updatedExec, execRow.getEntityVersion());
+                }
+
+                String exportId = HarnessSupport.valueOrGenerated(null, "orphan_");
+                OrphanHandoffExport export = OrphanHandoffExport.builder()
+                        .exportId(exportId)
+                        .scopeKey(meta.scopeKey)
+                        .executionId(execId)
+                        .taskId(meta.taskId)
+                        .handoffId(handoffId)
+                        .checkpointId(meta.checkpointId)
+                        .previousNodeId(nodeId)
+                        .previousWorkerId(meta.workerId)
+                        .previousLeaseId(meta.leaseId)
+                        .previousFencingToken(meta.fencingToken)
+                        .fencedWriterEpoch(newEpoch)
+                        .status(OrphanHandoffExport.Status.PENDING_TAKEOVER)
+                        .exportedAtEpochMs(now)
+                        .requiredTags(HarnessSupport.copyList(meta.requiredTags))
+                        .build();
+                ctx.insertEntity(HarnessEntityIndex.fromOrphanExport(
+                        ctx.getTenantId(), ctx.getHarnessId(), export));
+                return export.copy();
+            });
             exports.add(exportRecord);
 
             gateway.recordEvent("fleet.orphan_exported", exportRecord.getExportId(),
@@ -609,21 +609,20 @@ public class FleetCenterService implements FleetTransport {
         }
 
         // Also revoke any dangling leases on state belonging to nodeId workers without assigned executions
-        HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<Void>() {
-            @Override
-            public Void apply(HarnessState state) {
-                long now = HarnessSupport.now();
-                for (LeaseRecord lease : state.getLeases().values()) {
-                    if (lease != null && lease.getReleasedAtEpochMs() <= 0L
-                            && belongsToNodeWorker(lease.getWorkerId(), nodeId)) {
-                        lease.setReleasedAtEpochMs(now);
-                        if (!revokedLeaseIds.contains(lease.getLeaseId())) {
-                            revokedLeaseIds.add(lease.getLeaseId());
-                        }
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long now = HarnessSupport.now();
+            for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_LEASE, null, null)) {
+                LeaseRecord lease = row == null ? null : row.decode(LeaseRecord.class);
+                if (lease != null && lease.getReleasedAtEpochMs() <= 0L
+                        && belongsToNodeWorker(lease.getWorkerId(), nodeId)) {
+                    lease.setReleasedAtEpochMs(now);
+                    ctx.upsertLease(lease, row.getTaskId(), row.getScopeKey(), nodeId, 0, null);
+                    if (!revokedLeaseIds.contains(lease.getLeaseId())) {
+                        revokedLeaseIds.add(lease.getLeaseId());
                     }
                 }
-                return null;
             }
+            return null;
         });
 
         gateway.recordEvent("fleet.node_unregistered", nodeId,
@@ -709,28 +708,32 @@ public class FleetCenterService implements FleetTransport {
             gateway.claimExecution(export.getExecutionId(), workerId, leaseMillis);
         }
 
-        ExecutionRecord claimedExecution = HarnessSupport.write(gateway.getStore(),
-                new HarnessSupport.StateCommand<ExecutionRecord>() {
-                    @Override
-                    public ExecutionRecord apply(HarnessState s) {
-                        long now = HarnessSupport.now();
-                        OrphanHandoffExport record = s.getOrphanExports().get(exportId);
-                        if (record != null) {
-                            record.setStatus(OrphanHandoffExport.Status.TAKEN_OVER);
-                            record.setTakenOverByNodeId(targetNode.getNodeId());
-                            record.setTakenOverByWorkerId(workerId);
-                            record.setTakenOverAtEpochMs(now);
-                        }
-                        ExecutionRecord exe = s.getExecutions().get(export.getExecutionId());
-                        if (exe != null) {
-                            exe.setAssignedNodeId(targetNode.getNodeId());
-                            exe.setUpdatedAtEpochMs(now);
-                            exe.setVersion(Math.max(1L, exe.getVersion()) + 1L);
-                        }
-                        recomputeNodeActiveCountInState(s, targetNode.getNodeId(), now);
-                        return exe == null ? null : exe.copy();
-                    }
-                });
+        ExecutionRecord claimedExecution = gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long now = HarnessSupport.now();
+            OrphanHandoffExport record = ctx.getEntityAs(
+                    HarnessEntityIndex.TYPE_ORPHAN_EXPORT, exportId, OrphanHandoffExport.class);
+            if (record != null) {
+                record.setStatus(OrphanHandoffExport.Status.TAKEN_OVER);
+                record.setTakenOverByNodeId(targetNode.getNodeId());
+                record.setTakenOverByWorkerId(workerId);
+                record.setTakenOverAtEpochMs(now);
+                ctx.upsertEntity(HarnessEntityIndex.fromOrphanExport(
+                        ctx.getTenantId(), ctx.getHarnessId(), record));
+            }
+            HarnessEntityRecord exeRow = ctx.getEntity(HarnessEntityIndex.TYPE_EXECUTION, export.getExecutionId());
+            ExecutionRecord exe = exeRow == null ? null : exeRow.decode(ExecutionRecord.class);
+            if (exe != null) {
+                exe.setAssignedNodeId(targetNode.getNodeId());
+                exe.setUpdatedAtEpochMs(now);
+                exe.setVersion(Math.max(1L, exe.getVersion()) + 1L);
+                HarnessEntityRecord updatedExe = HarnessEntityIndex.fromExecution(
+                        ctx.getTenantId(), ctx.getHarnessId(), exe);
+                updatedExe.setEntityVersion(Math.max(exe.getVersion(), exeRow.getEntityVersion() + 1L));
+                ctx.updateEntityOptimistic(updatedExe, exeRow.getEntityVersion());
+            }
+            recomputeNodeActiveCountInCtx(ctx, targetNode.getNodeId(), now);
+            return exe == null ? null : exe.copy();
+        });
 
         gateway.recordEvent("fleet.orphan_taken_over", exportId,
                 HarnessSupport.mapOf("executionId", export.getExecutionId(),
@@ -742,18 +745,16 @@ public class FleetCenterService implements FleetTransport {
     }
 
     public List<FleetNodeRecord> listNodes() {
-        HarnessState state = gateway.getState();
         List<FleetNodeRecord> nodes = new ArrayList<FleetNodeRecord>();
-        for (FleetNodeRecord node : state.getFleetNodes().values()) {
-            if (node != null) {
-                nodes.add(node.copy());
-            }
+        for (FleetNodeRecord node : gateway.incrementalStore().listNodes(null)) {
+            if (node != null) nodes.add(node.copy());
         }
         return nodes;
     }
 
     public FleetNodeRecord getNode(String nodeId) {
-        FleetNodeRecord node = gateway.getState().getFleetNodes().get(HarnessSupport.trimToNull(nodeId));
+        String key = HarnessSupport.trimToNull(nodeId);
+        FleetNodeRecord node = key == null ? null : gateway.incrementalStore().getNode(key);
         return node == null ? null : node.copy();
     }
 
@@ -762,24 +763,22 @@ public class FleetCenterService implements FleetTransport {
         final String key = HarnessSupport.requireText(nodeId, "nodeId");
         final String drainReason = HarnessSupport.trimToNull(reason) == null ? "draining" : reason.trim();
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
-        FleetNodeRecord drained = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<FleetNodeRecord>() {
-            @Override
-            public FleetNodeRecord apply(HarnessState state) {
-                FleetNodeRecord node = state.getFleetNodes().get(key);
-                if (node == null) {
-                    throw new HarnessValidationException("fleet node not found: " + key);
-                }
-                if (node.getStatus() != FleetNodeStatus.ACTIVE && node.getStatus() != FleetNodeStatus.DRAINING) {
-                    throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
-                            "only ACTIVE node can enter DRAINING (" + node.getStatus() + "): " + key);
-                }
-                long now = HarnessSupport.now();
-                node.setStatus(FleetNodeStatus.DRAINING);
-                node.setDrainingAtEpochMs(now);
-                node.setUnregisterReason(drainReason);
-                node.setVersion(Math.max(1L, node.getVersion()) + 1L);
-                return node.copy();
+        FleetNodeRecord drained = gateway.incrementalStore().inWriteTransaction(ctx -> {
+            FleetNodeRecord node = ctx.getNode(key);
+            if (node == null) {
+                throw new HarnessValidationException("fleet node not found: " + key);
             }
+            if (node.getStatus() != FleetNodeStatus.ACTIVE && node.getStatus() != FleetNodeStatus.DRAINING) {
+                throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
+                        "only ACTIVE node can enter DRAINING (" + node.getStatus() + "): " + key);
+            }
+            long now = HarnessSupport.now();
+            node.setStatus(FleetNodeStatus.DRAINING);
+            node.setDrainingAtEpochMs(now);
+            node.setUnregisterReason(drainReason);
+            node.setVersion(Math.max(1L, node.getVersion()) + 1L);
+            ctx.upsertNode(node);
+            return node.copy();
         });
         gateway.recordEvent("fleet.node_draining", key,
                 HarnessSupport.mapOf("reason", drainReason),
@@ -792,25 +791,23 @@ public class FleetCenterService implements FleetTransport {
         final String key = HarnessSupport.requireText(nodeId, "nodeId");
         final String revokeReason = HarnessSupport.trimToNull(reason) == null ? "revoked" : reason.trim();
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
-        FleetNodeRecord revoked = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<FleetNodeRecord>() {
-            @Override
-            public FleetNodeRecord apply(HarnessState state) {
-                FleetNodeRecord node = state.getFleetNodes().get(key);
-                if (node == null) {
-                    throw new HarnessValidationException("fleet node not found: " + key);
-                }
-                long now = HarnessSupport.now();
-                node.setStatus(FleetNodeStatus.REVOKED);
-                node.setCredentialToken(null);
-                node.setCredentialTokenHash(null);
-                node.setRevokedAtEpochMs(now);
-                node.setRevokedBy(effectiveActor == null ? null : effectiveActor.getId());
-                node.setUnregisteredAtEpochMs(now);
-                node.setUnregisterReason(revokeReason);
-                node.setActiveExecutions(0);
-                node.setVersion(Math.max(1L, node.getVersion()) + 1L);
-                return node.copy();
+        FleetNodeRecord revoked = gateway.incrementalStore().inWriteTransaction(ctx -> {
+            FleetNodeRecord node = ctx.getNode(key);
+            if (node == null) {
+                throw new HarnessValidationException("fleet node not found: " + key);
             }
+            long now = HarnessSupport.now();
+            node.setStatus(FleetNodeStatus.REVOKED);
+            node.setCredentialToken(null);
+            node.setCredentialTokenHash(null);
+            node.setRevokedAtEpochMs(now);
+            node.setRevokedBy(effectiveActor == null ? null : effectiveActor.getId());
+            node.setUnregisteredAtEpochMs(now);
+            node.setUnregisterReason(revokeReason);
+            node.setActiveExecutions(0);
+            node.setVersion(Math.max(1L, node.getVersion()) + 1L);
+            ctx.upsertNode(node);
+            return node.copy();
         });
         gateway.recordEvent("fleet.node_revoked", key,
                 HarnessSupport.mapOf("reason", revokeReason),
@@ -848,19 +845,22 @@ public class FleetCenterService implements FleetTransport {
         long duration = leaseDurationMillis > 0L ? leaseDurationMillis : 60_000L;
         final ExecutionRecord claimed = gateway.claimExecution(executionId, workerId, duration);
 
-        return HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<ExecutionRecord>() {
-            @Override
-            public ExecutionRecord apply(HarnessState s) {
-                long now = HarnessSupport.now();
-                ExecutionRecord stored = s.getExecutions().get(claimed.getExecutionId());
-                if (stored != null) {
-                    stored.setAssignedNodeId(node.getNodeId());
-                    stored.setUpdatedAtEpochMs(now);
-                    stored.setVersion(Math.max(1L, stored.getVersion()) + 1L);
-                }
-                recomputeNodeActiveCountInState(s, node.getNodeId(), now);
-                return stored == null ? claimed : stored.copy();
+        return gateway.incrementalStore().inWriteTransaction(ctx -> {
+            long now = HarnessSupport.now();
+            HarnessEntityRecord storedRow = ctx.getEntity(
+                    HarnessEntityIndex.TYPE_EXECUTION, claimed.getExecutionId());
+            ExecutionRecord stored = storedRow == null ? null : storedRow.decode(ExecutionRecord.class);
+            if (stored != null) {
+                stored.setAssignedNodeId(node.getNodeId());
+                stored.setUpdatedAtEpochMs(now);
+                stored.setVersion(Math.max(1L, stored.getVersion()) + 1L);
+                HarnessEntityRecord updated = HarnessEntityIndex.fromExecution(
+                        ctx.getTenantId(), ctx.getHarnessId(), stored);
+                updated.setEntityVersion(Math.max(stored.getVersion(), storedRow.getEntityVersion() + 1L));
+                ctx.updateEntityOptimistic(updated, storedRow.getEntityVersion());
             }
+            recomputeNodeActiveCountInCtx(ctx, node.getNodeId(), now);
+            return stored == null ? claimed : stored.copy();
         });
     }
 
@@ -873,20 +873,16 @@ public class FleetCenterService implements FleetTransport {
                                              Long writerEpoch,
                                              boolean allowDraining) {
         String key = HarnessSupport.requireText(nodeId, "nodeId");
-        HarnessState state = gateway.getState();
-        FleetNodeRecord node = state.getFleetNodes().get(key);
+        FleetNodeRecord node = gateway.incrementalStore().getNode(key);
         if (node == null) {
-            throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
-                    "fleet node is not registered: " + key);
+            throw new HarnessConflictException(ERROR_NODE_UNREGISTERED, "fleet node is not registered: " + key);
         }
         FleetNodeStatus status = node.getStatus();
         if (status == FleetNodeStatus.REVOKED) {
-            throw new HarnessConflictException(ERROR_NODE_REVOKED,
-                    "fleet node has been revoked: " + key);
+            throw new HarnessConflictException(ERROR_NODE_REVOKED, "fleet node has been revoked: " + key);
         }
         if (status == FleetNodeStatus.PENDING_APPROVAL) {
-            throw new HarnessConflictException(ERROR_NODE_PENDING_APPROVAL,
-                    "fleet node is pending approval: " + key);
+            throw new HarnessConflictException(ERROR_NODE_PENDING_APPROVAL, "fleet node is pending approval: " + key);
         }
         if (status == FleetNodeStatus.DRAINING && !allowDraining) {
             throw new HarnessConflictException(ERROR_NODE_DRAINING,
@@ -928,22 +924,23 @@ public class FleetCenterService implements FleetTransport {
     }
 
     private void recalculateActiveExecutions(final String nodeId) {
-        HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<Void>() {
-            @Override
-            public Void apply(HarnessState state) {
-                recomputeNodeActiveCountInState(state, nodeId, HarnessSupport.now());
-                return null;
-            }
+        gateway.incrementalStore().inWriteTransaction(ctx -> {
+            recomputeNodeActiveCountInCtx(ctx, nodeId, HarnessSupport.now());
+            return null;
         });
     }
 
-    private static void recomputeNodeActiveCountInState(HarnessState state, String nodeId, long now) {
-        FleetNodeRecord node = state.getFleetNodes().get(nodeId);
+    private static void recomputeNodeActiveCountInCtx(HarnessIncrementalStore.WriteContext ctx,
+                                                      String nodeId,
+                                                      long now) {
+        FleetNodeRecord node = ctx.getNode(nodeId);
         if (node == null) {
             return;
         }
         int active = 0;
-        for (ExecutionRecord exec : state.getExecutions().values()) {
+        for (HarnessEntityRecord row : ctx.listEntitiesByType(
+                HarnessEntityIndex.TYPE_EXECUTION, null, ExecutionStatus.RUNNING.name())) {
+            ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
             if (exec != null && nodeId.equals(exec.getAssignedNodeId())
                     && exec.getStatus() == ExecutionStatus.RUNNING) {
                 active++;
@@ -951,6 +948,7 @@ public class FleetCenterService implements FleetTransport {
         }
         node.setActiveExecutions(active);
         node.setLastHeartbeatEpochMs(now);
+        ctx.upsertNode(node);
     }
 
     private List<ExecutionCandidate> collectNodeExecutions(HarnessState state, String nodeId) {

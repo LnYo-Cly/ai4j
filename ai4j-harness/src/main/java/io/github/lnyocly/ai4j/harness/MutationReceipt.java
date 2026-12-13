@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness;
 
+import io.github.lnyocly.ai4j.harness.projection.ReceiptFacets;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -29,6 +30,19 @@ public class MutationReceipt {
     private long writerEpoch;
     private String idempotencyKey;
     private String message;
+    private ReceiptFacets facets;
+
+    /** Backward-compatible 8-argument constructor before layered {@link ReceiptFacets}. */
+    public MutationReceipt(Outcome outcome,
+                           long seq,
+                           String entityType,
+                           String entityId,
+                           long entityVersion,
+                           long writerEpoch,
+                           String idempotencyKey,
+                           String message) {
+        this(outcome, seq, entityType, entityId, entityVersion, writerEpoch, idempotencyKey, message, null);
+    }
 
     public boolean isApplied() {
         return Outcome.APPLIED == outcome;
@@ -40,5 +54,21 @@ public class MutationReceipt {
 
     public boolean isAccepted() {
         return Outcome.APPLIED == outcome || Outcome.IDEMPOTENT_REPLAY == outcome;
+    }
+
+    /**
+     * Returns explicit layered {@link ReceiptFacets} if attached, or derives truthful local
+     * durability/projection facets from this receipt.
+     */
+    public ReceiptFacets effectiveFacets() {
+        return facets != null ? facets : ReceiptFacets.fromMutationReceipt(this);
+    }
+
+    /** Populates {@code facets} when absent and returns {@code this}. */
+    public MutationReceipt withComputedFacets() {
+        if (this.facets == null) {
+            this.facets = ReceiptFacets.fromMutationReceipt(this);
+        }
+        return this;
     }
 }

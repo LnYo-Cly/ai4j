@@ -52,7 +52,7 @@ public final class VersionedGovernanceSupport {
                                                  SubmissionRecord submission,
                                                  ExecutionRecord execution,
                                                  HarnessActor reviewer) {
-        if (contract != null && contract.requiresIndependentReview(task, submission)
+        if (contract != null && FrozenTaskContract.effectiveRequiresIndependentReview(contract, task, submission)
                 && isSelfReview(reviewer, submission, execution)) {
             throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
                     "actor is not allowed to self-review their own submission; an independent reviewer is required");
@@ -73,9 +73,9 @@ public final class VersionedGovernanceSupport {
                                                  ExecutionRecord execution,
                                                  HarnessActor approver,
                                                  String actionLabel) {
-        if (contract != null && contract.requiresIndependentReview(task, submission)
-                && (contract.requiresApprovedReview(task, submission)
-                        || contract.requiresContentPinnedConsent(task, submission))
+        if (contract != null && FrozenTaskContract.effectiveRequiresIndependentReview(contract, task, submission)
+                && (FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
+                        || FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission))
                 && isSelfReview(approver, submission, execution)) {
             throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
                     "actor is not allowed to " + actionLabel
@@ -93,13 +93,13 @@ public final class VersionedGovernanceSupport {
                                                   SubmissionRecord submission,
                                                   ExecutionRecord execution,
                                                   HarnessActor consenter) {
-        if (contract == null || !contract.requiresIndependentReview(task, submission)
+        if (contract == null || !FrozenTaskContract.effectiveRequiresIndependentReview(contract, task, submission)
                 || !isSelfReview(consenter, submission, execution)) {
             return;
         }
         String submissionId = submission == null ? null : submission.getSubmissionId();
-        boolean governanceActive = contract.requiresApprovedReview(task, submission)
-                || contract.requiresContentPinnedConsent(task, submission)
+        boolean governanceActive = FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
+                || FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission)
                 || GovernanceReviewService.hasExecutionReviews(state, submissionId);
         if (governanceActive) {
             throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
@@ -126,16 +126,16 @@ public final class VersionedGovernanceSupport {
                                                   SubmissionRecord submission,
                                                   ExecutionRecord execution,
                                                   HarnessActor completer) {
-        if (contract == null || !contract.requiresIndependentReview(task, submission)
+        if (contract == null || !FrozenTaskContract.effectiveRequiresIndependentReview(contract, task, submission)
                 || !isSelfReview(completer, submission, execution)) {
             return;
         }
         String submissionId = submission == null ? null : submission.getSubmissionId();
         boolean hasExecReview = GovernanceReviewService.hasExecutionReviews(state, submissionId);
         boolean hasConsents = GovernanceReviewService.hasConsents(state, submissionId);
-        boolean consentMode = contract.requiresContentPinnedConsent(task, submission)
+        boolean consentMode = FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission)
                 || hasExecReview || hasConsents;
-        boolean reviewRequired = contract.requiresApprovedReview(task, submission);
+        boolean reviewRequired = FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission);
         if (!reviewRequired && !consentMode) {
             return;
         }
@@ -353,11 +353,11 @@ public final class VersionedGovernanceSupport {
         String submissionId = submission.getSubmissionId();
         boolean hasExecReview = GovernanceReviewService.hasExecutionReviews(state, submissionId);
         boolean hasConsents = GovernanceReviewService.hasConsents(state, submissionId);
-        boolean consentMode = effectiveContract.requiresContentPinnedConsent(task, submission)
+        boolean consentMode = FrozenTaskContract.effectiveRequiresContentPinnedConsent(effectiveContract, task, submission)
                 || hasExecReview || hasConsents;
 
         // 1. Independent / Approved review gate
-        boolean reviewRequired = effectiveContract.requiresApprovedReview(task, submission) || hasExecReview;
+        boolean reviewRequired = FrozenTaskContract.effectiveRequiresApprovedReview(effectiveContract, task, submission) || hasExecReview;
         if (reviewRequired) {
             if (hasExecReview) {
                 ExecutionReviewRecord latest = GovernanceReviewService.latestExecutionReviewForSubmission(state, submissionId);
@@ -425,7 +425,7 @@ public final class VersionedGovernanceSupport {
         }
 
         // 3. Required witness gates
-        Set<String> requiredWitnesses = effectiveContract.requiredWitnessGates(task, submission);
+        Set<String> requiredWitnesses = FrozenTaskContract.effectiveRequiredWitnessGates(effectiveContract, task, submission);
         if (requiredWitnesses != null) {
             for (String gateName : requiredWitnesses) {
                 String normalizedGate = HarnessSupport.trimToNull(gateName);
@@ -456,7 +456,7 @@ public final class VersionedGovernanceSupport {
         }
 
         // 4. Completion evidence gate
-        if (effectiveContract.requiresCompletionEvidence(task, submission)) {
+        if (FrozenTaskContract.effectiveRequiresCompletionEvidence(effectiveContract, task, submission)) {
             boolean ok = submission.getEvidenceIds() != null && !submission.getEvidenceIds().isEmpty();
             String reason = ok ? submission.getEvidenceIds().size() + " evidence record(s) bound"
                     : "completion evidence is required for governed task";
@@ -481,7 +481,7 @@ public final class VersionedGovernanceSupport {
         // 5. Required acceptance checks
         Set<String> checks = requiredAcceptanceChecks == null
                 ? Collections.<String>emptySet() : new LinkedHashSet<String>(requiredAcceptanceChecks);
-        if (checks.isEmpty() && effectiveContract.requiresCompletionEvidence(task, submission)) {
+        if (checks.isEmpty() && FrozenTaskContract.effectiveRequiresCompletionEvidence(effectiveContract, task, submission)) {
             boolean hasPass = false;
             String accId = null;
             for (AcceptanceRecord acceptance : state.getAcceptances().values()) {

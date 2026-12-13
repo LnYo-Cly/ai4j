@@ -53,7 +53,7 @@ public class DecisionsProviderRegistryService {
     public DecisionsProviderRegistryService(HarnessCommandGateway gateway,
                                             SystemOneServiceFactory serviceFactory,
                                             DecisionsCredentialResolver credentialResolver) {
-        this(requireGateway(gateway).getStore(),
+        this(requireGateway(gateway).incrementalStore(),
                 gateway.getEventJournal(),
                 serviceFactory,
                 credentialResolver,

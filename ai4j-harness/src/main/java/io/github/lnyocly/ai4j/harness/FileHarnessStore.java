@@ -243,7 +243,7 @@ public final class FileHarnessStore implements HarnessEventStore {
                             .message("applied")
                             .build();
                 }
-            });
+            }).withComputedFacets();
         } finally {
             jvmLock.unlock();
         }
