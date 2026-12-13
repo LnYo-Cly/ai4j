@@ -2272,6 +2272,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
 
     @Override
     public void close() {
+        HarnessIncrementalAccess.evict(store);
         store.close();
     }
 

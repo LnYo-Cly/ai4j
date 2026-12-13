@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -402,6 +403,40 @@ final class StateBackedTxContexts {
                 }
             }
             return super.getBlob(blobId);
+        }
+
+        @Override
+        public HarnessBlobRecord findBlobBySha256(String sha256) {
+            for (int i = stagedBlobs.size() - 1; i >= 0; i--) {
+                HarnessBlobRecord rec = stagedBlobs.get(i);
+                if (rec != null && HarnessSupport.safeEquals(sha256, rec.getSha256())) {
+                    return rec.copy();
+                }
+            }
+            return super.findBlobBySha256(sha256);
+        }
+
+        @Override
+        public List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId) {
+            Map<String, HarnessBlobRecord> merged = new LinkedHashMap<String, HarnessBlobRecord>();
+            for (HarnessBlobRecord r : baseBlobsById.values()) {
+                if (r != null && HarnessSupport.safeEquals(entityType, r.getEntityType())
+                        && HarnessSupport.safeEquals(entityId, r.getEntityId())) {
+                    merged.put(r.getBlobId(), r.copy());
+                }
+            }
+            for (HarnessBlobRecord r : stagedBlobs) {
+                if (r == null) {
+                    continue;
+                }
+                if (HarnessSupport.safeEquals(entityType, r.getEntityType())
+                        && HarnessSupport.safeEquals(entityId, r.getEntityId())) {
+                    merged.put(r.getBlobId(), r.copy());
+                } else {
+                    merged.remove(r.getBlobId());
+                }
+            }
+            return new ArrayList<HarnessBlobRecord>(merged.values());
         }
 
         @Override

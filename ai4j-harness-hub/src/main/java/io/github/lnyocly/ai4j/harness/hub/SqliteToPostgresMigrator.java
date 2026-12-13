@@ -4,6 +4,7 @@ import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
 import io.github.lnyocly.ai4j.harness.SqliteHarnessDataSource;
 
 import javax.sql.DataSource;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
@@ -50,7 +51,12 @@ public final class SqliteToPostgresMigrator {
         if (sqliteDbPath == null) {
             throw new IllegalArgumentException("SQLite database path is required");
         }
-        try (SqliteHarnessDataSource ds = new SqliteHarnessDataSource(sqliteDbPath)) {
+        Path normalized = sqliteDbPath.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(normalized)) {
+            throw new IllegalArgumentException(
+                    "SQLite source database file does not exist or is not a regular file: " + normalized);
+        }
+        try (SqliteHarnessDataSource ds = SqliteHarnessDataSource.openReadOnly(normalized)) {
             return inspectSource(ds);
         }
     }

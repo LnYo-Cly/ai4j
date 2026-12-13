@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
@@ -73,8 +74,7 @@ public final class JdbcToPostgresMigrator {
                     if (!hasSqlite) {
                         throw new IllegalArgumentException("--from-sqlite source SQLite URL or file path is required");
                     }
-                    Path dbPath = normalizeSqliteSourcePath(options.getFromSqlite());
-                    SqliteHarnessDataSource sqliteDs = new SqliteHarnessDataSource(dbPath);
+                    SqliteHarnessDataSource sqliteDs = openReadOnlySqliteSource(options.getFromSqlite());
                     ownedSource = sqliteDs;
                     sourceDs = sqliteDs;
                     sourceLabel = HarnessHubDataSourceConfiguration.sanitizeJdbcUrl(sqliteDs.getJdbcUrl());
@@ -86,8 +86,7 @@ public final class JdbcToPostgresMigrator {
                     sourceDs = h2Pool;
                     sourceLabel = HarnessHubDataSourceConfiguration.sanitizeJdbcUrl(normalizedH2Url);
                 } else if (hasSqlite) {
-                    Path dbPath = normalizeSqliteSourcePath(options.getFromSqlite());
-                    SqliteHarnessDataSource sqliteDs = new SqliteHarnessDataSource(dbPath);
+                    SqliteHarnessDataSource sqliteDs = openReadOnlySqliteSource(options.getFromSqlite());
                     ownedSource = sqliteDs;
                     sourceDs = sqliteDs;
                     sourceLabel = HarnessHubDataSourceConfiguration.sanitizeJdbcUrl(sqliteDs.getJdbcUrl());
@@ -181,7 +180,7 @@ public final class JdbcToPostgresMigrator {
         List<String> tenants = collectDistinctTenants(sourceDs, tables);
         Map<String, Long> rowCounts = new LinkedHashMap<String, Long>();
         long totalRows = 0L;
-        try (Connection conn = sourceDs.getConnection()) {
+        try (Connection conn = openSourceReadConnection(sourceDs)) {
             for (H2ToPostgresMigrationSql.TableSpec spec : H2ToPostgresMigrationSql.ALL_TABLES) {
                 if (!tables.contains(spec.tableName)) {
                     continue;
@@ -259,7 +258,7 @@ public final class JdbcToPostgresMigrator {
                 ? H2ToPostgresMigrationSql.SQLITE_LIST_TABLES_SQL
                 : H2ToPostgresMigrationSql.H2_LIST_TABLES_SQL;
         Set<String> tables = new LinkedHashSet<String>();
-        try (Connection conn = sourceDs.getConnection();
+        try (Connection conn = openSourceReadConnection(sourceDs);
              Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery(sql)) {
             while (rs.next()) {
@@ -306,7 +305,7 @@ public final class JdbcToPostgresMigrator {
 
     private static List<String> collectDistinctTenants(DataSource sourceDs, Set<String> sourceTables) {
         Set<String> tenants = new TreeSet<String>();
-        try (Connection conn = sourceDs.getConnection()) {
+        try (Connection conn = openSourceReadConnection(sourceDs)) {
             for (H2ToPostgresMigrationSql.TableSpec spec : H2ToPostgresMigrationSql.ALL_TABLES) {
                 if (!sourceTables.contains(spec.tableName)) {
                     continue;
@@ -334,7 +333,7 @@ public final class JdbcToPostgresMigrator {
                                             boolean dryRun,
                                             Map<String, TableCounters> countersByTable) {
         log.info("Migrating tenant '{}' (dryRun={})", tenantId, Boolean.valueOf(dryRun));
-        try (Connection srcConn = sourceDs.getConnection();
+        try (Connection srcConn = openSourceReadConnection(sourceDs);
              Connection pgConn = targetDs.getConnection()) {
             boolean originalAutoCommit = pgConn.getAutoCommit();
             pgConn.setAutoCommit(false);
@@ -454,6 +453,22 @@ public final class JdbcToPostgresMigrator {
                 return rs.next() ? rs.getLong(1) : 0L;
             }
         }
+    }
+
+    private static SqliteHarnessDataSource openReadOnlySqliteSource(String raw) {
+        Path dbPath = normalizeSqliteSourcePath(raw);
+        if (!Files.isRegularFile(dbPath)) {
+            throw new IllegalArgumentException(
+                    "SQLite source database file does not exist or is not a regular file: " + dbPath);
+        }
+        return SqliteHarnessDataSource.openReadOnly(dbPath);
+    }
+
+    private static Connection openSourceReadConnection(DataSource sourceDs) throws SQLException {
+        if (sourceDs instanceof SqliteHarnessDataSource) {
+            return ((SqliteHarnessDataSource) sourceDs).openReadConnection();
+        }
+        return sourceDs.getConnection();
     }
 
     private static HikariDataSource openPool(String poolName,
