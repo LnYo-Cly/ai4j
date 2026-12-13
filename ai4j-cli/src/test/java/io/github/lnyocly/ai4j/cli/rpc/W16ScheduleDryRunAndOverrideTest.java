@@ -2,6 +2,15 @@ package io.github.lnyocly.ai4j.cli.rpc;
 
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.ambient.channel.ChannelEndpoint;
+import io.github.lnyocly.ai4j.ambient.channel.ChannelGateway;
+import io.github.lnyocly.ai4j.ambient.channel.ChannelGateway.EscalationCallbackResult;
+import io.github.lnyocly.ai4j.ambient.channel.ChannelType;
+import io.github.lnyocly.ai4j.ambient.channel.CrossChannelEscalationCoordinator;
+import io.github.lnyocly.ai4j.ambient.channel.EscalationCallback;
+import io.github.lnyocly.ai4j.ambient.channel.EscalationOptionCard;
+import io.github.lnyocly.ai4j.ambient.heartbeat.QuietHoursPolicy;
+import io.github.lnyocly.ai4j.ambient.heartbeat.SupervisoryAgenda;
 import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
 import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
 import io.github.lnyocly.ai4j.cli.CliJson;
@@ -371,6 +380,156 @@ public class W16ScheduleDryRunAndOverrideTest {
             assertEquals(Boolean.FALSE, delRes.get("futureTriggersEnabled"));
             assertEquals(null, cp.getStore().load().getSchedules().get("sched-real-1"));
         } finally {
+            orchestrator.shutdown();
+            cp.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void productionWiringDesktopAndChannelGatewayShareCasAndOneShotOverride() throws Exception {
+        Path tempWs = Files.createTempDirectory("ai4j-w16-f04-e2e-");
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(tempWs, () -> "sess-f04", () -> "agent:sol", null);
+        HarnessRuntimeOrchestrator orchestrator = new HarnessRuntimeOrchestrator(tempWs, cp, null, () -> "gpt-4o", null, null);
+        // Default-constructed ChannelGateway sharing cp.getGateway() WITHOUT calling setEscalationCoordinator(...)
+        ChannelGateway channelGateway = new ChannelGateway(
+                cp.getGateway(), new SupervisoryAgenda(), QuietHoursPolicy.disabled());
+        try {
+            channelGateway.authorizeOwner("owner-1");
+            channelGateway.registerEndpoint(ChannelEndpoint.builder()
+                    .endpointId("feishu-prod-1")
+                    .channelType(ChannelType.FEISHU)
+                    .displayName("Feishu Prod")
+                    .trustedOwnerIds(Collections.singleton("owner-1"))
+                    .enabled(true)
+                    .build());
+
+            // (a) Publish card with cardId="card_<escId>" and escalationId=null; Desktop resolves first -> IM callback 409 citing 桌面端
+            String escA = "esc-prod-a";
+            channelGateway.publishEscalationCard(EscalationOptionCard.builder()
+                    .cardId("card_" + escA)
+                    .escalationId(null)
+                    .title("Order Check Failure")
+                    .question("Approve single fix?")
+                    .options(Arrays.asList(
+                            EscalationOptionCard.EscalationOption.builder().optionId("approve_once").label("Approve once").build(),
+                            EscalationOptionCard.EscalationOption.builder().optionId("reject").label("Reject").build()
+                    ))
+                    .build());
+
+            ObjectNode desktopResolveA = CliJson.newObject();
+            desktopResolveA.put("escalationId", escA);
+            desktopResolveA.put("expectedVersion", 1L);
+            desktopResolveA.put("action", "approve");
+            desktopResolveA.put("actorId", "owner-desktop");
+            desktopResolveA.put("channel", "desktop");
+            Map<String, Object> desktopResA = HarnessRuntimePoolRoutes.handleRpc(
+                    "harness.escalation.resolve_cross_channel", desktopResolveA, orchestrator);
+            assertEquals(Boolean.TRUE, desktopResA.get("ok"));
+            assertEquals(Integer.valueOf(200), desktopResA.get("status"));
+
+            EscalationCallbackResult staleImA = channelGateway.handleEscalationCallback(EscalationCallback.builder()
+                    .endpointId("feishu-prod-1")
+                    .cardId("card_" + escA)
+                    .escalationId(null)
+                    .expectedVersion(1L)
+                    .selectedOptionId("approve_once")
+                    .responderId("owner-1")
+                    .build());
+            assertEquals(EscalationCallbackResult.Status.IGNORED_DUPLICATE, staleImA.getStatus());
+            assertEquals(409, staleImA.getHttpStatus());
+            assertEquals(CrossChannelEscalationCoordinator.ERROR_ALREADY_RESOLVED, staleImA.getErrorCode());
+            assertEquals("desktop", staleImA.getResolvedChannel());
+            assertTrue("Expected 桌面端 in stale IM feedback: " + staleImA.getLocalizedMessageZh(),
+                    staleImA.getLocalizedMessageZh() != null && staleImA.getLocalizedMessageZh().contains("桌面端"));
+
+            // (b) Publish card with cardId="card_<escId2>", escalationId=null, ONE_SHOT_FIX; Feishu IM approves first ->
+            //     Desktop RPC returns 409 citing 飞书 AND default-constructed DoAnythingScheduleRunner consumes override once
+            String escB = "esc-prod-b";
+            String scheduleId = "sched-e2e-ovr";
+            channelGateway.publishEscalationCard(EscalationOptionCard.builder()
+                    .cardId("card_" + escB)
+                    .escalationId(null)
+                    .taskId(scheduleId)
+                    .overrideScope("ONE_SHOT_FIX")
+                    .title("Order Repair Approval")
+                    .question("Approve one-shot repair?")
+                    .options(Arrays.asList(
+                            EscalationOptionCard.EscalationOption.builder().optionId("approve_once").label("Approve once").build(),
+                            EscalationOptionCard.EscalationOption.builder().optionId("reject").label("Reject").build()
+                    ))
+                    .build());
+
+            EscalationCallbackResult imApproveB = channelGateway.handleEscalationCallback(EscalationCallback.builder()
+                    .endpointId("feishu-prod-1")
+                    .cardId("card_" + escB)
+                    .escalationId(null)
+                    .expectedVersion(1L)
+                    .overrideScope("ONE_SHOT_FIX")
+                    .selectedOptionId("approve_once")
+                    .responderId("owner-1")
+                    .build());
+            assertEquals(EscalationCallbackResult.Status.APPLIED, imApproveB.getStatus());
+            assertEquals("feishu", imApproveB.getResolvedChannel());
+            assertEquals(2L, imApproveB.getAuthoritativeVersion());
+
+            ObjectNode desktopStaleB = CliJson.newObject();
+            desktopStaleB.put("escalationId", escB);
+            desktopStaleB.put("expectedVersion", 1L);
+            desktopStaleB.put("action", "approve_once");
+            desktopStaleB.put("actorId", "owner-desktop");
+            desktopStaleB.put("channel", "desktop");
+            Map<String, Object> desktopResB = HarnessRuntimePoolRoutes.handleRpc(
+                    "harness.escalation.resolve_cross_channel", desktopStaleB, orchestrator);
+            assertEquals(Boolean.FALSE, desktopResB.get("ok"));
+            assertEquals(Integer.valueOf(409), desktopResB.get("status"));
+            assertEquals(CrossChannelEscalationCoordinator.ERROR_ALREADY_RESOLVED, desktopResB.get("errorCode"));
+            assertTrue("Expected 飞书 in stale Desktop feedback: " + desktopResB.get("localizedMessageZh"),
+                    String.valueOf(desktopResB.get("localizedMessageZh")).contains("飞书"));
+
+            final List<Map<String, String>> capturedEnvs = new java.util.ArrayList<Map<String, String>>();
+            DoAnythingScheduleRunner runner = new DoAnythingScheduleRunner(
+                    tempWs,
+                    null,
+                    new DoAnythingScheduleRunner.CommandExecutor() {
+                        @Override
+                        public DoAnythingScheduleRunner.CommandOutcome execute(List<String> command,
+                                                                               Path workDir,
+                                                                               Map<String, String> extraEnv,
+                                                                               int timeoutSeconds) {
+                            capturedEnvs.add(new LinkedHashMap<String, String>(extraEnv));
+                            return new DoAnythingScheduleRunner.CommandOutcome(0, "{\"ok\":true,\"cases\":1,\"passed\":1}", false);
+                        }
+                    },
+                    "da"
+            );
+            ScheduleRecord schedule = ScheduleRecord.builder()
+                    .scheduleId(scheduleId)
+                    .name("Order E2E Check")
+                    .mode(ScheduleMode.DETECT)
+                    .cronExpression("0 2 * * *")
+                    .build();
+            Map<String, Object> meta1 = new LinkedHashMap<String, Object>();
+            meta1.put(DoAnythingScheduleRunner.META_ACTION_TYPE, DoAnythingScheduleRunner.ACTION_TYPE);
+            meta1.put(DoAnythingScheduleRunner.META_TARGET, "cases/order.yaml");
+            meta1.put(DoAnythingScheduleRunner.META_GENERATE_REPORT, Boolean.FALSE);
+            meta1.put("runId", "run-e2e-1");
+
+            DoAnythingScheduleRunner.RunOutcome run1 = runner.execute(schedule, meta1);
+            assertTrue("Run 1 must consume IM-approved one-shot override", run1.isOverrideConsumed());
+            assertTrue("Run 1 must be write-capable", run1.isWriteCapable());
+            assertEquals("ONE_SHOT_OVERRIDE", capturedEnvs.get(0).get("AI4J_EXECUTION_MODE"));
+            assertEquals("true", capturedEnvs.get(0).get("AI4J_WRITE_CAPABLE"));
+
+            Map<String, Object> meta2 = new LinkedHashMap<String, Object>(meta1);
+            meta2.put("runId", "run-e2e-2");
+            DoAnythingScheduleRunner.RunOutcome run2 = runner.execute(schedule, meta2);
+            assertFalse("Run 2 must automatically revert to read-only", run2.isOverrideConsumed());
+            assertFalse("Run 2 must not be write-capable", run2.isWriteCapable());
+            assertEquals("READ_ONLY", capturedEnvs.get(1).get("AI4J_EXECUTION_MODE"));
+            assertEquals("false", capturedEnvs.get(1).get("AI4J_WRITE_CAPABLE"));
+        } finally {
+            channelGateway.dispose();
             orchestrator.shutdown();
             cp.close();
         }

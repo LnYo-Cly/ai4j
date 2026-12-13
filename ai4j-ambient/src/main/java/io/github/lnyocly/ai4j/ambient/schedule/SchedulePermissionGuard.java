@@ -229,6 +229,10 @@ public class SchedulePermissionGuard {
         return out;
     }
 
+    public synchronized boolean hasAnyGrants() {
+        return !grantsBySchedule.isEmpty();
+    }
+
     public synchronized boolean hasPendingOverride(String scheduleId, long nowEpochMs) {
         long now = nowEpochMs > 0L ? nowEpochMs : System.currentTimeMillis();
         List<ExecutionOverrideGrant> list = grantsBySchedule.get(AmbientSupport.trimToNull(scheduleId));

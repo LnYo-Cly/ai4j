@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
 /**
  * Authoritative cross-channel escalation state coordinator across Desktop, Feishu, DingTalk, and Telegram.
@@ -192,9 +193,12 @@ public class CrossChannelEscalationCoordinator {
         private List<DailyDigestEntry> entries = new ArrayList<DailyDigestEntry>();
     }
 
+    private static final Map<Object, CrossChannelEscalationCoordinator> GATEWAY_COORDINATORS =
+            new WeakHashMap<Object, CrossChannelEscalationCoordinator>();
+
     private final Map<String, EscalationState> escalations = new LinkedHashMap<String, EscalationState>();
     private final List<DigestEvent> digestEvents = new ArrayList<DigestEvent>();
-    private final SchedulePermissionGuard permissionGuard;
+    private SchedulePermissionGuard permissionGuard;
     private QuietHoursPolicy quietHoursPolicy;
 
     public CrossChannelEscalationCoordinator() {
@@ -205,6 +209,36 @@ public class CrossChannelEscalationCoordinator {
                                              QuietHoursPolicy quietHoursPolicy) {
         this.permissionGuard = permissionGuard;
         this.quietHoursPolicy = quietHoursPolicy == null ? QuietHoursPolicy.disabled() : quietHoursPolicy;
+    }
+
+    /**
+     * Returns the shared coordinator bound to a {@code HarnessCommandGateway} instance so
+     * {@link ChannelGateway} and CLI/Desktop routes automatically share authoritative CAS state.
+     */
+    public static CrossChannelEscalationCoordinator forGateway(Object gateway) {
+        if (gateway == null) {
+            return new CrossChannelEscalationCoordinator(new SchedulePermissionGuard(), QuietHoursPolicy.disabled());
+        }
+        synchronized (GATEWAY_COORDINATORS) {
+            CrossChannelEscalationCoordinator existing = GATEWAY_COORDINATORS.get(gateway);
+            if (existing == null) {
+                existing = new CrossChannelEscalationCoordinator(
+                        new SchedulePermissionGuard(), QuietHoursPolicy.disabled());
+                GATEWAY_COORDINATORS.put(gateway, existing);
+            }
+            return existing;
+        }
+    }
+
+    public synchronized CrossChannelEscalationCoordinator bindPermissionGuard(SchedulePermissionGuard guard) {
+        if (guard != null) {
+            this.permissionGuard = guard;
+        }
+        return this;
+    }
+
+    public synchronized SchedulePermissionGuard getPermissionGuard() {
+        return permissionGuard;
     }
 
     public synchronized void setQuietHoursPolicy(QuietHoursPolicy policy) {

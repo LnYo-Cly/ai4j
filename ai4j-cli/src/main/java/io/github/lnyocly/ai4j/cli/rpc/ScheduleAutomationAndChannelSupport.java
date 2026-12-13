@@ -15,6 +15,8 @@ import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunStatus;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
@@ -58,8 +60,8 @@ final class ScheduleAutomationAndChannelSupport {
             new ConcurrentHashMap<String, ScheduleAutomationAndChannelSupport>();
 
     private final NaturalLanguageSchedulePlanner planner = new NaturalLanguageSchedulePlanner();
-    private final SchedulePermissionGuard permissionGuard = new SchedulePermissionGuard();
-    private final CrossChannelEscalationCoordinator escalationCoordinator;
+    private volatile SchedulePermissionGuard permissionGuard = new SchedulePermissionGuard();
+    private volatile CrossChannelEscalationCoordinator escalationCoordinator;
 
     ScheduleAutomationAndChannelSupport() {
         QuietHoursPolicy defaultQuiet = QuietHoursPolicy.ofHours(23, 8, ZoneId.of("Asia/Shanghai"));
@@ -67,9 +69,7 @@ final class ScheduleAutomationAndChannelSupport {
     }
 
     static ScheduleAutomationAndChannelSupport forWorkspace(Path workspacePath) {
-        String key = workspacePath == null
-                ? "default"
-                : workspacePath.toAbsolutePath().normalize().toString();
+        String key = workspacePath == null ? "default" : workspacePath.toAbsolutePath().normalize().toString();
         return getOrCreateByKey(key);
     }
 
@@ -77,20 +77,36 @@ final class ScheduleAutomationAndChannelSupport {
         String key = "default";
         if (orchestrator != null && orchestrator.getProjectPolicyStore() != null) {
             Object ws = orchestrator.getProjectPolicyStore().snapshot().get("workspacePath");
-            if (ws != null && !String.valueOf(ws).trim().isEmpty()) {
-                key = Paths.get(String.valueOf(ws).trim()).toAbsolutePath().normalize().toString();
-            } else {
-                key = "orch-" + System.identityHashCode(orchestrator);
-            }
+            key = (ws != null && !String.valueOf(ws).trim().isEmpty())
+                    ? Paths.get(String.valueOf(ws).trim()).toAbsolutePath().normalize().toString()
+                    : ("orch-" + System.identityHashCode(orchestrator));
         }
-        return getOrCreateByKey(key);
+        ScheduleAutomationAndChannelSupport support = getOrCreateByKey(key);
+        support.bindOrchestrator(orchestrator);
+        return support;
+    }
+
+    private synchronized void bindOrchestrator(HarnessRuntimeOrchestrator orchestrator) {
+        HarnessControlPlaneService cp = extractControlPlane(orchestrator);
+        Object gw = cp == null ? null : cp.getGateway();
+        if (gw == null) return;
+        CrossChannelEscalationCoordinator shared = CrossChannelEscalationCoordinator.forGateway(gw);
+        if (this.escalationCoordinator != shared) {
+            if (shared.getPermissionGuard() != null && !this.permissionGuard.hasAnyGrants()) {
+                this.permissionGuard = shared.getPermissionGuard();
+            } else {
+                shared.bindPermissionGuard(this.permissionGuard);
+            }
+            if (!shared.getQuietHoursPolicy().isEnabled()) {
+                shared.setQuietHoursPolicy(QuietHoursPolicy.ofHours(23, 8, ZoneId.of("Asia/Shanghai")));
+            }
+            this.escalationCoordinator = shared;
+        }
     }
 
     private static ScheduleAutomationAndChannelSupport getOrCreateByKey(String key) {
         ScheduleAutomationAndChannelSupport existing = INSTANCES.get(key);
-        if (existing != null) {
-            return existing;
-        }
+        if (existing != null) return existing;
         ScheduleAutomationAndChannelSupport created = new ScheduleAutomationAndChannelSupport();
         ScheduleAutomationAndChannelSupport raced = INSTANCES.putIfAbsent(key, created);
         return raced != null ? raced : created;
@@ -135,27 +151,16 @@ final class ScheduleAutomationAndChannelSupport {
     }
 
     Map<String, Object> proposeSchedule(ObjectNode params, HarnessRuntimeOrchestrator orchestrator) {
-        String intent = optStr(params, "intent");
-        if (intent == null) {
-            intent = optStr(params, "prompt");
-        }
-        if (intent == null) {
-            throw new IllegalArgumentException("Missing required parameter: intent");
-        }
+        String intent = firstNonBlank(optStr(params, "intent"), optStr(params, "prompt"));
+        if (intent == null) throw new IllegalArgumentException("Missing required parameter: intent");
         List<String> availableHosts = resolveAvailableHosts(params, orchestrator);
         NaturalLanguageSchedulePlanner.SchedulePlanProposal proposal = planner.plan(
                 NaturalLanguageSchedulePlanner.PlanningRequest.builder()
-                        .intent(intent)
-                        .projectId(optStr(params, "projectId"))
-                        .timeZone(optStr(params, "timeZone"))
-                        .availableHostIds(availableHosts)
-                        .preferredHostId(optStr(params, "preferredHostId"))
-                        .defaultNotifyTargets(stringList(params, "notifyTargets"))
-                        .maxRunsPerDay(optInt(params, "maxRunsPerDay"))
-                        .maxDurationSeconds(optInt(params, "maxDurationSeconds"))
-                        .maxConcurrency(optInt(params, "maxConcurrency"))
-                        .build()
-        );
+                        .intent(intent).projectId(optStr(params, "projectId")).timeZone(optStr(params, "timeZone"))
+                        .availableHostIds(availableHosts).preferredHostId(optStr(params, "preferredHostId"))
+                        .defaultNotifyTargets(stringList(params, "notifyTargets")).maxRunsPerDay(optInt(params, "maxRunsPerDay"))
+                        .maxDurationSeconds(optInt(params, "maxDurationSeconds")).maxConcurrency(optInt(params, "maxConcurrency"))
+                        .build());
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ok", Boolean.TRUE);
         out.put("proposal", proposalToMap(proposal));
@@ -172,26 +177,19 @@ final class ScheduleAutomationAndChannelSupport {
         String host = firstNonBlank(optStr(params, "assignedHostId"), NaturalLanguageSchedulePlanner.UNASSIGNED_HOST);
         List<String> allowedOps = stringList(params, "allowedOperations");
         boolean writeCapable = params != null && params.path("writeCapable").asBoolean(false);
-        int maxRuns = optInt(params, "maxRunsPerDay") == null
-                ? NaturalLanguageSchedulePlanner.DEFAULT_MAX_RUNS_PER_DAY
-                : optInt(params, "maxRunsPerDay").intValue();
-        int maxDur = optInt(params, "maxDurationSeconds") == null
-                ? NaturalLanguageSchedulePlanner.DEFAULT_MAX_DURATION_SECONDS
-                : optInt(params, "maxDurationSeconds").intValue();
-        Map<String, Object> preview = buildDryRunPreview(
-                name, projectId, timeZone, cron, checkCmd, allowedOps, writeCapable, host, maxRuns, maxDur
-        );
+        Integer reqRuns = optInt(params, "maxRunsPerDay");
+        Integer reqDur = optInt(params, "maxDurationSeconds");
+        int maxRuns = reqRuns == null ? NaturalLanguageSchedulePlanner.DEFAULT_MAX_RUNS_PER_DAY : reqRuns.intValue();
+        int maxDur = reqDur == null ? NaturalLanguageSchedulePlanner.DEFAULT_MAX_DURATION_SECONDS : reqDur.intValue();
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ok", Boolean.TRUE);
-        out.put("preview", preview);
+        out.put("preview", buildDryRunPreview(name, projectId, timeZone, cron, checkCmd, allowedOps, writeCapable, host, maxRuns, maxDur));
         return out;
     }
 
     Map<String, Object> overrideOnce(ObjectNode params) {
         String scheduleId = optStr(params, "scheduleId");
-        if (scheduleId == null) {
-            throw new IllegalArgumentException("Missing required parameter: scheduleId");
-        }
+        if (scheduleId == null) throw new IllegalArgumentException("Missing required parameter: scheduleId");
         String mode = firstNonBlank(optStr(params, "mode"), "grant").toLowerCase(Locale.ROOT);
         if ("consume".equals(mode)) {
             String runId = firstNonBlank(optStr(params, "runId"), "run-once");
@@ -202,20 +200,13 @@ final class ScheduleAutomationAndChannelSupport {
             out.put("baselineWriteCapable", Boolean.valueOf(permissionGuard.getBaseline(scheduleId).isWriteCapable()));
             return out;
         }
-        List<String> grantedOps = stringList(params, "grantedOperations");
         long ttl = params != null && params.has("ttlSeconds") && params.get("ttlSeconds").isNumber()
-                ? params.get("ttlSeconds").asLong(3600L)
-                : 3600L;
+                ? params.get("ttlSeconds").asLong(3600L) : 3600L;
         ExecutionOverrideGrant grant = permissionGuard.grantOneShotOverride(
-                scheduleId,
-                optStr(params, "targetRunId"),
-                grantedOps,
+                scheduleId, optStr(params, "targetRunId"), stringList(params, "grantedOperations"),
                 firstNonBlank(optStr(params, "approvedBy"), "owner"),
                 firstNonBlank(optStr(params, "approvedChannel"), "desktop"),
-                firstNonBlank(optStr(params, "reason"), "Single-use repair approval"),
-                ttl,
-                System.currentTimeMillis()
-        );
+                firstNonBlank(optStr(params, "reason"), "Single-use repair approval"), ttl, System.currentTimeMillis());
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ok", Boolean.TRUE);
         out.put("override", overrideToMap(grant));
@@ -497,17 +488,18 @@ final class ScheduleAutomationAndChannelSupport {
             f.setAccessible(true);
             Object val = f.get(orchestrator);
             return val instanceof HarnessControlPlaneService ? (HarnessControlPlaneService) val : null;
-        } catch (Exception ignored) {
+        } catch (NoSuchFieldException | IllegalAccessException | SecurityException ignored) {
             return null;
         }
     }
 
     private static void notifyControlPlaneChanged(HarnessControlPlaneService controlPlane) {
         try {
-            java.lang.reflect.Method m = HarnessControlPlaneService.class.getDeclaredMethod("notifyChanged");
+            Method m = HarnessControlPlaneService.class.getDeclaredMethod("notifyChanged");
             m.setAccessible(true);
             m.invoke(controlPlane);
-        } catch (Exception ignored) {
+        } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException | SecurityException ignored) {
+            // Optional callback hook when control plane listener is unavailable
         }
     }
 
