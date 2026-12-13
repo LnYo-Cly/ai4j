@@ -5,7 +5,6 @@ import type { DesktopDaemonClient } from "@/api/client"
 import {
   DeliverableHonestMetadata,
   DeliverableScopeBadge,
-  formatFileSize,
   resolveArtifactMeta,
 } from "@/components/ai/DeliverableCard"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
@@ -14,7 +13,7 @@ import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
 import { Badge } from "@/components/ui/badge"
 import { normalizeDeliverableItem } from "@/lib/deliverableHonesty"
 import { downloadFileUrl } from "@/lib/externalLinks"
-import { cn } from "@/lib/utils"
+import { cn, formatFileSize } from "@/lib/utils"
 import type { DeliverableItem, DocumentPreviewPayload, FileReadResult } from "@/types"
 
 export interface RightDockDeliverablesTabProps {

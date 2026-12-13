@@ -23,6 +23,7 @@ export function KnowledgeHeaderBar({
   syncingByDataset,
   kbV3Client,
   isMac = false,
+  embeddedInPane = false,
   onToggleMount,
   onToggleAutoMountWorkspace,
   onRequestReindex,
@@ -43,6 +44,7 @@ export function KnowledgeHeaderBar({
   syncingByDataset?: Record<string, KnowledgeProgressEvent | null>
   kbV3Client?: KnowledgeV3ApiClient
   isMac?: boolean
+  embeddedInPane?: boolean
   onToggleMount: (datasetId: string) => void
   onToggleAutoMountWorkspace?: (dataset: DatasetView) => void
   onRequestReindex: (dataset: DatasetView) => void
@@ -56,7 +58,8 @@ export function KnowledgeHeaderBar({
   onToast?: (msg: string) => void
 }) {
   const { t } = useTranslation()
-  const needsWindowControlsInset = hasOverlayWindowControls()
+  const showWindowChrome = !embeddedInPane
+  const needsWindowControlsInset = showWindowChrome && hasOverlayWindowControls()
   const canAutoTune = canAutoTuneDataset(activeDataset)
   const activeSyncId =
     activeDataset && syncingByDataset && activeDataset.id in syncingByDataset
@@ -71,10 +74,10 @@ export function KnowledgeHeaderBar({
 
   return (
     <header
-      data-window-chrome="true"
+      data-window-chrome={showWindowChrome ? "true" : undefined}
       data-window-controls-inset={needsWindowControlsInset ? "true" : undefined}
-      data-tauri-drag-region
-      onMouseDown={handleTitlebarMouseDown}
+      data-tauri-drag-region={showWindowChrome || undefined}
+      onMouseDown={showWindowChrome ? handleTitlebarMouseDown : undefined}
       className={cn(
         "flex min-h-12 shrink-0 select-none flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-4 py-1.5",
         needsWindowControlsInset && "pr-[148px]",

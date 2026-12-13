@@ -26,13 +26,14 @@ import { cn } from "@/lib/utils"
 import type { DoctorExportResponse, DoctorReportResponse, RemoteAccessStatus, SettingsFieldDescriptor, SettingsSectionDescriptor, SettingsSnapshot, WebConfigSnapshot } from "@/types"
 
 export interface SettingsViewProps {
-  client: DesktopDaemonClient; connected?: boolean; settings: SettingsSnapshot | null; webConfig?: WebConfigSnapshot | null
+  client: DesktopDaemonClient; connected?: boolean; authMismatch?: boolean; onRecoverTokenHandshake?: () => Promise<void> | void; onReconnectDaemon?: () => Promise<void> | void
+  settings: SettingsSnapshot | null; webConfig?: WebConfigSnapshot | null
   workspaceName?: string; activeSessionId?: string | null; desktopNotificationsEnabled?: boolean
   onToggleDesktopNotifications?: (next: boolean) => void; teamCollaborationEnabled?: boolean
   onToggleTeamCollaboration?: (next: boolean) => void; onUpdateSection: (namespace: string, patch: Record<string, unknown>) => Promise<void>
   onOpenControlPlane?: () => void; initialSection?: string | null; modelsPanel?: React.ReactNode; usagePanel?: React.ReactNode
   onToast?: (message: string) => void; poolAlertCount?: number; autoCheckUpdateToken?: number; onConsumeUpdateCheckToken?: () => void
-  modal?: boolean; onClose?: () => void
+  modal?: boolean; embeddedInPane?: boolean; onClose?: () => void
 }
 
 const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").then((m) => ({ default: m.DocSyncConflictPane })))
@@ -56,10 +57,10 @@ function downloadJsonFile(data: unknown, fileName: string) {
 }
 
 export function SettingsView({
-  client, connected = true, settings, webConfig, workspaceName = "Workspace", activeSessionId = null,
+  client, connected = true, authMismatch = false, onRecoverTokenHandshake, onReconnectDaemon, settings, webConfig, workspaceName = "Workspace", activeSessionId = null,
   desktopNotificationsEnabled = true, onToggleDesktopNotifications, teamCollaborationEnabled = false,
   onToggleTeamCollaboration, onUpdateSection, onOpenControlPlane, initialSection = null,
-  modelsPanel, usagePanel, onToast, poolAlertCount = 0, autoCheckUpdateToken = 0, onConsumeUpdateCheckToken, modal = false, onClose,
+  modelsPanel, usagePanel, onToast, poolAlertCount = 0, autoCheckUpdateToken = 0, onConsumeUpdateCheckToken, modal = false, embeddedInPane = false, onClose,
 }: SettingsViewProps) {
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
@@ -160,12 +161,12 @@ export function SettingsView({
       {!modal && <ResizeHandle edge="grow-right" currentSize={railPane.size} minSize={180} maxSize={280} onResize={railPane.setSize} onReset={railPane.resetSize} className="hidden sm:block" />}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         <div
-          data-tauri-drag-region={!modal || undefined}
-          onMouseDown={modal ? undefined : handleTitlebarMouseDown}
+          data-tauri-drag-region={(!modal && !embeddedInPane) || undefined}
+          onMouseDown={modal || embeddedInPane ? undefined : handleTitlebarMouseDown}
           className={cn(
             "flex shrink-0 select-none items-center justify-end gap-2 px-5 sm:px-6",
             modal ? "h-10" : "h-11",
-            !modal && hasOverlayWindowControls() && "pr-[148px]",
+            !modal && !embeddedInPane && hasOverlayWindowControls() && "pr-[148px]",
           )}
         >
           {flash?.kind === "saved" && <span className="inline-flex items-center gap-1 rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent-text)]"><Check className="h-3.5 w-3.5" /><span>{flash.text}</span></span>}
@@ -213,7 +214,7 @@ export function SettingsView({
             : nav.group === SETTINGS_CENTER_ID ? (
               <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-4">
                 <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} actions={onOpenControlPlane && <Button variant="outline" size="sm" onClick={onOpenControlPlane}>{t("settings6.centerOpenOps")}</Button>} />
-                <CenterMeshCard onToast={onToast} />
+                <CenterMeshCard transport={client} onToast={onToast} />
                 <div className={SETTINGS_CARD_CLS}><SettingsRow title={t("settings6.centerChannelsTitle")} control={<Button variant="outline" size="sm" onClick={() => setNav((p) => ({ ...p, group: SETTINGS_MODELS_ID }))}><span>{t("settings6.groupModels")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>
               </div>
             ) : nav.group === SETTINGS_REMOTE_ID ? <div className="mx-auto max-w-2xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div> : (
@@ -221,11 +222,11 @@ export function SettingsView({
                 <SettingsSectionHeader title={t("settings6.groupSystem")} actions={<SegmentedControl<SystemSubTab> size="sm" value={nav.systemSub} onValueChange={(systemSub) => setNav((p) => ({ ...p, systemSub }))} options={[{ value: "doctor", label: t("settings6.subDoctor") }, { value: "host", label: getHostLifecycleCopy(activeLocale).subTabLabel }, { value: "network", label: t("settings6.subNetwork") }, { value: "docsync", label: t("ade.archiveDocSyncBtn") }, { value: "duty", label: t("ade.archiveDutyBtn") }, { value: "about", label: t("settings6.subAbout") }, ...(usagePanel ? [{ value: "usage" as const, label: t("settings6.subUsage") }] : [])]} />} />
                 {onOpenControlPlane && <div className={SETTINGS_CARD_CLS}><SettingsRow icon={<ShieldCheck className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.controlPlaneTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-control-plane" onClick={onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>}
                 {nav.systemSub === "doctor" && <SettingsDoctorPanel activeLocale={activeLocale} doctorReport={doctor.report} doctorLoading={doctor.loading} doctorExporting={doctor.exporting} doctorExportResult={doctor.exportResult} doctorError={doctor.error} onRunChecks={() => void runDoctorChecks()} onExportDoctor={() => void handleExportDoctor()} />}
-                {nav.systemSub === "host" && <HostLifecyclePanel client={client} connected={connected} activeLocale={activeLocale} onToast={onToast} />}
+                {nav.systemSub === "host" && <HostLifecyclePanel client={client} connected={connected} authMismatch={authMismatch} onRecoverTokenHandshake={onRecoverTokenHandshake} activeLocale={activeLocale} onToast={onToast} />}
                 {nav.systemSub === "network" && <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />}
                 {nav.systemSub === "docsync" && <Suspense fallback={<div className="py-8 text-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DocSyncConflictPane client={client} onToast={onToast} /></Suspense>}
                 {nav.systemSub === "duty" && <Suspense fallback={<div className="py-8 text-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DutyGovernancePane client={client} onToast={onToast} /></Suspense>}
-                {nav.systemSub === "about" && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} onToast={onToast} />}
+                {nav.systemSub === "about" && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} client={client} onReconnectDaemon={onReconnectDaemon} onToast={onToast} />}
                 {nav.systemSub === "usage" && usagePanel && <div className="-mx-[var(--ai4j-panel-px)] sm:-mx-8">{usagePanel}</div>}
               </div>
             )}

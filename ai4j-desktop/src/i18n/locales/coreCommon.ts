@@ -76,6 +76,7 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     collapseHistory: ["收起历史会话", "Collapse history"],
     settings: ["设置", "Settings"],
     daemonReconnecting: ["正在重连守护进程", "Reconnecting to daemon"],
+    daemonAuthMismatch: ["守护进程鉴权失效", "Daemon auth mismatch"],
     tagGit: ["Git", "Git"],
     tagCloud: ["云端", "Cloud"],
     tagUpload: ["上传", "Upload"],

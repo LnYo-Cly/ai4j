@@ -3,7 +3,7 @@ import {
   Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
   PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, SlidersHorizontal, Trash2, Upload, X,
 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -45,7 +45,7 @@ export interface LeftSidebarProps {
   pendingDecisions?: IcebergInboxItem[]; workspaceInboxSummaries?: IcebergWorkspaceInboxSummary[]
   daemonClient?: HttpTransport | null
   projectBindings?: ProjectBindingEntry[]; centerConnectivity?: Record<string, CenterConnectivityStatus>
-  connected: boolean; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
+  connected: boolean; authMismatch?: boolean; onRecoverAuthMismatch?: () => void; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
   onNewSession: () => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void; onOpenCreateWorkspace: () => void
   onEditWorkspace?: (workspace: SessionSnapshot) => void; onRemoveWorkspace: (path: string) => Promise<void>
   onResumeSession: (sessionId: string) => void; onRenameSession: (sessionId: string, title: string) => Promise<void>
@@ -92,7 +92,7 @@ function buildThreaded(list: SessionListItem[]) {
   return out
 }
 
-export function LeftSidebar({
+export const LeftSidebar = React.memo(function LeftSidebar({
   open, width = 252, dragging = false, onToggleOpen, brandSlot, brandMarkOnly, navPage, settingsOpen = false, onSelectNav,
   activePaneKind = null, splitPaneKind = null, needsYouCount, onOpenNeedsYou, onOpenProjectArchive,
   pluginMainPanels, enabledPluginCount = 0, knowledgeDirtyCount = 0, workspaceName, workspacePath,
@@ -100,6 +100,7 @@ export function LeftSidebar({
   activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
   harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [],
   daemonClient = null, projectBindings: propProjectBindings, centerConnectivity: propCenterConnectivity, connected,
+  authMismatch = false, onRecoverAuthMismatch,
   onOpenCommandPalette, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
   onRemoveWorkspace, onResumeSession, onRenameSession, onPinSession, onArchiveSession,
   onAutoTitleSession, onDeleteSession, onCopySessionId,
@@ -379,12 +380,20 @@ export function LeftSidebar({
       )}
 
       <div className={cn("flex shrink-0 flex-col", open ? "gap-1 px-2.5 py-2.5" : "items-center gap-1 px-2 py-2")}>
-        {open && !connected && <div data-testid="sidebar-daemon-disconnected" className="flex items-center gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonReconnecting")}</span></div>}
-        <Tip content={!connected ? t("sidebar.daemonReconnecting") : t("iceberg.navSettings")} side="right" disabled={open}>
+        {open && !connected && (authMismatch ? (
+          onRecoverAuthMismatch ? (
+            <button type="button" data-testid="sidebar-daemon-auth-mismatch" onClick={onRecoverAuthMismatch} className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-left text-[13px] font-medium text-[var(--ai4j-danger)] transition-opacity hover:opacity-90"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonAuthMismatch")}</span></button>
+          ) : (
+            <div data-testid="sidebar-daemon-auth-mismatch" className="flex items-center gap-1.5 rounded-lg bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--ai4j-danger)]"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonAuthMismatch")}</span></div>
+          )
+        ) : (
+          <div data-testid="sidebar-daemon-disconnected" className="flex items-center gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonReconnecting")}</span></div>
+        ))}
+        <Tip content={!connected ? t(authMismatch ? "sidebar.daemonAuthMismatch" : "sidebar.daemonReconnecting") : t("iceberg.navSettings")} side="right" disabled={open}>
           <button type="button" data-testid="nav-utility-settings" aria-label={t("iceberg.navSettings")} onClick={() => onSelectNav("settings")} className={navRowCls(open, settingsOpen || navPage === "settings")}>
             <Settings className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
             {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{t("iceberg.navSettings")}</span>}
-            {!open && !connected && <span data-testid="sidebar-daemon-disconnected" className="absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-[var(--ai4j-surface-1)]" />}
+            {!open && !connected && <span data-testid={authMismatch ? "sidebar-daemon-auth-mismatch" : "sidebar-daemon-disconnected"} className={cn("absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-1)]", authMismatch ? "bg-rose-500" : "bg-amber-500")} />}
           </button>
         </Tip>
       </div>
@@ -404,4 +413,4 @@ export function LeftSidebar({
       </Dialog>
     </aside>
   )
-}
+})

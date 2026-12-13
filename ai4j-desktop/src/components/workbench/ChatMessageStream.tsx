@@ -8,6 +8,7 @@ import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { ActiveTurnStatusBar } from "@/components/workbench/ActiveTurnStatusBar"
 import { ChatTurnItem, type ChatTurnSharedProps } from "@/components/workbench/ChatTurnItem"
+import { useLiveElapsedSec } from "@/hooks/useLiveElapsedSec"
 import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
 import { computeVirtualTurnWindow, DEFAULT_VIRTUAL_VIEWPORT_PX, estimateTurnOffset, VIRTUALIZATION_TURN_THRESHOLD } from "@/lib/chatVirtualization"
 import { splitContextInjections } from "@/lib/contextInjections"
@@ -55,6 +56,12 @@ export interface ChatMessageStreamProps extends ChatTurnSharedProps {
 
 const EMPTY_CTX: ContextInjectionItem[] = []
 const EMPTY_DELIV: DeliverableItem[] = []
+
+const CompactElapsedLabel = React.memo(function CompactElapsedLabel({ active, overrideSec }: { active: boolean; overrideSec: number }) {
+  const sec = useLiveElapsedSec(active, overrideSec)
+  if (sec <= 0) return null
+  return <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{sec}s</span>
+})
 
 export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMessageStreamProps) {
   const { turns, busy, turnRetry, onScrollPositionChange, onStreamMounted } = p
@@ -308,7 +315,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
             <div className="flex items-center gap-2 py-1 text-[13px] text-[var(--ai4j-text-muted)]">
               <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="font-mono font-medium text-[var(--ai4j-text-secondary)]">compact</span>
               <Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
-              {p.compactElapsedSec > 0 && <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{p.compactElapsedSec}s</span>}
+              <CompactElapsedLabel active={p.compacting} overrideSec={p.compactElapsedSec} />
             </div>
           )}
           <div ref={p.chatBottomRef} />

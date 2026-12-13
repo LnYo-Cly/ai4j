@@ -2,9 +2,8 @@ import { BookOpen, ClipboardType, FileAudio, FileVideo, MessageSquareQuote, Mess
 import { type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { SelectedSkillChip } from "@/components/ai/ComposerParts"
-import { formatFileSize } from "@/components/ai/DeliverableCard"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
-import { cn } from "@/lib/utils"
+import { cn, formatFileSize } from "@/lib/utils"
 import type { PastedTextChip, QuotedSnippet, TypedBlock } from "@/types"
 
 interface ComposerContextTrayProps {

@@ -79,7 +79,7 @@ function selectPaneSliceDeps(snap: SecondarySnapshot, pane: PaneDescriptor): rea
     case "fleet":
       return [p.client, session.harnessOverview, session.harnessLoading, session.activeNodeId, p.workspaceName, session.activeWorkspacePath, session.workspaces, session.config, session.model, chrome.theme, t]
     case "settings":
-      return [p.client, daemon.connected, session.settings, session.webConfig, p.workspaceName, session.activeSessionId, p.conv.desktopNotificationsEnabled, session.teamCollaborationEnabled, p.poolAlertCount, p.updateCheckToken, p.settingsInitialSection, session.config, session.model, session.protocol, session.reasoningEffort, session.stats, session.sessions, p.effectiveContextLimit, session.compacting, ragModelsSettings, t]
+      return [p.client, daemon.connected, daemon.authMismatch, session.settings, session.webConfig, p.workspaceName, session.activeSessionId, p.conv.desktopNotificationsEnabled, session.teamCollaborationEnabled, p.poolAlertCount, p.updateCheckToken, p.settingsInitialSection, session.config, session.model, session.protocol, session.reasoningEffort, session.stats, session.sessions, p.effectiveContextLimit, session.compacting, ragModelsSettings, t]
     case "memory":
       return [p.client, daemon.connected, p.workspaceName, session.activeSessionId, t]
     case "trajectory":
@@ -200,13 +200,17 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     if (cur.navPage === "settings" || cur.navPage === "models") cur.setNavPage("workbench")
   }, [])
 
-  const renderSettingsView = useCallback((opts: { modal: boolean; onClose: () => void; initialSection?: string | null }, snap = latestRef.current) => {
+  const renderSettingsView = useCallback((opts: { modal: boolean; embeddedInPane?: boolean; onClose: () => void; initialSection?: string | null }, snap = latestRef.current) => {
     const { p: cur, ragModelsSettings: curRag } = snap
     return (
       <SettingsView
         modal={opts.modal}
+        embeddedInPane={opts.embeddedInPane}
         onClose={opts.onClose}
-        client={cur.client} connected={cur.daemon.connected} settings={cur.session.settings} webConfig={cur.session.webConfig} workspaceName={cur.workspaceName}
+        client={cur.client} connected={cur.daemon.connected} authMismatch={Boolean(cur.daemon.authMismatch)}
+        onRecoverTokenHandshake={() => latestRef.current.p.daemon.recoverTokenHandshake()}
+        onReconnectDaemon={() => latestRef.current.p.daemon.connectDaemon({ allowRestart: true })}
+        settings={cur.session.settings} webConfig={cur.session.webConfig} workspaceName={cur.workspaceName}
         activeSessionId={cur.session.activeSessionId} desktopNotificationsEnabled={cur.conv.desktopNotificationsEnabled} onToggleDesktopNotifications={cur.conv.handleToggleDesktopNotifications}
         teamCollaborationEnabled={cur.session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void latestRef.current.p.actions.handleToggleTeamCollaboration(next)}
         onUpdateSection={cur.chrome.handleUpdateSettingsSection} onOpenControlPlane={openControlPlane} poolAlertCount={cur.poolAlertCount} onToast={cur.showToast}
@@ -254,14 +258,15 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     )
   }, [goWorkbench, openControlPlane])
 
-  const renderKnowledgeView = useCallback((snap = latestRef.current) => {
+  const renderKnowledgeView = useCallback((snap = latestRef.current, opts?: { embeddedInPane?: boolean }) => {
     const cur = snap.p
     const { knowledgeFocus, onClearKnowledgeFocus, onRefreshSettings, setNavPage, showToast } = cur
     return (
       <KnowledgeView
         kbClient={cur.knowledge.kbClient} kbV2Client={cur.knowledge.kbV2Client} kbV3Client={cur.knowledge.kbV3Client} activeSessionId={cur.session.activeSessionId}
         datasets={cur.knowledge.datasets} mountedDatasetIds={cur.knowledge.sessionMount.mountedDatasetIds} isLocalTarget={cur.client.getTarget().isLocal}
-        connected={cur.daemon.connected} onReconnect={() => void latestRef.current.p.daemon.connectDaemon()}
+        connected={cur.daemon.connected} onReconnect={() => void latestRef.current.p.daemon.connectDaemon({ allowRestart: true })}
+        embeddedInPane={opts?.embeddedInPane}
         initialDatasetId={knowledgeFocus?.datasetId} initialDocumentId={knowledgeFocus?.documentId} initialChunkId={knowledgeFocus?.chunkId}
         initialRange={typeof knowledgeFocus?.startOffset === "number" && typeof knowledgeFocus?.endOffset === "number" && knowledgeFocus.endOffset > knowledgeFocus.startOffset ? { start: knowledgeFocus.startOffset, end: knowledgeFocus.endOffset } : null}
         onConsumeInitialFocus={onClearKnowledgeFocus} onRefreshDatasets={cur.knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings}
@@ -291,11 +296,11 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     )
   }, [openControlPlane, openWorkspaceFromInbox])
 
-  const renderFleetView = useCallback((snap = latestRef.current) => {
+  const renderFleetView = useCallback((snap = latestRef.current, opts?: { embeddedInPane?: boolean }) => {
     const cur = snap.p
     const { client, session, actions, chrome, daemon, fileTabs, workspaceName, setNavPage, showToast } = cur
     return (
-      <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
+      <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} theme={chrome.theme} embeddedInPane={opts?.embeddedInPane} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
     )
   }, [dispatchPrompt, goWorkbench])
 
@@ -339,13 +344,13 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     const { client, daemon, session, fileTabs, workspaceName, slotRegistry, sharedSlotProps, showToast } = cur
     const fallback = <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{curT("common.loading")}</div>
     if (pane.kind === "needs-you") return <Suspense fallback={fallback}>{renderNeedsYouView(snap)}</Suspense>
-    if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView(snap)}</Suspense>
-    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView(snap)}</Suspense>
+    if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView(snap, { embeddedInPane: true })}</Suspense>
+    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView(snap, { embeddedInPane: true })}</Suspense>
     if (pane.kind === "settings") {
       const section = typeof pane.meta?.initialSection === "string" ? pane.meta.initialSection : null
       return (
         <div data-testid="settings-pane-host" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <Suspense fallback={fallback}>{renderSettingsView({ modal: false, onClose, initialSection: section }, snap)}</Suspense>
+          <Suspense fallback={fallback}>{renderSettingsView({ modal: false, embeddedInPane: true, onClose, initialSection: section }, snap)}</Suspense>
         </div>
       )
     }
@@ -489,7 +494,16 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
               deliverables={session.deliverables}
               selectedDeliverable={targetDeliverable}
               tasks={session.harnessOverview?.tasks ?? []}
-              onSelectDeliverable={session.set.setSelectedDeliverable}
+              onSelectDeliverable={(d) => {
+                const latest = latestRef.current
+                latest.p.session.set.setSelectedDeliverable(d)
+                if (d && latest.p.paneStore) {
+                  latest.p.paneStore.updatePane(pane.id, {
+                    resourceId: d.id,
+                    title: d.title || latest.t("panes.deliverablePaneTitle"),
+                  })
+                }
+              }}
               onOpenFile={(fp) => void latestRef.current.p.fileTabs.handleOpenWorkspaceFileCb(fp)}
               onToast={showToast}
             />
@@ -523,7 +537,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
         data-testid="settings-modal"
         className="flex h-[min(82dvh,640px)] w-[min(92vw,860px)] max-w-[860px] flex-col overflow-hidden rounded-2xl p-0 shadow-[var(--ai4j-shadow-lg)] ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
       >
-        <DialogTitle className="sr-only">{t("settings6.title")}</DialogTitle>
+        <DialogTitle className="sr-only">{t("settings.title")}</DialogTitle>
         <DialogDescription className="sr-only">{t("settings6.groupGeneral")}</DialogDescription>
         <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
           {renderSettingsView({ modal: true, onClose: closeSettings })}

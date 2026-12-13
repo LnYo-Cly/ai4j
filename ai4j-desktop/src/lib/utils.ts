@@ -27,3 +27,10 @@ export function formatRelativeTime(ts?: number): string {
   const hr = Math.floor(min / 60)
   return hr < 24 ? `${hr}小时` : `${Math.floor(hr / 24)}天`
 }
+
+export function formatFileSize(bytes?: number): string {
+  if (bytes === undefined || bytes === null || bytes < 0) return ""
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}

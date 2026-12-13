@@ -255,6 +255,18 @@ export class PaneStore {
     return descriptor
   }
 
+  updatePane(paneId: string, patch: Partial<Pick<PaneDescriptor, "title" | "resourceId" | "meta">>): void {
+    const idx = this.tabs.findIndex((t) => t.id === paneId)
+    if (idx < 0) return
+    const cur = this.tabs[idx]
+    const nextTitle = patch.title !== undefined ? patch.title : cur.title
+    const nextRes = patch.resourceId !== undefined ? patch.resourceId : cur.resourceId
+    const nextMeta = patch.meta !== undefined ? patch.meta : cur.meta
+    if (nextTitle === cur.title && nextRes === cur.resourceId && nextMeta === cur.meta) return
+    this.tabs = this.tabs.map((t, i) => (i === idx ? { ...t, title: nextTitle, resourceId: nextRes, meta: nextMeta } : t))
+    this.emitLayout()
+  }
+
   focusPane(paneId: string, opts?: { forceFull?: boolean }): void {
     const exists = this.tabs.some((t) => t.id === paneId)
     if (!exists) return

@@ -38,6 +38,7 @@ export interface ScheduleAutomationClientOptions {
   baseUrl?: string
   token?: string
   workspace?: string | null
+  daemon?: DaemonClientTargetLike | null
   fetchImpl?: typeof fetch
 }
 
@@ -48,29 +49,53 @@ export interface DaemonClientTargetLike {
 }
 
 export class ScheduleAutomationClient {
-  private readonly baseUrl: string
-  private readonly token: string
-  private readonly workspace: string | null
+  private readonly fallbackBaseUrl: string
+  private readonly fallbackToken: string
+  private readonly fallbackWorkspace: string | null
+  private readonly daemon: DaemonClientTargetLike | null
   private readonly fetchImpl?: typeof fetch
 
   constructor(opts: ScheduleAutomationClientOptions = {}) {
     const defaults = readDefaultDaemonConfig()
-    this.baseUrl = normalizeBaseUrl(opts.baseUrl ?? defaults.baseUrl, "/api")
-    this.token = (opts.token ?? defaults.token).trim()
-    this.workspace = opts.workspace ?? null
+    this.fallbackBaseUrl = normalizeBaseUrl(opts.baseUrl ?? defaults.baseUrl, "/api")
+    this.fallbackToken = (opts.token ?? defaults.token).trim()
+    this.fallbackWorkspace = opts.workspace ?? null
+    this.daemon = opts.daemon ?? null
     this.fetchImpl = opts.fetchImpl
   }
 
-  private headers(): Record<string, string> {
-    const base: Record<string, string> = this.token ? { Authorization: `Bearer ${this.token}` } : {}
-    return applyWorkspaceHeaders(base, this.workspace)
+  private resolveBaseUrl(): string {
+    const live = this.daemon?.getTarget?.()?.baseUrl
+    return live ? normalizeBaseUrl(live, "/api") : this.fallbackBaseUrl
+  }
+
+  private resolveToken(): string {
+    if (this.daemon && typeof this.daemon.getAuthToken === "function") {
+      return (this.daemon.getAuthToken() ?? "").trim()
+    }
+    return this.fallbackToken
+  }
+
+  private resolveWorkspace(): string | null {
+    if (this.daemon && typeof this.daemon.getWorkspace === "function") {
+      return this.daemon.getWorkspace() ?? null
+    }
+    return this.fallbackWorkspace
+  }
+
+  private headers(token: string, workspace: string | null): Record<string, string> {
+    const base: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+    return applyWorkspaceHeaders(base, workspace)
   }
 
   private post<T>(path: string, body: unknown): Promise<T> {
-    const url = appendWorkspaceQuery(`${this.baseUrl}${path}`, this.workspace)
+    const baseUrl = this.resolveBaseUrl()
+    const token = this.resolveToken()
+    const workspace = this.resolveWorkspace()
+    const url = appendWorkspaceQuery(`${baseUrl}${path}`, workspace)
     return requestJson<T>(url, {
       method: "POST",
-      headers: this.headers(),
+      headers: this.headers(token, workspace),
       body,
       fetchImpl: this.fetchImpl,
       onHttpError: (status, parsed, rawText, statusText) => {
@@ -177,14 +202,11 @@ export function createDefaultScheduleAutomationClient(opts?: ScheduleAutomationC
 
 export function createScheduleAutomationClientFromDaemon(
   daemon?: DaemonClientTargetLike | null,
+  opts?: Pick<ScheduleAutomationClientOptions, "fetchImpl">,
 ): ScheduleAutomationClient {
-  const target = daemon?.getTarget?.()
-  const token = daemon?.getAuthToken?.()
-  const workspace = daemon?.getWorkspace?.() ?? null
   return new ScheduleAutomationClient({
-    baseUrl: target?.baseUrl,
-    token,
-    workspace,
+    daemon: daemon ?? null,
+    fetchImpl: opts?.fetchImpl,
   })
 }
 

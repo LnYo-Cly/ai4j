@@ -3,13 +3,13 @@ import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { createNativeHaClient, type AuditVerificationResult, type DeliveryCertificateRecord, type NativeHaClient } from "@/api/nativeHaClient"
-import { DeliverableHonestMetadata, DeliverableScopeBadge, formatFileSize, resolveArtifactMeta } from "@/components/ai/DeliverableCard"
+import { DeliverableHonestMetadata, DeliverableScopeBadge, resolveArtifactMeta } from "@/components/ai/DeliverableCard"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { normalizeDeliverableItem } from "@/lib/deliverableHonesty"
 import { buildOfflineDeliverableHtml, sanitizeOfflineFileName } from "@/lib/deliverableOfflineHtml"
-import { cn } from "@/lib/utils"
+import { cn, formatFileSize } from "@/lib/utils"
 import type { DeliverableItem, DocumentPreviewPayload, HarnessTask } from "@/types"
 
 export interface DeliverablePackPaneProps {
@@ -159,8 +159,11 @@ export function DeliverablePackPane({
 
   const resolvedTextContent = docPreview?.content ?? active?.content ?? active?.summary ?? ""
 
+  const canVerifyOffline = Boolean(ha && (matchedCertificate || activeTaskId))
+  const verifyDisabledHint = ha && !matchedCertificate && !activeTaskId ? t("ade.auditVerifyRequiresCertHint") : undefined
+
   const handleVerifyOffline = async () => {
-    if (!ha || !active || verifying) return
+    if (!ha || !active || verifying || (!matchedCertificate && !activeTaskId)) return
     const targetDeliverableId = active.id
     const targetTaskId = activeTaskId
     let cert = matchedCertificate
@@ -349,7 +352,8 @@ export function DeliverablePackPane({
                   size="sm"
                   variant={auditState === "verified" ? "outline" : "primary"}
                   data-testid="deliverable-audit-verify-btn"
-                  disabled={!ha || verifying}
+                  disabled={!canVerifyOffline || verifying}
+                  title={verifyDisabledHint}
                   onClick={() => void handleVerifyOffline()}
                 >
                   {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}

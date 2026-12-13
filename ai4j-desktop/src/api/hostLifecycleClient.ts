@@ -191,7 +191,7 @@ export async function invokeGetDaemonSessionToken(): Promise<TauriDaemonSessionA
   if (!invoke) return null
   try {
     const res = await invoke<TauriDaemonSessionAuth>("get_daemon_session_token")
-    if (res && (res.authToken || res.url)) return res
+    if (res && (res.authToken || res.url || typeof res.running === "boolean")) return res
   } catch {
     // Fallback to get_daemon_info for older hosts or test mocks
   }
@@ -207,6 +207,12 @@ export async function invokeGetDaemonSessionToken(): Promise<TauriDaemonSessionA
         lifecycleMode: info.lifecycleMode,
       }
     : null
+}
+
+export async function invokeRestartDaemon(): Promise<TauriDaemonHandshakeInfo | null> {
+  const invoke = getTauriInvoke()
+  if (!invoke) return null
+  return invoke<TauriDaemonHandshakeInfo>("restart_daemon")
 }
 
 export async function invokeGetDaemonInfoWithToken(): Promise<TauriDaemonHandshakeInfo | null> {

@@ -6,6 +6,7 @@ import {
   hasTauriIpc,
   invokeDiscoverStandaloneDaemonLock,
   invokeGetDaemonSessionToken,
+  invokeRestartDaemon,
   isDaemonAuthMismatchError,
   type HostLifecycleMode,
   type QuitImpactSummary,
@@ -35,7 +36,7 @@ const pickMostRecentSession = (sessions: SessionListItem[]): SessionListItem | n
   sessions.filter((s) => !s.archived && Boolean(s.sessionId)).sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0] ?? null
 
 async function redeemPairingTokenIfPresent(client: DesktopDaemonClient, onPaired: (device: string) => void, onFail: (message: string) => void) {
-  if (typeof window === "undefined") return
+  if (typeof window === "undefined" || !window.location?.href) return
   const url = new URL(window.location.href)
   const pairToken = (url.searchParams.get("pair") || "").trim()
   if (!pairToken) return
@@ -72,6 +73,9 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
   const [hasPairedDeviceToken, setHasPairedDeviceToken] = useState(() => client.hasPairedDeviceToken())
   const hostLifecycleModeRef = useLatestRef(hostLifecycleMode)
   const manualTokenOverrideRef = useRef<string | null>(null)
+  const hasConnectedOnceRef = useRef(false)
+  const sseRecoveryInFlightRef = useRef(false)
+  const connectDaemonRef = useRef<(opts?: { allowRestart?: boolean }) => Promise<void>>(async () => {})
   const bootReconnectTimerRef = useRef<number | null>(null)
   const bootReconnectAttemptRef = useRef(0)
   const unsubSseRef = useRef<(() => void) | null>(null)
@@ -112,7 +116,45 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     try { set.setHarnessOverview(await client.getHarnessOverview()) } catch { /* ignore */ } finally { set.setHarnessLoading(false) }
   }, [client, connected, set])
 
-  const connectDaemon = useCallback(async () => {
+  const applyTauriAuth = useCallback((url: string, tok: string) => {
+    if (typeof client.setTauriSessionAuth === "function") client.setTauriSessionAuth(url, tok)
+    else client.setTarget?.(url, tok)
+  }, [client])
+
+  const syncTauriDaemonAuth = useCallback(async (allowRestart: boolean): Promise<{ changed: boolean; restarted: boolean }> => {
+    if (!hasTauriIpc() || client.getTarget?.().isLocal === false || manualTokenOverrideRef.current) {
+      return { changed: false, restarted: false }
+    }
+    const prevUrl = (client.getTarget?.().baseUrl ?? "").trim()
+    const prevToken = (client.getAuthToken?.() ?? "").trim()
+    const applyIfPresent = (url?: string | null, token?: string | null): boolean => {
+      const nextUrl = (url ?? "").trim()
+      const nextToken = (token ?? "").trim()
+      if (!nextUrl) return false
+      if (nextToken || nextUrl !== prevUrl) applyTauriAuth(nextUrl, nextToken)
+      return nextUrl !== prevUrl || (Boolean(nextToken) && nextToken !== prevToken)
+    }
+    const discovered = await invokeDiscoverStandaloneDaemonLock()
+    if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
+      setHostLifecycleMode(discovered.lock.mode)
+      return { changed: applyIfPresent(discovered.lock.url, discovered.authToken), restarted: false }
+    }
+    const sessionAuth = await invokeGetDaemonSessionToken()
+    if (sessionAuth?.lifecycleMode) setHostLifecycleMode(sessionAuth.lifecycleMode)
+    if (allowRestart && sessionAuth && sessionAuth.running === false) {
+      const restarted = await invokeRestartDaemon().catch(() => null)
+      if (restarted?.lifecycleMode) setHostLifecycleMode(restarted.lifecycleMode)
+      if (restarted?.url) {
+        return { changed: applyIfPresent(restarted.url, restarted.authToken), restarted: true }
+      }
+    }
+    if (sessionAuth?.url && sessionAuth.authToken) {
+      return { changed: applyIfPresent(sessionAuth.url, sessionAuth.authToken), restarted: false }
+    }
+    return { changed: false, restarted: false }
+  }, [applyTauriAuth, client])
+
+  const connectDaemon = useCallback(async (opts?: { allowRestart?: boolean }) => {
     const epoch = ++refs.connectEpochRef.current
     const isStale = () => refs.connectEpochRef.current !== epoch
     clearTimerRef(bootReconnectTimerRef)
@@ -120,6 +162,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     unsubSseRef.current = null
     setConnectError(null)
     const stableSession = { streamingStore, refs, set, patchState, applySnapshot }
+    const shouldAutoRestart = Boolean(opts?.allowRestart || hasConnectedOnceRef.current || bootReconnectAttemptRef.current > 0)
     try {
       if (!pairBootstrapDoneRef.current) {
         pairBootstrapDoneRef.current = true
@@ -128,27 +171,14 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
           showToast(tRef.current("mobile.pairingSuccess", { device }))
         }, (message) => showToast(tRef.current("mobile.pairingFailed", { message })))
       }
-      await client.ensureTauriDaemonReady()
-      const isLocalTarget = client.getTarget?.().isLocal !== false
-      if (hasTauriIpc() && isLocalTarget && !manualTokenOverrideRef.current) {
-        const applyTauriAuth = (url: string, tok: string) => {
-          if (typeof client.setTauriSessionAuth === "function") client.setTauriSessionAuth(url, tok)
-          else client.setTarget?.(url, tok)
-        }
-        const discovered = await invokeDiscoverStandaloneDaemonLock()
-        if (discovered?.found && discovered.alive && discovered.healthy && discovered.lock?.url && discovered.authToken) {
-          applyTauriAuth(discovered.lock.url, discovered.authToken)
-          setHostLifecycleMode(discovered.lock.mode)
-        } else {
-          const sessionAuth = await invokeGetDaemonSessionToken()
-          if (sessionAuth?.lifecycleMode) setHostLifecycleMode(sessionAuth.lifecycleMode)
-          if (sessionAuth?.url && sessionAuth.authToken) {
-            applyTauriAuth(sessionAuth.url, sessionAuth.authToken)
-          }
-        }
+      if (shouldAutoRestart) {
+        await syncTauriDaemonAuth(true)
       }
+      await client.ensureTauriDaemonReady()
+      await syncTauriDaemonAuth(shouldAutoRestart)
       const [init, sessList] = await Promise.all([client.initialize(), client.listSessions().catch(() => [])])
       if (isStale()) return
+      hasConnectedOnceRef.current = true
       bootReconnectAttemptRef.current = 0
       setAuthMismatch(null)
       setConnected(true)
@@ -232,6 +262,23 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
         onLiveSse((info: DaemonReconnectInfo) => {
           setConnected(false)
           setDaemonReconnect(info)
+          if (
+            !sseRecoveryInFlightRef.current
+            && hasTauriIpc()
+            && client.getTarget?.().isLocal !== false
+            && !manualTokenOverrideRef.current
+          ) {
+            sseRecoveryInFlightRef.current = true
+            void syncTauriDaemonAuth(true)
+              .then(({ changed, restarted }) => {
+                if (isStale()) return
+                if (changed || restarted) void connectDaemonRef.current({ allowRestart: false })
+              })
+              .catch(() => {})
+              .finally(() => {
+                sseRecoveryInFlightRef.current = false
+              })
+          }
         }),
       )
     } catch (err) {
@@ -258,10 +305,11 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       setDaemonReconnect({ attempt, delayMs, reason })
       bootReconnectTimerRef.current = window.setTimeout(() => {
         bootReconnectTimerRef.current = null
-        void connectDaemon()
+        void connectDaemon({ allowRestart: true })
       }, delayMs)
     }
-  }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEventRef, hydrateA2uiFromResumeTurns, patchState, refs, set, setRightDockOpen, showToast, streamingStore])
+  }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEventRef, hydrateA2uiFromResumeTurns, patchState, refs, set, setRightDockOpen, showToast, streamingStore, syncTauriDaemonAuth])
+  connectDaemonRef.current = connectDaemon
 
   const recoverTokenHandshake = useCallback(async (manualToken?: string) => {
     const trimmed = manualToken?.trim()

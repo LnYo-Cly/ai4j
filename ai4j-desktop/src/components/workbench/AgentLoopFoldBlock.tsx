@@ -1,12 +1,13 @@
 import type { TFunction } from "i18next"
 import { AlertCircle, Brain, CheckCircle2, ChevronDown, ChevronRight, Compass, Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
 import type { ReactNode } from "react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ContextInjectionBlock, ToolCallCard, type ChatProcessMode } from "@/components/ai/AgentBlocks"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
+import { useLiveElapsedSec } from "@/hooks/useLiveElapsedSec"
 import { isInternalHiddenContextSource } from "@/lib/studioGuards"
 import { classifyToolArchetype } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
@@ -131,6 +132,30 @@ function ExplorationCluster({ tools, renderTool }: { tools: ChatToolCall[]; rend
   )
 }
 
+const AgentLoopMetaLabel = React.memo(function AgentLoopMetaLabel({
+  searchCount,
+  nonSearch,
+  isLive,
+  elapsedSec,
+  totalDurationMs,
+}: {
+  searchCount: number
+  nonSearch: number
+  isLive: boolean
+  elapsedSec?: number
+  totalDurationMs: number
+}) {
+  const { t } = useTranslation()
+  const liveElapsedSec = useLiveElapsedSec(isLive, elapsedSec)
+  const metaParts = [
+    searchCount > 0 && t("thoughtChain.searchCountMeta", { count: searchCount }),
+    nonSearch > 0 && t("thoughtChain.stepCountMeta", { count: nonSearch }),
+    isLive && liveElapsedSec > 0 ? fmtElapsed(liveElapsedSec, t) : !isLive && totalDurationMs > 0 ? formatDuration(totalDurationMs) : null,
+  ].filter(Boolean) as string[]
+  if (metaParts.length === 0) return null
+  return <span className="shrink-0 font-mono text-xs font-normal tabular-nums text-[var(--ai4j-text-dim)]"> {metaParts.join(" / ")}</span>
+})
+
 export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedSec, totalDurationMs, defaultExpanded = false, expanded, onExpandedChange, processMode = "concise", renderPluginTool, onOpenFile, className }: AgentLoopFoldBlockProps) {
   const { t } = useTranslation()
   const summary = useMemo(() => deriveAgentLoopSummary(steps, running, t, liveTitle, totalDurationMs), [steps, running, t, liveTitle, totalDurationMs])
@@ -174,7 +199,6 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
 
   if (steps.length === 0 && !isLive && !liveTitle) return null
   const nonSearch = Math.max(0, summary.toolCount - summary.searchCount)
-  const metaParts = [summary.searchCount > 0 && t("thoughtChain.searchCountMeta", { count: summary.searchCount }), nonSearch > 0 && t("thoughtChain.stepCountMeta", { count: nonSearch }), isLive && elapsedSec !== undefined && elapsedSec > 0 ? fmtElapsed(elapsedSec, t) : !isLive && summary.totalDurationMs > 0 ? formatDuration(summary.totalDurationMs) : null].filter(Boolean) as string[]
   const canExpand = steps.length > 0
 
   return (
@@ -182,7 +206,7 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
       <button type="button" data-testid="agent-loop-fold-toggle" disabled={!canExpand} aria-expanded={canExpand ? open : undefined} aria-label={t("thoughtChain.toggleGroup")} onClick={() => canExpand && toggleOpen()} className={cn("ai4j-interactive group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[14px]", canExpand && "cursor-pointer", summary.hasError && !isLive ? "text-rose-700 hover:bg-rose-500/10 dark:text-rose-300" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
         {isLive ? (summary.hasRunningTool ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-[var(--ai4j-accent)]" />) : summary.hasError ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
         <span data-testid="agent-loop-fold-title" className="min-w-0 truncate font-medium">{isLive ? <Shimmer>{summary.title}</Shimmer> : summary.title}</span>
-        {metaParts.length > 0 && <span className="shrink-0 font-mono text-[12px] font-normal tabular-nums text-[var(--ai4j-text-dim)]"> {metaParts.join(" / ")}</span>}
+        <AgentLoopMetaLabel searchCount={summary.searchCount} nonSearch={nonSearch} isLive={isLive} elapsedSec={elapsedSec} totalDurationMs={summary.totalDurationMs} />
         {canExpand && <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-180")} />}
       </button>
       {open && canExpand && (

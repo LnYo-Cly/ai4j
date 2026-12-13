@@ -78,15 +78,6 @@ function sessionReducer(state: SessionFields, action: SessionAction): SessionFie
   const next = typeof action.value === "function" ? (action.value as (p: unknown) => unknown)(prev) : action.value
   return Object.is(prev, next) ? state : { ...state, [action.key]: next }
 }
-function useElapsedTimer(active: boolean, onTick: (sec: number) => void) {
-  const tickRef = useLatestRef(onTick)
-  useEffect(() => {
-    if (!active) return tickRef.current(0)
-    const startedAt = Date.now()
-    const id = window.setInterval(() => tickRef.current(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))), 1000)
-    return () => window.clearInterval(id)
-  }, [active, tickRef])
-}
 
 export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: UiSlotRegistry) {
   const streamingStoreRef = useRef<StreamingDeltaStore | null>(null)
@@ -111,8 +102,6 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
     return out as SessionSetters
   }, [])
 
-  useElapsedTimer(state.compacting, (sec) => patchState({ compactElapsedSec: sec }))
-  useElapsedTimer(state.busy, (sec) => patchState({ busyElapsedSec: sec }))
   useEffect(() => {
     if (!state.model || !state.modelCatalog.length) return
     const m = findModelDescriptor(state.modelCatalog, state.model)
