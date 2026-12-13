@@ -93,29 +93,20 @@ public final class KnowledgeHttpRoutes {
         if ("POST".equals(m) && "/knowledge/search".equals(path)) {
             KnowledgeDatasetModels.SearchRequest req = parseSearchRequest(body);
             try {
-                if (req.datasetIds != null) {
+                if (req.datasetIds != null && !req.datasetIds.isEmpty()) {
                     for (String dsId : req.datasetIds) {
                         knowledgeService.getVersionService().enforceAllowed("search", dsId, null);
                     }
                 } else {
                     knowledgeService.getVersionService().enforceAllowed("search", null, null);
-                }
-                KnowledgeDatasetModels.SearchResponse searchResp = knowledgeService.search(req);
-                if (searchResp != null && searchResp.hits != null && !searchResp.hits.isEmpty()) {
-                    List<KnowledgeDatasetModels.SearchHitView> allowedHits = new ArrayList<KnowledgeDatasetModels.SearchHitView>(searchResp.hits.size());
-                    for (KnowledgeDatasetModels.SearchHitView hit : searchResp.hits) {
-                        if (hit != null && knowledgeService.getVersionService().isAllowed("read_document", hit.datasetId, hit.documentId)) {
-                            io.github.lnyocly.ai4j.rag.version.DocumentVersionSnapshot snap =
-                                    knowledgeService.getVersionService().getLatestSnapshot(hit.scope, hit.datasetId, hit.documentId);
-                            if (snap != null && snap.getVersion() > 0) {
-                                hit.documentVersion = Integer.valueOf(snap.getVersion());
-                                hit.indexStatus = snap.getIndexStatus().getWireValue();
-                            }
-                            allowedHits.add(hit);
+                    for (KnowledgeDatasetModels.DatasetView ds : knowledgeService.listDatasets(null)) {
+                        if (ds != null && !isBlank(ds.id)) {
+                            knowledgeService.getVersionService().enforceAllowed("search", ds.id, null);
                         }
                     }
-                    searchResp.hits = allowedHits;
                 }
+                KnowledgeDatasetModels.SearchResponse searchResp = knowledgeService.search(req);
+                KnowledgeVersionedHttpRoutes.sanitizeSearchResponse(searchResp, knowledgeService.getVersionService());
                 responder.writeJson(200, "OK", searchResp);
             } catch (KnowledgeDocumentVersionService.KnowledgeAccessDeniedException denied) {
                 responder.writeJson(403, "Forbidden", KnowledgeDocumentVersionService.buildForbiddenPayload(denied));

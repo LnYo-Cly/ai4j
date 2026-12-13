@@ -1,7 +1,11 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { isKnowledgeAccessDeniedError, type KnowledgeApiClient } from "@/api/knowledgeClient"
+import {
+  isKnowledgeAccessDeniedError,
+  stripRevokedDatasetFromSearchResult,
+  type KnowledgeApiClient,
+} from "@/api/knowledgeClient"
 import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { KnowledgeDocCanvas, type DocCanvasTab } from "@/components/knowledge/KnowledgeDocCanvas"
@@ -180,7 +184,7 @@ export function KnowledgeView({
           kbClient.purgeCachedContent(datasetId)
           setDocumentsByDataset((prev) => ({ ...prev, [datasetId]: [] }))
           setActiveDocDetail(null)
-          setSearchResult((prev) => (prev ? { ...prev, hits: prev.hits.filter((h) => h.datasetId !== datasetId) } : null))
+          setSearchResult((prev) => stripRevokedDatasetFromSearchResult(prev, datasetId))
           setLoadAccessDenied(true)
         }
         onToastRef.current(msg)

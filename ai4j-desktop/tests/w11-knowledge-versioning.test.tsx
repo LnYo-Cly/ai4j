@@ -9,6 +9,7 @@ import {
   isKnowledgeAccessDeniedError,
   KnowledgeAccessDeniedError,
   KnowledgeApiClient,
+  stripRevokedDatasetFromSearchResult,
   type DocumentVersionSnapshot,
   type KnowledgeIndexStatus,
 } from "../src/api/knowledgeClient"
@@ -336,4 +337,46 @@ test("W11 KnowledgeVersionCompareDialog wire contract & zero-leakage revoked sta
   })
   expect(elCompare.props.initialPinnedSnapshot?.content).toBe("Cooldown is 30 seconds.")
   expect(elCompare.props.initialLatestSnapshot?.content).toBe("Cooldown is 90 seconds.")
+
+  // N1: stripRevokedDatasetFromSearchResult purges hits, citations, mediaRefs, and context for revoked dataset
+  const cleaned = stripRevokedDatasetFromSearchResult(
+    {
+      query: "sla",
+      searchedDatasetIds: ["kb-revoked", "kb-public"],
+      hits: [
+        {
+          citationId: "S1",
+          datasetId: "kb-revoked",
+          documentId: "doc-secret",
+          content: "REVOKED_EXCERPT_999",
+          displayContent: "REVOKED_EXCERPT_999",
+          mediaRefs: [{ assetId: "a1" }],
+        },
+        {
+          citationId: "S2",
+          datasetId: "kb-public",
+          documentId: "doc-open",
+          content: "PUBLIC_EXCERPT_123",
+          displayContent: "PUBLIC_EXCERPT_123",
+          mediaRefs: [{ assetId: "a2" }],
+        },
+      ],
+      citations: [
+        { citationId: "S1", documentId: "doc-secret", snippet: "REVOKED_EXCERPT_999" },
+        { citationId: "S2", documentId: "doc-open", snippet: "PUBLIC_EXCERPT_123" },
+      ],
+      mediaRefs: [
+        { assetId: "a1" },
+        { assetId: "a2" },
+      ],
+      context: "[S1] Secret\nREVOKED_EXCERPT_999\n\n[S2] Open\nPUBLIC_EXCERPT_123",
+      elapsedMs: 12,
+    },
+    "kb-revoked",
+  )
+  expect(cleaned?.hits.length).toBe(1)
+  expect(cleaned?.citations.length).toBe(1)
+  expect(cleaned?.mediaRefs?.length).toBe(1)
+  expect(cleaned?.context).not.toContain("REVOKED_EXCERPT_999")
+  expect(cleaned?.context).toContain("PUBLIC_EXCERPT_123")
 })

@@ -2,20 +2,40 @@ package io.github.lnyocly.ai4j;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
+import io.github.lnyocly.ai4j.harness.auth.AuthCapabilityManifest;
+import io.github.lnyocly.ai4j.harness.auth.AuthCredentials;
+import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
+import io.github.lnyocly.ai4j.harness.auth.AuthSession;
 import io.github.lnyocly.ai4j.harness.auth.AuthorizationDecision;
 import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
+import io.github.lnyocly.ai4j.harness.auth.JdbcRbacAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.TenantRole;
+import io.github.lnyocly.ai4j.listener.SseListener;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletion;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletionResponse;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.Choice;
+import io.github.lnyocly.ai4j.rag.RagCitation;
 import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.pipeline.RagPipeline;
 import io.github.lnyocly.ai4j.rag.version.InMemoryDocumentVersionStore;
-import io.github.lnyocly.ai4j.vector.store.FilterExpression;
+import io.github.lnyocly.ai4j.service.IChatService;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.util.Collections;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -27,8 +47,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * W11 Spring WebMVC tests verifying T18 (versioned citations + 5-state indexing) and
- * T19 (live HarnessAuthorizer RBAC revocation with zero snippet leakage + preview-to-commit
- * experience distillation with explicit confirmation and Non-Decision invariant).
+ * T19 (live HarnessAuthorizer + real JdbcRbacAuthorizer Bearer-token RBAC revocation with
+ * anti-header-spoofing and zero snippet leakage across /knowledge/*, /api/rag/search,
+ * /api/rag/ask, and /api/rag/ask/agui, plus governed experience distillation).
  */
 public class W11RagVersionedKnowledgeControllerTest {
 
@@ -36,6 +57,41 @@ public class W11RagVersionedKnowledgeControllerTest {
 
     private JsonNode json(MvcResult result) throws Exception {
         return mapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private static IdentityProvider staticBearerProvider(final String validToken, final AuthPrincipal principal) {
+        return new IdentityProvider() {
+            @Override
+            public String providerId() {
+                return "test-bearer";
+            }
+
+            @Override
+            public AuthCapabilityManifest capabilityManifest() {
+                return AuthCapabilityManifest.builder().providerId("test-bearer").build();
+            }
+
+            @Override
+            public AuthSession authenticate(AuthCredentials credentials) {
+                throw new UnsupportedOperationException("not needed in test");
+            }
+
+            @Override
+            public AuthPrincipal verifyToken(String token) {
+                if (validToken.equals(token)) {
+                    return principal;
+                }
+                throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_INVALID_TOKEN, "invalid token");
+            }
+
+            @Override
+            public void revokeToken(String token) {
+            }
+
+            @Override
+            public void revokeSubjectSessions(String tenantId, String principalId, String deviceId) {
+            }
+        };
     }
 
     @Test
@@ -55,10 +111,16 @@ public class W11RagVersionedKnowledgeControllerTest {
                 return AuthorizationDecision.allow("ok");
             }
         };
+        Supplier<AuthPrincipal> trustedPrincipal = new Supplier<AuthPrincipal>() {
+            @Override
+            public AuthPrincipal get() {
+                return AuthPrincipal.builder().principalId("user-1").tenantId("tenant-1").build();
+            }
+        };
 
         InMemoryDocumentVersionStore store = new InMemoryDocumentVersionStore();
         RagVersionedKnowledgeController controller = new RagVersionedKnowledgeController(
-                store, null, null, null, new RagHarnessRbacBridge(liveAuthorizer));
+                store, null, null, null, new RagHarnessRbacBridge(liveAuthorizer, trustedPrincipal));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
 
         // 1. Create v1 of doc-sla (ready), a failed doc, and a restricted doc
@@ -163,6 +225,97 @@ public class W11RagVersionedKnowledgeControllerTest {
     }
 
     @Test
+    public void testLiveJdbcRbacRevocationViaBearerTokenAndAntiHeaderSpoofing() throws Exception {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:w11_rbac_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+
+        // Match AiHarnessAutoConfiguration: mergePrincipalRoles = true
+        JdbcRbacAuthorizer rbac = new JdbcRbacAuthorizer(ds, HarnessSqlDialect.detect(ds), true, true);
+        rbac.grantRole("tenant-alpha", "user-alice", TenantRole.MEMBER, null, "bootstrap");
+
+        AuthPrincipal alicePrincipal = AuthPrincipal.builder()
+                .principalId("user-alice")
+                .tenantId("tenant-alpha")
+                .build();
+        IdentityProvider idp = staticBearerProvider("tok-alice-live", alicePrincipal);
+        RagHarnessRbacBridge bridge = new RagHarnessRbacBridge(rbac, Collections.singletonList(idp));
+
+        InMemoryDocumentVersionStore store = new InMemoryDocumentVersionStore();
+        store.recordVersion("ds-rbac", "doc-runbook", "Secret Runbook", "runbook.md",
+                "# Secret\n\nREVOKABLE_EXCERPT_TOKEN_777",
+                Collections.singletonList(io.github.lnyocly.ai4j.rag.version.DocumentVersionPassage.builder()
+                        .passageId("doc-runbook#p1")
+                        .chunkIndex(0)
+                        .heading("Secret")
+                        .snippet("REVOKABLE_EXCERPT_TOKEN_777")
+                        .startOffset(10)
+                        .endOffset(37)
+                        .build()),
+                io.github.lnyocly.ai4j.rag.version.KnowledgeIndexStatus.READY, null, null);
+        RagVersionedKnowledgeController controller = new RagVersionedKnowledgeController(
+                store, null, null, null, bridge);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        // 1. Unauthenticated caller with spoofed admin headers MUST fail closed with 403 and zero leakage
+        MvcResult unauthSpoof = mvc.perform(get("/knowledge/datasets/ds-rbac/documents/doc-runbook")
+                        .header("X-AI4J-Principal-Id", "user-alice")
+                        .header("X-AI4J-Tenant-Id", "tenant-alpha")
+                        .header("X-AI4J-Roles", "TENANT_ADMIN,TENANT_OWNER"))
+                .andExpect(status().isForbidden())
+                .andReturn();
+        assertEquals("KNOWLEDGE_ACCESS_DENIED", json(unauthSpoof).get("code").asText());
+        assertFalse(unauthSpoof.getResponse().getContentAsString().contains("REVOKABLE_EXCERPT_TOKEN_777"));
+        assertFalse(unauthSpoof.getResponse().getContentAsString().contains("Secret Runbook"));
+
+        // 2. Active verified Bearer token succeeds on search, doc read, and version read
+        JsonNode activeDoc = json(mvc.perform(get("/knowledge/datasets/ds-rbac/documents/doc-runbook")
+                        .header("Authorization", "Bearer tok-alice-live"))
+                .andExpect(status().isOk())
+                .andReturn());
+        assertTrue(activeDoc.get("content").asText().contains("REVOKABLE_EXCERPT_TOKEN_777"));
+
+        JsonNode activeSearch = json(mvc.perform(post("/knowledge/datasets/ds-rbac/search")
+                        .header("Authorization", "Bearer tok-alice-live")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"REVOKABLE_EXCERPT_TOKEN_777\",\"topK\":3}"))
+                .andExpect(status().isOk())
+                .andReturn());
+        assertEquals(1, activeSearch.get("citations").size());
+
+        // 3. Live revocation in JdbcRbacAuthorizer -> immediate 403 even WITH spoofed TENANT_ADMIN headers
+        assertTrue(rbac.revokeRole("tenant-alpha", "user-alice", TenantRole.MEMBER));
+
+        for (MvcResult denied : new MvcResult[]{
+                mvc.perform(post("/knowledge/datasets/ds-rbac/search")
+                                .header("Authorization", "Bearer tok-alice-live")
+                                .header("X-AI4J-Principal-Id", "admin")
+                                .header("X-AI4J-Tenant-Id", "tenant-alpha")
+                                .header("X-AI4J-Roles", "TENANT_ADMIN,TENANT_OWNER")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"query\":\"REVOKABLE_EXCERPT_TOKEN_777\",\"topK\":3}"))
+                        .andExpect(status().isForbidden())
+                        .andReturn(),
+                mvc.perform(get("/knowledge/datasets/ds-rbac/documents/doc-runbook")
+                                .header("Authorization", "Bearer tok-alice-live")
+                                .header("X-AI4J-Roles", "TENANT_ADMIN"))
+                        .andExpect(status().isForbidden())
+                        .andReturn(),
+                mvc.perform(get("/knowledge/datasets/ds-rbac/documents/doc-runbook/versions/1")
+                                .header("Authorization", "Bearer tok-alice-live")
+                                .header("X-AI4J-Roles", "TENANT_OWNER"))
+                        .andExpect(status().isForbidden())
+                        .andReturn()
+        }) {
+            String body = denied.getResponse().getContentAsString();
+            assertEquals("KNOWLEDGE_ACCESS_DENIED", mapper.readTree(body).get("code").asText());
+            assertFalse(body.contains("REVOKABLE_EXCERPT_TOKEN_777"));
+            assertFalse(body.contains("Secret Runbook"));
+        }
+    }
+
+    @Test
     public void testDistillPreviewDesensitizationConfirmationAndNonDecisionInvariant() throws Exception {
         RagVersionedKnowledgeController controller = new RagVersionedKnowledgeController(
                 new InMemoryDocumentVersionStore(), null, null, null, null);
@@ -211,36 +364,125 @@ public class W11RagVersionedKnowledgeControllerTest {
     }
 
     @Test
-    public void testRagRestControllerSearchEnforcesLiveReadRevocation() throws Exception {
-        final AtomicBoolean allow = new AtomicBoolean(false);
-        RagWebRequestAuthorizer revokingAuthorizer = new RagWebRequestAuthorizer() {
-            @Override
-            public FilterExpression resolveFilter() {
-                return null;
-            }
+    public void testRagRestControllerSearchAskAndAskAguiEnforceLiveHarnessAuthorizerRevocation() throws Exception {
+        final AtomicBoolean allow = new AtomicBoolean(true);
+        final AtomicInteger ragCalls = new AtomicInteger(0);
 
+        HarnessAuthorizer liveAuthorizer = new HarnessAuthorizer() {
             @Override
-            public boolean canRead(String operation, String dataset, String resourceId) {
-                return allow.get();
+            public AuthorizationDecision evaluate(AuthorizationRequest request) {
+                return allow.get()
+                        ? AuthorizationDecision.allow("ok")
+                        : AuthorizationDecision.deny("KNOWLEDGE_ACCESS_DENIED", "revoked");
             }
         };
-        RagPipeline pipeline = RagPipeline.builder()
-                .ragService(q -> RagResult.builder().query(q.getQuery()).context("SECRET_SNIPPET").build())
+        AuthPrincipal principal = AuthPrincipal.builder().principalId("user-bob").tenantId("tenant-1").build();
+        RagHarnessRbacBridge bridge = new RagHarnessRbacBridge(
+                liveAuthorizer, Collections.singletonList(staticBearerProvider("tok-bob", principal)));
+        RagWebRequestAuthorizer composed = RagRestSecuritySupport.composeAuthorizer(null, bridge);
+
+        final RagResult secretResult = RagResult.builder()
+                .query("secret")
+                .context("SECRET_SNIPPET_XYZ")
+                .citations(Collections.singletonList(RagCitation.builder()
+                        .citationId("S1")
+                        .documentId("doc-1")
+                        .sourceName("Secret Doc")
+                        .snippet("SECRET_CITATION_EXCERPT")
+                        .build()))
                 .build();
+
+        IChatService stubChat = new IChatService() {
+            private ChatCompletionResponse response() {
+                Choice choice = new Choice();
+                choice.setIndex(0);
+                choice.setMessage(ChatMessage.withAssistant("SECRET_ANSWER_XYZ [S1]"));
+                ChatCompletionResponse resp = new ChatCompletionResponse();
+                resp.setChoices(Collections.singletonList(choice));
+                return resp;
+            }
+
+            @Override
+            public ChatCompletionResponse chatCompletion(String baseUrl, String apiKey, ChatCompletion chatCompletion) {
+                return response();
+            }
+
+            @Override
+            public ChatCompletionResponse chatCompletion(ChatCompletion chatCompletion) {
+                return response();
+            }
+
+            @Override
+            public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener listener) {
+                ragCalls.incrementAndGet();
+            }
+
+            @Override
+            public void chatCompletionStream(ChatCompletion chatCompletion, SseListener listener) {
+                ragCalls.incrementAndGet();
+            }
+        };
+
+        RagPipeline pipeline = RagPipeline.builder()
+                .ragService(q -> {
+                    ragCalls.incrementAndGet();
+                    return secretResult;
+                })
+                .chatService(stubChat)
+                .defaultChatModel("test-model")
+                .build();
+
         RagRestController controller = new RagRestController(
                 pipeline, new RagProperties(), null, null, null, null, null,
-                null, null, null, revokingAuthorizer, null, null);
+                null, null, null, composed, null, null);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
 
-        MvcResult denied = mvc.perform(post("/api/rag/search")
+        // Active Bearer caller succeeds on /api/rag/search and /api/rag/ask
+        mvc.perform(post("/api/rag/search")
+                        .header("Authorization", "Bearer tok-bob")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"query\":\"secret\",\"dataset\":\"ds-1\"}"))
-                .andExpect(status().isForbidden())
-                .andReturn();
-        String body = denied.getResponse().getContentAsString();
-        JsonNode deniedJson = mapper.readTree(body);
-        assertEquals("KNOWLEDGE_ACCESS_DENIED", deniedJson.get("code").asText());
-        assertFalse(body.contains("SECRET_SNIPPET"));
-        assertTrue(body.contains("access_denied"));
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/rag/ask")
+                        .header("Authorization", "Bearer tok-bob")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"secret\",\"dataset\":\"ds-1\"}"))
+                .andExpect(status().isOk());
+
+        // Live revocation -> immediate 403 with ZERO leaked snippets/citations on /search, /ask, AND /ask/agui
+        allow.set(false);
+        int callsBeforeRevocation = ragCalls.get();
+        for (MvcResult denied : new MvcResult[]{
+                mvc.perform(post("/api/rag/search")
+                                .header("Authorization", "Bearer tok-bob")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"query\":\"secret\",\"dataset\":\"ds-1\"}"))
+                        .andExpect(status().isForbidden())
+                        .andReturn(),
+                mvc.perform(post("/api/rag/ask")
+                                .header("Authorization", "Bearer tok-bob")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"query\":\"secret\",\"dataset\":\"ds-1\"}"))
+                        .andExpect(status().isForbidden())
+                        .andReturn(),
+                mvc.perform(post("/api/rag/ask/agui")
+                                .header("Authorization", "Bearer tok-bob")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"query\":\"secret\",\"dataset\":\"ds-1\"}"))
+                        .andExpect(status().isForbidden())
+                        .andReturn()
+        }) {
+            String body = denied.getResponse().getContentAsString();
+            JsonNode deniedJson = mapper.readTree(body);
+            assertEquals("KNOWLEDGE_ACCESS_DENIED", deniedJson.get("code").asText());
+            assertEquals("access_denied", deniedJson.get("status").asText());
+            assertFalse(body.contains("SECRET_SNIPPET_XYZ"));
+            assertFalse(body.contains("SECRET_CITATION_EXCERPT"));
+            assertFalse(body.contains("SECRET_ANSWER_XYZ"));
+            assertFalse(body.contains("Secret Doc"));
+        }
+        assertEquals("Revoked /search, /ask, and /ask/agui must fail synchronously BEFORE invoking pipeline or SSE stream",
+                callsBeforeRevocation, ragCalls.get());
     }
 }

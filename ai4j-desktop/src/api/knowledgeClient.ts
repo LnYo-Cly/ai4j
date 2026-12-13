@@ -311,4 +311,38 @@ export class KnowledgeApiClient {
   }
 }
 
+export function stripRevokedDatasetFromSearchResult(
+  prev: K.KnowledgeSearchResponse | null,
+  datasetId: string,
+): K.KnowledgeSearchResponse | null {
+  if (!prev) return null
+  const remainingHits = prev.hits.filter((h) => h.datasetId !== datasetId)
+  const remainingDocIds = new Set(
+    remainingHits.map((h) => h.documentId).filter((id): id is string => typeof id === "string" && id.length > 0),
+  )
+  const remainingCitations = (prev.citations ?? []).filter((c) => {
+    const rec = c as { datasetId?: string; documentId?: string }
+    if (rec.datasetId && rec.datasetId === datasetId) return false
+    if (!rec.datasetId && typeof rec.documentId === "string" && !remainingDocIds.has(rec.documentId)) return false
+    return true
+  })
+  const hitsChanged = remainingHits.length !== prev.hits.length
+  const remainingMedia = hitsChanged
+    ? remainingHits.flatMap((h) => h.mediaRefs ?? [])
+    : (prev.mediaRefs ?? [])
+  const nextContext = hitsChanged
+    ? remainingHits
+        .map((h) => h.displayContent || h.content || "")
+        .filter(Boolean)
+        .join("\n\n")
+    : prev.context
+  return {
+    ...prev,
+    hits: remainingHits,
+    citations: remainingCitations,
+    mediaRefs: remainingMedia,
+    context: nextContext,
+  }
+}
+
 export const createKnowledgeClient = (client: DesktopDaemonClient): KnowledgeApiClient => new KnowledgeApiClient(client)

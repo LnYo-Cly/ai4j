@@ -109,6 +109,35 @@ final class RagRestSecuritySupport {
         }
     }
 
+    static RagWebRequestAuthorizer composeAuthorizer(final RagWebRequestAuthorizer delegate,
+                                                     final RagHarnessRbacBridge rbacBridge) {
+        if (rbacBridge == null || !rbacBridge.isEnabled()) {
+            return delegate;
+        }
+        return new RagWebRequestAuthorizer() {
+            @Override
+            public FilterExpression resolveFilter() {
+                return delegate == null ? null : delegate.resolveFilter();
+            }
+
+            @Override
+            public boolean canRead(String operation, String dataset, String resourceId) {
+                if (delegate != null && !delegate.canRead(operation, dataset, resourceId)) {
+                    return false;
+                }
+                return rbacBridge.isAuthorized(operation, dataset, resourceId, false);
+            }
+
+            @Override
+            public boolean canMutate(String operation, String dataset, String resourceId) {
+                if (delegate != null && !delegate.canMutate(operation, dataset, resourceId)) {
+                    return false;
+                }
+                return rbacBridge.isAuthorized(operation, dataset, resourceId, true);
+            }
+        };
+    }
+
     /**
      * Zero-leakage HTTP 403 response containing strictly code, status, and generic error message.
      * Guarantees no document titles, snippets, or cached excerpts are ever returned.

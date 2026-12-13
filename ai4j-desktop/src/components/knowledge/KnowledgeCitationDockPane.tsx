@@ -78,6 +78,7 @@ export function KnowledgeCitationDockPane({
 }: KnowledgeCitationDockPaneProps) {
   const { t } = useTranslation()
   const [detail, setDetail] = useState<VersionedDocumentDetail | null>(null)
+  const [pinnedVersionContent, setPinnedVersionContent] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [accessRevoked, setAccessRevoked] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
@@ -105,28 +106,53 @@ export function KnowledgeCitationDockPane({
 
   useEffect(() => {
     setCompareOpen(false)
+    setPinnedVersionContent(null)
     if (!citation || !citation.datasetId || !citation.documentId || citation.scope === "REMOTE") {
       setDetail(null)
       setAccessRevoked(false)
       setLoading(false)
       return
     }
+    const datasetId = citation.datasetId
+    const documentId = citation.documentId
+    const rawPinned = (citation as KnowledgeCitationItem & { documentVersion?: number }).documentVersion
+    const requestedVersion = typeof rawPinned === "number" && rawPinned >= 1 ? rawPinned : null
     let cancelled = false
     setLoading(true)
     setAccessRevoked(false)
     void kbClient
-      .getDocumentDetail(citation.datasetId, citation.documentId)
-      .then((res) => {
-        if (!cancelled) {
-          setAccessRevoked(false)
-          setDetail(res)
+      .getDocumentDetail(datasetId, documentId)
+      .then(async (res) => {
+        if (cancelled) return
+        setAccessRevoked(false)
+        setDetail(res)
+        if (requestedVersion && typeof res.version === "number" && res.version !== requestedVersion) {
+          try {
+            const snap = await kbClient.getDocumentVersion(
+              datasetId,
+              documentId,
+              requestedVersion,
+              (citation as KnowledgeCitationItem & { passageId?: string }).passageId || citation.chunkId,
+            )
+            if (!cancelled && typeof snap?.content === "string") {
+              setPinnedVersionContent(snap.content)
+            }
+          } catch (verErr) {
+            if (!cancelled && isKnowledgeAccessDeniedError(verErr)) {
+              kbClient.purgeCachedContent(datasetId, documentId)
+              setDetail(null)
+              setPinnedVersionContent(null)
+              setAccessRevoked(true)
+            }
+          }
         }
       })
       .catch((err) => {
         if (!cancelled) {
           setDetail(null)
+          setPinnedVersionContent(null)
           if (isKnowledgeAccessDeniedError(err)) {
-            kbClient.purgeCachedContent(citation.datasetId, citation.documentId)
+            kbClient.purgeCachedContent(datasetId, documentId)
             setAccessRevoked(true)
           }
         }
@@ -147,7 +173,7 @@ export function KnowledgeCitationDockPane({
   }, [citation, detail])
 
   const splitText = useMemo(() => {
-    const full = detail?.normalizedContent || ""
+    const full = pinnedVersionContent ?? detail?.normalizedContent ?? ""
     if (!full || !citation) return null
     const start = citation.startOffset
     const end = citation.endOffset

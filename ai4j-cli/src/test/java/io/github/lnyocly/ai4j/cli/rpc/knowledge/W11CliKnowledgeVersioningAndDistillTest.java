@@ -160,6 +160,78 @@ public class W11CliKnowledgeVersioningAndDistillTest {
         }
     }
 
+    @Test
+    public void testOmittedDatasetIdsRevokedReturns403AndDocumentLevelRevocationZeroLeakageAcrossAllFields() throws Exception {
+        Path kbHome = temp.newFolder("kb-w11-f3").toPath();
+        Path ws = temp.newFolder("ws-w11-f3").toPath();
+        KnowledgeStorageContext storage = new KnowledgeStorageContext(kbHome, ws);
+        DocumentParserService parser = new DocumentParserService(ws);
+
+        try (KnowledgeBaseService kb = new KnowledgeBaseService(storage, parser, Collections.<String, String>emptyMap())) {
+            KnowledgeBaseService.CreateDatasetRequest createReq = new KnowledgeBaseService.CreateDatasetRequest();
+            createReq.id = "kb-f3-ds";
+            createReq.name = "F3 Dataset";
+            createReq.scope = KnowledgeDatasetModels.DatasetScope.WORKSPACE;
+            kb.createDataset(createReq);
+
+            kb.upsertInlineNote("kb-f3-ds", "doc-public", "Public Operations Guide",
+                    "# Operations\n\nPublic gateway heartbeat interval is 10 seconds.", null);
+            kb.upsertInlineNote("kb-f3-ds", "doc-secret", "Confidential Payroll Matrix",
+                    "# Operations\n\nTOP_SECRET_PAYROLL_SNIPPET_8848 gateway heartbeat audit.", null);
+
+            // (a) Revoked search with OMITTED datasetIds MUST return 403 KNOWLEDGE_ACCESS_DENIED with zero leaked text
+            kb.getVersionService().setAccessPolicy((op, ds, doc) -> false);
+            ObjectNode omittedDsBody = CliJson.newObject();
+            omittedDsBody.put("query", "gateway heartbeat");
+            omittedDsBody.put("includeTrace", true);
+            CapturingResponder revokedOmitted = new CapturingResponder();
+            assertTrue(KnowledgeHttpRoutes.handle("POST", "/knowledge/search",
+                    Collections.<String, String>emptyMap(), Collections.<String, String>emptyMap(), omittedDsBody, kb, null, revokedOmitted));
+            assertEquals(403, revokedOmitted.status);
+            assertTrue(revokedOmitted.json.contains("KNOWLEDGE_ACCESS_DENIED"));
+            assertFalse(revokedOmitted.json.contains("TOP_SECRET_PAYROLL_SNIPPET_8848"));
+            assertFalse(revokedOmitted.json.contains("Confidential Payroll Matrix"));
+            assertFalse(revokedOmitted.json.contains("Public gateway heartbeat"));
+
+            // Also test dataset-scoped revocation with omitted datasetIds (search(null,null) allowed, but ds revoked)
+            kb.getVersionService().setAccessPolicy((op, ds, doc) -> !"kb-f3-ds".equals(ds));
+            CapturingResponder revokedTargetDs = new CapturingResponder();
+            assertTrue(KnowledgeHttpRoutes.handle("POST", "/knowledge/search",
+                    Collections.<String, String>emptyMap(), Collections.<String, String>emptyMap(), omittedDsBody, kb, null, revokedTargetDs));
+            assertEquals(403, revokedTargetDs.status);
+            assertTrue(revokedTargetDs.json.contains("KNOWLEDGE_ACCESS_DENIED"));
+            assertFalse(revokedTargetDs.json.contains("TOP_SECRET_PAYROLL_SNIPPET_8848"));
+
+            // (b) Document-level revocation within a readable dataset: ZERO leaked text in hits, citations, context, mediaRefs, trace, perDatasetTraces
+            // First confirm both documents match "gateway heartbeat" before revoking doc-secret
+            kb.getVersionService().setAccessPolicy((op, ds, doc) -> true);
+            ObjectNode docLevelBody = CliJson.newObject();
+            docLevelBody.put("query", "gateway heartbeat");
+            docLevelBody.put("includeTrace", true);
+            CapturingResponder baselineSearch = new CapturingResponder();
+            assertTrue(KnowledgeHttpRoutes.handle("POST", "/knowledge/search",
+                    Collections.<String, String>emptyMap(), Collections.<String, String>emptyMap(), docLevelBody, kb, null, baselineSearch));
+            assertEquals(200, baselineSearch.status);
+            assertTrue("Baseline search before revocation should match doc-secret",
+                    baselineSearch.json.contains("TOP_SECRET_PAYROLL_SNIPPET_8848"));
+
+            // Now revoke doc-secret at the document level and re-run the exact same search
+            kb.getVersionService().setAccessPolicy((op, ds, doc) -> !"doc-secret".equals(doc));
+            CapturingResponder filteredSearch = new CapturingResponder();
+            assertTrue(KnowledgeHttpRoutes.handle("POST", "/knowledge/search",
+                    Collections.<String, String>emptyMap(), Collections.<String, String>emptyMap(), docLevelBody, kb, null, filteredSearch));
+            assertEquals(200, filteredSearch.status);
+            assertTrue("Authorized public document must still be returned",
+                    filteredSearch.json.contains("Public gateway heartbeat"));
+            assertFalse("Revoked document snippet must NOT leak anywhere in JSON (hits/citations/context/mediaRefs/trace/perDatasetTraces)",
+                    filteredSearch.json.contains("TOP_SECRET_PAYROLL_SNIPPET_8848"));
+            assertFalse("Revoked document title must NOT leak anywhere in JSON",
+                    filteredSearch.json.contains("Confidential Payroll Matrix"));
+            assertFalse("Revoked document ID must NOT leak anywhere in JSON",
+                    filteredSearch.json.contains("doc-secret"));
+        }
+    }
+
     private static final class CapturingResponder implements KnowledgeHttpRoutes.HttpResponder {
         int status;
         String json = "";

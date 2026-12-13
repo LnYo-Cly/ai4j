@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j;
 
+import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
 import io.github.lnyocly.ai4j.rag.distill.KnowledgeCandidateStore;
 import io.github.lnyocly.ai4j.rag.distill.KnowledgeDistiller;
 import io.github.lnyocly.ai4j.rag.eval.AnnotationStore;
@@ -22,13 +24,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /**
  * Strictly opt-in auto-configuration exposing {@link RagRestController} and
  * {@link RagVersionedKnowledgeController} when {@code ai.rag.web.enabled=true}
  * and Spring WebMVC, {@code ai4j-rag}, and {@code ai4j-web} are present on the classpath.
  */
 @Configuration(proxyBeanMethods = false)
-@AutoConfigureAfter({RagAutoConfiguration.class, AiWebAutoConfiguration.class})
+@AutoConfigureAfter({RagAutoConfiguration.class, AiWebAutoConfiguration.class, AiHarnessAutoConfiguration.class})
 @ConditionalOnClass({RestController.class, RagPipeline.class, RagAguiAdapter.class})
 @ConditionalOnBean(RagPipeline.class)
 @ConditionalOnProperty(prefix = "ai.rag.web", name = "enabled", havingValue = "true", matchIfMissing = false)
@@ -54,7 +58,11 @@ public class RagWebAutoConfiguration {
             ObjectProvider<AnnotationStore> annotationStoreProvider,
             ObjectProvider<KnowledgeCandidateStore> knowledgeCandidateStoreProvider,
             ObjectProvider<RagWebRequestAuthorizer> webRequestAuthorizerProvider,
-            ObjectProvider<RagFilterExpressionResolver> filterExpressionResolverProvider) {
+            ObjectProvider<RagFilterExpressionResolver> filterExpressionResolverProvider,
+            ObjectProvider<RagHarnessRbacBridge> rbacBridgeProvider) {
+        RagWebRequestAuthorizer effectiveAuthorizer = RagRestSecuritySupport.composeAuthorizer(
+                webRequestAuthorizerProvider.getIfAvailable(),
+                rbacBridgeProvider == null ? null : rbacBridgeProvider.getIfAvailable());
         return new RagRestController(
                 ragPipeline,
                 ragPropertiesProvider.getIfAvailable(),
@@ -66,7 +74,7 @@ public class RagWebAutoConfiguration {
                 feedbackStoreProvider.getIfAvailable(),
                 annotationStoreProvider.getIfAvailable(),
                 knowledgeCandidateStoreProvider.getIfAvailable(),
-                webRequestAuthorizerProvider.getIfAvailable(),
+                effectiveAuthorizer,
                 filterExpressionResolverProvider.getIfAvailable(),
                 null);
     }
@@ -84,7 +92,7 @@ public class RagWebAutoConfiguration {
                 ragPipeline,
                 knowledgeDistillerProvider.getIfAvailable(),
                 webRequestAuthorizerProvider.getIfAvailable(),
-                rbacBridgeProvider.getIfAvailable());
+                rbacBridgeProvider == null ? null : rbacBridgeProvider.getIfAvailable());
     }
 
     @Configuration(proxyBeanMethods = false)
@@ -94,8 +102,15 @@ public class RagWebAutoConfiguration {
         @Bean
         @ConditionalOnBean(HarnessAuthorizer.class)
         @ConditionalOnMissingBean
-        public RagHarnessRbacBridge ragHarnessRbacBridge(HarnessAuthorizer harnessAuthorizer) {
-            return new RagHarnessRbacBridge(harnessAuthorizer);
+        public RagHarnessRbacBridge ragHarnessRbacBridge(
+                HarnessAuthorizer harnessAuthorizer,
+                ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+                ObjectProvider<ExtensionRegistry> extensionRegistryProvider) {
+            return new RagHarnessRbacBridge(
+                    harnessAuthorizer,
+                    identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                    extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                    null);
         }
     }
 }

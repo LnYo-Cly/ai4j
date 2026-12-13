@@ -201,9 +201,8 @@ public class RagRestController {
 
     @PostMapping(value = "/ask/agui", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter askAgui(@RequestBody final RagAskRequest request) {
-        if (request == null) {
-            throw new IllegalArgumentException("request must not be null");
-        }
+        if (request == null) throw new IllegalArgumentException("request must not be null");
+        RagRestSecuritySupport.authorizeRead(webRequestAuthorizer, "ask", resolveEffectiveDataset(request.getDataset()), null);
         final RagAskRequest effectiveRequest = applyServerAcl(applyDefaultTopK(request));
         final String threadId = "rag-" + shortUuid();
         final String runId = "run-" + shortUuid();
