@@ -35,6 +35,10 @@ public final class PluginPackageSpec {
     private List<Map<String, Object>> settingsSchema = new ArrayList<Map<String, Object>>();
     private List<String> skills = new ArrayList<String>();
     private List<String> commands = new ArrayList<String>();
+    private String sha256;
+    private List<String> permissions = new ArrayList<String>();
+    private boolean trustConfirmed = false;
+    private String trustTier;
     private long installedAt;
 
     public String getId() {
@@ -235,6 +239,40 @@ public final class PluginPackageSpec {
 
     public void setCommands(List<String> commands) {
         this.commands = commands == null ? new ArrayList<String>() : new ArrayList<String>(commands);
+    }
+
+    public String getSha256() {
+        return sha256;
+    }
+
+    public void setSha256(String sha256) {
+        this.sha256 = sha256;
+    }
+
+    public List<String> getPermissions() {
+        return permissions == null ? Collections.<String>emptyList() : permissions;
+    }
+
+    public void setPermissions(List<String> permissions) {
+        this.permissions = permissions == null
+                ? new ArrayList<String>()
+                : new ArrayList<String>(permissions);
+    }
+
+    public boolean isTrustConfirmed() {
+        return trustConfirmed;
+    }
+
+    public void setTrustConfirmed(boolean trustConfirmed) {
+        this.trustConfirmed = trustConfirmed;
+    }
+
+    public String getTrustTier() {
+        return trustTier;
+    }
+
+    public void setTrustTier(String trustTier) {
+        this.trustTier = trustTier;
     }
 
     public long getInstalledAt() {

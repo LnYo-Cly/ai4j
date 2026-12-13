@@ -177,8 +177,18 @@ public class UnifiedChatHarnessPolicyTest {
                                 "Forbidden term '" + forbidden + "' detected in mode=" + mode + ":\n" + prompt,
                                 lower.contains(forbidden.toLowerCase(Locale.ROOT)));
                     }
+
+                    // D10: product prompts must never instruct fallback to external ha CLI
+                    Assert.assertFalse("Unexpected external ha CLI instruction in mode=" + mode + ":\n" + prompt,
+                            lower.contains("ha capabilities")
+                                    || lower.contains("external `ha`")
+                                    || lower.contains("ha cli"));
                 }
             }
         }
+
+        String harnessPrompt = UnifiedChatHarnessPolicy.buildModeSystemPromptAddon("harness", false, true);
+        Assert.assertTrue("HARNESS mode must instruct built-in native harness_* tools",
+                harnessPrompt.contains("built-in native `harness_*` tools"));
     }
 }

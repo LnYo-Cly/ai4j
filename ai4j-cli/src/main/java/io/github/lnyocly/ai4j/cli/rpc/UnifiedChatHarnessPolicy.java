@@ -419,7 +419,7 @@ final class UnifiedChatHarnessPolicy {
                     .append("   - `harness_worker_wait`: await one or more async workers (`activityIds`, `mode=all|any`) and gather outputs, worktree branches, git diff stats, and verification exit codes.\n")
                     .append("   - `harness_worktree_merge`: inspect diff (`dryRun: true`), auto-commit isolated worktree edits, merge back into main branch (safe `--abort` on conflict), remove temporary worktree/branch, and record durable `git-merge` Evidence.\n")
                     .append("   - `harness_dispatch_reviewer`: independent read-only closeout reviewer evaluating real git diff and machine verification command evidence (non-zero verify exit deterministically enforces `CHANGES_REQUESTED`).\n")
-                    .append("3. Manage tasks, facts, decisions, evidence, and submissions via built-in `harness_*` tools; when an explicit external `ha` CLI workflow is requested, follow `ha capabilities --json`.\n")
+                    .append("3. Manage tasks, facts, decisions, evidence, and submissions strictly via built-in native `harness_*` tools.\n")
                     .append("4. Closeout gates follow the active profile (`standard` default; `strict` requires Human/Owner `ContentPinnedConsent`).\n")
                     .append("</preset>");
         } else if ("minimal".equals(normalized)) {

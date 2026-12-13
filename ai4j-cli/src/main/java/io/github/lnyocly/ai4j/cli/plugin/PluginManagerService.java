@@ -21,9 +21,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -53,7 +51,6 @@ import java.util.zip.ZipInputStream;
 public final class PluginManagerService implements AutoCloseable {
 
     public static final String MANIFEST_FILENAME = "ai4j-plugin.json";
-    private static final long MAX_REGISTRY_JSON_BYTES = 5L * 1024L * 1024L;
 
     private final Path ai4jHome;
     private final Path pluginsDir;
@@ -124,11 +121,27 @@ public final class PluginManagerService implements AutoCloseable {
     }
 
     public Map<String, Object> install(String source, Path workingDir) throws Exception {
+        return install(source, workingDir, PluginSupplyChainGuard.InstallOptions.defaults());
+    }
+
+    public Map<String, Object> install(String source, Path workingDir, String expectedSha256, boolean trustConfirmed) throws Exception {
+        return install(source, workingDir, PluginSupplyChainGuard.InstallOptions.builder()
+                .expectedSha256(expectedSha256).trustConfirmed(trustConfirmed).build(), null);
+    }
+
+    public Map<String, Object> install(String source, Path workingDir, PluginSupplyChainGuard.InstallOptions options) throws Exception {
+        return install(source, workingDir, options, null);
+    }
+
+    Map<String, Object> install(String source, Path workingDir,
+                                PluginSupplyChainGuard.InstallOptions options,
+                                PluginSupplyChainGuard.ConnectionOpener opener) throws Exception {
         if (isBlank(source)) {
             throw new IllegalArgumentException("Plugin source is required");
         }
+        PluginSupplyChainGuard.InstallOptions opts = options == null ? PluginSupplyChainGuard.InstallOptions.defaults() : options;
+        String expectedSha256 = opts.getExpectedSha256();
         String trimmed = source.trim();
-        // Check if source matches a built-in marketplace catalog ID first
         if (isBuiltInCatalogId(trimmed)) {
             return installFromMarketplace(trimmed);
         }
@@ -146,23 +159,24 @@ public final class PluginManagerService implements AutoCloseable {
             String ref = parsed.getRef();
             String subdir = parsed.getSubdir();
             String sourceType;
+            boolean pinVerified = false;
 
             if (parsed.getKind() == GitHubSourceSpec.Kind.GITHUB) {
                 sourceType = "github";
-                Path extracted = downloadAndExtractGitHub(parsed, stagingRoot);
+                Path extracted = downloadAndExtractGitHub(parsed, stagingRoot, expectedSha256, opener);
+                pinVerified = !isBlank(expectedSha256);
                 payloadDir = isBlank(subdir) ? extracted : extracted.resolve(subdir).normalize();
                 if (!payloadDir.startsWith(extracted) || !Files.isDirectory(payloadDir)) {
                     throw new IllegalArgumentException("Subdirectory not found in GitHub repository: " + subdir);
                 }
-                inferredId = isBlank(subdir)
-                        ? sanitizePluginId(parsed.getRepo())
-                        : sanitizePluginId(pathBaseName(payloadDir));
+                inferredId = isBlank(subdir) ? sanitizePluginId(parsed.getRepo()) : sanitizePluginId(pathBaseName(payloadDir));
             } else if (parsed.getKind() == GitHubSourceSpec.Kind.JAR_URL) {
                 sourceType = "jar-url";
                 payloadDir = stagingRoot.resolve("jar-pkg");
                 Files.createDirectories(payloadDir.resolve("dist"));
                 String jarName = extractUrlFileName(parsed.getUrl(), "plugin.jar");
-                downloadToFile(parsed.getUrl(), payloadDir.resolve("dist").resolve(jarName));
+                PluginSupplyChainGuard.downloadHttpsToFile(parsed.getUrl(), payloadDir.resolve("dist").resolve(jarName), expectedSha256, opener);
+                pinVerified = !isBlank(expectedSha256);
                 inferredId = sanitizePluginId(jarName.replace(".jar", ""));
             } else {
                 sourceType = "local";
@@ -173,9 +187,18 @@ public final class PluginManagerService implements AutoCloseable {
                 if (Files.isRegularFile(local) && local.toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
                     payloadDir = stagingRoot.resolve("local-jar");
                     Files.createDirectories(payloadDir.resolve("dist"));
-                    Path jarName = local.getFileName();
-                    String fileName = jarName == null ? "plugin.jar" : jarName.toString();
-                    Files.copy(local, payloadDir.resolve("dist").resolve(fileName), StandardCopyOption.REPLACE_EXISTING);
+                    String fileName = local.getFileName() == null ? "plugin.jar" : local.getFileName().toString();
+                    Path stagedJar = payloadDir.resolve("dist").resolve(fileName);
+                    Files.copy(local, stagedJar, StandardCopyOption.REPLACE_EXISTING);
+                    if (!isBlank(expectedSha256)) {
+                        try {
+                            PluginSupplyChainGuard.verifySha256(stagedJar, expectedSha256);
+                            pinVerified = true;
+                        } catch (RuntimeException | IOException ex) {
+                            Files.deleteIfExists(stagedJar);
+                            throw ex;
+                        }
+                    }
                     inferredId = sanitizePluginId(fileName.replace(".jar", ""));
                 } else if (Files.isDirectory(local)) {
                     payloadDir = local;
@@ -186,16 +209,17 @@ public final class PluginManagerService implements AutoCloseable {
             }
 
             PluginPackageSpec spec = loadOrSynthesizeManifest(payloadDir, inferredId);
-            spec.setSource(trimmed);
-            spec.setSourceType(sourceType);
-            if (!isBlank(repository)) {
-                spec.setRepository(repository);
-            }
+            if (!isBlank(repository)) spec.setRepository(repository);
             spec.setRef(ref);
             spec.setSubdir(subdir);
             spec.setEnabled(true);
             spec.setInstalledAt(System.currentTimeMillis());
-
+            Path stagedJarPath = resolveJarPath(payloadDir, spec);
+            boolean hasJavaCode = !collectJavaSources(payloadDir, spec).isEmpty()
+                    || stagedJarPath != null || Files.isDirectory(payloadDir.resolve("classes"));
+            PluginSupplyChainGuard.prepareAndVerifyStagedInstall(
+                    spec, payloadDir, stagedJarPath, trimmed, sourceType, expectedSha256,
+                    pinVerified, hasJavaCode, !isBlank(spec.getScript()), opts.isTrustConfirmed());
             return finalizeInstall(spec, payloadDir);
         } finally {
             try {
@@ -314,6 +338,10 @@ public final class PluginManagerService implements AutoCloseable {
             spec.setAuthor(firstNonBlank(author, "creator"));
             spec.setSource(firstNonBlank(source, "creator:" + id));
             spec.setSourceType(firstNonBlank(sourceType, "creator"));
+            boolean firstParty = PluginSupplyChainGuard.isFirstPartyTrusted(spec);
+            spec.setTrustTier("marketplace".equals(spec.getSourceType()) ? "official"
+                    : ("creator".equals(spec.getSourceType()) ? "creator" : "third-party"));
+            spec.setTrustConfirmed(firstParty);
             spec.setEnabled(true);
             spec.setInstalledAt(System.currentTimeMillis());
 
@@ -370,6 +398,9 @@ public final class PluginManagerService implements AutoCloseable {
                 caps.add("COMMAND");
             }
             spec.setCapabilities(caps);
+            boolean hasJavaCode = !isBlank(javaSourceCode);
+            spec.setPermissions(PluginSupplyChainGuard.resolveDeclaredPermissions(spec, hasJavaCode, false));
+            PluginSupplyChainGuard.requireInstallTrustConfirmation(spec, hasJavaCode, false, spec.isTrustConfirmed());
             writeManifest(staging.resolve(MANIFEST_FILENAME), spec);
             return finalizeInstall(spec, staging);
         } finally {
@@ -395,7 +426,6 @@ public final class PluginManagerService implements AutoCloseable {
                 JavaPluginCompiler.deleteRecursively(targetDir);
             }
             copyDirectory(payloadDir, targetDir);
-            writeManifest(targetDir.resolve(MANIFEST_FILENAME), spec);
 
             // Compile Java sources upfront so install fails fast with exact javac diagnostics
             List<Path> javaFiles = collectJavaSources(targetDir, spec);
@@ -409,6 +439,13 @@ public final class PluginManagerService implements AutoCloseable {
                     throw new IllegalStateException("Plugin Java compilation failed:\n" + compileResult.formatDiagnostics());
                 }
             }
+
+            Path jarPath = resolveJarPath(targetDir, spec);
+            Path classesDir = targetDir.resolve("classes");
+            boolean hasJava = !javaFiles.isEmpty() || jarPath != null || Files.isDirectory(classesDir);
+            PluginSupplyChainGuard.populateInstalledMetadata(
+                    targetDir, spec, jarPath, classesDir, hasJava, !isBlank(spec.getScript()));
+            writeManifest(targetDir.resolve(MANIFEST_FILENAME), spec);
 
             installedSpecs.put(id, spec);
             saveRegistryLocked();
@@ -451,14 +488,26 @@ public final class PluginManagerService implements AutoCloseable {
                 refreshed.setRef(spec.getRef());
                 refreshed.setSubdir(spec.getSubdir());
                 refreshed.setInstalledAt(spec.getInstalledAt());
+                refreshed.setSha256(spec.getSha256());
+                refreshed.setTrustConfirmed(spec.isTrustConfirmed());
+                refreshed.setTrustTier(spec.getTrustTier());
                 installedSpecs.put(spec.getId(), refreshed);
                 spec = refreshed;
                 saveRegistryLocked();
             }
             if (spec.isEnabled()) {
-                // Force recompile if Java source changed on disk
+                // Force recompile if Java source changed on disk (only when trust is confirmed)
                 List<Path> javaFiles = collectJavaSources(dir, spec);
                 if (!javaFiles.isEmpty()) {
+                    try {
+                        PluginSupplyChainGuard.requireLoadTrustConfirmation(spec);
+                    } catch (SecurityException ex) {
+                        LivePluginHandle errHandle = new LivePluginHandle();
+                        errHandle.status = "error";
+                        errHandle.error = safeMessage(ex);
+                        liveHandles.put(spec.getId(), errHandle);
+                        return buildPluginViewLocked(spec);
+                    }
                     JavaPluginCompiler.CompileResult res = JavaPluginCompiler.compilePluginSources(dir, javaFiles);
                     if (!res.isSuccess()) {
                         LivePluginHandle errHandle = new LivePluginHandle();
@@ -466,6 +515,12 @@ public final class PluginManagerService implements AutoCloseable {
                         errHandle.error = res.formatDiagnostics();
                         liveHandles.put(spec.getId(), errHandle);
                         return buildPluginViewLocked(spec);
+                    }
+                    Path jarPath = resolveJarPath(dir, spec);
+                    if (jarPath == null && Files.isDirectory(dir.resolve("classes"))) {
+                        spec.setSha256(PluginSupplyChainGuard.computeDirectorySha256(dir.resolve("classes")));
+                        writeManifest(manifestFile, spec);
+                        saveRegistryLocked();
                     }
                 }
                 activatePluginSafeLocked(spec);
@@ -491,6 +546,10 @@ public final class PluginManagerService implements AutoCloseable {
     }
 
     public Map<String, Object> updatePlugin(String id) throws Exception {
+        return updatePlugin(id, PluginSupplyChainGuard.InstallOptions.defaults());
+    }
+
+    public Map<String, Object> updatePlugin(String id, PluginSupplyChainGuard.InstallOptions options) throws Exception {
         String source;
         synchronized (lock) {
             loadRegistryLocked();
@@ -503,7 +562,7 @@ public final class PluginManagerService implements AutoCloseable {
         if (source.startsWith("marketplace:")) {
             return installFromMarketplace(source.substring("marketplace:".length()));
         }
-        return install(source, null);
+        return install(source, null, options);
     }
 
     public void removePlugin(String id) throws IOException {
@@ -837,9 +896,13 @@ public final class PluginManagerService implements AutoCloseable {
             Path classesDir = dir.resolve("classes");
             List<Path> javaFiles = collectJavaSources(dir, spec);
             if (!javaFiles.isEmpty() && !Files.isDirectory(classesDir)) {
+                PluginSupplyChainGuard.requireLoadTrustConfirmation(spec);
                 JavaPluginCompiler.CompileResult cr = JavaPluginCompiler.compilePluginSources(dir, javaFiles);
                 if (!cr.isSuccess()) {
                     throw new IllegalStateException("Compilation failed:\n" + cr.formatDiagnostics());
+                }
+                if (isBlank(spec.getSha256()) && Files.isDirectory(classesDir)) {
+                    spec.setSha256(PluginSupplyChainGuard.computeDirectorySha256(classesDir));
                 }
             }
             if (Files.isDirectory(classesDir)) {
@@ -851,6 +914,7 @@ public final class PluginManagerService implements AutoCloseable {
             }
 
             if (!loadRoots.isEmpty()) {
+                PluginSupplyChainGuard.verifyBeforeClassLoad(spec, jarPath, classesDir);
                 IsolatedExtensionLoader loader = new IsolatedExtensionLoader(loadRoots);
                 handle.loader = loader;
                 List<Ai4jExtension> extensions = loader.load();
@@ -887,6 +951,7 @@ public final class PluginManagerService implements AutoCloseable {
             if (!isBlank(spec.getScript())) {
                 Path scriptFile = dir.resolve(spec.getScript()).normalize();
                 if (scriptFile.startsWith(dir) && Files.isRegularFile(scriptFile)) {
+                    PluginSupplyChainGuard.verifyScriptBeforeLoad(scriptFile, spec);
                     String extId = "plugin.script." + spec.getId();
                     ExtensionManifest manifest = ExtensionManifest.builder()
                             .id(extId)
@@ -1014,7 +1079,10 @@ public final class PluginManagerService implements AutoCloseable {
     // GitHub download & archive extraction
     // -------------------------------------------------------------------------
 
-    private Path downloadAndExtractGitHub(GitHubSourceSpec spec, Path stagingRoot) throws IOException {
+    private Path downloadAndExtractGitHub(GitHubSourceSpec spec,
+                                          Path stagingRoot,
+                                          String expectedSha256,
+                                          PluginSupplyChainGuard.ConnectionOpener opener) throws IOException {
         List<String> refsToTry = new ArrayList<String>();
         if (!isBlank(spec.getRef())) {
             refsToTry.add(spec.getRef());
@@ -1028,15 +1096,20 @@ public final class PluginManagerService implements AutoCloseable {
             String archiveUrl = spec.buildArchiveZipUrl(candidateRef);
             Path zipPath = stagingRoot.resolve("archive-" + candidateRef.replaceAll("[^a-zA-Z0-9._-]", "_") + ".zip");
             try {
-                downloadToFile(archiveUrl, zipPath);
+                PluginSupplyChainGuard.downloadHttpsToFile(archiveUrl, zipPath, expectedSha256, opener);
                 Path extractDir = stagingRoot.resolve("extracted-" + candidateRef.replaceAll("[^a-zA-Z0-9._-]", "_"));
                 return extractZipSingleRoot(zipPath, extractDir);
             } catch (IOException ex) {
                 lastError = ex;
             }
         }
+        if (!isBlank(expectedSha256)) {
+            throw new IOException("Failed to fetch SHA-256 pinned GitHub archive for " + spec.getUrl()
+                    + (lastError == null ? "" : ": " + lastError.getMessage()), lastError);
+        }
 
-        // Fallback to `git clone --depth 1` (handles private repos using user's git credentials / SSH)
+        // Fallback to `git clone --depth 1` over HTTPS (handles private repos using user's git credentials)
+        String cloneUrl = PluginSupplyChainGuard.requireHttpsUrl(spec.getUrl()) + ".git";
         Path cloneDir = stagingRoot.resolve("git-clone");
         List<String> cmd = new ArrayList<String>();
         cmd.add("git");
@@ -1047,7 +1120,7 @@ public final class PluginManagerService implements AutoCloseable {
             cmd.add("--branch");
             cmd.add(spec.getRef());
         }
-        cmd.add(spec.getUrl() + ".git");
+        cmd.add(cloneUrl);
         cmd.add(cloneDir.toAbsolutePath().toString());
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -1067,60 +1140,15 @@ public final class PluginManagerService implements AutoCloseable {
         }
     }
 
-    private static final long MAX_DOWNLOAD_BYTES = 50L * 1024L * 1024L;
     private static final long MAX_ZIP_UNCOMPRESSED_BYTES = 100L * 1024L * 1024L;
     private static final int MAX_ZIP_ENTRIES = 2000;
 
-    private void downloadToFile(String urlString, Path dest) throws IOException {
-        String current = urlString;
-        for (int redirect = 0; redirect < 5; redirect++) {
-            URL url = new URL(current);
-            String protocol = url.getProtocol();
-            if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
-                throw new IOException("Unsupported download URL scheme: " + protocol);
-            }
-            HttpURLConnection conn = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
-                    .openConnection(url, io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.PLUGIN_DOWNLOAD);
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(25000);
-            conn.setRequestProperty("User-Agent", "ai4j-cli-plugin-manager/2.8");
-            int status = conn.getResponseCode();
-            if (status == HttpURLConnection.HTTP_MOVED_TEMP
-                    || status == HttpURLConnection.HTTP_MOVED_PERM
-                    || status == HttpURLConnection.HTTP_SEE_OTHER
-                    || status == 307
-                    || status == 308) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (isBlank(loc)) {
-                    throw new IOException("Redirect without Location header from " + current);
-                }
-                current = new URL(url, loc).toString();
-                continue;
-            }
-            if (status < 200 || status >= 300) {
-                conn.disconnect();
-                throw new IOException("HTTP " + status + " downloading " + current);
-            }
-            long totalBytes = 0L;
-            try (InputStream in = new BufferedInputStream(conn.getInputStream());
-                 OutputStream out = Files.newOutputStream(dest)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    totalBytes += n;
-                    if (totalBytes > MAX_DOWNLOAD_BYTES) {
-                        throw new IOException("Download exceeded safety limit (" + MAX_DOWNLOAD_BYTES + " bytes): " + current);
-                    }
-                    out.write(buf, 0, n);
-                }
-            } finally {
-                conn.disconnect();
-            }
-            return;
-        }
-        throw new IOException("Too many redirects downloading " + urlString);
+    void downloadToFile(String urlString, Path dest) throws IOException {
+        PluginSupplyChainGuard.downloadHttpsToFile(urlString, dest, null);
+    }
+
+    void downloadToFile(String urlString, Path dest, String expectedSha256) throws IOException {
+        PluginSupplyChainGuard.downloadHttpsToFile(urlString, dest, expectedSha256);
     }
 
     private Path extractZipSingleRoot(Path zipFile, Path destDir) throws IOException {
@@ -1327,6 +1355,7 @@ public final class PluginManagerService implements AutoCloseable {
         spec.setSettingsSchema(readMapList(CliJson.getArray(srcNode, "settingsSchema")));
         spec.setSkills(readStringList(CliJson.getArray(srcNode, "skills")));
         spec.setCommands(readStringList(CliJson.getArray(srcNode, "commands")));
+        PluginSupplyChainGuard.applySecurityMetadataFromJson(spec, obj);
         JsonNode ts = obj.get("installedAt");
         if (ts != null && ts.isNumber()) {
             spec.setInstalledAt(ts.asLong());
@@ -1400,6 +1429,7 @@ public final class PluginManagerService implements AutoCloseable {
             rt.put("commands", new ArrayList<String>(spec.getCommands()));
         }
         map.put("runtime", rt);
+        PluginSupplyChainGuard.writeSecurityMetadataToMap(spec, map);
         map.put("installedAt", Long.valueOf(spec.getInstalledAt()));
         return map;
     }
@@ -1875,7 +1905,7 @@ public final class PluginManagerService implements AutoCloseable {
     }
 
     public Map<String, Object> addRegistrySource(String url, String name) throws IOException {
-        String trimmedUrl = validateRegistryUrl(url);
+        String trimmedUrl = PluginSupplyChainGuard.validateRegistryUrl(url);
         synchronized (lock) {
             loadRegistryLocked();
             loadRegistrySourcesLocked();
@@ -1898,7 +1928,15 @@ public final class PluginManagerService implements AutoCloseable {
                 record.enabled = true;
                 registrySources.put(record.id, record);
             }
-            fetchRegistrySourceLocked(record);
+            boolean createdNew = (existing == null);
+            try {
+                fetchRegistrySourceLocked(record);
+            } catch (SecurityException ex) {
+                if (createdNew) {
+                    registrySources.remove(record.id);
+                }
+                throw ex;
+            }
             saveRegistrySourcesLocked();
             return buildRegistriesPayloadLocked();
         }
@@ -2001,7 +2039,7 @@ public final class PluginManagerService implements AutoCloseable {
 
     private void fetchRegistrySourceLocked(RegistrySourceRecord record) {
         try {
-            byte[] rawBytes = readRegistryBytes(record.url);
+            byte[] rawBytes = PluginSupplyChainGuard.readRegistryBytes(record.url);
             String json = new String(rawBytes, StandardCharsets.UTF_8).trim();
             if (json.isEmpty()) {
                 throw new IOException("Empty registry payload");
@@ -2045,6 +2083,10 @@ public final class PluginManagerService implements AutoCloseable {
             record.cachedPlugins.addAll(parsed);
             record.lastFetchedAt = System.currentTimeMillis();
             record.error = null;
+        } catch (SecurityException ex) {
+            record.lastFetchedAt = System.currentTimeMillis();
+            record.error = safeMessage(ex);
+            throw ex;
         } catch (Exception ex) {
             record.lastFetchedAt = System.currentTimeMillis();
             record.error = safeMessage(ex);
@@ -2097,7 +2139,7 @@ public final class PluginManagerService implements AutoCloseable {
             return "registry";
         }
         String lower = installSource.trim().toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".jar") && (lower.startsWith("http://") || lower.startsWith("https://"))) {
+        if (lower.endsWith(".jar") && lower.startsWith("https://")) {
             return "jar-url";
         }
         if (lower.contains("github.com") || lower.matches("^[a-z0-9_.-]+/[a-z0-9_.-]+(?:[@#].*)?$")) {
@@ -2107,102 +2149,6 @@ public final class PluginManagerService implements AutoCloseable {
             return "local";
         }
         return "registry";
-    }
-
-    private byte[] readRegistryBytes(String urlString) throws IOException {
-        String trimmed = validateRegistryUrl(urlString);
-        String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("file:")) {
-            Path filePath = resolveFileUrlToPath(trimmed);
-            if (!Files.isRegularFile(filePath)) {
-                throw new IOException("Local registry file not found: " + filePath);
-            }
-            long size = Files.size(filePath);
-            if (size > MAX_REGISTRY_JSON_BYTES) {
-                throw new IOException("Registry file exceeds safety limit (" + MAX_REGISTRY_JSON_BYTES + " bytes)");
-            }
-            return Files.readAllBytes(filePath);
-        }
-
-        String current = trimmed;
-        for (int redirect = 0; redirect < 5; redirect++) {
-            URL url = new URL(current);
-            String protocol = url.getProtocol();
-            if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
-                throw new IOException("Unsupported registry URL scheme: " + protocol);
-            }
-            HttpURLConnection conn = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
-                    .openConnection(url, io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.PLUGIN_DOWNLOAD);
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setRequestProperty("User-Agent", "ai4j-cli-plugin-registry/2.8");
-            int status = conn.getResponseCode();
-            if (status == HttpURLConnection.HTTP_MOVED_TEMP
-                    || status == HttpURLConnection.HTTP_MOVED_PERM
-                    || status == HttpURLConnection.HTTP_SEE_OTHER
-                    || status == 307
-                    || status == 308) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (isBlank(loc)) {
-                    throw new IOException("Redirect without Location header from " + current);
-                }
-                current = new URL(url, loc).toString();
-                continue;
-            }
-            if (status < 200 || status >= 300) {
-                conn.disconnect();
-                throw new IOException("HTTP " + status + " fetching registry " + current);
-            }
-            try (InputStream in = new BufferedInputStream(conn.getInputStream())) {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                long total = 0L;
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    total += n;
-                    if (total > MAX_REGISTRY_JSON_BYTES) {
-                        throw new IOException("Registry JSON exceeded safety limit (" + MAX_REGISTRY_JSON_BYTES + " bytes)");
-                    }
-                    baos.write(buf, 0, n);
-                }
-                return baos.toByteArray();
-            } finally {
-                conn.disconnect();
-            }
-        }
-        throw new IOException("Too many redirects fetching registry " + urlString);
-    }
-
-    private static Path resolveFileUrlToPath(String fileUrl) throws IOException {
-        try {
-            return Paths.get(URI.create(fileUrl)).toAbsolutePath().normalize();
-        } catch (Exception ex) {
-            // Fallback for non-standard file://C:/path style URLs on Windows
-            String stripped = fileUrl.substring("file:".length());
-            while (stripped.startsWith("/") && stripped.length() > 3 && stripped.charAt(2) == ':') {
-                stripped = stripped.substring(1);
-            }
-            try {
-                return Paths.get(stripped).toAbsolutePath().normalize();
-            } catch (Exception ex2) {
-                throw new IOException("Invalid file:// registry URL: " + fileUrl, ex);
-            }
-        }
-    }
-
-    private static String validateRegistryUrl(String rawUrl) {
-        if (isBlank(rawUrl)) {
-            throw new IllegalArgumentException("Registry URL is required");
-        }
-        String trimmed = rawUrl.trim();
-        String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("file://")) {
-            throw new IllegalArgumentException("Registry URL must start with http://, https://, or file://");
-        }
-        return trimmed;
     }
 
     private RegistrySourceRecord findRegistryByUrlLocked(String url) {
@@ -2233,7 +2179,7 @@ public final class PluginManagerService implements AutoCloseable {
         try {
             URI uri = URI.create(url);
             if ("file".equalsIgnoreCase(uri.getScheme())) {
-                Path p = resolveFileUrlToPath(url);
+                Path p = PluginSupplyChainGuard.resolveFileUrlToPath(url);
                 Path parent = p.getParent();
                 Path parentName = parent == null ? null : parent.getFileName();
                 if (parentName != null) {
