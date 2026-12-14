@@ -16,6 +16,7 @@ use tauri_plugin_dialog::{DialogExt, FilePath};
 mod proxy_config;
 mod standalone_service;
 mod updater;
+mod window_state;
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static QUIT_CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -1175,6 +1176,136 @@ fn focus_main_window(app: &AppHandle) {
     }
 }
 
+fn collect_monitor_rects(
+    window: &tauri::WebviewWindow,
+) -> Vec<(window_state::MonitorRect, f64)> {
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|monitor| {
+            let scale = monitor.scale_factor();
+            let work = monitor.work_area();
+            let rect = if work.size.width > 0 && work.size.height > 0 {
+                window_state::MonitorRect {
+                    x: work.position.x,
+                    y: work.position.y,
+                    width: work.size.width,
+                    height: work.size.height,
+                }
+            } else {
+                let pos = monitor.position();
+                let size = monitor.size();
+                window_state::MonitorRect {
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                }
+            };
+            (rect, scale)
+        })
+        .collect()
+}
+
+fn apply_initial_window_state(
+    window: &tauri::WebviewWindow,
+    state: &window_state::WindowState,
+) {
+    let monitors_with_scale = collect_monitor_rects(window);
+    let monitor_rects: Vec<window_state::MonitorRect> =
+        monitors_with_scale.iter().map(|(r, _)| *r).collect();
+
+    let valid_restore_bounds = state.x.zip(state.y).and_then(|(x, y)| {
+        if !window_state::is_valid_unmaximized_geometry(
+            x,
+            y,
+            state.width,
+            state.height,
+            &monitor_rects,
+        ) {
+            return None;
+        }
+        let matched_idx = window_state::find_matching_monitor_index(
+            x,
+            y,
+            state.width,
+            state.height,
+            &monitor_rects,
+        );
+        let (target_monitor, scale) = matched_idx
+            .and_then(|idx| monitors_with_scale.get(idx))
+            .map(|(rect, scale)| (Some(rect), *scale))
+            .unwrap_or_else(|| (None, window.scale_factor().unwrap_or(1.0)));
+        let (w, h) = window_state::clamp_restored_physical_size(
+            state.width,
+            state.height,
+            scale,
+            target_monitor,
+        );
+        Some((x, y, w, h))
+    });
+
+    if state.maximized {
+        if let Some((x, y, w, h)) = valid_restore_bounds {
+            let _ = window.set_position(tauri::Position::Physical(
+                tauri::PhysicalPosition::new(x, y),
+            ));
+            let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
+        } else {
+            let _ = window.center();
+        }
+        let _ = window.maximize();
+    } else if let Some((x, y, w, h)) = valid_restore_bounds {
+        let _ = window.set_position(tauri::Position::Physical(
+            tauri::PhysicalPosition::new(x, y),
+        ));
+        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
+    } else {
+        let _ = window.center();
+    }
+}
+
+fn capture_window_state(window: &tauri::Window, flush_immediately: bool) {
+    let Some(tracker) = window.app_handle().try_state::<window_state::WindowStateTracker>() else {
+        return;
+    };
+    if matches!(window.is_visible(), Ok(false)) {
+        if flush_immediately {
+            tracker.flush();
+        }
+        return;
+    }
+    let minimized = window.is_minimized().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let outer_pos = window.outer_position().ok().map(|p| (p.x, p.y));
+    let outer_size = window.outer_size().ok().map(|s| (s.width, s.height));
+    tracker.record_bounds(maximized, minimized, outer_pos, outer_size);
+    if flush_immediately {
+        tracker.flush();
+    }
+}
+
+fn capture_webview_window_state(window: &tauri::WebviewWindow, flush_immediately: bool) {
+    let Some(tracker) = window.app_handle().try_state::<window_state::WindowStateTracker>() else {
+        return;
+    };
+    if matches!(window.is_visible(), Ok(false)) {
+        if flush_immediately {
+            tracker.flush();
+        }
+        return;
+    }
+    let minimized = window.is_minimized().unwrap_or(false);
+    let maximized = window.is_maximized().unwrap_or(false);
+    let outer_pos = window.outer_position().ok().map(|p| (p.x, p.y));
+    let outer_size = window.outer_size().ok().map(|s| (s.width, s.height));
+    tracker.record_bounds(maximized, minimized, outer_pos, outer_size);
+    if flush_immediately {
+        tracker.flush();
+    }
+}
+
 #[tauri::command]
 fn get_daemon_info(state: State<'_, DaemonProcessState>) -> DaemonInfo {
     state.info()
@@ -1315,11 +1446,17 @@ fn get_quit_impact_summary(
 
 #[tauri::command]
 fn hide_main_window_to_tray(window: tauri::WebviewWindow) -> Result<(), String> {
+    capture_webview_window_state(&window, true);
     window.hide().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn confirm_full_quit(app: AppHandle, state: State<'_, DaemonProcessState>) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        capture_webview_window_state(&window, true);
+    } else if let Some(tracker) = app.try_state::<window_state::WindowStateTracker>() {
+        tracker.flush();
+    }
     mark_quitting();
     state.stop_for_desktop_exit();
     app.exit(0);
@@ -1371,13 +1508,34 @@ fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn window_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+fn window_toggle_maximize(
+    window: tauri::WebviewWindow,
+    tracker: State<'_, window_state::WindowStateTracker>,
+) -> Result<bool, String> {
     let currently_max = window.is_maximized().map_err(|e| e.to_string())?;
     if currently_max {
         window.unmaximize().map_err(|e| e.to_string())?;
+        let minimized = window.is_minimized().unwrap_or(false);
+        let still_max = window.is_maximized().unwrap_or(false);
+        let (outer_pos, outer_size) = if still_max {
+            (None, None)
+        } else {
+            (
+                window.outer_position().ok().map(|p| (p.x, p.y)),
+                window.outer_size().ok().map(|s| (s.width, s.height)),
+            )
+        };
+        tracker.record_bounds(false, minimized, outer_pos, outer_size);
         Ok(false)
     } else {
+        let minimized = window.is_minimized().unwrap_or(false);
+        if !minimized {
+            let outer_pos = window.outer_position().ok().map(|p| (p.x, p.y));
+            let outer_size = window.outer_size().ok().map(|s| (s.width, s.height));
+            tracker.record_bounds(false, false, outer_pos, outer_size);
+        }
         window.maximize().map_err(|e| e.to_string())?;
+        tracker.record_bounds(true, false, None, None);
         Ok(true)
     }
 }
@@ -1655,6 +1813,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(DaemonProcessState::new())
+        .manage(window_state::WindowStateTracker::new())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
         }))
@@ -1687,19 +1846,46 @@ pub fn run() {
             updater::open_external_url,
             updater::open_logs_dir
         ])
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                if window.label() == "main" {
+                    capture_window_state(window, false);
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == "main" {
+                    capture_window_state(window, true);
+                }
                 if !QUITTING.load(Ordering::SeqCst) {
                     api.prevent_close();
                     let _ = window.hide();
                 }
             }
+            _ => {}
         })
         .setup(|app| {
-            #[cfg(not(target_os = "macos"))]
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_decorations(false);
-                let _ = window.set_shadow(true);
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = window.set_decorations(false);
+                    let _ = window.set_shadow(true);
+                }
+
+                let (restored_state, loaded_from_disk) =
+                    if let Some(tracker) = app.try_state::<window_state::WindowStateTracker>() {
+                        tracker.load_initial()
+                    } else {
+                        (window_state::WindowState::default(), false)
+                    };
+
+                apply_initial_window_state(&window, &restored_state);
+
+                if let Some(tracker) = app.try_state::<window_state::WindowStateTracker>() {
+                    tracker.mark_initialized(restored_state, loaded_from_disk);
+                }
+
+                let _ = window.show();
+                let _ = window.set_focus();
             }
 
             setup_tray(app)?;
@@ -1722,7 +1908,21 @@ pub fn run() {
         .expect("error while building AI4J Studio Tauri application");
 
     app.run(|app_handle, event| match event {
-        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+        RunEvent::ExitRequested { .. } => {
+            if let Some(window) = app_handle.get_webview_window("main") {
+                capture_webview_window_state(&window, true);
+            } else if let Some(tracker) = app_handle.try_state::<window_state::WindowStateTracker>()
+            {
+                tracker.flush();
+            }
+            if let Some(state) = app_handle.try_state::<DaemonProcessState>() {
+                state.stop_for_desktop_exit();
+            }
+        }
+        RunEvent::Exit => {
+            if let Some(tracker) = app_handle.try_state::<window_state::WindowStateTracker>() {
+                tracker.flush();
+            }
             if let Some(state) = app_handle.try_state::<DaemonProcessState>() {
                 state.stop_for_desktop_exit();
             }

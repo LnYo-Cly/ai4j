@@ -63,6 +63,8 @@
         "title": "AI4J Studio",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "visible": false,
+        "center": true,
         "width": 1380,
         "height": 880,
         "minWidth": 1024,
