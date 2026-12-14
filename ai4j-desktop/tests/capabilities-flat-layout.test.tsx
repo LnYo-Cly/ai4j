@@ -121,6 +121,18 @@ describe("Capabilities / Plugins Codex-Style Flat Layout", () => {
       expect(html).toContain("Ask User")
       expect(html).not.toContain("bg-[var(--ai4j-surface-2)] p-1")
       expect(html).not.toContain("rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]")
+      // No redundant plugins directory path footer
+      expect(html).not.toContain("~/.ai4j/plugins")
+      expect(html).not.toContain("Directory:")
+
+      const customDirHtml = renderCapabilities({ pluginsDir: "/workspace/.ai4j/plugins" })
+      expect(customDirHtml).not.toContain("/workspace/.ai4j/plugins")
+      expect(customDirHtml).not.toContain("Directory:")
+
+      await i18n.changeLanguage("zh-CN")
+      const zhHtml = renderCapabilities({ pluginsDir: "/workspace/.ai4j/plugins" })
+      expect(zhHtml).not.toContain("/workspace/.ai4j/plugins")
+      expect(zhHtml).not.toContain("目录：")
     } finally {
       await i18n.changeLanguage(prevLang)
     }
@@ -212,5 +224,7 @@ describe("Capabilities / Plugins Codex-Style Flat Layout", () => {
       expect(src, `${rel} must not contain transition-all`).not.toContain("transition-all")
       expect(src, `${rel} must not add literal text-[12px]`).not.toContain("text-[12px]")
     }
+    expect(readFileSync(resolve(SRC_ROOT, "components/plugins/PluginsInstalledTab.tsx"), "utf8")).not.toContain("dirLabel")
+    expect(readFileSync(resolve(SRC_ROOT, "i18n/locales/viewsPluginsStats.ts"), "utf8")).not.toContain("installed.dirLabel")
   })
 })

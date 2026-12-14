@@ -3,7 +3,7 @@ import type React from "react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AppearanceSkinBuilder } from "@/components/settings/AppearanceSkinBuilder"
-import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
+import { SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
@@ -17,16 +17,17 @@ interface AppearanceSettingsPanelProps {
 }
 
 const SWATCH_BORDER = { borderColor: "rgba(128,128,128,0.22)" }
-const tileCls = (selected: boolean, locked = false) => cn(
-  "flex flex-col rounded-xl border text-left transition-colors",
-  locked ? "cursor-not-allowed opacity-65" : "cursor-pointer",
-  selected ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] hover:border-[var(--ai4j-border-strong)]",
+const FLAT_ROW_CLS = "flex w-full items-center justify-between gap-4 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)] text-left transition-colors"
+const SwatchPill = ({ surface, dots }: { surface: string; dots: readonly string[] }) => (
+  <span className="flex h-7 w-11 shrink-0 items-center justify-center gap-1 rounded-md border" style={{ backgroundColor: surface, ...SWATCH_BORDER }}>
+    {dots.map((bg, i) => <span key={i} className="h-2 w-2 rounded-full" style={{ backgroundColor: bg }} />)}
+  </span>
 )
-const SectionCard = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <div className={`${SETTINGS_CARD_CLS} space-y-[var(--ai4j-space-sm)] px-0 py-[var(--ai4j-row-py)]`}>
+const SectionBlock = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <section className="space-y-[var(--ai4j-space-sm)] pt-2">
     <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{title}</h3>
     {children}
-  </div>
+  </section>
 )
 
 export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSection, onToast }: AppearanceSettingsPanelProps) {
@@ -85,37 +86,61 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
             <SettingsRow title={t("appearance.reduceMotion")} control={<Switch checked={appearance.gui.reduceMotion} disabled={busy} onCheckedChange={(reduceMotion) => updateGui({ reduceMotion })} />} />
           </div>
 
-          <SectionCard title={t("appearance.skinPresets")}>
-            <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
+          <SectionBlock title={t("appearance.skinPresets")}>
+            <div data-testid="appearance-preset-list" className={SETTINGS_DIVIDE_CARD_CLS}>
               {BUILTIN_GUI_PRESETS.map((preset) => {
                 const pal = previewMode === "dark" ? preset.dark : preset.light
                 const selected = !resolvedGui.isCustom && resolvedGui.spec.id === preset.id
                 return (
-                  <button key={preset.id} type="button" disabled={busy} onClick={() => updateGui({ preset: preset.id })} className={cn(tileCls(selected), "gap-[var(--ai4j-space-xs)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
-                    <div className="flex items-center justify-between gap-2"><span className="text-[length:var(--ai4j-font-size-body)] font-semibold text-[var(--ai4j-text-primary)]">{preset.label}</span>{selected && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</div>
-                    <div className="flex items-center justify-between rounded-lg border px-2.5 py-2" style={{ backgroundColor: pal.surface, color: pal.ink, ...SWATCH_BORDER }}><span className="font-mono text-xs">Aa 01</span><div className="flex items-center gap-1.5">{[pal.accent, pal.semanticColors.skill, pal.semanticColors.diffAdded, pal.semanticColors.diffRemoved].map((bg, i) => <span key={i} className="h-3 w-3 rounded-full" style={{ backgroundColor: bg }} />)}</div></div>
-                    <div className="text-[length:var(--ai4j-font-size-meta)] leading-snug text-[var(--ai4j-text-muted)]">{activeLocale === "en" ? preset.descriptionEn : preset.descriptionZh}</div>
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={selected}
+                    onClick={() => updateGui({ preset: preset.id })}
+                    className={cn(FLAT_ROW_CLS, "cursor-pointer hover:bg-[var(--ai4j-alpha-subtle)] disabled:cursor-not-allowed disabled:opacity-65")}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <SwatchPill surface={pal.surface} dots={[pal.accent, pal.semanticColors.skill, pal.semanticColors.diffAdded]} />
+                      <div className="min-w-0">
+                        <div className="truncate text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{preset.label}</div>
+                        <div className="truncate text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">{activeLocale === "en" ? preset.descriptionEn : preset.descriptionZh}</div>
+                      </div>
+                    </div>
+                    {selected ? <Check className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /> : <span className="h-4 w-4 shrink-0" />}
                   </button>
                 )
               })}
             </div>
-          </SectionCard>
+          </SectionBlock>
 
-          <SectionCard title={t("appearance.customSkins")}>
-            {appearance.customThemes.length === 0 ? <EmptyDashedBox className="py-5">{t("appearance.customSkinsEmpty")}</EmptyDashedBox> : (
-              <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
-                {appearance.customThemes.map((skin) => (
-                  <div key={skin.id} className={cn("flex items-center justify-between gap-2 rounded-xl border p-2.5", resolvedGui.isCustom && resolvedGui.spec.id === skin.id ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]")}>
-                    <button type="button" onClick={() => updateGui({ preset: skin.id, mode: skin.variant })} className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[12px] font-bold" style={{ backgroundColor: skin.surface, color: skin.ink, borderColor: skin.accent }}>Aa</span>
-                      <div className="min-w-0"><div className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{skin.label}</div><div className="text-[12px] text-[var(--ai4j-text-muted)]">{t(skin.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")} / {skin.accent}</div></div>
-                    </button>
-                    <Button variant="destructive" size="icon-sm" title={t("appearance.deleteCustomSkin")} onClick={() => void handleDeleteCustomTheme(skin.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
-                  </div>
-                ))}
+          <SectionBlock title={t("appearance.customSkins")}>
+            {appearance.customThemes.length === 0 ? (
+              <div className="border-t border-[var(--ai4j-border-subtle)] py-3 text-xs text-[var(--ai4j-text-muted)]">{t("appearance.customSkinsEmpty")}</div>
+            ) : (
+              <div className={SETTINGS_DIVIDE_CARD_CLS}>
+                {appearance.customThemes.map((skin) => {
+                  const selected = resolvedGui.isCustom && resolvedGui.spec.id === skin.id
+                  const dots = [skin.accent, skin.semanticColors?.skill ?? skin.ink, skin.semanticColors?.diffAdded ?? skin.accent]
+                  return (
+                    <div key={skin.id} className={cn(FLAT_ROW_CLS, "hover:bg-[var(--ai4j-alpha-subtle)]")}>
+                      <button type="button" disabled={busy} aria-pressed={selected} onClick={() => updateGui({ preset: skin.id, mode: skin.variant })} className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer">
+                        <SwatchPill surface={skin.surface} dots={dots} />
+                        <div className="min-w-0">
+                          <div className="truncate text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{skin.label}</div>
+                          <div className="truncate text-xs text-[var(--ai4j-text-muted)]">{t(skin.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")} · {skin.accent}</div>
+                        </div>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {selected && <Check className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />}
+                        <Button variant="destructive" size="icon-sm" title={t("appearance.deleteCustomSkin")} aria-label={t("appearance.deleteCustomSkin")} onClick={() => void handleDeleteCustomTheme(skin.id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             )}
-          </SectionCard>
+          </SectionBlock>
         </>
       ) : (
         <div className="space-y-[var(--ai4j-space-md)]">
@@ -124,29 +149,63 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
             <SettingsRow title={t("appearance.tuiEffectiveLabel")} control={<span className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[length:var(--ai4j-font-size-meta)] font-medium text-[var(--ai4j-text-primary)]">{effectiveTuiId}</span>} />
           </div>
           {appearance.tui.followGui && <SettingsAlert tone="info" icon={null}>{t("appearance.tuiLockedHint")}</SettingsAlert>}
-          <SectionCard title={t("appearance.tuiBuiltinThemes")}>
-            <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
-              {BUILTIN_TUI_PREVIEWS.map((item) => (
-                <button key={item.id} type="button" disabled={busy || appearance.tui.followGui} onClick={() => updateTui({ preset: item.id, followGui: false })} className={cn(tileCls(effectiveTuiId === item.id, appearance.tui.followGui), "gap-2 p-3")}>
-                  <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{item.label}</span><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{t(item.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")}</span></div>
-                  <div className="flex items-center justify-between rounded-lg border px-2.5 py-1.5 font-mono text-[12px]" style={{ backgroundColor: item.surface, color: item.ink, ...SWATCH_BORDER }}><span>$ /theme {item.id}</span><span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.accent }} /><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.secondary }} /></span></div>
-                </button>
-              ))}
+          <SectionBlock title={t("appearance.tuiBuiltinThemes")}>
+            <div className={SETTINGS_DIVIDE_CARD_CLS}>
+              {BUILTIN_TUI_PREVIEWS.map((item) => {
+                const selected = effectiveTuiId === item.id
+                const locked = appearance.tui.followGui
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={busy || locked}
+                    aria-pressed={selected}
+                    onClick={() => updateTui({ preset: item.id, followGui: false })}
+                    className={cn(FLAT_ROW_CLS, locked ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-[var(--ai4j-alpha-subtle)]")}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <SwatchPill surface={item.surface} dots={[item.accent, item.secondary, item.ink]} />
+                      <div className="min-w-0">
+                        <div className="truncate text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{item.label}</div>
+                        <div className="truncate text-xs text-[var(--ai4j-text-muted)]">{t(item.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")}</div>
+                      </div>
+                    </div>
+                    {selected ? <Check className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /> : <span className="h-4 w-4 shrink-0" />}
+                  </button>
+                )
+              })}
             </div>
-            {appearance.customThemes.length > 0 && (
-              <div className="space-y-2 pt-2">
-                <div className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{t("appearance.tuiCustomThemes")}</div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {appearance.customThemes.map((skin) => (
-                    <button key={skin.id} type="button" disabled={busy || appearance.tui.followGui} onClick={() => updateTui({ preset: skin.id, followGui: false })} className={cn(tileCls(effectiveTuiId === skin.id, appearance.tui.followGui), "flex-row items-center justify-between px-3 py-2")}>
-                      <span className="truncate text-[12px] font-medium text-[var(--ai4j-text-primary)]">{skin.label}</span>
-                      <span className="h-3.5 w-3.5 shrink-0 rounded-full border" style={{ backgroundColor: skin.surface, borderColor: skin.accent }} />
+          </SectionBlock>
+          {appearance.customThemes.length > 0 && (
+            <SectionBlock title={t("appearance.tuiCustomThemes")}>
+              <div className={SETTINGS_DIVIDE_CARD_CLS}>
+                {appearance.customThemes.map((skin) => {
+                  const selected = effectiveTuiId === skin.id
+                  const locked = appearance.tui.followGui
+                  const dots = [skin.accent, skin.semanticColors?.skill ?? skin.ink, skin.semanticColors?.diffAdded ?? skin.accent]
+                  return (
+                    <button
+                      key={skin.id}
+                      type="button"
+                      disabled={busy || locked}
+                      aria-pressed={selected}
+                      onClick={() => updateTui({ preset: skin.id, followGui: false })}
+                      className={cn(FLAT_ROW_CLS, locked ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-[var(--ai4j-alpha-subtle)]")}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <SwatchPill surface={skin.surface} dots={dots} />
+                        <div className="min-w-0">
+                          <div className="truncate text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{skin.label}</div>
+                          <div className="truncate text-xs text-[var(--ai4j-text-muted)]">{t(skin.variant === "light" ? "appearance.variantLight" : "appearance.variantDark")}</div>
+                        </div>
+                      </div>
+                      {selected ? <Check className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" /> : <span className="h-4 w-4 shrink-0" />}
                     </button>
-                  ))}
-                </div>
+                  )
+                })}
               </div>
-            )}
-          </SectionCard>
+            </SectionBlock>
+          )}
         </div>
       )}
 

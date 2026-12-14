@@ -8,13 +8,13 @@ import { cn } from "@/lib/utils"
 import type { PluginItem } from "@/types"
 
 export interface PluginsInstalledTabProps {
-  plugins: PluginItem[]; filteredPlugins: PluginItem[]; pluginsDir: string; searchQuery: string
+  plugins: PluginItem[]; filteredPlugins: PluginItem[]; pluginsDir?: string; searchQuery: string
   onClearSearch: () => void; onBrowseMarket?: () => void; onOpenInstall?: () => void
   onToggle: (id: string, enabled: boolean) => Promise<void>
   onUpdate: (id: string) => Promise<void>; onRemove: (id: string) => Promise<void>
 }
 
-export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, searchQuery, onClearSearch, onBrowseMarket, onOpenInstall, onToggle, onUpdate, onRemove }: PluginsInstalledTabProps) {
+export function PluginsInstalledTab({ plugins, filteredPlugins, searchQuery, onClearSearch, onBrowseMarket, onOpenInstall, onToggle, onUpdate, onRemove }: PluginsInstalledTabProps) {
   const { t } = useTranslation()
   return (
     <div className="space-y-3">
@@ -59,7 +59,6 @@ export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, sear
           ))}
         </div>
       )}
-      <p className="pt-1 font-mono text-xs text-[var(--ai4j-text-dim)]">{t("pluginsView.installed.dirLabel", { dir: pluginsDir || "~/.ai4j/plugins" })}</p>
     </div>
   )
 }

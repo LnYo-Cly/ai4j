@@ -7,6 +7,7 @@ import { I18nextProvider } from "react-i18next"
 import { compile } from "tailwindcss"
 import i18n from "../src/i18n/index"
 import { SettingsView } from "../src/components/SettingsView"
+import { AppearanceSettingsPanel } from "../src/components/settings/AppearanceSettingsPanel"
 import {
   resolveSettingsSection,
   SETTINGS_COMPUTE_POOL_ID,
@@ -240,5 +241,31 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(resolveSettingsSection("host")).toBe(SETTINGS_HOST_ID)
     expect(resolveSettingsSection("network")).toBe(SETTINGS_NETWORK_ID)
     expect(resolveSettingsSection(SETTINGS_COMPUTE_POOL_ID)).toBe(SETTINGS_MODELS_ID)
+
+    // Appearance presets and themes use flat hairline rows rather than 2-column card grids
+    const appearanceHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <AppearanceSettingsPanel
+          settings={{ revision: 1, values: {}, sections: [] } as never}
+          activeLocale="zh-CN"
+          onUpdateSection={async () => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(appearanceHtml).toContain('data-testid="appearance-preset-list"')
+    expect(appearanceHtml).toContain(`data-testid="appearance-preset-list" class="${SETTINGS_DIVIDE_CARD_CLS}"`)
+    expect(appearanceHtml).not.toContain("Aa 01")
+    expect(appearanceHtml).not.toContain("border-dashed")
+    const presetListStart = appearanceHtml.indexOf('data-testid="appearance-preset-list"')
+    const presetListChunk = appearanceHtml.slice(presetListStart, presetListStart + 1200)
+    expect(presetListChunk).not.toContain("grid-cols-2")
+
+    const appearanceSrc = readSrc("components/settings/AppearanceSettingsPanel.tsx")
+    const builderSrc = readSrc("components/settings/AppearanceSkinBuilder.tsx")
+    expect(appearanceSrc).not.toContain("grid-cols-2")
+    expect(appearanceSrc).not.toContain("EmptyDashedBox")
+    expect(appearanceSrc).not.toContain("tileCls")
+    expect(appearanceSrc).not.toContain("text-[12px]")
+    expect(builderSrc).not.toContain("text-[12px]")
   })
 })

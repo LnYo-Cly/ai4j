@@ -27,7 +27,6 @@ export const { zh: pluginsStatsZh, en: pluginsStatsEn } = expandDotNamespaces({
     "installed.emptyDesc": ["从市场安装，或点击「创建插件」让智能体直接为你编写插件", "Install from the marketplace, or click Create Plugin to let the agent build a plugin for you"],
     "installed.noMatch": ["未找到匹配「{{query}}」的已安装插件", "No installed plugins matching \"{{query}}\""],
     "installed.toggleAria": ["切换插件 {{name}}", "Toggle plugin {{name}}"],
-    "installed.dirLabel": ["目录：{{dir}}", "Directory: {{dir}}"],
     "market.empty": ["市场暂无可用插件", "No plugins available in marketplace"],
     "market.noMatch": ["未找到匹配「{{query}}」的市场插件", "No marketplace plugins matching \"{{query}}\""],
     "market.installed": ["已安装", "Installed"],

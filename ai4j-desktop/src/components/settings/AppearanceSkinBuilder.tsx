@@ -59,41 +59,43 @@ export function AppearanceSkinBuilder({ activeSpec, resolvedMode, contrast, targ
   }
 
   return (
-    <div className={cn(SETTINGS_CARD_CLS, "space-y-[var(--ai4j-space-md)] px-0 py-4")}>
+    <section className="space-y-[var(--ai4j-space-sm)] pt-2">
       <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("appearance.builderTitle")}</h3>
-      <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
-        <label className="space-y-1 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
-          <span>{t("appearance.skinName")}</span>
-          <input type="text" value={draft.label} onChange={(e) => patchDraft({ label: e.target.value })} className={cn(SETTINGS_INPUT_CLS, "h-[var(--ai4j-control-h)] w-full")} />
-        </label>
-        <div className="space-y-1 text-[12px] text-[var(--ai4j-text-muted)]">
-          <div>{t("appearance.skinVariant")}</div>
-          <SegmentedControl<ResolvedColorMode> size="sm" fullWidth value={draft.variant} onValueChange={(variant) => patchDraft({ variant })} options={[{ value: "light", label: t("appearance.variantLight") }, { value: "dark", label: t("appearance.variantDark") }]} />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-        {COLOR_FIELDS.map(([key, labelKey]) => (
-          <label key={key} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px] text-[var(--ai4j-text-secondary)]">
-            <span className="truncate">{t(labelKey)}</span>
-            <input type="color" value={draft[key]} onChange={(e) => patchDraft({ [key]: e.target.value })} className="h-5 w-7 cursor-pointer rounded border-0 bg-transparent p-0" />
+      <div className={cn(SETTINGS_CARD_CLS, "space-y-[var(--ai4j-space-md)] pt-3.5")}>
+        <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
+          <label className="space-y-1 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+            <span>{t("appearance.skinName")}</span>
+            <input type="text" value={draft.label} onChange={(e) => patchDraft({ label: e.target.value })} className={cn(SETTINGS_INPUT_CLS, "h-[var(--ai4j-control-h)] w-full")} />
           </label>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleSave()}><Plus className="h-3.5 w-3.5" /><span>{t("appearance.saveCustomSkin")}</span></Button>
-        <div className="flex items-center gap-2">
-          <SegmentedControl<ThemeExportFormat> size="xs" value={exportFormat} onValueChange={setExportFormat} options={[{ value: "ai4j-theme-v1", label: "ai4j-theme-v1" }, { value: "codex-theme-v1", label: "codex-theme-v1" }]} />
-          <Button variant="outline" size="sm" onClick={() => void handleCopyExport()}><Copy className="h-3.5 w-3.5" /><span>{t("appearance.copyExport")}</span></Button>
+          <div className="space-y-1 text-xs text-[var(--ai4j-text-muted)]">
+            <div>{t("appearance.skinVariant")}</div>
+            <SegmentedControl<ResolvedColorMode> size="sm" fullWidth value={draft.variant} onValueChange={(variant) => patchDraft({ variant })} options={[{ value: "light", label: t("appearance.variantLight") }, { value: "dark", label: t("appearance.variantDark") }]} />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
+          {COLOR_FIELDS.map(([key, labelKey]) => (
+            <label key={key} className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] py-2 text-xs text-[var(--ai4j-text-secondary)] cursor-pointer">
+              <span className="truncate">{t(labelKey)}</span>
+              <input type="color" value={draft[key]} onChange={(e) => patchDraft({ [key]: e.target.value })} className="h-5 w-7 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0" />
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleSave()}><Plus className="h-3.5 w-3.5" /><span>{t("appearance.saveCustomSkin")}</span></Button>
+          <div className="flex items-center gap-2">
+            <SegmentedControl<ThemeExportFormat> size="xs" value={exportFormat} onValueChange={setExportFormat} options={[{ value: "ai4j-theme-v1", label: "ai4j-theme-v1" }, { value: "codex-theme-v1", label: "codex-theme-v1" }]} />
+            <Button variant="outline" size="sm" onClick={() => void handleCopyExport()}><Copy className="h-3.5 w-3.5" /><span>{t("appearance.copyExport")}</span></Button>
+          </div>
+        </div>
+        <div className="space-y-2 border-t border-[var(--ai4j-border-subtle)] pt-3">
+          <textarea rows={2} value={importText} placeholder={t("appearance.importPlaceholder")} onChange={(e) => {
+            setImportText(e.target.value)
+            if (importError) setImportError(null)
+          }} className="w-full rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-2.5 font-mono text-xs text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)]" />
+          {importError && <div className="text-xs text-[var(--ai4j-danger)]">{importError}</div>}
+          <div className="flex justify-end"><Button variant="outline" size="sm" disabled={busy || !importText.trim()} onClick={() => void handleImport()}><Download className="h-3.5 w-3.5" /><span>{t("appearance.importApply")}</span></Button></div>
         </div>
       </div>
-      <div className="space-y-2 border-t border-[var(--ai4j-border-subtle)] pt-3">
-        <textarea rows={2} value={importText} placeholder={t("appearance.importPlaceholder")} onChange={(e) => {
-          setImportText(e.target.value)
-          if (importError) setImportError(null)
-        }} className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 font-mono text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)]" />
-        {importError && <div className="text-[12px] text-[var(--ai4j-danger)]">{importError}</div>}
-        <div className="flex justify-end"><Button variant="outline" size="sm" disabled={busy || !importText.trim()} onClick={() => void handleImport()}><Download className="h-3.5 w-3.5" /><span>{t("appearance.importApply")}</span></Button></div>
-      </div>
-    </div>
+    </section>
   )
 }
