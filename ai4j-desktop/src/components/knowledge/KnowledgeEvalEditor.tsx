@@ -1,4 +1,4 @@
-import { Loader2, Plus, Save, Sparkles, Trash2 } from "lucide-react"
+import { FlaskConical, Loader2, Plus, Save, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -159,7 +159,7 @@ export function KnowledgeEvalEditor({
             {generating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+              <FlaskConical className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
             )}
             <span>
               {generating

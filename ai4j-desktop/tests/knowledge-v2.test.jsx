@@ -308,9 +308,17 @@ test("2. Auto-Tune UI & helpers: eval editor, FAST vs DEEP estimate, SSE progres
       onToggleMount={() => {}} onRequestReindex={() => {}} onToggleDrawer={() => {}} onOpenMcpModal={() => {}}
     />,
   )
-  expect(remoteHeaderHtml).toContain('data-testid="kb-header-autotune-btn"')
-  expect(remoteHeaderHtml).toMatch(/disabled=""[^>]*data-testid="kb-header-autotune-btn"|data-testid="kb-header-autotune-btn"[^>]*disabled=""/)
-  expect(remoteHeaderHtml).toContain('data-testid="kb-header-mcp-btn"')
+  expect(remoteHeaderHtml).toContain('data-testid="kb-header-tuning-menu-btn"')
+  expect(remoteHeaderHtml).toContain('data-testid="kb-header-mount-btn"')
+  expect(remoteHeaderHtml).toContain('data-testid="kb-header-xray-btn"')
+  expect(remoteHeaderHtml).not.toContain("flex-wrap")
+  const headerBarSrc = readFileSync(
+    join(import.meta.dir, "../src/components/knowledge/KnowledgeHeaderBar.tsx"),
+    "utf8",
+  )
+  expect(headerBarSrc).toContain('data-testid="kb-header-autotune-btn"')
+  expect(headerBarSrc).toContain("disabled={!canAutoTune}")
+  expect(headerBarSrc).toContain('data-testid="kb-header-mcp-btn"')
 
   const evalHtml = renderToStaticMarkup(
     <KnowledgeEvalEditor

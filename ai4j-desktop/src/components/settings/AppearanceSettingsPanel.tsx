@@ -55,26 +55,25 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
 
   return (
     <div className="mx-auto max-w-2xl space-y-[var(--ai4j-space-md)]">
-      <SettingsSectionHeader icon={<Palette className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("appearance.title")} subtitle={t("appearance.subtitle")} actions={<SegmentedControl<"gui" | "tui"> size="sm" value={target} onValueChange={setTarget} options={[{ value: "gui", label: t("appearance.targetGui"), icon: Monitor }, { value: "tui", label: t("appearance.targetTui"), icon: Terminal }]} />} />
-      <SettingsAlert tone="info" icon={null}>{t("appearance.isolationHint")}</SettingsAlert>
+      <SettingsSectionHeader icon={<Palette className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("appearance.title")} actions={<SegmentedControl<"gui" | "tui"> size="sm" value={target} onValueChange={setTarget} options={[{ value: "gui", label: t("appearance.targetGui"), icon: Monitor }, { value: "tui", label: t("appearance.targetTui"), icon: Terminal }]} />} />
       {errorMsg && <SettingsAlert tone="danger" icon={null}>{errorMsg}</SettingsAlert>}
 
       {target === "gui" ? (
         <>
           <div className={SETTINGS_DIVIDE_CARD_CLS}>
-            <SettingsRow title={t("appearance.colorMode")} description={t("appearance.colorModeDesc")} control={<SegmentedControl<GuiColorMode> size="sm" disabled={busy} value={appearance.gui.mode} onValueChange={(mode) => updateGui(buildGuiModeChangePatch(appearance, mode, systemDark))} options={[{ value: "light", label: t("appearance.modeLight"), icon: Sun }, { value: "dark", label: t("appearance.modeDark"), icon: Moon }, { value: "system", label: t("appearance.modeSystem"), icon: Monitor }]} />} />
-            <SettingsRow title={t("appearance.density")} description={t("appearance.densityDesc")} control={<SegmentedControl<DensityMode> size="sm" disabled={busy} value={appearance.gui.density} onValueChange={(density) => updateGui({ density })} options={[{ value: "compact", label: t("appearance.densityCompact") }, { value: "comfortable", label: t("appearance.densityComfortable") }]} />} />
-            <SettingsRow title={t("appearance.zoom")} description={t("appearance.zoomDesc")} control={
+            <SettingsRow title={t("appearance.colorMode")} control={<SegmentedControl<GuiColorMode> size="sm" disabled={busy} value={appearance.gui.mode} onValueChange={(mode) => updateGui(buildGuiModeChangePatch(appearance, mode, systemDark))} options={[{ value: "light", label: t("appearance.modeLight"), icon: Sun }, { value: "dark", label: t("appearance.modeDark"), icon: Moon }, { value: "system", label: t("appearance.modeSystem"), icon: Monitor }]} />} />
+            <SettingsRow title={t("appearance.density")} control={<SegmentedControl<DensityMode> size="sm" disabled={busy} value={appearance.gui.density} onValueChange={(density) => updateGui({ density })} options={[{ value: "compact", label: t("appearance.densityCompact") }, { value: "comfortable", label: t("appearance.densityComfortable") }]} />} />
+            <SettingsRow title={t("appearance.zoom")} control={
               <>
                 <Button variant="outline" size="sm" disabled={busy || appearance.gui.zoom <= MIN_GUI_ZOOM} onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, -1) })} title={t("appearance.zoomOut")}><Minus className="h-3.5 w-3.5" /></Button>
-                <span className="w-12 text-center font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{appearance.gui.zoom}%</span>
+                <span className="w-12 text-center font-mono text-xs font-medium text-[var(--ai4j-text-primary)]">{appearance.gui.zoom}%</span>
                 <Button variant="outline" size="sm" disabled={busy || appearance.gui.zoom >= MAX_GUI_ZOOM} onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, 1) })} title={t("appearance.zoomIn")}><Plus className="h-3.5 w-3.5" /></Button>
                 <Button variant="ghost" size="sm" disabled={busy || appearance.gui.zoom === DEFAULT_GUI_ZOOM} onClick={() => updateGui({ zoom: DEFAULT_GUI_ZOOM })}><RotateCcw className="h-3 w-3" /><span>{t("appearance.zoomReset")}</span></Button>
               </>
             } />
-            <SettingsRow title={t("appearance.contrast")} description={t("appearance.contrastDesc")} control={
+            <SettingsRow title={t("appearance.contrast")} control={
               <>
-                <span className="w-8 text-right font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">{draftContrast}</span>
+                <span className="w-8 text-right font-mono text-xs font-medium text-[var(--ai4j-text-primary)]">{draftContrast}</span>
                 <Button variant="ghost" size="sm" disabled={busy || draftContrast === 50} onClick={() => {
                   setDraftContrast(50)
                   updateGui({ contrast: 50 })
@@ -83,10 +82,10 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
             }>
               <input type="range" min={0} max={100} step={2} value={draftContrast} onChange={(e) => setDraftContrast(Number(e.target.value))} onPointerUp={(e) => commitContrast(Number(e.currentTarget.value))} onKeyUp={(e) => commitContrast(Number(e.currentTarget.value))} onBlur={(e) => commitContrast(Number(e.currentTarget.value))} className="mt-2.5 h-1.5 w-full cursor-pointer accent-[var(--ai4j-accent)]" />
             </SettingsRow>
-            <SettingsRow title={t("appearance.reduceMotion")} description={t("appearance.reduceMotionDesc")} control={<Switch checked={appearance.gui.reduceMotion} disabled={busy} onCheckedChange={(reduceMotion) => updateGui({ reduceMotion })} />} />
+            <SettingsRow title={t("appearance.reduceMotion")} control={<Switch checked={appearance.gui.reduceMotion} disabled={busy} onCheckedChange={(reduceMotion) => updateGui({ reduceMotion })} />} />
           </div>
 
-          <SectionCard title={t("appearance.skinPresets")} desc={t("appearance.skinPresetsDesc")}>
+          <SectionCard title={t("appearance.skinPresets")}>
             <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
               {BUILTIN_GUI_PRESETS.map((preset) => {
                 const pal = previewMode === "dark" ? preset.dark : preset.light

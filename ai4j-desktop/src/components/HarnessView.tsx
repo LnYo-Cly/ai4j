@@ -204,39 +204,64 @@ export function HarnessView(props: HarnessViewProps) {
 
   return (
     <div data-testid="harness-control-plane" className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-      <header data-tauri-drag-region={showWindowChrome || undefined} onMouseDown={showWindowChrome ? handleTitlebarMouseDown : undefined} className={cn("flex shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-5", showWindowChrome && isMacTauriDesktop() && "pt-9", showWindowChrome && isMacTauriDesktop() ? "min-h-12 pb-1.5" : "h-12", overlayControlsInset && "pr-[148px]")}>
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            data-testid="harness-back-to-chat"
-            onClick={() => (props.onBackToChat ? props.onBackToChat() : props.onSwitchToHarnessChat())}
-            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[12px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{t("harness.backToChat")}</span>
-          </button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className="inline-flex h-7 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] transition-colors hover:bg-[var(--ai4j-surface-2)]">
-                {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
-                <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{props.workspaceName || t("sidebar.workspaces")}</span>
-                <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
+      <header
+        data-tauri-drag-region={showWindowChrome || undefined}
+        onMouseDown={showWindowChrome ? handleTitlebarMouseDown : undefined}
+        className={cn(
+          "@container/harness-hdr flex shrink-0 select-none items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)]",
+          props.embeddedInPane
+            ? "h-11 gap-2 px-4"
+            : cn(
+                "gap-3 px-5",
+                showWindowChrome && isMacTauriDesktop() && "pt-9",
+                showWindowChrome && isMacTauriDesktop() ? "min-h-12 pb-1.5" : "h-12",
+                overlayControlsInset && "pr-[148px]",
+              ),
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {!props.embeddedInPane && (
+            <>
+              <button
+                type="button"
+                data-testid="harness-back-to-chat"
+                onClick={() => (props.onBackToChat ? props.onBackToChat() : props.onSwitchToHarnessChat())}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{t("harness.backToChat")}</span>
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-[212px]">
-              <DropdownMenuLabel>{t("harness.switchWorkspaceLedger")}</DropdownMenuLabel>
-              {workspaces.map((ws) => {
-                const isActive = Boolean(normalizedWsPath && (ws.workspace || "").replace(/\\/g, "/").toLowerCase() === normalizedWsPath)
-                return (
-                  <DropdownMenuItem key={ws.workspace} onSelect={() => { if (!isActive && ws.workspace) void props.onSwitchWorkspace?.(ws.workspace) }} className={cn(isActive && "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]")}>
-                    <span className="flex-1 truncate">{ws.workspaceName || ws.workspace}</span>{isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
-                  </DropdownMenuItem>
-                )
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" className="inline-flex h-7 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-xs transition-colors hover:bg-[var(--ai4j-surface-2)]">
+                    {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
+                    <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{props.workspaceName || t("sidebar.workspaces")}</span>
+                    <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-[212px]">
+                  <DropdownMenuLabel>{t("harness.switchWorkspaceLedger")}</DropdownMenuLabel>
+                  {workspaces.map((ws) => {
+                    const isActive = Boolean(normalizedWsPath && (ws.workspace || "").replace(/\\/g, "/").toLowerCase() === normalizedWsPath)
+                    return (
+                      <DropdownMenuItem key={ws.workspace} onSelect={() => { if (!isActive && ws.workspace) void props.onSwitchWorkspace?.(ws.workspace) }} className={cn(isActive && "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]")}>
+                        <span className="flex-1 truncate">{ws.workspaceName || ws.workspace}</span>{isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
+                      </DropdownMenuItem>
+                    )
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
 
-          <nav aria-label={t("harness.nav.overview.title")} data-testid="harness-top-nav" className="ml-2 flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+          <nav
+            aria-label={t("harness.nav.overview.title")}
+            data-testid="harness-top-nav"
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]",
+              !props.embeddedInPane && "ml-2",
+            )}
+          >
             {primaryNavItems.map((item) => {
               const active = primarySection === item.id
               return (
@@ -247,7 +272,7 @@ export function HarnessView(props: HarnessViewProps) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setNav(item.target, { ...(item.target === "work" ? { taskId: null } : {}), ...(item.target === "live" ? { agentId: null } : {}) })}
                   className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] transition-colors duration-150",
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors duration-150",
                     active
                       ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
                       : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
@@ -255,7 +280,7 @@ export function HarnessView(props: HarnessViewProps) {
                 >
                   <span className="whitespace-nowrap">{item.label}</span>
                   {typeof item.count === "number" && item.count > 0 && (
-                    <span className={cn("font-mono text-[12px] tabular-nums", item.alert ? "rounded-full bg-[var(--radix-amber-3)] px-1.5 py-0 font-semibold text-[var(--radix-amber-11)]" : "text-[var(--ai4j-text-dim)]")}>
+                    <span className={cn("font-mono text-xs tabular-nums", item.alert ? "rounded-full bg-[var(--radix-amber-3)] px-1.5 py-0 font-semibold text-[var(--radix-amber-11)]" : "text-[var(--ai4j-text-dim)]")}>
                       {item.count}
                     </span>
                   )}
@@ -266,10 +291,25 @@ export function HarnessView(props: HarnessViewProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {nav === "overview" && <Button size="sm" variant="secondary" onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}><BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.generateBrief")}</span></Button>}
-          {props.onOpenCommandPalette && (
+          {nav === "overview" && (
+            <Tip content={t("harness.generateBrief")}>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={t("harness.generateBrief")}
+                onClick={() => props.onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}
+                className="shrink-0"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
+                <span className={cn(props.embeddedInPane && "hidden @[540px]/harness-hdr:inline")}>
+                  {t("harness.generateBrief")}
+                </span>
+              </Button>
+            </Tip>
+          )}
+          {props.onOpenCommandPalette && !props.embeddedInPane && (
             <Tip content={t("harness.commandPaletteTip")} shortcut="Ctrl+K">
-              <button type="button" onClick={props.onOpenCommandPalette} className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] lg:inline-flex"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
+              <button type="button" onClick={props.onOpenCommandPalette} className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-xs text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] lg:inline-flex"><Search className="h-3 w-3" /><span className="font-mono">Ctrl K</span></button>
             </Tip>
           )}
           <Tip content={t("harness.refreshTip")}>
@@ -282,10 +322,10 @@ export function HarnessView(props: HarnessViewProps) {
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         {!showSkeleton && (nav === "agentSquad" || nav === "providers") && (
-          <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">{runtimeSubSwitcher}</div>
+          <div className={cn("flex shrink-0 items-center justify-between gap-3 overflow-x-auto bg-[var(--ai4j-surface-0)] pt-3 pb-1.5 [scrollbar-width:none]", props.embeddedInPane ? "px-4" : "px-6")}>{runtimeSubSwitcher}</div>
         )}
         {!showSkeleton && primarySection === "governance" && (
-          <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
+          <div className={cn("flex shrink-0 items-center justify-between gap-3 overflow-x-auto bg-[var(--ai4j-surface-0)] pt-3 pb-1.5 [scrollbar-width:none]", props.embeddedInPane ? "px-4" : "px-6")}>
             <SegmentedControl<"approvals" | "ledger" | "duty">
               size="sm"
               value={nav === "ledger" || nav === "duty" ? nav : "approvals"}
@@ -299,7 +339,7 @@ export function HarnessView(props: HarnessViewProps) {
           </div>
         )}
         {!showSkeleton && primarySection === "system" && (
-          <div className="flex shrink-0 items-center justify-between gap-3 bg-[var(--ai4j-surface-0)] px-6 pt-3 pb-1.5">
+          <div className={cn("flex shrink-0 items-center justify-between gap-3 overflow-x-auto bg-[var(--ai4j-surface-0)] pt-3 pb-1.5 [scrollbar-width:none]", props.embeddedInPane ? "px-4" : "px-6")}>
             <SegmentedControl<"system" | "topology" | "docsync" | "center" | "presets">
               size="sm"
               testIdPrefix="harness-subnav"
@@ -319,9 +359,9 @@ export function HarnessView(props: HarnessViewProps) {
         {showSkeleton ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
             <div className="mx-auto max-w-6xl space-y-5">
-              <div className="flex items-center gap-2 text-[12px] text-[var(--ai4j-text-dim)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" /><span>{t("harness.loadingWorkspace")}</span></div>
+              <div className="flex items-center gap-2 text-xs text-[var(--ai4j-text-dim)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" /><span>{t("harness.loadingWorkspace")}</span></div>
               {[88, 220].map((h, row) => (
-                <div key={h} className={row === 0 ? "grid grid-cols-2 gap-3 sm:grid-cols-4" : "grid grid-cols-1 gap-4 lg:grid-cols-2"}>
+                <div key={h} className={row === 0 ? "grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3" : "grid grid-cols-1 gap-4 lg:grid-cols-2"}>
                   {[0, 1, 2, 3].map((i) => <div key={i} style={{ height: h }} className="animate-pulse rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]" />)}
                 </div>
               ))}

@@ -1,4 +1,4 @@
-import { Loader2, Sparkles } from "lucide-react"
+import { Layers, Loader2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import type { DatasetView } from "@/types/knowledge"
@@ -94,7 +94,7 @@ export function KnowledgeDistillTargetBar({
           {extracting ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+            <Layers className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
           )}
           <span>
             {extracting

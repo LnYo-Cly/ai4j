@@ -1,4 +1,4 @@
-import { MessageSquare, Search, Sparkles } from "lucide-react"
+import { BookOpen, MessageSquare, Search } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 export interface KnowledgeStarterChipsBarProps {
@@ -20,15 +20,15 @@ export function KnowledgeStarterChipsBar({
       data-testid="kb-starter-chips-bar"
       className="flex flex-wrap items-center gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-4 py-2"
     >
-      <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
-        <Sparkles className="h-3 w-3 text-[var(--ai4j-accent)]" />
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ai4j-text-muted)]">
+        <BookOpen className="h-3 w-3 text-[var(--ai4j-accent)]" />
         <span>{t("knowledgeV3.welcome.starterHeading")}</span>
       </span>
       <div className="flex flex-wrap items-center gap-1.5">
         {questions.slice(0, 4).map((q, idx) => (
           <div
             key={`${idx}-${q}`}
-            className="inline-flex items-center overflow-hidden rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[12px]"
+            className="inline-flex items-center overflow-hidden rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-xs"
           >
             <button
               type="button"

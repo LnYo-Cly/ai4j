@@ -1,4 +1,4 @@
-import { Loader2, Sparkles } from "lucide-react"
+import { Cpu, Loader2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -102,7 +102,7 @@ export function KnowledgeWikiCompileBar({
               disabled={!estimate.llmAvailable || estimating}
               onClick={onConfirmCompile}
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Cpu className="h-3.5 w-3.5" />
               <span>{t("knowledgeV3.wiki.confirmCompileBtn")}</span>
             </Button>
           </div>

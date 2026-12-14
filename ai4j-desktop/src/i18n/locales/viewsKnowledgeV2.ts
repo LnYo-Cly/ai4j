@@ -5,6 +5,7 @@ export const { zh: viewsKnowledgeV2Zh, en: viewsKnowledgeV2En } = expandDotNames
     "actions.aiAutoTune": ["AI 自动调优", "AI Auto-Tune"],
     "actions.aiAutoTuneRemoteDisabled": ["远程只读知识库不支持 AI 自动调优", "AI Auto-Tune is disabled for read-only remote datasets"],
     "actions.mcpConnect": ["MCP 接入", "MCP"],
+    "actions.tuningAndIntegrations": ["调优与集成", "Tuning & Integrations"],
     "actions.distillCards": ["提炼知识卡片", "Distill Knowledge"],
     "actions.distillCardsTip": ["从当前会话提炼候选知识卡片并审批入库", "Extract candidate knowledge cards from this session for human approval"],
     "actions.openAutoTuneFromPipeline": ["交给 AI 自动对比调优", "Run AI Auto-Tune Comparison"],

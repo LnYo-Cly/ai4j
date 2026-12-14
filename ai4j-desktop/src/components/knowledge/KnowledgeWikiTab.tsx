@@ -1,4 +1,4 @@
-import { BookOpen, FolderSync, Loader2, Sparkles, Square } from "lucide-react"
+import { BookOpen, Cpu, FolderSync, Loader2, Square } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
@@ -492,7 +492,7 @@ export function KnowledgeWikiTab({
                 {estimating ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Cpu className="h-3.5 w-3.5" />
                 )}
                 <span>{t("knowledgeV3.wiki.compileBtn")}</span>
               </Button>

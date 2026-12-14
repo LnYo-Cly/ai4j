@@ -30,12 +30,12 @@ export function useBusyAction(onDone?: () => void) {
 export const SettingsSectionHeader = ({ icon, title, subtitle, actions, className }: {
   icon?: React.ReactNode; title: React.ReactNode; subtitle?: React.ReactNode; actions?: React.ReactNode; className?: string
 }) => (
-  <div className={cn("flex flex-wrap items-center justify-between gap-3 px-0.5", className)}>
-    <div className="min-w-0 flex-1">
-      <h2 className="flex items-center gap-2 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{icon}<span>{title}</span></h2>
-      {subtitle && <p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{subtitle}</p>}
+  <div className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-0.5", className)}>
+    <div className="min-w-0 max-w-full">
+      <h2 className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{icon}<span>{title}</span></h2>
+      {subtitle && <p className="mt-0.5 text-xs text-[var(--ai4j-text-muted)]">{subtitle}</p>}
     </div>
-    {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
   </div>
 )
 

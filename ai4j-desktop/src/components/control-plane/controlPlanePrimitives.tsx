@@ -81,7 +81,11 @@ export interface KvItem {
   testId?: string
 }
 
-const KV_COLS = { 2: "grid-cols-1 sm:grid-cols-2", 3: "grid-cols-1 sm:grid-cols-3", 4: "grid-cols-2 sm:grid-cols-4" }
+const KV_COLS = {
+  2: "grid-cols-[repeat(auto-fit,minmax(220px,1fr))]",
+  3: "grid-cols-[repeat(auto-fit,minmax(180px,1fr))]",
+  4: "grid-cols-[repeat(auto-fit,minmax(150px,1fr))]",
+}
 
 export function KvGrid({ items, columns = 4, compact, className }: { items: KvItem[]; columns?: 2 | 3 | 4; compact?: boolean; className?: string }) {
   return (
@@ -89,17 +93,17 @@ export function KvGrid({ items, columns = 4, compact, className }: { items: KvIt
       {items.map((item, idx) => {
         const body = (
           <>
-            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
+            <div className="flex items-center justify-between gap-2 text-xs text-[var(--ai4j-text-muted)]">
               <span className="truncate">{item.label}</span>
               {item.icon ?? (item.onClick && <ArrowRight className="h-3.5 w-3.5 opacity-0 transition-opacity duration-250 ease-out group-hover:opacity-100" />)}
             </div>
             <div className={cn("mt-1 font-semibold tracking-tight", compact ? "text-[14px]" : "text-[20px]", item.mono !== false && "font-mono", item.tone || "text-[var(--ai4j-text-primary)]")}>
               {item.value}
             </div>
-            {item.hint && <div className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{item.hint}</div>}
+            {item.hint && <div className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{item.hint}</div>}
           </>
         )
-        const cls = cn("rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] text-left", compact ? "px-3.5 py-2.5" : "px-4 py-3.5")
+        const cls = cn("min-w-0 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] text-left", compact ? "px-3.5 py-2.5" : "px-4 py-3.5")
         return item.onClick ? (
           <button key={item.key ?? idx} type="button" data-testid={item.testId} onClick={item.onClick} className={cn(cls, "ai4j-interactive group cursor-pointer hover:border-[var(--ai4j-border-strong)]")}>
             {body}

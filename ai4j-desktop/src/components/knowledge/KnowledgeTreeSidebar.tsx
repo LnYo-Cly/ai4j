@@ -163,8 +163,10 @@ export function KnowledgeTreeSidebar({
             ) : (
               <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
             )}
-            <span className="min-w-0 flex-1 truncate">{isDenied ? doc.documentId : node.name}</span>
-            {doc.indexStatus && (
+            <span title={isDenied ? doc.documentId : node.name} className="min-w-0 flex-1 truncate">
+              {isDenied ? doc.documentId : node.name}
+            </span>
+            {doc.indexStatus && doc.indexStatus !== "ready" && (
               <KnowledgeIndexStatusBadge status={doc.indexStatus} compact errorMessage={doc.errorMessage} />
             )}
             {!isDenied && (

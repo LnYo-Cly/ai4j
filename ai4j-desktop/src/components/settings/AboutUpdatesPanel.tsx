@@ -74,14 +74,11 @@ export function AboutUpdatesPanel({ autoCheckToken = 0, client, onReconnectDaemo
     <div className="mx-auto max-w-2xl space-y-4">
       <div className={cn(SETTINGS_CARD_CLS, "p-5")}>
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</h2>
-              <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] font-medium text-[var(--ai4j-text-secondary)]">v{res?.currentVersion || currentVersion}</span>
-            </div>
-            <p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{L("AI4J Desktop Agent & Engineering Studio. Checks for new versions automatically in the background.", "AI4J 桌面端智能体与研发工作空间，支持后台自动检测新版本并一键升级。")}</p>
+          <div className="flex items-center gap-2">
+            <h2 className="text-[16px] font-semibold text-[var(--ai4j-text-primary)]">AI4J Studio</h2>
+            <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-xs font-medium text-[var(--ai4j-text-secondary)]">v{res?.currentVersion || currentVersion}</span>
           </div>
-          <button type="button" disabled={checking} onClick={() => void handleCheckUpdate(false)} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ai4j-accent)] px-4 text-[12px] font-medium text-[var(--ai4j-accent-fg)] shadow-xs disabled:opacity-50 cursor-pointer">
+          <button type="button" disabled={checking} onClick={() => void handleCheckUpdate(false)} className="inline-flex h-9 items-center gap-2 rounded-xl bg-[var(--ai4j-accent)] px-4 text-xs font-medium text-[var(--ai4j-accent-fg)] shadow-xs disabled:opacity-50 cursor-pointer">
             <RefreshCw className={cn("h-3.5 w-3.5", checking && "animate-spin")} />
             <span>{checking ? L("Checking...", "正在检查更新...") : L("Check for Updates", "检查更新")}</span>
           </button>
@@ -109,8 +106,7 @@ export function AboutUpdatesPanel({ autoCheckToken = 0, client, onReconnectDaemo
 
       <div className={cn(SETTINGS_CARD_CLS, "p-5")}>
         <div className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{L("System Tray & Maintenance", "系统托盘与维护")}</div>
-        <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{L("Closing the window keeps AI4J Studio in the system tray. Right-click the tray icon to open, check for updates, or quit.", "关闭窗口时 AI4J Studio 会最小化到系统托盘；左键托盘图标可快速唤出，右键可打开、检查更新或退出。")}</p>
-        <div className="mt-3.5 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           {isDesktopApp && (
             <>
               <button type="button" onClick={() => void runTauri("open_logs_dir", (dir) => onToast?.(L(`Opened logs: ${String(dir)}`, `已打开日志目录：${String(dir)}`)))} className={SETTINGS_BTN_CLS}><FolderOpen className="h-3.5 w-3.5" /><span>{L("Open Logs Folder", "打开日志目录")}</span></button>

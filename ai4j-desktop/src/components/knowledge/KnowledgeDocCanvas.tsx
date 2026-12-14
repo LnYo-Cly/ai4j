@@ -242,19 +242,27 @@ export function KnowledgeDocCanvas({
     <div className="flex min-w-0 flex-1 flex-col bg-[var(--ai4j-surface-0)]">
       {showDocChrome && (
         <>
-          {/* Canvas Subheader & Mode Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
+          {/* Compact Single-Row Canvas Subheader & Mode Toggle */}
+          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+              <span
+                title={
+                  activeTab === "wiki"
+                    ? `${dataset.name} ${t("knowledgeV3.wiki.tabLabel")}`
+                    : document?.title || document?.sourceName || document?.documentId
+                }
+                className="min-w-0 truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]"
+              >
                 {activeTab === "wiki"
                   ? `${dataset.name} ${t("knowledgeV3.wiki.tabLabel")}`
                   : document?.title || document?.sourceName || document?.documentId}
               </span>
               {activeTab !== "wiki" && (
                 <>
-                  {(document as VersionedDocumentDetail | null)?.indexStatus && (
-                    <KnowledgeIndexStatusBadge status={(document as VersionedDocumentDetail).indexStatus!} compact />
-                  )}
+                  {(document as VersionedDocumentDetail | null)?.indexStatus &&
+                    (document as VersionedDocumentDetail).indexStatus !== "ready" && (
+                      <KnowledgeIndexStatusBadge status={(document as VersionedDocumentDetail).indexStatus!} compact />
+                    )}
                   {document && onOpenVersionCompare && (
                     <button
                       type="button"
@@ -262,20 +270,20 @@ export function KnowledgeDocCanvas({
                       title={t("knowledgeV3.w11.versionCompare.compareBtn")}
                       aria-label={t("knowledgeV3.w11.versionCompare.compareBtn")}
                       onClick={() => onOpenVersionCompare(dataset.id, document.documentId, (document as VersionedDocumentDetail).version ?? 1)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-surface-2)] cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-surface-2)] cursor-pointer"
                     >
                       <GitCompare className="h-3 w-3" />
                       <span>v{(document as VersionedDocumentDetail).version ?? 1}</span>
                     </button>
                   )}
-                  <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
+                  <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-[var(--ai4j-text-muted)]">
                     {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
                   </span>
                 </>
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
               {isNote && writable && activeTab === "source" && !editingNote && (
                 <Button variant="secondary" size="sm" onClick={() => setEditingNote(true)}>
                   <Edit3 className="h-3.5 w-3.5" />
@@ -291,17 +299,9 @@ export function KnowledgeDocCanvas({
             </div>
           </div>
 
-          {dataset.starterQuestions && dataset.starterQuestions.length > 0 && (
-            <KnowledgeStarterChipsBar
-              questions={dataset.starterQuestions}
-              onTestInXray={onTestStarterQuestion}
-              onAskInChat={onAskStarterInChat}
-            />
-          )}
-
           {/* Live Preview Banner when experimenting in Pipeline Drawer */}
           {livePreview && (
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-[12px] text-[var(--ai4j-accent)]">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-xs text-[var(--ai4j-accent)]">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <Layers className="h-3.5 w-3.5" />
                 <span>
@@ -315,14 +315,22 @@ export function KnowledgeDocCanvas({
       )}
 
       {!showDocChrome && loading && (
-        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12px] text-[var(--ai4j-text-muted)]">
+        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-xs text-[var(--ai4j-text-muted)]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
           <span>{t("common.loading")}</span>
         </div>
       )}
 
       {!showDocChrome && !loading && !document && (
-        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] p-8">
+        <div className="flex min-w-0 flex-1 flex-col bg-[var(--ai4j-surface-0)]">
+          {dataset.starterQuestions && dataset.starterQuestions.length > 0 && (
+            <KnowledgeStarterChipsBar
+              questions={dataset.starterQuestions}
+              onTestInXray={onTestStarterQuestion}
+              onAskInChat={onAskStarterInChat}
+            />
+          )}
+          <div className="flex min-h-0 flex-1 items-center justify-center p-8">
           {writable ? (
             <StructuredEmptyState
               kind="missing"
@@ -355,6 +363,7 @@ export function KnowledgeDocCanvas({
               primaryAction={<Button variant="primary" size="sm" data-testid="kb-empty-request-access-btn" onClick={() => onRequestAccess?.()}>{t("knowledge.empty.noPermCta")}</Button>}
             />
           )}
+          </div>
         </div>
       )}
 

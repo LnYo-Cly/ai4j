@@ -209,7 +209,13 @@ export function SettingsView({
                 </div>
               )}
             </div>
-          ) : nav.group === SETTINGS_MODELS_ID ? <div className="mx-auto max-w-4xl">{modelsPanel}</div>
+          ) : nav.group === SETTINGS_MODELS_ID ? (
+            <div className="mx-auto max-w-4xl">
+              <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                {modelsPanel}
+              </Suspense>
+            </div>
+          )
             : nav.group === SETTINGS_MEMORY_ID ? <div className="-mx-[var(--ai4j-panel-px)] -mt-2 sm:-mx-8"><MemoryView client={client} connected={connected} workspaceName={workspaceName} activeSessionId={activeSessionId} onToast={(m) => onToast?.(m)} /></div>
             : nav.group === SETTINGS_CENTER_ID ? (
               <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-4">
@@ -227,7 +233,13 @@ export function SettingsView({
                 {nav.systemSub === "docsync" && <Suspense fallback={<div className="py-8 text-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DocSyncConflictPane client={client} onToast={onToast} /></Suspense>}
                 {nav.systemSub === "duty" && <Suspense fallback={<div className="py-8 text-center text-xs text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DutyGovernancePane client={client} onToast={onToast} /></Suspense>}
                 {nav.systemSub === "about" && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} client={client} onReconnectDaemon={onReconnectDaemon} onToast={onToast} />}
-                {nav.systemSub === "usage" && usagePanel && <div className="-mx-[var(--ai4j-panel-px)] sm:-mx-8">{usagePanel}</div>}
+                {nav.systemSub === "usage" && usagePanel && (
+                  <div className="-mx-[var(--ai4j-panel-px)] sm:-mx-8">
+                    <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                      {usagePanel}
+                    </Suspense>
+                  </div>
+                )}
               </div>
             )}
         </div>

@@ -102,7 +102,7 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <SettingsSectionHeader title={L("Network & Proxy", "网络与代理")} subtitle={L("Automatically tracks OS proxy toggles and evicts stale connections on retry. Configure independent policies for plugins and updates.", "自动跟随系统代理变化，关闭/切换代理后重试将自动刷新网络环境与连接池；支持为插件下载与应用更新独立指定策略。")} />
+      <SettingsSectionHeader title={L("Network & Proxy", "网络与代理")} />
       <div className={SETTINGS_DIVIDE_CARD_CLS}>
         <SettingsRow title={L("Proxy", "代理")} description={
           <div className="flex items-center gap-1.5">

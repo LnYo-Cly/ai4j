@@ -1,4 +1,4 @@
-import { Sparkles, X } from "lucide-react"
+import { SlidersHorizontal, X } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
@@ -321,7 +321,7 @@ export function KnowledgeAutoTuneDrawer({
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Sparkles className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
+          <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
           <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("knowledgeV2.autoTune.title")}
           </span>

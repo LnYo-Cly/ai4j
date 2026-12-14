@@ -3,9 +3,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FlaskConical,
+  Layers,
   Loader2,
   Sliders,
-  Sparkles,
   X,
   Zap,
 } from "lucide-react"
@@ -258,7 +259,7 @@ export function KnowledgePipelineDrawer({
             className="w-full justify-center"
             onClick={onOpenAutoTune}
           >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+            <FlaskConical className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
             <span>{t("knowledgeV2.actions.openAutoTuneFromPipeline")}</span>
           </Button>
         )}
@@ -314,7 +315,7 @@ export function KnowledgePipelineDrawer({
             className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)] cursor-pointer"
           >
             <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+              <Layers className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
               <span>
                 {builderOpen
                   ? t("knowledge.pipeline.customBuilderCollapse")

@@ -24,11 +24,10 @@ export function SettingsDoctorPanel({
     <div className="mx-auto max-w-2xl space-y-4">
       <SettingsSectionHeader
         title={L("Environment Diagnostics (ai4j doctor)", "环境自检与脱敏诊断 (ai4j doctor)")}
-        subtitle={L("Check JVM, active shell profile, providers, memory, MCP, and export a secret-redacted bundle.", "一键检测 JVM、终端 Profile、模型配置、双作用域记忆与 MCP 状态，并导出自动脱敏诊断包。")}
         actions={
           <>
             <button type="button" disabled={doctorLoading} onClick={onRunChecks} className={SETTINGS_BTN_CLS}><RefreshCw className={cn("h-3.5 w-3.5", doctorLoading && "animate-spin")} /><span>{L("Run Checks", "重新检测")}</span></button>
-            <button type="button" disabled={doctorExporting} onClick={onExportDoctor} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 text-[12px] font-medium text-[var(--ai4j-accent-fg)] disabled:opacity-50 cursor-pointer"><Download className="h-3.5 w-3.5" /><span>{L("Export Redacted Bundle", "导出脱敏诊断包")}</span></button>
+            <button type="button" disabled={doctorExporting} onClick={onExportDoctor} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 text-xs font-medium text-[var(--ai4j-accent-fg)] disabled:opacity-50 cursor-pointer"><Download className="h-3.5 w-3.5" /><span>{L("Export Redacted Bundle", "导出脱敏诊断包")}</span></button>
           </>
         }
       />

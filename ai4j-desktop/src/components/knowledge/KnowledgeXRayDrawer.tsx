@@ -6,7 +6,6 @@ import {
   Loader2,
   Search,
   ShieldAlert,
-  Sparkles,
   X,
 } from "lucide-react"
 import { useEffect, useState } from "react"
@@ -177,7 +176,7 @@ export function KnowledgeXRayDrawer({
       <div className="min-h-0 flex-1 overflow-y-auto p-3 space-y-3">
         {!result ? (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-10 text-center">
-            <Sparkles className="h-6 w-6 text-[var(--ai4j-text-dim)]" />
+            <Search className="h-5 w-5 text-[var(--ai4j-text-dim)]" />
             <p className="mt-2 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
               {t("knowledge.xray.emptyHint")}
             </p>

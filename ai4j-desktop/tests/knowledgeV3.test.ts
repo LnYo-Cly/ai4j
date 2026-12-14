@@ -514,7 +514,7 @@ test("4. V3 UI components render required data-testids, zero raw secrets, humanE
   expect(welcomeHtml).toContain('data-testid="kb-welcome-dropzone"')
   expect(welcomeHtml).toContain('data-testid="kb-starter-chip"')
 
-  // Document Canvas with Wiki tab selector + starter chips
+  // Document Canvas with open doc: Wiki tab selector present, starter chips omitted above open document
   const canvasHtml = renderToStaticMarkup(
     React.createElement(KnowledgeDocCanvas, {
       dataset: BASE_DATASET,
@@ -544,7 +544,29 @@ test("4. V3 UI components render required data-testids, zero raw secrets, humanE
     }),
   )
   expect(canvasHtml).toContain('data-testid="kb-tab-wiki"')
-  expect(canvasHtml).toContain('data-testid="kb-starter-chip"')
+  expect(canvasHtml).not.toContain('data-testid="kb-starter-chip"')
+
+  // Document Canvas empty-document state still surfaces starter chips
+  const emptyDocCanvasHtml = renderToStaticMarkup(
+    React.createElement(KnowledgeDocCanvas, {
+      dataset: BASE_DATASET,
+      document: null,
+      loading: false,
+      activeTab: "source",
+      onTabChange: () => {},
+      livePreview: null,
+      previewLoading: false,
+      highlightedChunkId: null,
+      kbClient,
+      kbV3Client,
+      resolveMediaUrl: (u) => u,
+      onSaveInlineNote: async () => {},
+      onOpenCreateNote: () => {},
+      onTriggerUpload: () => {},
+      onOpenCreateDataset: () => {},
+    }),
+  )
+  expect(emptyDocCanvasHtml).toContain('data-testid="kb-starter-chip"')
 
   // Wiki Workbench tab: Compile + Estimate + Mirror + Edit + humanEdited + conflict callout + [[wikilinks]] + [S1]
   const wikiHtml = renderToStaticMarkup(

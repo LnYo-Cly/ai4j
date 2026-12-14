@@ -113,30 +113,30 @@ export function RemoteAccessPanel({ client, connected = true, onStatusChange, on
 
   return (
     <div data-testid="remote-access-panel" className="space-y-4">
-      <SettingsSectionHeader icon={<Smartphone className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("settingsView.remote.title")} subtitle={t("settingsView.remote.subtitle")} actions={<Button variant="ghost" size="sm" disabled={loading} onClick={() => void refreshAll()}><RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /><span>{t("common.refresh")}</span></Button>} />
+      <SettingsSectionHeader icon={<Smartphone className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("settingsView.remote.title")} actions={<Button variant="ghost" size="sm" disabled={loading} onClick={() => void refreshAll()}><RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /><span>{t("common.refresh")}</span></Button>} />
       {!connected && <SettingsAlert tone="warning">{t("settingsView.remote.offlineNotice")}</SettingsAlert>}
       {errorMsg && <SettingsAlert tone="danger">{errorMsg}</SettingsAlert>}
 
       <div className={SETTINGS_DIVIDE_CARD_CLS}>
-        <SettingsRow title={t("settingsView.remote.toggleLabel")} description={t("settingsView.remote.toggleDesc")} badge={<span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[12px] font-normal", status.enabled ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]")}>{status.enabled ? <ShieldCheck className="h-3 w-3" /> : <Lock className="h-3 w-3" />}<span>{status.enabled ? (status.port > 0 ? t("settingsView.remote.badgeEnabled", { host: status.bindHost || "0.0.0.0", port: status.port }) : t("settingsView.remote.badgeEnabledNoPort", { host: status.bindHost || "0.0.0.0" })) : t("settingsView.remote.badgeLocalOnly")}</span></span>} control={<Switch checked={status.enabled} disabled={busyKey === "toggle" || !connected} onCheckedChange={(next) => void handleToggleEnabled(next)} />} />
+        <SettingsRow title={t("settingsView.remote.toggleLabel")} badge={<span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-xs font-normal", status.enabled ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]")}>{status.enabled ? <ShieldCheck className="h-3 w-3" /> : <Lock className="h-3 w-3" />}<span>{status.enabled ? (status.port > 0 ? t("settingsView.remote.badgeEnabled", { host: status.bindHost || "0.0.0.0", port: status.port }) : t("settingsView.remote.badgeEnabledNoPort", { host: status.bindHost || "0.0.0.0" })) : t("settingsView.remote.badgeLocalOnly")}</span></span>} control={<Switch checked={status.enabled} disabled={busyKey === "toggle" || !connected} onCheckedChange={(next) => void handleToggleEnabled(next)} />} />
         <div className="space-y-3 px-5 py-4">
-          <LabeledField label={<span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-primary)]"><Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />{t("settingsView.remote.publicUrlLabel")}</span>}>
-            <p className="text-[12px] text-[var(--ai4j-text-muted)]">{t("settingsView.remote.publicUrlDesc")}</p>
-            <Input type="url" value={netDraft.publicUrl} onChange={(e) => setNetDraft((p) => ({ ...p, publicUrl: e.target.value }))} placeholder={t("settingsView.remote.publicUrlPlaceholder")} className="font-mono text-[12px]" />
+          <LabeledField label={<span className="inline-flex items-center gap-1.5 text-xs text-[var(--ai4j-text-primary)]"><Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />{t("settingsView.remote.publicUrlLabel")}</span>}>
+            <p className="text-xs text-[var(--ai4j-text-muted)]">{t("settingsView.remote.publicUrlDesc")}</p>
+            <Input type="url" value={netDraft.publicUrl} onChange={(e) => setNetDraft((p) => ({ ...p, publicUrl: e.target.value }))} placeholder={t("settingsView.remote.publicUrlPlaceholder")} className="font-mono text-xs" />
           </LabeledField>
-          <LabeledField label={t("settingsView.remote.allowedHostsLabel")}><Input type="text" value={netDraft.allowedHosts} onChange={(e) => setNetDraft((p) => ({ ...p, allowedHosts: e.target.value }))} placeholder={t("settingsView.remote.allowedHostsPlaceholder")} className="font-mono text-[12px]" /></LabeledField>
+          <LabeledField label={t("settingsView.remote.allowedHostsLabel")}><Input type="text" value={netDraft.allowedHosts} onChange={(e) => setNetDraft((p) => ({ ...p, allowedHosts: e.target.value }))} placeholder={t("settingsView.remote.allowedHostsPlaceholder")} className="font-mono text-xs" /></LabeledField>
           <LabeledField label={<span className="inline-flex items-center gap-1.5"><Wifi className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />{t("settingsView.remote.lanUrlsLabel")}</span>}>
             {status.lanUrls?.length ? (
-              <div className="flex flex-wrap gap-1.5">{status.lanUrls.map((url) => <button key={url} type="button" onClick={() => handleCopy(url, t("common.copied"))} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 font-mono text-[12px] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-accent)] cursor-pointer"><span>{url}</span>{copiedText === url ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3 opacity-60" />}</button>)}</div>
-            ) : <p className="text-[12px] text-[var(--ai4j-text-dim)]">{t("settingsView.remote.lanUrlsEmpty")}</p>}
+              <div className="flex flex-wrap gap-1.5">{status.lanUrls.map((url) => <button key={url} type="button" onClick={() => handleCopy(url, t("common.copied"))} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 font-mono text-xs text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-accent)] cursor-pointer"><span>{url}</span>{copiedText === url ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3 opacity-60" />}</button>)}</div>
+            ) : <p className="text-xs text-[var(--ai4j-text-dim)]">{t("settingsView.remote.lanUrlsEmpty")}</p>}
           </LabeledField>
           <div className="flex justify-end"><Button variant="primary" size="sm" disabled={busyKey === "config" || !connected} onClick={() => void handleSaveNetworkConfig()}>{t(busyKey === "config" ? "settingsView.remote.savingConfig" : "settingsView.remote.saveConfig")}</Button></div>
         </div>
       </div>
 
       <div className={cn(SETTINGS_CARD_CLS, "p-5")}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-[200px] flex-1"><div className="flex items-center gap-1.5 text-[14px] font-medium text-[var(--ai4j-text-primary)]"><QrCode className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{t("settingsView.remote.qrSectionTitle")}</span></div><p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{t("settingsView.remote.qrSectionDesc")}</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-[200px] flex-1 items-center gap-1.5 text-[14px] font-medium text-[var(--ai4j-text-primary)]"><QrCode className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{t("settingsView.remote.qrSectionTitle")}</span></div>
           <Button variant="outline" size="sm" disabled={!status.enabled || busyKey === "qr" || !connected} onClick={() => void handleGenerateQr()}><QrCode className="h-3.5 w-3.5" /><span>{t(busyKey === "qr" ? "settingsView.remote.generatingQr" : pairing ? "settingsView.remote.regenerateQr" : "settingsView.remote.generateQr")}</span></Button>
         </div>
         {!status.enabled && <EmptyDashedBox className="mt-3 py-2 text-left text-[12px]">{t("settingsView.remote.enableFirstHint")}</EmptyDashedBox>}
@@ -174,8 +174,7 @@ export function RemoteAccessPanel({ client, connected = true, onStatusChange, on
 
       <div className={cn(SETTINGS_CARD_CLS, "p-5")}>
         <div className="flex items-center gap-2"><Radio className="h-4 w-4 text-[var(--ai4j-accent)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("settingsView.remote.channelsTitle")}</span></div>
-        <p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{t("settingsView.remote.channelsDesc")}</p>
-        {channels.length === 0 ? <EmptyDashedBox className="mt-3 py-2.5 text-left text-[12px]">{t("settingsView.remote.channelsEmpty")}</EmptyDashedBox> : (
+        {channels.length === 0 ? <EmptyDashedBox className="mt-3 py-2.5 text-left text-xs">{t("settingsView.remote.channelsEmpty")}</EmptyDashedBox> : (
           <div className="mt-3 flex flex-wrap gap-2">
             {channels.map((ch) => {
               const meta = resolveChStyle(ch.status)
