@@ -21,7 +21,7 @@ import { estimateTurnOffset, VIRTUALIZATION_TURN_THRESHOLD } from "../src/lib/ch
 import { createStreamingDeltaStore } from "../src/lib/streamingDeltaBuffer"
 import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 import { WorkbenchPersistenceStore } from "../src/lib/workbenchPersistence"
-import { PaneManager, type IsolatedPaneRenderContext } from "../src/panes/PaneManager"
+import { PaneManager, PrimaryChatSlot, type IsolatedPaneRenderContext } from "../src/panes/PaneManager"
 import { applyWorkbenchNavPage, buildDiffPaneDescriptor, buildWorkerPaneDescriptor, useAppPaneController } from "../src/panes/paneNavigation"
 import { createPaneStore, type PaneStore } from "../src/panes/paneStore"
 import { isPrimaryNavPane, PRIMARY_CHAT_PANE_ID } from "../src/panes/paneTypes"
@@ -824,5 +824,79 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     const secondarySrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
     expect(secondarySrc).toContain('renderKnowledgeView(snap, { embeddedInPane: isSplit })')
     expect(secondarySrc).toContain('renderFleetView(snap, { embeddedInPane: isSplit })')
+  })
+
+  test("PrimaryChatSlot preserves scrollTop without display:none across Chat -> Knowledge/Capabilities/NeedsYou -> Chat switches", async () => {
+    const hiddenHtml = renderToStaticMarkup(
+      <PrimaryChatSlot visible={false}>
+        <div data-testid="chat-slot-child">Chat body</div>
+      </PrimaryChatSlot>,
+    )
+    expect(hiddenHtml).toContain('data-pane-visible="false"')
+    expect(hiddenHtml).toContain('aria-hidden="true"')
+    expect(hiddenHtml).toContain("inert")
+    expect(hiddenHtml).toContain("pointer-events-none")
+    expect(hiddenHtml).toContain("invisible")
+    expect(hiddenHtml).toContain("absolute")
+    expect(hiddenHtml).toContain("inset-0")
+    const hiddenClassMatch = /class="([^"]+)"/.exec(hiddenHtml)
+    expect(hiddenClassMatch).toBeTruthy()
+    expect(hiddenClassMatch![1].split(/\s+/)).not.toContain("hidden")
+
+    const { container, root } = installTestDom(cleanups)
+    const paneStore = createPaneStore("Chat")
+    const primaryNode = (
+      <div data-testid="chat-scroll-probe" className="overflow-y-auto">
+        Long chat history
+      </div>
+    )
+    const renderPane = ({ pane }: IsolatedPaneRenderContext) => (
+      <div data-testid={`primary-view-${pane.kind}`}>{pane.title}</div>
+    )
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <PaneManager store={paneStore} primaryChatNode={primaryNode} renderPane={renderPane} />
+        </I18nextProvider>,
+      )
+    })
+
+    const chatSlot = container.querySelector('[data-testid="pane-primary-chat-slot"]')!
+    const scroller = container.querySelector('[data-testid="chat-scroll-probe"]')!
+    expect(chatSlot.getAttribute("data-pane-visible")).toBe("true")
+    expect(chatSlot.getAttribute("aria-hidden")).toBeNull()
+    scroller.scrollTop = 320
+
+    for (const [id, kind, title] of [
+      ["knowledge", "knowledge", "Knowledge"],
+      ["sandbox-plugin", "sandbox-plugin", "Capabilities"],
+      ["needs-you", "needs-you", "Needs You"],
+    ] as const) {
+      await act(async () => {
+        paneStore.openPane({ id, kind, title }, { split: false })
+      })
+      const classes = chatSlot.className.split(/\s+/).filter(Boolean)
+      expect(chatSlot.getAttribute("data-pane-visible")).toBe("false")
+      expect(chatSlot.getAttribute("aria-hidden")).toBe("true")
+      expect(classes).not.toContain("hidden")
+      expect(classes).toContain("invisible")
+      expect(classes).toContain("pointer-events-none")
+      expect(classes).toContain("absolute")
+      expect(classes).toContain("inset-0")
+      const activeHost = container.querySelector(`[data-testid="pane-host-${id}"]`)
+      expect(activeHost).toBeTruthy()
+      expect(activeHost!.className).toContain("z-10")
+      expect(activeHost!.className).toContain("bg-[var(--ai4j-surface-0)]")
+      expect(scroller.scrollTop).toBe(320)
+    }
+
+    await act(async () => {
+      paneStore.focusPane(PRIMARY_CHAT_PANE_ID)
+    })
+    expect(chatSlot.getAttribute("data-pane-visible")).toBe("true")
+    expect(chatSlot.getAttribute("aria-hidden")).toBeNull()
+    expect(chatSlot.className.split(/\s+/)).not.toContain("invisible")
+    expect(scroller.scrollTop).toBe(320)
   })
 })

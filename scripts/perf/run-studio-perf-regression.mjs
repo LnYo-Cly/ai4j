@@ -568,11 +568,85 @@ async function main() {
     // Check cross-project leaks BEFORE Page.reload() so leaks cannot be hidden by reload!
     const preReloadLeakCountAfterReconnects = await countDomLeakMarkers()
 
+    // Ensure the user returns to visible primary Chat if the panel-switch loop left a primary nav view, tab, or modal open
+    const returnedToChat = await (async () => {
+      const deadline = Date.now() + 8000
+      while (Date.now() < deadline) {
+        const state = await cdp.eval(`
+          (() => {
+            const hasOverlay = Boolean(document.querySelector('[role="dialog"], [role="menu"]'));
+            const slot = document.querySelector('[data-testid="pane-primary-chat-slot"]');
+            const isVisible = Boolean(slot && slot.getAttribute("data-pane-visible") === "true");
+            if (isVisible && !hasOverlay) return { ready: true, needsEscape: false };
+            if (hasOverlay) return { ready: false, needsEscape: true };
+            const backBtn = document.querySelector('[data-testid="primary-pane-back-btn"]');
+            if (backBtn) {
+              backBtn.click();
+              return { ready: false, needsEscape: false };
+            }
+            const chatTab = document.querySelector('[data-testid="pane-tab-chat"]');
+            if (chatTab) {
+              chatTab.click();
+              return { ready: false, needsEscape: false };
+            }
+            const sessionBtn =
+              document.querySelector('aside [data-project-scope-key] > div:nth-child(2) button[title*="main"]:not([aria-label])') ||
+              document.querySelector('aside [data-project-scope-key] > div:nth-child(2) button:not([aria-label])');
+            if (sessionBtn) {
+              sessionBtn.click();
+              return { ready: false, needsEscape: false };
+            }
+            return { ready: isVisible, needsEscape: false };
+          })()
+        `)
+        if (state?.ready) return true
+        if (state?.needsEscape) {
+          await cdp.send("Input.dispatchKeyEvent", {
+            type: "keyDown",
+            key: "Escape",
+            code: "Escape",
+            windowsVirtualKeyCode: 27,
+          })
+          await cdp.send("Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: "Escape",
+            code: "Escape",
+            windowsVirtualKeyCode: 27,
+          })
+        }
+        await sleep(80)
+      }
+      return false
+    })()
+    if (!returnedToChat) {
+      throw new Error("Timed out returning to visible primary Chat slot before pre-reload draft & scroll step")
+    }
+
+    const findChatScrollerHelper = `
+      const findChatScroller = (minOverflow) => {
+        const chatRoot = document.querySelector('[data-testid="pane-primary-chat-slot"]');
+        const isScrollable = (el) => {
+          if (!el) return false;
+          const style = getComputedStyle(el);
+          return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + minOverflow;
+        };
+        if (chatRoot) {
+          const direct = chatRoot.querySelector('[data-testid="chat-message-scroll"]');
+          if (isScrollable(direct)) return direct;
+          const nested = Array.from(chatRoot.querySelectorAll('div')).find(isScrollable);
+          if (nested) return nested;
+        }
+        return Array.from(document.querySelectorAll('div')).find(isScrollable) || null;
+      };
+    `
+
     // Type a real draft into the composer and scroll to a non-bottom reading position WITHOUT fabricating storage keys
     const expectedDraft = "T30 persisted draft: verify covering index before rollout"
     const preReloadState = await cdp.eval(`
       (() => {
-        const editor = document.querySelector('[role="textbox"][contenteditable="true"]');
+        ${findChatScrollerHelper}
+        const chatRoot = document.querySelector('[data-testid="pane-primary-chat-slot"]') || document;
+        const editor = chatRoot.querySelector('[role="textbox"][contenteditable="true"]') || document.querySelector('[role="textbox"][contenteditable="true"]');
         let typedDraft = "";
         if (editor) {
           editor.focus();
@@ -580,10 +654,7 @@ async function main() {
           editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ${JSON.stringify(expectedDraft)} }));
           typedDraft = (editor.textContent || "").trim();
         }
-        const scroller = Array.from(document.querySelectorAll('div')).find((el) => {
-          const style = getComputedStyle(el);
-          return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 80;
-        });
+        const scroller = findChatScroller(80);
         let preReloadScrollTop = 0;
         if (scroller) {
           const targetTop = Math.min(240, Math.max(40, Math.floor((scroller.scrollHeight - scroller.clientHeight) / 2)));
@@ -607,15 +678,13 @@ async function main() {
         try {
           domReady = Boolean(await cdp.eval(`
             (() => {
+              ${findChatScrollerHelper}
               if (window.__AI4J_T30_PRE_RELOAD__ === true) return false;
-              if (!document.querySelector('[role="textbox"][contenteditable="true"]')) return false;
-              if (${requireScrollable}) {
-                const hasScroller = Array.from(document.querySelectorAll('div')).some((el) => {
-                  const style = getComputedStyle(el);
-                  return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 40;
-                });
-                if (!hasScroller) return false;
-              }
+              const chatSlot = document.querySelector('[data-testid="pane-primary-chat-slot"]');
+              if (chatSlot && chatSlot.getAttribute("data-pane-visible") !== "true") return false;
+              const chatRoot = chatSlot || document;
+              if (!chatRoot.querySelector('[role="textbox"][contenteditable="true"]')) return false;
+              if (${requireScrollable} && !findChatScroller(40)) return false;
               return true;
             })()
           `))
@@ -646,12 +715,11 @@ async function main() {
     // READ-ONLY post-reload observation (ZERO DOM mutations or fabricated fallbacks!)
     const reloadCheck = await cdp.eval(`
       (() => {
-        const editor = document.querySelector('[role="textbox"][contenteditable="true"]');
+        ${findChatScrollerHelper}
+        const chatRoot = document.querySelector('[data-testid="pane-primary-chat-slot"]') || document;
+        const editor = chatRoot.querySelector('[role="textbox"][contenteditable="true"]') || document.querySelector('[role="textbox"][contenteditable="true"]');
         const observedDraftAfterReload = (editor?.textContent || "").trim();
-        const scroller = Array.from(document.querySelectorAll('div')).find((el) => {
-          const style = getComputedStyle(el);
-          return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 40;
-        });
+        const scroller = findChatScroller(40);
         const observedScrollTopAfterReload = scroller ? Math.round(scroller.scrollTop) : 0;
         const bodyText = document.body?.innerText || "";
         const postReloadLeakCount = bodyText.split(${JSON.stringify(LEAK_MARKER)}).length - 1;

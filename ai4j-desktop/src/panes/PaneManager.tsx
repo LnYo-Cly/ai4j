@@ -58,7 +58,12 @@ export const PrimaryChatSlot = React.memo(function PrimaryChatSlot({
     <div
       data-testid="pane-primary-chat-slot"
       data-pane-visible={visible ? "true" : "false"}
-      className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", !visible && "hidden")}
+      aria-hidden={!visible || undefined}
+      inert={!visible || undefined}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden",
+        !visible && "pointer-events-none invisible absolute inset-0",
+      )}
     >
       {children}
     </div>
@@ -74,17 +79,23 @@ export const IsolatedPaneHost = React.memo(function IsolatedPaneHost({
   pane,
   isSplit,
   renderPane,
+  className,
 }: {
   store: PaneStore
   pane: PaneDescriptor
   isSplit: boolean
   renderPane: (ctx: IsolatedPaneRenderContext) => React.ReactNode
+  className?: string
 }) {
   const payload = usePaneState(store, pane.id)
   const onClose = useCallback(() => store.closePane(pane.id), [store, pane.id])
   const onToggleSplit = useCallback(() => store.toggleSplitPane(pane.id), [store, pane.id])
   return (
-    <div data-testid={`pane-host-${pane.id}`} data-pane-revision={payload.revision} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      data-testid={`pane-host-${pane.id}`}
+      data-pane-revision={payload.revision}
+      className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}
+    >
       {renderPane({
         pane,
         payload,
@@ -127,10 +138,16 @@ export const PaneManager = React.memo(function PaneManager({
   }, [splitPaneId, store])
 
   const primaryContent = (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <PrimaryChatSlot visible={primaryShowsChat}>{primaryChatNode}</PrimaryChatSlot>
       {!primaryShowsChat && activePane && (
-        <IsolatedPaneHost store={store} pane={activePane} isSplit={false} renderPane={renderPane} />
+        <IsolatedPaneHost
+          store={store}
+          pane={activePane}
+          isSplit={false}
+          renderPane={renderPane}
+          className="relative z-10 bg-[var(--ai4j-surface-0)]"
+        />
       )}
     </div>
   )
