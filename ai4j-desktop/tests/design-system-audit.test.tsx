@@ -113,6 +113,7 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
       </I18nextProvider>,
     )
     expect(fullPageHtml).toContain('data-testid="settings-back-btn"')
+    expect(fullPageHtml).toContain("返回应用")
     expect(fullPageHtml).not.toContain('data-testid="settings-modal-close"')
 
     const embeddedHtml = renderToStaticMarkup(

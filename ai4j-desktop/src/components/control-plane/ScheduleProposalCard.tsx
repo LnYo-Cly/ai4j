@@ -23,6 +23,7 @@ export interface ScheduleProposalCardProps {
   busy?: boolean
   onEnableProposal?: (proposal: SchedulePlanProposal) => Promise<void> | void
   onCancel?: () => void
+  variant?: "card" | "flat"
   className?: string
 }
 
@@ -54,8 +55,10 @@ export function ScheduleProposalCard({
   busy = false,
   onEnableProposal,
   onCancel,
+  variant = "card",
   className,
 }: ScheduleProposalCardProps) {
+  const flat = variant === "flat"
   const { t, i18n } = useTranslation()
   const isEn = i18n.language?.startsWith("en")
   const colon = isEn ? ": " : "："
@@ -172,21 +175,26 @@ export function ScheduleProposalCard({
     <div
       data-testid="schedule-nl-planner"
       className={cn(
-        "flex flex-col gap-3 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4",
+        flat
+          ? "flex flex-col gap-3"
+          : "flex flex-col gap-3 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4",
         className,
       )}
     >
       <div className="flex flex-col gap-2">
-        <label
-          htmlFor="schedule-nl-intent-input"
-          className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]"
-        >
-          {t("harness.system.nlIntentLabel")}
-        </label>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        {!flat && (
+          <label
+            htmlFor="schedule-nl-intent-input"
+            className="text-xs font-medium text-[var(--ai4j-text-secondary)]"
+          >
+            {t("harness.system.nlIntentLabel")}
+          </label>
+        )}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input
             id="schedule-nl-intent-input"
             data-testid="schedule-nl-intent-input"
+            aria-label={t("harness.system.nlIntentLabel")}
             value={intent}
             onChange={(e) => setIntent(e.target.value)}
             onKeyDown={(e) => {
@@ -196,11 +204,11 @@ export function ScheduleProposalCard({
               }
             }}
             placeholder={t("harness.system.nlIntentPlaceholder")}
-            className="flex-1 text-[14px]"
+            className={cn("flex-1", flat ? "h-9 rounded-lg border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] text-xs" : "text-[14px]")}
           />
           <Button
             type="button"
-            variant="primary"
+            variant={flat ? (intent.trim() ? "default" : "outline") : "primary"}
             size="sm"
             data-testid="schedule-nl-generate-btn"
             disabled={!intent.trim() || planning || busy}

@@ -34,6 +34,7 @@ export const { zh: modernUiZh, en: modernUiEn } = expandDotNamespaces({
     createBtn: ["创建", "Create"],
   },
   settingsNav: {
+    backToApp: ["返回应用", "Back to App"],
     searchPlaceholder: ["搜索全部设置项…", "Search all settings…"],
     usageAndCost: ["用量与成本", "Usage & Cost"],
     teamCollabTitle: ["智能体团队协作", "Agent Team Collaboration"],

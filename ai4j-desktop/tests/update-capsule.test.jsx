@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
-import { UpdateChangelogBody } from "../src/components/modals/UpdateAvailableModal"
+import { resolveUpdateProgressPercent, UpdateChangelogBody, UpdateProgressBar } from "../src/components/modals/UpdateAvailableModal"
 import { UpdateCapsule } from "../src/components/workbench/UpdateCapsule"
 import {
   cancelAvailableUpdate,
@@ -337,5 +337,35 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
     expect(modalSrc).toContain('data-testid="update-cancel-download-btn"')
     expect(modalSrc).toContain("cancelInstall")
     expect(modalSrc).toContain("updateModalWave3.connectingStatus")
+  })
+
+  test("UpdateProgressBar starts at 0% while connecting, reflects real percent, and uses indeterminate sweep only when total size is unknown", () => {
+    expect(resolveUpdateProgressPercent({ stage: "downloading", downloadedBytes: 0, totalBytes: null, percent: 0 }, true)).toBe(0)
+    expect(resolveUpdateProgressPercent(null, true)).toBe(0)
+    expect(resolveUpdateProgressPercent({ stage: "downloading", downloadedBytes: 4200, totalBytes: 10000, percent: 42 }, false)).toBe(42)
+    expect(resolveUpdateProgressPercent({ stage: "downloading", downloadedBytes: 4200, totalBytes: null, percent: null }, false)).toBeNull()
+    expect(resolveUpdateProgressPercent({ stage: "verifying", downloadedBytes: 10000, totalBytes: 10000, percent: 100 }, false)).toBe(100)
+    expect(resolveUpdateProgressPercent({ stage: "installing", downloadedBytes: 0, totalBytes: null, percent: 100 }, false)).toBe(100)
+
+    const connectingHtml = renderToStaticMarkup(
+      <UpdateProgressBar progress={{ stage: "downloading", downloadedBytes: 0, totalBytes: null, percent: 0 }} isConnecting />,
+    )
+    expect(connectingHtml).toContain('aria-valuenow="0"')
+    expect(connectingHtml).toContain("width:0%")
+    expect(connectingHtml).not.toContain("w-1/3")
+    expect(connectingHtml).not.toContain('data-indeterminate="true"')
+
+    const downloadingHtml = renderToStaticMarkup(
+      <UpdateProgressBar progress={{ stage: "downloading", downloadedBytes: 4200, totalBytes: 10000, percent: 42 }} isConnecting={false} />,
+    )
+    expect(downloadingHtml).toContain('aria-valuenow="42"')
+    expect(downloadingHtml).toContain("width:42%")
+
+    const unknownTotalHtml = renderToStaticMarkup(
+      <UpdateProgressBar progress={{ stage: "downloading", downloadedBytes: 4200, totalBytes: null, percent: null }} isConnecting={false} />,
+    )
+    expect(unknownTotalHtml).toContain('data-indeterminate="true"')
+    expect(unknownTotalHtml).toContain("ai4j-progress-indeterminate")
+    expect(unknownTotalHtml).not.toContain("width:12%")
   })
 })

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useAppUpdate } from "@/hooks/useAppUpdate"
 import { wave3UiEn, wave3UiZh } from "@/i18n/locales/viewsAdeUi"
-import { type AggregatedChangelog, aggregateReleaseNotes, type ChangelogItem, formatBytes } from "@/lib/updateNotes"
+import { type AggregatedChangelog, aggregateReleaseNotes, type ChangelogItem, formatBytes, type UpdateProgressEvent } from "@/lib/updateNotes"
 
 const isWindowsPlatform = () => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent)
 
@@ -54,6 +54,43 @@ export function UpdateChangelogBody({ changelog, isEn }: { changelog: Aggregated
 }
 
 const FOOT_BTN = "inline-flex h-8 items-center rounded-lg px-3.5 text-[12px] font-medium transition-colors cursor-pointer"
+
+export function resolveUpdateProgressPercent(progress: UpdateProgressEvent | null, isConnecting: boolean): number | null {
+  const stage = progress?.stage
+  if (stage === "verifying" || stage === "installing") return 100
+  if (isConnecting) return 0
+  if (typeof progress?.percent === "number" && Number.isFinite(progress.percent)) {
+    return Math.max(0, Math.min(100, progress.percent))
+  }
+  return null
+}
+
+export function UpdateProgressBar({ progress, isConnecting }: { progress: UpdateProgressEvent | null; isConnecting: boolean }) {
+  const progressPercent = resolveUpdateProgressPercent(progress, isConnecting)
+  return (
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={progressPercent ?? undefined}
+      className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]"
+    >
+      {progressPercent === null ? (
+        <div
+          data-testid="update-progress-fill"
+          data-indeterminate="true"
+          className="ai4j-progress-indeterminate h-full w-1/4 rounded-full bg-[var(--ai4j-accent)]/80"
+        />
+      ) : (
+        <div
+          data-testid="update-progress-fill"
+          className="h-full rounded-full bg-[var(--ai4j-accent)] transition-[width] duration-150"
+          style={{ width: `${progressPercent}%` }}
+        />
+      )}
+    </div>
+  )
+}
 
 export function UpdateAvailableModal() {
   const { t, i18n } = useTranslation()
@@ -108,9 +145,7 @@ export function UpdateAvailableModal() {
                     <button type="button" onClick={() => void openReleasePage()} className="shrink-0 text-[12px] font-medium text-[var(--ai4j-text-muted)] underline underline-offset-2 transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer">{t("updateModalWave3.openReleaseFallback")}</button>
                   )}
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">
-                  <div className={isConnecting ? "h-full w-1/3 animate-pulse rounded-full bg-[var(--ai4j-accent)]/75" : "h-full rounded-full bg-[var(--ai4j-accent)] transition-all duration-150"} style={isConnecting ? undefined : { width: `${progress?.percent ?? 12}%` }} />
-                </div>
+                <UpdateProgressBar progress={progress} isConnecting={isConnecting} />
               </div>
             )}
             {installOutcome && !installing && (

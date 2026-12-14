@@ -153,6 +153,25 @@ describe("Capabilities / Plugins Codex-Style Flat Layout", () => {
       expect(autoHtml).toContain("Nightly Regression")
       expect(autoHtml).toContain(FLAT_LIST_CLS)
       expect(autoHtml).toContain(ROW_ICON_CLS)
+      // Automation tab uses flat hairline chrome for NL planner and escalation/digest panel (zero stacked elevated cards)
+      expect(autoHtml).toContain('data-testid="schedule-nl-planner"')
+      expect(autoHtml).toContain('data-testid="cross-channel-escalation-panel"')
+      expect(autoHtml).not.toContain("rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4")
+
+      // Empty automation tab renders quiet single-line empty row without boxed EmptyStateCard or redundant patrol subtitle
+      const emptyAutoHtml = renderCapabilities({
+        initialTab: "automation",
+        harnessOverview: {
+          scopeKey: "ai4j-sdk",
+          schedules: [],
+          ambient: { enabled: false, quietNow: true, quietHours: { enabled: true, startHour: 23, endHour: 8 } },
+          agentBlueprints: [],
+          squadRuns: [],
+        } as never,
+      })
+      expect(emptyAutoHtml).toContain('data-testid="capabilities-empty-schedules"')
+      expect(emptyAutoHtml).not.toContain("py-10 text-center")
+      expect(emptyAutoHtml).not.toContain("bg-[var(--ai4j-surface-elevated)] p-4")
 
       const idHtml = renderCapabilities({ initialTab: "identities" })
       expect(idHtml).toContain('data-testid="capabilities-identities-panel"')

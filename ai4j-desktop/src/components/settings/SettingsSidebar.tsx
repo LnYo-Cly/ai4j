@@ -117,7 +117,7 @@ export function SettingsSidebar({
             className="inline-flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] font-medium text-[var(--ai4j-text-secondary)] transition-colors duration-150 hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
           >
             <ArrowLeft className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-            <span className="truncate">{t("harness.backToChat")}</span>
+            <span className="truncate">{t("settingsNav.backToApp")}</span>
           </button>
         </div>
       ) : (

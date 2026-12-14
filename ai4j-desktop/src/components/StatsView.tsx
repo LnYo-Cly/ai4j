@@ -1,13 +1,12 @@
 import {
-  CalendarDays, ChevronDown, Cpu, GitBranch,
-  Layers, Loader2, MessageSquare, Minimize2, RefreshCw, Wrench,
+  CalendarDays, ChevronDown,
+  Layers, Loader2, MessageSquare, RefreshCw, Wrench,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
-  DataTable, EmptyState, KvGrid, PageShell, SearchField, SectionCard, StatusPill,
+  DataTable, EmptyState, PageShell, SearchField, SectionCard, StatusPill,
 } from "@/components/control-plane/controlPlanePrimitives"
-import { Button } from "@/components/ui/button"
 import { HighlightText } from "@/components/ui/marker"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { cn, formatTokens } from "@/lib/utils"
@@ -160,18 +159,15 @@ export interface StatsViewProps {
 }
 
 export function StatsView(props: StatsViewProps) {
-  const { stats, model, sessions, activeSessionId, workspaceName, contextLimit, compacting, fetchHeatmap, onCompact, onOpenTrajectory, onResumeSession, onRefreshModelMeta } = props
+  const { stats, model, sessions, activeSessionId, workspaceName, contextLimit, fetchHeatmap, onResumeSession, onRefreshModelMeta } = props
   const { t } = useTranslation()
   const [showAllSessions, setShowAllSessions] = useState(false)
   const [sessionQuery, setSessionQuery] = useState("")
 
   const effectiveLimit = Math.max(1024, contextLimit || stats.contextLimit || 128000)
-  const ctxPct = Math.min(100, Math.round(((stats.contextTokens || 0) / effectiveLimit) * 100))
-  const cachePct = Math.min(100, Math.max(0, Math.round(stats.cacheHitPercent || 0)))
   const byKind = stats.byKind || {}
   const toolEntries = Object.entries(stats.toolBreakdown || {}).sort((a, b) => b[1] - a[1])
   const totalEntities = Math.max(1, KIND_META.reduce((sum, [k]) => sum + (byKind[k] || 0), 0))
-  const ctxTone = ctxPct >= 90 ? "rose" : ctxPct >= 75 ? "amber" : "blue"
 
   const { allCount, filteredSessions } = useMemo(() => {
     const active = [...(sessions ?? []).filter((s) => !s.archived)].sort((a, b) => {
@@ -200,30 +196,9 @@ export function StatsView(props: StatsViewProps) {
             {onRefreshModelMeta && <button type="button" onClick={onRefreshModelMeta} title={t("statsView.header.syncMetaTitle")} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><RefreshCw className="h-3 w-3" /><span>{t("statsView.header.syncMeta")}</span></button>}
           </p>
         </div>
-        {onOpenTrajectory && <Button variant="outline" size="sm" onClick={onOpenTrajectory}><GitBranch className="h-3.5 w-3.5" /><span>{t("statsView.header.viewTrajectory")}</span></Button>}
       </div>
 
       <TokenCalendarHeatmapCard fetchHeatmap={fetchHeatmap} />
-
-      <SectionCard
-        padded
-        className={ctxTone === "rose" ? "border-rose-300/90 dark:border-rose-900/70" : ctxTone === "amber" ? "border-amber-300/90 dark:border-amber-900/70" : undefined}
-        title={t("statsView.contextBar.title")}
-        icon={<Cpu className={cn("h-4 w-4", ctxTone === "rose" ? "text-rose-500" : ctxTone === "amber" ? "text-amber-500" : "text-blue-500")} />}
-        badge={<><StatusPill mono variant={ctxTone === "blue" ? "default" : ctxTone}>{formatTokens(stats.contextTokens)} / {compactLimit(effectiveLimit)}</StatusPill>{ctxPct >= 75 && <span className={cn("text-[12px] font-normal", ctxTone === "rose" ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400")}>{t(ctxPct >= 90 ? "statsView.contextBar.warnCritical" : "statsView.contextBar.warnHigh")}</span>}</>}
-        actions={onCompact && <Button variant={ctxPct >= 75 ? "primary" : "outline"} size="sm" disabled={compacting} onClick={onCompact}>{compacting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Minimize2 className="h-3.5 w-3.5" />}<span>{t(compacting ? "statsView.contextBar.compacting" : "statsView.contextBar.compact")}</span></Button>}
-      >
-        <div className="h-2 overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">
-          <div className={cn("h-full rounded-full transition-[width] duration-200", ctxTone === "rose" ? "bg-rose-500" : ctxTone === "amber" ? "bg-amber-500" : "bg-blue-500")} style={{ width: `${Math.max(ctxPct > 0 ? 2 : 0, ctxPct)}%` }} />
-        </div>
-      </SectionCard>
-
-      <KvGrid items={[
-        { key: "turns-steps", label: t("statsView.cards.turnsStepsLabel"), value: t("statsView.cards.turnsStepsValue", { turns: stats.turns, steps: stats.steps }), hint: t("statsView.cards.turnsStepsSub", { toolCalls: stats.toolCalls, errors: stats.errorCount }) },
-        { key: "total-tokens", label: t("statsView.cards.totalTokensLabel"), value: formatTokens(stats.totalTokens), hint: stats.tokensPerSec ? t("statsView.cards.totalTokensSubRate", { rate: stats.tokensPerSec.toFixed(0) }) : t("statsView.cards.totalTokensSubPending") },
-        { key: "prefix-cache", label: t("statsView.cards.prefixCacheLabel"), value: `${cachePct}%`, hint: t("statsView.cards.prefixCacheSub") },
-        { key: "context-usage", label: t("statsView.cards.contextUsageLabel"), value: formatTokens(stats.contextTokens), hint: `${formatTokens(stats.contextTokens)} / ${compactLimit(effectiveLimit)}` },
-      ]} />
 
       {allCount > 0 && (
         <SectionCard

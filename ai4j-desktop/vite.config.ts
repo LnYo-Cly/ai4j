@@ -456,19 +456,24 @@ export class LiveTokenizer { constructor() { throw new Error("Highlights backend
   }
 }
 
+function normalizeComparablePath(id: string): string {
+  const clean = id.split("?")[0].replace(/\\/g, "/")
+  return process.platform === "win32" ? clean.toLowerCase() : clean
+}
+
 /**
  * Removes eager `katex.min.css` import from `src/styles.css` during Vite dev/build so KaTeX CSS
  * is emitted as a lazy chunk loaded by `MarkdownRenderer.tsx` only when math delimiters appear,
  * and drops legacy `.woff`/`.ttf` font fallbacks where `.woff2` is already declared (ES2022 WebViews).
  */
 function ai4jKatexCssDietPlugin(): Plugin {
-  const stylesPath = resolve(HERE, "src/styles.css").replace(/\\/g, "/")
+  const stylesKey = normalizeComparablePath(resolve(HERE, "src/styles.css"))
   return {
     name: "ai4j-katex-css-diet",
     enforce: "pre",
     transform(code, id) {
-      const normalized = id.split("?")[0].replace(/\\/g, "/")
-      if (normalized === stylesPath) {
+      const normalized = normalizeComparablePath(id)
+      if (normalized === stylesKey) {
         const next = code.replace(/^\s*@import\s+["']katex\/dist\/katex\.min\.css["'];?\s*$/m, "")
         return next === code ? null : { code: next, map: null }
       }
@@ -491,6 +496,8 @@ function ai4jKatexCssDietPlugin(): Plugin {
 function ai4jLocaleSplitPlugin(): Plugin {
   const zhPath = resolve(HERE, "src/i18n/zhLocaleBundle.ts").replace(/\\/g, "/")
   const enPath = resolve(HERE, "src/i18n/enLocaleBundle.ts").replace(/\\/g, "/")
+  const zhKey = normalizeComparablePath(zhPath)
+  const enKey = normalizeComparablePath(enPath)
   const tsconfigPath = resolve(HERE, "tsconfig.json")
 
   async function evaluateLocaleBundle(entryPath: string, exportName: string): Promise<string> {
@@ -519,9 +526,9 @@ function ai4jLocaleSplitPlugin(): Plugin {
     apply: "build",
     enforce: "pre",
     async load(id) {
-      const normalized = id.split("?")[0].replace(/\\/g, "/")
-      if (normalized === zhPath) return evaluateLocaleBundle(zhPath, "zhLocaleBundle")
-      if (normalized === enPath) return evaluateLocaleBundle(enPath, "enLocaleBundle")
+      const normalized = normalizeComparablePath(id)
+      if (normalized === zhKey) return evaluateLocaleBundle(zhPath, "zhLocaleBundle")
+      if (normalized === enKey) return evaluateLocaleBundle(enPath, "enLocaleBundle")
       return null
     },
   }

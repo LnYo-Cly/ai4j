@@ -35,6 +35,7 @@ export interface CrossChannelEscalationPanelProps {
   onOpenDeepLink?: (deepLink: string) => void
   onLifecycleApplied?: (result: ScheduleLifecycleResult) => Promise<void> | void
   onToast?: (message: string) => void
+  variant?: "card" | "flat"
   className?: string
 }
 
@@ -67,8 +68,10 @@ export function CrossChannelEscalationPanel({
   onOpenDeepLink,
   onLifecycleApplied,
   onToast,
+  variant = "card",
   className,
 }: CrossChannelEscalationPanelProps) {
+  const flat = variant === "flat"
   const { t, i18n } = useTranslation()
   const isEn = i18n.language?.startsWith("en")
   const colon = isEn ? ": " : "："
@@ -204,32 +207,74 @@ export function CrossChannelEscalationPanel({
     }
   }
 
+  const renderDigestEntries = (entries: DailyDigestEntry[]) => (
+    <div className={flat ? "divide-y divide-[var(--ai4j-border-subtle)]" : "flex flex-col gap-2"}>
+      {entries.map((entry) => (
+        <div
+          key={entry.dedupeKey}
+          data-testid={`digest-entry-${entry.entityId}`}
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2 text-xs",
+            flat ? "py-2 first:pt-0 last:pb-0" : "rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-surface-elevated)] px-3 py-2",
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-[var(--ai4j-text-primary)]">{entry.title}</span>
+              <Badge variant={entry.category === "ANOMALY" ? "amber" : "blue"}>{t(DIGEST_CATEGORY_KEY[entry.category] ?? "harness.system.digestCatAnomaly")}</Badge>
+              {entry.occurrenceCount > 1 && <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">{entry.occurrenceCount} {t("harness.system.dailyDigestOccurrences")}</span>}
+            </div>
+            {entry.latestSummary && <div className="mt-0.5 truncate text-[var(--ai4j-text-secondary)]">{entry.latestSummary}</div>}
+          </div>
+          <Button type="button" variant="outline" size="sm" data-testid={`digest-deeplink-${entry.entityId}`} onClick={() => onOpenDeepLink ? onOpenDeepLink(entry.deepLink) : onToast?.(`${t("harness.system.deepLinkOpenedToast")}${colon}${entry.deepLink}`)}>
+            <ExternalLink className="h-3 w-3" /><span>{t("harness.system.dailyDigestDeepLink")}</span>
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+
   return (
     <section
       data-testid="cross-channel-escalation-panel"
       className={cn(
-        "flex flex-col gap-4 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4",
+        flat
+          ? "flex flex-col pt-1"
+          : "flex flex-col gap-4 rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
-        <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
-          <Bell className="h-4 w-4 text-[var(--ai4j-text-muted)]" />
+      <div className={cn("flex flex-wrap items-center justify-between gap-2", flat ? "pb-2" : "border-b border-[var(--ai4j-border-subtle)] pb-3")}>
+        <div className={cn("flex items-center gap-2", flat ? "text-xs font-medium text-[var(--ai4j-text-muted)]" : "text-[14px] font-semibold text-[var(--ai4j-text-primary)]")}>
+          <Bell className={cn(flat ? "h-3.5 w-3.5" : "h-4 w-4", "text-[var(--ai4j-text-muted)]")} />
           <span>{t("harness.system.crossChannelTitle")}</span>
         </div>
-        <div
-          data-testid="cross-channel-quiet-hours"
-          className="inline-flex items-center gap-1.5 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)]"
-        >
-          <Moon className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
-          <span>{t(effectiveQuiet ? "harness.system.quietHoursActive" : "harness.system.quietHoursInactive")}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-testid="cross-channel-quiet-hours"
+            className={cn(
+              "inline-flex items-center gap-1.5 text-xs",
+              flat
+                ? "text-[var(--ai4j-text-dim)]"
+                : "rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-secondary)]",
+            )}
+          >
+            <Moon className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
+            <span>{t(effectiveQuiet ? "harness.system.quietHoursActive" : "harness.system.quietHoursInactive")}</span>
+          </div>
+          {flat && (
+            <Button type="button" variant="ghost" size="sm" data-testid="daily-digest-refresh-btn" disabled={refreshingDigest} onClick={() => void handleRefreshDigest()}>
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshingDigest && "animate-spin")} />
+              <span>{digest?.dateKey || t("harness.system.dailyDigestRefresh")}</span>
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Pending / Resolved Cross-Channel Escalations */}
-      <div className="flex flex-col gap-2.5">
+      <div className={cn(flat ? "divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]" : "flex flex-col gap-2.5")}>
         {escalations.length === 0 ? (
-          <div className="rounded-[var(--ai4j-radius-md)] bg-[var(--ai4j-surface-1)] px-3.5 py-4 text-center text-[12px] text-[var(--ai4j-text-muted)]">
+          <div className={cn(flat ? "px-3 py-3 text-xs text-[var(--ai4j-text-muted)]" : "rounded-[var(--ai4j-radius-md)] bg-[var(--ai4j-surface-1)] px-3.5 py-4 text-center text-xs text-[var(--ai4j-text-muted)]")}>
             {t("harness.system.escalationEmpty")}
           </div>
         ) : (
@@ -249,7 +294,12 @@ export function CrossChannelEscalationPanel({
               <div
                 key={esc.escalationId}
                 data-testid={`escalation-card-${esc.escalationId}`}
-                className="flex flex-col gap-2.5 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3.5"
+                className={cn(
+                  "flex flex-col gap-2.5",
+                  flat
+                    ? "px-3 py-3"
+                    : "rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3.5",
+                )}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -265,14 +315,14 @@ export function CrossChannelEscalationPanel({
                     </Badge>
                     <span
                       data-testid={`escalation-version-${esc.escalationId}`}
-                      className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]"
+                      className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs tabular-nums text-[var(--ai4j-text-muted)]"
                     >
                       {t("harness.system.escalationVersionPrefix")} v{esc.version}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {esc.activeChannels.map((ch) => (
-                      <Badge key={ch} variant="outline" className="text-[12px]">
+                      <Badge key={ch} variant="outline" className="text-xs">
                         {formatChannel(ch)}
                       </Badge>
                     ))}
@@ -280,14 +330,14 @@ export function CrossChannelEscalationPanel({
                 </div>
 
                 {esc.summary && (
-                  <p className="text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{esc.summary}</p>
+                  <p className="text-xs leading-relaxed text-[var(--ai4j-text-secondary)]">{esc.summary}</p>
                 )}
 
                 {invalidationBanner && (
                   <div
                     data-testid="escalation-stale-banner"
                     role="status"
-                    className="flex items-center gap-2 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-warning)]"
+                    className="flex items-center gap-2 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] px-3 py-2 text-xs text-[var(--ai4j-warning)]"
                   >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>{invalidationBanner}</span>
@@ -295,7 +345,7 @@ export function CrossChannelEscalationPanel({
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <div className="flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
+                  <div className="flex items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
                     <ShieldCheck className="h-3.5 w-3.5" />
                     <span>{formatScope(esc.overrideScope)}</span>
                   </div>
@@ -313,9 +363,33 @@ export function CrossChannelEscalationPanel({
             )
           })
         )}
+
+        {flat && (
+          <div data-testid="daily-digest-section" className="px-3 py-3">
+            {!digest || digest.entries.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-[var(--ai4j-text-secondary)]">{t("harness.system.dailyDigestTitle")}</span>
+                <span className="text-[var(--ai4j-text-muted)]">{t("harness.system.dailyDigestEmpty")}</span>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--ai4j-text-secondary)]">
+                  <span>{t("harness.system.dailyDigestTitle")}</span>
+                  {digest.silentRoutinePassCount > 0 && (
+                    <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">
+                      {digest.silentRoutinePassCount} {t("harness.system.dailyDigestSilentPasses")}
+                    </span>
+                  )}
+                </div>
+                {renderDigestEntries(digest.entries)}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Deduplicated Daily Digest */}
+      {/* Deduplicated Daily Digest (card variant) */}
+      {!flat && (
       <div
         data-testid="daily-digest-section"
         className="flex flex-col gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3.5"
@@ -324,7 +398,7 @@ export function CrossChannelEscalationPanel({
           <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--ai4j-text-primary)]">
             <span>{t("harness.system.dailyDigestTitle")}</span>
             {digest && digest.silentRoutinePassCount > 0 && (
-              <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
+              <span className="font-mono text-xs tabular-nums text-[var(--ai4j-text-muted)]">
                 {digest.silentRoutinePassCount} {t("harness.system.dailyDigestSilentPasses")}
               </span>
             )}
@@ -335,35 +409,20 @@ export function CrossChannelEscalationPanel({
           </Button>
         </div>
         {!digest || digest.entries.length === 0 ? (
-          <div className="text-[12px] text-[var(--ai4j-text-muted)]">{t("harness.system.dailyDigestEmpty")}</div>
+          <div className="text-xs text-[var(--ai4j-text-muted)]">{t("harness.system.dailyDigestEmpty")}</div>
         ) : (
-          <div className="flex flex-col gap-2">
-            {digest.entries.map((entry) => (
-              <div key={entry.dedupeKey} data-testid={`digest-entry-${entry.entityId}`} className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-sm)] bg-[var(--ai4j-surface-elevated)] px-3 py-2 text-[12px]">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-[var(--ai4j-text-primary)]">{entry.title}</span>
-                    <Badge variant={entry.category === "ANOMALY" ? "amber" : "blue"}>{t(DIGEST_CATEGORY_KEY[entry.category] ?? "harness.system.digestCatAnomaly")}</Badge>
-                    {entry.occurrenceCount > 1 && <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">{entry.occurrenceCount} {t("harness.system.dailyDigestOccurrences")}</span>}
-                  </div>
-                  {entry.latestSummary && <div className="mt-0.5 truncate text-[var(--ai4j-text-secondary)]">{entry.latestSummary}</div>}
-                </div>
-                <Button type="button" variant="outline" size="sm" data-testid={`digest-deeplink-${entry.entityId}`} onClick={() => onOpenDeepLink ? onOpenDeepLink(entry.deepLink) : onToast?.(`${t("harness.system.deepLinkOpenedToast")}${colon}${entry.deepLink}`)}>
-                  <ExternalLink className="h-3 w-3" /><span>{t("harness.system.dailyDigestDeepLink")}</span>
-                </Button>
-              </div>
-            ))}
-          </div>
+          renderDigestEntries(digest.entries)
         )}
       </div>
+      )}
 
       {/* Destructive / Lifecycle Management Trigger Row */}
       {schedules.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className={cn("flex flex-col gap-2", flat && "border-t border-[var(--ai4j-border-subtle)] px-3 pt-3")}>
           {lifecycleBanner && (
             <div
               data-testid="schedule-lifecycle-result"
-              className="rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-text-secondary)]"
+              className="rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-xs text-[var(--ai4j-text-secondary)]"
             >
               {lifecycleBanner}
             </div>
