@@ -39,7 +39,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({ open
       ? (form.busy ? "createWorkspace.cta.creatingSsh" : "createWorkspace.cta.createSsh")
       : CTA_KEYS[form.projectSource][form.busy ? 1 : 0],
   )
-  const localNeedsSelection = form.primaryMode === "project" && form.projectSource === "local" && form.nativeFolderPickerAvailable && !form.useManualBrowser && !form.pathInput.trim()
+  const localNeedsSelection = form.primaryMode === "project" && form.projectSource === "local" && form.nativeFolderPickerAvailable && !form.useManualBrowser && !(form.pathInput ?? "").trim()
 
   const sourceCards: ReadonlyArray<[ProjectSource, string, string, typeof FolderOpen, string]> = [
     ["local", t("createWorkspace.sources.localLabel"), t(form.nativeFolderPickerAvailable ? "createWorkspace.sources.localDescNative" : "createWorkspace.sources.localDescBrowser"), FolderOpen, "text-[var(--ai4j-accent)]"],

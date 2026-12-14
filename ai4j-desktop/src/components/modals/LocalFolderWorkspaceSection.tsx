@@ -33,7 +33,7 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
   newFolderName, onNewFolderNameChange, onLoadDirectory, onCreateLocalFolder,
 }) => {
   const { t } = useTranslation()
-  const trimmedPath = pathInput.trim()
+  const trimmedPath = (pathInput ?? "").trim()
   const inferredName = inferFolderDisplayName(trimmedPath)
   const isCurrentActive = Boolean(currentWorkspace && trimmedPath && trimmedPath === currentWorkspace)
   const renderFolderList = (primaryPath: string) => (
@@ -153,7 +153,7 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
         <div className="overflow-y-auto bg-[var(--ai4j-surface-0)] p-2">
           {browseLoading ? (
             <div className="flex h-full items-center justify-center text-[12px] text-[var(--ai4j-text-dim)]"><Loader2 className="mr-1.5 h-4 w-4 animate-spin" />{t("createWorkspace.local.loadingDir", "读取目录中...")}</div>
-          ) : (browseData?.directories.length ?? 0) === 0 ? (
+          ) : (browseData?.directories?.length ?? 0) === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-[12px] text-[var(--ai4j-text-dim)]">
               <FolderOpen className="mb-1.5 h-5 w-5 opacity-60" /><span>{t("createWorkspace.local.noSubfolders", "当前目录下无子文件夹")}</span>
               <span className="mt-0.5 text-[12px]">{t("createWorkspace.local.noSubfoldersHint", "可直接点击右下角按钮打开当前目录")}</span>

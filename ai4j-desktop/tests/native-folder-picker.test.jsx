@@ -1,11 +1,29 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, mock, test } from "bun:test"
+import React, { act } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+
+mock.module("@radix-ui/react-use-layout-effect", () => ({
+  useLayoutEffect: React.useEffect,
+}))
+
+import { CreateWorkspaceModal } from "../src/components/CreateWorkspaceModal"
 import { LocalFolderWorkspaceSection } from "../src/components/modals/LocalFolderWorkspaceSection"
+import { useCreateWorkspaceForm } from "../src/components/modals/useCreateWorkspaceForm"
 import {
   canUseNativeFolderPicker,
   inferFolderDisplayName,
   pickNativeFolder,
 } from "../src/lib/nativeDialog"
+import { installTestDom } from "./helpers/minimalDom"
+
+const domCleanups = []
+
+afterEach(async () => {
+  while (domCleanups.length > 0) {
+    const fn = domCleanups.pop()
+    await fn?.()
+  }
+})
 
 function makeTauriWindow(invokeImpl) {
   return {
@@ -140,4 +158,92 @@ test("LocalFolderWorkspaceSection supports manual toggle in Tauri and automatic 
   expect(webFallbackHtml).toContain("快捷位置")
   expect(webFallbackHtml).not.toContain("返回原生选择")
   expect(webFallbackHtml).not.toContain("调用系统选择...")
+})
+
+test("useCreateWorkspaceForm and CreateWorkspaceModal tolerate missing currentPath and identityFiles from daemon", async () => {
+  let browseCalls = 0
+  let sshPresetCalls = 0
+  const fallbackClient = {
+    getTarget: () => ({ isLocal: true }),
+    browseDirectory: async () => {
+      browseCalls += 1
+      return {}
+    },
+    getSshPresets: async () => {
+      sshPresetCalls += 1
+      return {}
+    },
+    addWorkspace: async () => ({ workspace: { path: "/tmp/ws" }, workspaces: [] }),
+  }
+
+  let latestForm = null
+  function HookProbe({ open }) {
+    latestForm = useCreateWorkspaceForm({
+      open,
+      client: fallbackClient,
+      onClose: noop,
+      onCreated: noop,
+    })
+    return React.createElement("div", { "data-testid": "hook-probe" }, latestForm.pathInput)
+  }
+
+  const dom = installTestDom(domCleanups)
+  await act(async () => {
+    dom.root.render(React.createElement(HookProbe, { open: true }))
+  })
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  expect(browseCalls).toBe(1)
+  expect(sshPresetCalls).toBe(1)
+  expect(latestForm).not.toBeNull()
+  expect(latestForm.pathInput).toBe("")
+  expect(latestForm.sshProps.sshIdentityFile).toBe("")
+
+  // Preserves user-entered pathInput if a subsequent browseDirectory omits currentPath
+  await act(async () => {
+    latestForm.localProps.onPathInputChange("/ws/custom")
+  })
+  await act(async () => {
+    latestForm.localProps.onLoadDirectory("/ws/custom")
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  expect(latestForm.pathInput).toBe("/ws/custom")
+
+  // Guarded submit on empty path reports a validation error instead of throwing
+  await act(async () => {
+    latestForm.localProps.onPathInputChange("")
+  })
+  await act(async () => {
+    latestForm.handlePrimarySubmit()
+    await Promise.resolve()
+  })
+  expect(latestForm.error).toBeTruthy()
+
+  // Full CreateWorkspaceModal mounts and survives async partial daemon responses without throwing
+  const modalBrowseBefore = browseCalls
+  const modalSshBefore = sshPresetCalls
+  await act(async () => {
+    dom.root.render(
+      React.createElement(CreateWorkspaceModal, {
+        open: true,
+        client: fallbackClient,
+        onClose: noop,
+        onCreated: noop,
+      }),
+    )
+  })
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+
+  expect(browseCalls).toBe(modalBrowseBefore + 1)
+  expect(sshPresetCalls).toBe(modalSshBefore + 1)
+  expect(dom.doc.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(dom.doc.body.textContent).toContain("快捷位置")
+  expect(dom.doc.body.textContent).toContain("当前目录下无子文件夹")
 })

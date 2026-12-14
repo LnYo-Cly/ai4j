@@ -51,8 +51,8 @@ export function useCreateWorkspaceForm({ open, client, currentWorkspace, onClose
     setError(null)
     try {
       const data = await client.browseDirectory(targetPath)
-      setBrowse({ data, loading: false })
-      setLocal((prev) => ({ ...prev, pathInput: data.currentPath }))
+      setBrowse({ data: data ?? null, loading: false })
+      setLocal((prev) => ({ ...prev, pathInput: typeof data?.currentPath === "string" ? data.currentPath : prev.pathInput }))
     } catch (e) {
       setBrowse((p) => ({ ...p, loading: false }))
       setError(e instanceof Error ? e.message : t("createWorkspace.errors.loadDirFailed"))
@@ -67,8 +67,8 @@ export function useCreateWorkspaceForm({ open, client, currentWorkspace, onClose
     setSshNet((p) => ({ ...p, result: null }))
     if (!nativeFolderPickerAvailable) void loadDirectory()
     void client.getSshPresets().then((presets) => {
-      setSshNet((p) => ({ ...p, presets }))
-      if (presets.identityFiles.length > 0) setSsh((p) => (p.identityFile ? p : { ...p, identityFile: presets.identityFiles[0] }))
+      setSshNet((p) => ({ ...p, presets: presets ?? null }))
+      if (Array.isArray(presets?.identityFiles) && presets.identityFiles.length > 0) setSsh((p) => (p.identityFile ? p : { ...p, identityFile: presets.identityFiles[0] }))
     }).catch(() => {})
   }, [open, client, loadDirectory, nativeFolderPickerAvailable])
 
@@ -93,16 +93,16 @@ export function useCreateWorkspaceForm({ open, client, currentWorkspace, onClose
     setPickingNative(true)
     setError(null)
     try {
-      const picked = await pickNativeFolder({ defaultPath: local.pathInput.trim() || currentWorkspace, title: t(titleKey) })
+      const picked = await pickNativeFolder({ defaultPath: (local.pathInput ?? "").trim() || currentWorkspace, title: t(titleKey) })
       if (picked) onPicked(picked)
     } catch (e) { setError(e instanceof Error ? e.message : t("createWorkspace.errors.openPickerFailed")) } finally { setPickingNative(false) }
   }
-  const currentPrimary = local.pathInput.trim() || browse.data?.currentPath || ""
+  const currentPrimary = (local.pathInput ?? "").trim() || browse.data?.currentPath || ""
   const applyFolders = (next: { primaryPath: string; additionalFolders: WorkspaceFolderItem[] } | null) => {
     if (next) setLocal((p) => ({ ...p, pathInput: next.primaryPath, additionalFolders: next.additionalFolders }))
   }
   const handleSubmitLocal = async () => {
-    const target = local.pathInput.trim() || (!nativeFolderPickerAvailable || local.useManualBrowser ? browse.data?.currentPath || "" : "")
+    const target = (local.pathInput ?? "").trim() || (!nativeFolderPickerAvailable || local.useManualBrowser ? browse.data?.currentPath || "" : "")
     if (!target) return setError(t("createWorkspace.errors.localPathRequired"))
     await runBusy("createWorkspace.errors.addLocalFailed", async () => {
       finish(await client.addWorkspace(target, local.displayName.trim() || undefined, local.additionalFolders), target)
@@ -167,7 +167,7 @@ export function useCreateWorkspaceForm({ open, client, currentWorkspace, onClose
   }
 
   const addFolder = (raw: string) => setLocal((p) => {
-    const primary = p.pathInput.trim() || browse.data?.currentPath || ""
+    const primary = (p.pathInput ?? "").trim() || browse.data?.currentPath || ""
     return primary ? { ...p, additionalFolders: addAdditionalFolder(primary, p.additionalFolders, raw, false) } : { ...p, pathInput: raw }
   })
   const [setL, setG, setC, setU, setS] = [bindField(setLocal), bindField(setGit), bindField(setCloud), bindField(setUpload), bindField(setSsh)]
@@ -179,7 +179,7 @@ export function useCreateWorkspaceForm({ open, client, currentWorkspace, onClose
     onToggleManualBrowser: (useManualBrowser) => {
       setLocal((p) => ({ ...p, useManualBrowser }))
       setError(null)
-      if (useManualBrowser) void loadDirectory(local.pathInput.trim() || undefined)
+      if (useManualBrowser) void loadDirectory((local.pathInput ?? "").trim() || undefined)
     },
     onPickNativeAddFolder: () => void runNativePick("createWorkspace.local.addFolderDialogTitle", addFolder),
     onAddManualFolderPath: addFolder,
