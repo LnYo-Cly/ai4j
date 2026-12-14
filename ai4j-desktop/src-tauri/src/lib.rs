@@ -1532,16 +1532,32 @@ async fn save_download_url(
         return Ok(None);
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|err| format!("Failed to initialize download client: {}", err))?;
+    let proxy_policy = proxy_config::resolve_update_proxy_policy();
+    let client_builder = reqwest::Client::builder().timeout(Duration::from_secs(60));
+    let client = proxy_config::apply_to_reqwest_builder_for_url(
+        client_builder,
+        &proxy_policy,
+        &trimmed_url,
+    )?
+    .build()
+    .map_err(|err| {
+        format!(
+            "Failed to initialize download client: {}",
+            updater::format_reqwest_error(&err)
+        )
+    })?;
 
     let response = client
         .get(&trimmed_url)
         .send()
         .await
-        .map_err(|err| format!("Failed to fetch '{}': {}", trimmed_url, err))?;
+        .map_err(|err| {
+            format!(
+                "Failed to fetch '{}': {}",
+                trimmed_url,
+                updater::format_reqwest_error(&err)
+            )
+        })?;
 
     if !response.status().is_success() {
         return Err(format!(
@@ -1550,10 +1566,12 @@ async fn save_download_url(
         ));
     }
 
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|err| format!("Failed to read download body: {}", err))?;
+    let bytes = response.bytes().await.map_err(|err| {
+        format!(
+            "Failed to read download body: {}",
+            updater::format_reqwest_error(&err)
+        )
+    })?;
 
     std::fs::write(&target_path, &bytes)
         .map_err(|err| format!("Failed to write '{}': {}", target_path.display(), err))?;

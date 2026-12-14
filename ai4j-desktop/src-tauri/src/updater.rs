@@ -231,6 +231,58 @@ pub fn get_app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+pub(crate) fn format_reqwest_error(err: &reqwest::Error) -> String {
+    let mut hints: Vec<&'static str> = Vec::new();
+    if err.is_timeout() {
+        hints.push("timeout");
+    } else if err.is_connect() {
+        hints.push("connect");
+    }
+    let base = format_error_chain(err);
+    if hints.is_empty() {
+        base
+    } else {
+        let base_lower = base.to_ascii_lowercase();
+        let missing_hints: Vec<&str> = hints
+            .into_iter()
+            .filter(|h| !base_lower.contains(h))
+            .collect();
+        if missing_hints.is_empty() {
+            base
+        } else {
+            format!("{} [{}]", base, missing_hints.join(", "))
+        }
+    }
+}
+
+fn format_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let primary = err.to_string().trim().to_string();
+    let mut causes: Vec<String> = Vec::new();
+    let mut current = err.source();
+    let mut depth = 0usize;
+    while let Some(source) = current {
+        if depth >= 8 {
+            break;
+        }
+        depth += 1;
+        let msg = source.to_string().trim().to_string();
+        if !msg.is_empty()
+            && !primary.contains(&msg)
+            && !causes
+                .iter()
+                .any(|existing| existing == &msg || existing.contains(&msg))
+        {
+            causes.push(msg);
+        }
+        current = source.source();
+    }
+    if causes.is_empty() {
+        primary
+    } else {
+        format!("{} (cause: {})", primary, causes.join(" -> "))
+    }
+}
+
 #[tauri::command]
 pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let current_version = app.package_info().version.to_string();
@@ -242,14 +294,14 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         .user_agent(user_agent);
     let client = proxy_config::apply_to_reqwest_builder(builder, &proxy_policy)?
         .build()
-        .map_err(|err| format!("Failed to initialize HTTP client: {}", err))?;
+        .map_err(|err| format!("Failed to initialize HTTP client: {}", format_reqwest_error(&err)))?;
 
     let response = client
         .get(GITHUB_RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|err| format!("Failed to reach GitHub Releases: {}", err))?;
+        .map_err(|err| format!("Failed to reach GitHub Releases: {}", format_reqwest_error(&err)))?;
 
     if !response.status().is_success() {
         return Err(format!(
@@ -261,7 +313,12 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
     let releases: Vec<GithubRelease> = response
         .json()
         .await
-        .map_err(|err| format!("Failed to parse GitHub Releases payload: {}", err))?;
+        .map_err(|err| {
+            format!(
+                "Failed to parse GitHub Releases payload: {}",
+                format_reqwest_error(&err)
+            )
+        })?;
 
     let mut result = build_update_check_result(&current_version, releases);
     result.seamless_updater_ready = is_native_updater_configured(&app);
@@ -375,12 +432,15 @@ async fn try_native_tauri_updater(
         UpdateProxyPolicy::Direct => {
             builder = builder.no_proxy();
         }
-        UpdateProxyPolicy::Custom(raw_url) => {
-            if let Ok(parsed) = tauri::Url::parse(raw_url) {
-                builder = builder.proxy(parsed);
+        UpdateProxyPolicy::Custom(_) | UpdateProxyPolicy::SystemAuto => {
+            if let Some(effective_proxy) =
+                proxy_config::resolve_effective_proxy_url(proxy_policy, "https://github.com")
+            {
+                if let Ok(parsed) = tauri::Url::parse(&effective_proxy) {
+                    builder = builder.proxy(parsed);
+                }
             }
         }
-        UpdateProxyPolicy::SystemAuto => {}
     }
 
     let updater = match builder.build() {
@@ -618,7 +678,12 @@ async fn run_download_and_install_update(
         .user_agent(&user_agent);
     let client = proxy_config::apply_to_reqwest_builder(client_builder, &proxy_policy)?
         .build()
-        .map_err(|err| format!("Failed to initialize download HTTP client: {}", err))?;
+        .map_err(|err| {
+            format!(
+                "Failed to initialize download HTTP client: {}",
+                format_reqwest_error(&err)
+            )
+        })?;
 
     emit_progress(&app, "downloading", 0, None, Some(0), None);
 
@@ -626,7 +691,12 @@ async fn run_download_and_install_update(
         .get(trimmed_url)
         .send()
         .await
-        .map_err(|err| format!("Failed to download update package: {}", err))?;
+        .map_err(|err| {
+            format!(
+                "Failed to download update package: {}",
+                format_reqwest_error(&err)
+            )
+        })?;
 
     if cancel_flag.load(AtomicOrdering::SeqCst) {
         cleanup_temp_file(&part_path_slot);
@@ -688,7 +758,7 @@ async fn run_download_and_install_update(
             Err(err) => {
                 drop(file);
                 cleanup_temp_file(&part_path_slot);
-                return Err(format!("Download interrupted: {}", err));
+                return Err(format!("Download interrupted: {}", format_reqwest_error(&err)));
             }
         }
     }
@@ -725,11 +795,19 @@ async fn run_download_and_install_update(
             .user_agent(&user_agent);
         let sums_client = proxy_config::apply_to_reqwest_builder(sums_builder, &proxy_policy)?
             .build()
-            .map_err(|err| format!("Failed to initialize checksum HTTP client: {}", err))?;
+            .map_err(|err| {
+                format!(
+                    "Failed to initialize checksum HTTP client: {}",
+                    format_reqwest_error(&err)
+                )
+            })?;
 
         let sums_resp = sums_client.get(&sums_url).send().await.map_err(|err| {
             cleanup_temp_file(&part_path_slot);
-            format!("Failed to download SHA256SUMS.txt for verification: {}", err)
+            format!(
+                "Failed to download SHA256SUMS.txt for verification: {}",
+                format_reqwest_error(&err)
+            )
         })?;
 
         if cancel_flag.load(AtomicOrdering::SeqCst) {
@@ -747,7 +825,7 @@ async fn run_download_and_install_update(
 
         let sums_text = sums_resp.text().await.map_err(|err| {
             cleanup_temp_file(&part_path_slot);
-            format!("Failed to read SHA256SUMS.txt: {}", err)
+            format!("Failed to read SHA256SUMS.txt: {}", format_reqwest_error(&err))
         })?;
 
         let expected_sha256 =
@@ -1385,5 +1463,88 @@ mod tests {
         cleanup_temp_file(&slot);
         assert!(!temp_part.exists());
         assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn format_error_chain_appends_deduped_nested_sources() {
+        #[derive(Debug)]
+        struct LeafError(&'static str);
+        impl std::fmt::Display for LeafError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0)
+            }
+        }
+        impl std::error::Error for LeafError {}
+
+        #[derive(Debug)]
+        struct WrapError {
+            msg: &'static str,
+            source: Box<dyn std::error::Error + 'static>,
+        }
+        impl std::fmt::Display for WrapError {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.msg)
+            }
+        }
+        impl std::error::Error for WrapError {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(self.source.as_ref())
+            }
+        }
+
+        let err = WrapError {
+            msg: "error sending request for url (https://api.github.com/releases)",
+            source: Box::new(WrapError {
+                msg: "client error (Connect)",
+                source: Box::new(WrapError {
+                    msg: "client error (Connect)",
+                    source: Box::new(LeafError("tcp connect error: connection refused")),
+                }),
+            }),
+        };
+
+        let formatted = format_error_chain(&err);
+        assert_eq!(
+            formatted,
+            "error sending request for url (https://api.github.com/releases) (cause: client error (Connect) -> tcp connect error: connection refused)"
+        );
+
+        let leaf = LeafError("plain leaf failure");
+        assert_eq!(format_error_chain(&leaf), "plain leaf failure");
+    }
+
+    #[test]
+    fn format_reqwest_error_includes_underlying_cause_details() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .expect("build client");
+
+        let url = format!("http://127.0.0.1:{}/releases", port);
+        let err = tauri::async_runtime::block_on(async {
+            client
+                .get(&url)
+                .send()
+                .await
+                .expect_err("request to closed port must fail")
+        });
+
+        let raw = err.to_string();
+        let formatted = format_reqwest_error(&err);
+        assert!(
+            formatted.contains(&raw),
+            "expected formatted error to preserve primary message: {}",
+            formatted
+        );
+        assert!(
+            formatted.contains("(cause:") && formatted.len() > raw.len(),
+            "expected formatted reqwest error to append root cause chain: {}",
+            formatted
+        );
     }
 }
