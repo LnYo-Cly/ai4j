@@ -1,6 +1,6 @@
 import {
-  AlertCircle, Archive, Brain, CheckCircle2, ChevronDown, ChevronRight, FileText,
-  GitBranch, GitMerge, HelpCircle, Layers, Loader2, Network, RefreshCw, ShieldAlert, ShieldCheck, XCircle,
+  AlertCircle, Brain, CheckCircle2, ChevronDown, ChevronRight, FileText,
+  GitBranch, GitMerge, HelpCircle, Layers, Loader2, MoreHorizontal, Network, RefreshCw, ShieldAlert, ShieldCheck, XCircle,
 } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -14,6 +14,13 @@ import {
   type WorkViewModel,
 } from "@/api/nativeHaClient"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import type { DeliverableItem, HarnessBlockerExplanation, HarnessOverview, HarnessTask } from "@/types"
 
@@ -54,6 +61,22 @@ function deriveTaskFacets(task: HarnessTask, projected?: TaskViewModel | null): 
   }
 }
 
+function statusPillTone(status?: string | null): string {
+  const s = (status || "").toUpperCase()
+  if (s === "DONE" || s === "COMPLETED") return "bg-[var(--ai4j-success-soft)] text-[var(--ai4j-success)]"
+  if (s === "BLOCKED" || s === "FAILED") return "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]"
+  if (s === "ACTIVE" || s === "IN_PROGRESS" || s === "IN_REVIEW") return "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent-text)]"
+  return "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-muted)]"
+}
+
+function statusDotTone(status?: string | null): string {
+  const s = (status || "").toUpperCase()
+  if (s === "DONE" || s === "COMPLETED") return "bg-[var(--ai4j-success-solid)]"
+  if (s === "BLOCKED" || s === "FAILED") return "bg-[var(--ai4j-danger-solid)]"
+  if (s === "ACTIVE" || s === "IN_PROGRESS" || s === "IN_REVIEW") return "bg-[var(--ai4j-accent)]"
+  return "bg-[var(--ai4j-text-dim)]"
+}
+
 function FacetStageChips({ facets }: { facets: ReceiptFacets }) {
   const { t } = useTranslation()
   const stages: Array<[string, boolean]> = [
@@ -68,7 +91,7 @@ function FacetStageChips({ facets }: { facets: ReceiptFacets }) {
         <span
           key={label}
           className={cn(
-            "rounded px-1.5 py-0.5 font-mono text-[11px] leading-none",
+            "rounded px-1.5 py-0.5 font-mono text-xs leading-none",
             ok
               ? "bg-[var(--ai4j-success-soft)] text-[var(--ai4j-success)]"
               : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-dim)]",
@@ -133,6 +156,18 @@ export function ProjectArchivePane({
   const facts = overview?.facts ?? []
   const relations = overview?.relations ?? []
 
+  const hasGovernanceLinks = Boolean(onOpenDocSync || onOpenDuty || onOpenTopology)
+  const hasUtilityLinks = Boolean(onOpenMemory || onOpenTrajectory || onOpenFleet)
+  const hasMoreLinks = hasGovernanceLinks || hasUtilityLinks
+
+  const formatFacetSummary = (facets: ReceiptFacets) =>
+    [
+      `${t("ade.facetAccepted")}${facets.accepted ? " ✓" : " ·"}`,
+      `${t("ade.facetDurable")}${facets.durable ? " ✓" : " ·"}`,
+      `${t("ade.facetProjected")}${facets.projected ? " ✓" : " ·"}`,
+      `${t("ade.facetVerified")}${facets.centerConfirmed ? " ✓" : " ·"}`,
+    ].join(" · ")
+
   const toggleInspectTask = async (taskId: string) => {
     if (expandedTaskId === taskId) {
       setExpandedTaskId(null)
@@ -179,85 +214,106 @@ export function ProjectArchivePane({
     }
   }
 
-  const headerBtn =
-    "inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-[var(--ai4j-border-subtle)] px-2 text-[13px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
-
   return (
-    <div data-testid="project-archive-pane" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Archive className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-          <h2 className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{workspaceName}</h2>
-          <span className="rounded-md bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--ai4j-text-muted)]">
-            {doneCount}/{tasks.length}
-          </span>
+    <div
+      data-testid="project-archive-pane"
+      data-workspace={workspaceName}
+      aria-label={workspaceName}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]"
+    >
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4">
+        <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+          {([
+            ["work", t("panes.archiveWorkTab"), tasks.length + deliverables.length],
+            ["decisions", t("panes.archiveDecisionsTab"), decisions.length + facts.length],
+            ["graph", t("panes.archiveGraphTab"), relations.length],
+          ] as const).map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              data-testid={`archive-tab-${id}`}
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={cn(
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium transition-colors",
+                tab === id
+                  ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
+                  : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
+              )}
+            >
+              <span>{label}</span>
+              <span className="font-mono text-xs tabular-nums opacity-70">{count}</span>
+            </button>
+          ))}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {onOpenDocSync && (
-            <button type="button" data-testid="archive-open-docsync" onClick={onOpenDocSync} className={headerBtn}>
-              <GitMerge className="h-3.5 w-3.5" />
-              <span>{t("ade.archiveDocSyncBtn")}</span>
-            </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {hasMoreLinks && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="archive-more-menu-btn"
+                  aria-label={t("ade.archiveMoreActions")}
+                  title={t("ade.archiveMoreActions")}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {onOpenDocSync && (
+                  <DropdownMenuItem data-testid="archive-open-docsync" onSelect={onOpenDocSync}>
+                    <GitMerge className="h-3.5 w-3.5" />
+                    <span>{t("ade.archiveDocSyncBtn")}</span>
+                  </DropdownMenuItem>
+                )}
+                {onOpenDuty && (
+                  <DropdownMenuItem data-testid="archive-open-duty" onSelect={onOpenDuty}>
+                    <ShieldAlert className="h-3.5 w-3.5" />
+                    <span>{t("ade.archiveDutyBtn")}</span>
+                  </DropdownMenuItem>
+                )}
+                {onOpenTopology && (
+                  <DropdownMenuItem data-testid="archive-open-topology" onSelect={onOpenTopology}>
+                    <Network className="h-3.5 w-3.5" />
+                    <span>{t("ade.archiveFleetBtn")}</span>
+                  </DropdownMenuItem>
+                )}
+                {hasGovernanceLinks && hasUtilityLinks && <DropdownMenuSeparator />}
+                {onOpenMemory && (
+                  <DropdownMenuItem data-testid="archive-open-memory" onSelect={onOpenMemory}>
+                    <Brain className="h-3.5 w-3.5" />
+                    <span>{t("sidebar.memoryExplorer")}</span>
+                  </DropdownMenuItem>
+                )}
+                {onOpenTrajectory && (
+                  <DropdownMenuItem data-testid="archive-open-trajectory" onSelect={onOpenTrajectory}>
+                    <GitBranch className="h-3.5 w-3.5" />
+                    <span>{t("header.trajectoryTitle")}</span>
+                  </DropdownMenuItem>
+                )}
+                {onOpenFleet && (
+                  <DropdownMenuItem data-testid="archive-open-fleet" onSelect={onOpenFleet}>
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>{t("iceberg.openControlPlane")}</span>
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
-          {onOpenDuty && (
-            <button type="button" data-testid="archive-open-duty" onClick={onOpenDuty} className={headerBtn}>
-              <ShieldAlert className="h-3.5 w-3.5" />
-              <span>{t("ade.archiveDutyBtn")}</span>
-            </button>
-          )}
-          {onOpenTopology && (
-            <button type="button" data-testid="archive-open-topology" onClick={onOpenTopology} className={headerBtn}>
-              <Network className="h-3.5 w-3.5" />
-              <span>{t("ade.archiveFleetBtn")}</span>
-            </button>
-          )}
-          {onOpenMemory && (
-            <button type="button" data-testid="archive-open-memory" onClick={onOpenMemory} className={headerBtn}>
-              <Brain className="h-3.5 w-3.5" />
-              <span>{t("sidebar.memoryExplorer")}</span>
-            </button>
-          )}
-          {onOpenTrajectory && (
-            <button type="button" data-testid="archive-open-trajectory" onClick={onOpenTrajectory} className={headerBtn}>
-              <GitBranch className="h-3.5 w-3.5" />
-              <span>{t("header.trajectoryTitle")}</span>
-            </button>
-          )}
-          {onOpenFleet && (
-            <button type="button" data-testid="archive-open-fleet" onClick={onOpenFleet} className={headerBtn}>
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{t("iceberg.openControlPlane")}</span>
-            </button>
-          )}
-          <button type="button" onClick={onRefresh} aria-label={t("common.refresh")} className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+          <button
+            type="button"
+            onClick={onRefresh}
+            aria-label={t("common.refresh")}
+            title={t("common.refresh")}
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+          >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </button>
         </div>
-      </div>
-
-      <div role="tablist" className="flex items-center gap-1 border-b border-[var(--ai4j-border-subtle)] px-4 py-1.5">
-        {([
-          ["work", t("panes.archiveWorkTab"), tasks.length + deliverables.length],
-          ["decisions", t("panes.archiveDecisionsTab"), decisions.length + facts.length],
-          ["graph", t("panes.archiveGraphTab"), relations.length],
-        ] as const).map(([id, label, count]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            data-testid={`archive-tab-${id}`}
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[13px] font-medium transition-colors",
-              tab === id ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-            )}
-          >
-            <span>{label}</span>
-            <span className="font-mono tabular-nums opacity-70">{count}</span>
-          </button>
-        ))}
-      </div>
+      </header>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {tab === "work" && (
@@ -268,18 +324,17 @@ export function ProjectArchivePane({
                   {works.slice(0, 8).map((w) => {
                     const pw = projectedWorkById.get(w.workId)
                     return (
-                      <div key={w.workId} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/60 p-3 text-[13px]">
+                      <div
+                        key={w.workId}
+                        title={pw?.receiptFacets ? formatFacetSummary(pw.receiptFacets) : undefined}
+                        className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/60 px-3 py-2.5 text-[13px]"
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{w.title}</span>
-                          <span className="shrink-0 font-mono tabular-nums text-[var(--ai4j-text-muted)]">
+                          <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--ai4j-text-muted)]">
                             {pw ? `${pw.completedTasks}/${pw.totalTasks}` : (w.status || "ACTIVE")}
                           </span>
                         </div>
-                        {pw?.receiptFacets && (
-                          <div className="mt-1.5">
-                            <FacetStageChips facets={pw.receiptFacets} />
-                          </div>
-                        )}
                       </div>
                     )
                   })}
@@ -304,7 +359,7 @@ export function ProjectArchivePane({
                         <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
                         <span className="truncate font-medium text-[var(--ai4j-text-primary)]">{item.title || item.path}</span>
                       </span>
-                      {item.path && <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{item.path}</span>}
+                      {item.path && <span className="max-w-[40%] shrink-0 truncate font-mono text-xs text-[var(--ai4j-text-dim)]">{item.path}</span>}
                     </button>
                   ))}
                 </div>
@@ -312,7 +367,14 @@ export function ProjectArchivePane({
             </section>
 
             <section className="space-y-1.5">
-              <div className="text-[13px] font-medium text-[var(--ai4j-text-muted)]">{t("panes.archiveTasks")}</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-[var(--ai4j-text-muted)]">{t("panes.archiveTasks")}</span>
+                {tasks.length > 0 && (
+                  <span data-testid="archive-task-progress" className="font-mono text-xs tabular-nums text-[var(--ai4j-text-dim)]">
+                    {doneCount}/{tasks.length}
+                  </span>
+                )}
+              </div>
               {tasks.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--ai4j-border-subtle)] px-3 py-4 text-center text-[13px] text-[var(--ai4j-text-dim)]">{t("panes.archiveEmpty")}</div>
               ) : (
@@ -323,10 +385,9 @@ export function ProjectArchivePane({
                     const isExpanded = expandedTaskId === item.taskId
                     const explanation = explanations[item.taskId]
                     const caps = capabilitiesByTask[item.taskId] ?? pt?.capabilities ?? []
-                    const done = (item.status || "").toUpperCase() === "DONE" || (item.status || "").toUpperCase() === "COMPLETED"
                     return (
                       <div key={item.taskId} data-testid={`archive-task-${item.taskId}`} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-3 py-2.5 text-[13px]">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2">
                           <button
                             type="button"
                             data-testid={`archive-explain-${item.taskId}`}
@@ -334,17 +395,25 @@ export function ProjectArchivePane({
                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
                           >
                             {isExpanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
-                            <CheckCircle2 className={cn("h-3.5 w-3.5 shrink-0", done ? "text-[var(--ai4j-success)]" : "text-[var(--ai4j-text-dim)]")} />
+                            <span className={cn("h-2 w-2 shrink-0 rounded-full", statusDotTone(item.status))} />
                             <span className="truncate font-medium text-[var(--ai4j-text-primary)]">{item.title || item.taskId}</span>
                           </button>
-                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                            <FacetStageChips facets={facets} />
-                            <span className="rounded bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">{item.status}</span>
-                          </div>
+                          <span
+                            data-testid={`archive-task-status-${item.taskId}`}
+                            title={formatFacetSummary(facets)}
+                            className={cn("shrink-0 rounded px-1.5 py-0.5 font-mono text-xs", statusPillTone(item.status))}
+                          >
+                            {item.status}
+                          </span>
                         </div>
 
                         {isExpanded && (
                           <div data-testid={`archive-task-detail-${item.taskId}`} className="mt-2.5 space-y-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-[13px]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs text-[var(--ai4j-text-dim)]">{t("ade.archiveReceiptStage")}</span>
+                              <FacetStageChips facets={facets} />
+                            </div>
+
                             {loadingExplainId === item.taskId ? (
                               <div className="flex items-center gap-1.5 text-[var(--ai4j-text-muted)]">
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -378,7 +447,7 @@ export function ProjectArchivePane({
                                         key={cap.action}
                                         title={cap.available ? cap.explanation : `${cap.explanation}${cap.nextStep ? ` — ${t("ade.capabilityNextStep")}: ${cap.nextStep}` : ""}`}
                                         className={cn(
-                                          "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]",
+                                          "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs",
                                           cap.available
                                             ? "border-[var(--ai4j-success-border)] bg-[var(--ai4j-success-soft)]/40 text-[var(--ai4j-success)]"
                                             : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-dim)]",
@@ -419,11 +488,11 @@ export function ProjectArchivePane({
                         <span className="font-medium text-[var(--ai4j-text-primary)]">{d.question || d.decisionId}</span>
                         <div className="flex shrink-0 items-center gap-1.5">
                           {effectiveReckon && effectiveReckon !== "UNRECKONED" && (
-                            <span className={cn("rounded px-1.5 py-0.5 font-mono text-[11px]", effectiveReckon === "CONFIRMED" ? "bg-[var(--ai4j-success-soft)] text-[var(--ai4j-success)]" : "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]")}>
+                            <span className={cn("rounded px-1.5 py-0.5 font-mono text-xs", effectiveReckon === "CONFIRMED" ? "bg-[var(--ai4j-success-soft)] text-[var(--ai4j-success)]" : "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]")}>
                               {effectiveReckon}
                             </span>
                           )}
-                          <span className="rounded bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">{d.status}</span>
+                          <span className="rounded bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-muted)]">{d.status}</span>
                         </div>
                       </div>
                       {d.chosenOption && <div className="mt-1 text-[13px] text-[var(--ai4j-text-secondary)]">{d.chosenOption}</div>}
@@ -466,7 +535,7 @@ export function ProjectArchivePane({
                 <Layers className="h-3.5 w-3.5" />
                 <span>{t("panes.archiveRelations")}</span>
               </span>
-              <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{relations.length}</span>
+              <span className="font-mono text-xs tabular-nums text-[var(--ai4j-text-dim)]">{relations.length}</span>
             </div>
             <Suspense fallback={<div className="py-6 text-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
               <ArchiveCausalGraph tasks={tasks} relations={relations} onInspectBlocker={handleInspectBlockerRef} />

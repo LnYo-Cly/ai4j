@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import { HttpStatusError, type HttpTransport } from "../src/api/http"
 import { createNativeHaClient } from "../src/api/nativeHaClient"
-import { ExecutionModeToggle, GovernedContractConfirmBar, resolveGovernedSubmitAction } from "../src/components/workbench/ExecutionModeBar"
 import { PeerHandoffAndDossierSection } from "../src/components/workbench/PeerHandoffAndDossierSection"
 import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
 import i18n from "../src/i18n"
@@ -14,9 +13,9 @@ import { adeFinalEn, adeFinalZh } from "../src/i18n/locales/viewsAdeFinal"
 import { buildOfflineDeliverableHtml, sanitizeOfflineFileName } from "../src/lib/deliverableOfflineHtml"
 import { ArchiveCausalGraph } from "../src/panes/ArchiveCausalGraph"
 import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
-import { DocSyncConflictPane } from "../src/panes/DocSyncConflictPane"
+import { computeSideBySideDiff, DocSyncConflictPane } from "../src/panes/DocSyncConflictPane"
 import { DutyGovernancePane, formatDelegationExpiry } from "../src/panes/DutyGovernancePane"
-import { FleetTopologyPane } from "../src/panes/FleetTopologyPane"
+import { FleetTopologyPane, isDistributedFleetMode } from "../src/panes/FleetTopologyPane"
 import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
 
 const DESKTOP_ROOT = resolve(import.meta.dir, "..")
@@ -231,8 +230,15 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(tamperedMarkup).toContain("slice[0] entriesDigest mismatch")
   })
 
-  test("DocSyncConflictPane renders git-lock pause badge, 3-way Base/Local/Center merge editor, and public ledger controls", async () => {
+  test("DocSyncConflictPane renders inline status strip, dry-run action, 2-column side-by-side line diff, conditional base disclosure, and public ledger", async () => {
     await i18n.changeLanguage("en")
+
+    // Unit-check LCS side-by-side line diff alignment
+    const diff = computeSideBySideDiff("line1\nlocal edit\nlocal extra", "line1\ncenter edit\ncenter extra\nfourth")
+    expect(diff[0]).toMatchObject({ kind: "same", localLineNo: 1, centerLineNo: 1, localText: "line1" })
+    expect(diff.some((r) => r.kind === "changed" && r.localText === "local edit" && r.centerText === "center edit")).toBe(true)
+    expect(diff.some((r) => r.kind === "center-only" && r.centerText === "fourth")).toBe(true)
+
     const markup = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <DocSyncConflictPane
@@ -267,8 +273,15 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
       </I18nextProvider>,
     )
     expect(markup).toContain('data-testid="docsync-conflict-pane"')
+    expect(markup).toContain('data-testid="docsync-status-strip"')
     expect(markup).toContain('data-testid="docsync-git-lock-badge"')
+    expect(markup).toContain('data-testid="docsync-dry-run-btn"')
+    expect(markup).not.toContain('type="checkbox"')
     expect(markup).toContain('data-testid="docsync-three-way-editor"')
+    expect(markup).toContain('data-testid="docsync-side-by-side-diff"')
+    expect(markup).toContain('data-testid="docsync-col-local"')
+    expect(markup).toContain('data-testid="docsync-col-center"')
+    expect(markup).toContain('data-testid="docsync-base-disclosure"')
     expect(markup).toContain("Base paragraph v1")
     expect(markup).toContain("Local editor update")
     expect(markup).toContain("Center ledger update")
@@ -277,6 +290,28 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(markup).toContain('data-testid="docsync-overwrite-center-btn"')
     expect(markup).toContain('data-testid="public-ledger-export-btn"')
     expect(markup).toContain('data-testid="public-ledger-import-btn"')
+
+    // When Base is empty, base disclosure is completely omitted so no column or row is wasted
+    const noBaseMarkup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <DocSyncConflictPane
+          initialConflicts={[
+            {
+              docId: "doc_plan_2",
+              entityType: "task",
+              entityId: "t_2",
+              relativePath: "tasks/t_2.md",
+              status: "CONFLICT",
+              conflictBaseBody: "",
+              conflictLocalBody: "Local A",
+              conflictCenterBody: "Center B",
+            },
+          ]}
+        />
+      </I18nextProvider>,
+    )
+    expect(noBaseMarkup).not.toContain('data-testid="docsync-base-disclosure"')
+    expect(noBaseMarkup).not.toContain('data-testid="docsync-col-base"')
   })
 
   test("DutyGovernancePane renders global kill-switch state, daily budgets, circuit reset, delegation revoke table, and SQLite health", async () => {
@@ -413,17 +448,36 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(markup).toContain('data-testid="peer-takeover-cpkt_77"')
   })
 
-  test("FleetTopologyPane renders strictly real-state SVG nodes (0 synthetic nodes when empty) and one-screen pairing", async () => {
+  test("FleetTopologyPane distinguishes local standalone vs distributed fleet mode, caps SVG width, and collapses onboarding behind trigger", async () => {
     await i18n.changeLanguage("en")
+
+    expect(isDistributedFleetMode({ fleet: null, instances: [] })).toBe(false)
+    expect(isDistributedFleetMode({
+      fleet: { totalNodes: 1, activeNodes: 1, pendingApprovalNodes: 0, drainingNodes: 0, revokedNodes: 0, totalRuntimeInstances: 1, readyRuntimeInstances: 1, busyRuntimeInstances: 0, totalCapacitySlots: 4, usedCapacitySlots: 1, workers: [] },
+      instances: [{ instanceId: "rt_local", displayName: "Claude Code", runtimeKind: "acp", status: "READY", activeExecutions: 1, maxConcurrentExecutions: 4 }],
+    })).toBe(false)
+    expect(isDistributedFleetMode({
+      fleet: { totalNodes: 2, activeNodes: 2, pendingApprovalNodes: 0, drainingNodes: 0, revokedNodes: 0, totalRuntimeInstances: 2, readyRuntimeInstances: 2, busyRuntimeInstances: 0, totalCapacitySlots: 8, usedCapacitySlots: 2, workers: [] },
+      instances: [],
+    })).toBe(true)
+    expect(isDistributedFleetMode({
+      fleet: { centerUrl: "https://hub.example.com", totalNodes: 1, activeNodes: 1, pendingApprovalNodes: 0, drainingNodes: 0, revokedNodes: 0, totalRuntimeInstances: 1, readyRuntimeInstances: 1, busyRuntimeInstances: 0, totalCapacitySlots: 4, usedCapacitySlots: 0, workers: [] },
+      instances: [],
+    })).toBe(true)
+
     const emptyHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <FleetTopologyPane initialFleet={null} initialInstances={[]} />
       </I18nextProvider>,
     )
+    expect(emptyHtml).toContain('data-testid="fleet-local-mode"')
     expect(emptyHtml).toContain('data-testid="fleet-topology-empty"')
+    expect(emptyHtml).toContain('data-testid="fleet-toggle-onboarding-btn"')
     expect(emptyHtml).not.toContain('data-testid="fleet-topology-svg"')
+    expect(emptyHtml).not.toContain('data-testid="fleet-pairing-section"')
 
-    const populatedHtml = renderToStaticMarkup(
+    // Distributed mode (>1 node): renders fixed max-width topology SVG with zero receipt-tag spam
+    const distributedHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <FleetTopologyPane
           initialFleet={{
@@ -447,51 +501,39 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
         />
       </I18nextProvider>,
     )
-    expect(populatedHtml).toContain('data-testid="fleet-topology-svg"')
-    expect(populatedHtml).toContain('data-testid="fleet-node-rt_mac"')
-    expect(populatedHtml).toContain('data-testid="fleet-node-rt_gpu"')
-    expect(populatedHtml).toContain('data-testid="fleet-receipt-facets"')
-    expect(populatedHtml).toContain('data-testid="fleet-pairing-section"')
-    expect(populatedHtml).toContain("1/4")
-    expect(populatedHtml).toContain("2/4")
-    expect(populatedHtml).not.toContain("min-w-[520px]")
+    expect(distributedHtml).toContain('data-testid="fleet-distributed-mode"')
+    expect(distributedHtml).toContain('data-testid="fleet-topology-svg"')
+    expect(distributedHtml).toContain("max-w-[680px]")
+    expect(distributedHtml).toContain('data-testid="fleet-node-rt_mac"')
+    expect(distributedHtml).toContain('data-testid="fleet-node-rt_gpu"')
+    expect(distributedHtml).not.toContain('data-testid="fleet-receipt-facets"')
+    expect(distributedHtml).toContain("1/4")
+    expect(distributedHtml).toContain("2/4")
+    expect(distributedHtml).not.toContain("min-w-[520px]")
 
-    // B-02: zh-CN localization of SVG hub active count and inspector slot usage
+    // Local standalone mode in zh-CN: renders Local Runtime list with product icon & localized slots, NO topology SVG
     await i18n.changeLanguage("zh-CN")
-    const zhFleetHtml = renderToStaticMarkup(
+    const zhLocalHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <FleetTopologyPane
           hideTitle
           initialFleet={{ totalNodes: 1, activeNodes: 1, pendingApprovalNodes: 0, drainingNodes: 0, revokedNodes: 0, totalRuntimeInstances: 1, readyRuntimeInstances: 1, busyRuntimeInstances: 0, totalCapacitySlots: 4, usedCapacitySlots: 1, workers: [] }}
-          initialInstances={[{ instanceId: "rt_mac", displayName: "Mac Studio", runtimeKind: "acp", status: "READY", activeExecutions: 1, maxConcurrentExecutions: 4 }]}
+          initialInstances={[{ instanceId: "rt_mac", displayName: "Claude Code", runtimeKind: "acp", model: "claude-sonnet-4-5", status: "READY", activeExecutions: 1, maxConcurrentExecutions: 4 }]}
         />
       </I18nextProvider>,
     )
-    expect(zhFleetHtml).toContain("1 运行中")
-    expect(zhFleetHtml).toContain("1/4 槽位")
-    expect(zhFleetHtml).not.toContain("1 active")
-    expect(zhFleetHtml).not.toContain("1/4 slots")
+    expect(zhLocalHtml).toContain('data-testid="fleet-local-mode"')
+    expect(zhLocalHtml).toContain('data-testid="fleet-local-instance-rt_mac"')
+    expect(zhLocalHtml).not.toContain('data-testid="fleet-topology-svg"')
+    expect(zhLocalHtml).toContain("1 运行中")
+    expect(zhLocalHtml).toContain("1/4 槽位")
+    expect(zhLocalHtml).not.toContain("1 active")
+    expect(zhLocalHtml).not.toContain("1/4 slots")
     await i18n.changeLanguage("en")
   })
 
-  test("Direct vs Governed Work, Worker worktree/@worker dispatch, ProjectArchive causal graph, bilingual parity & security guardrails", async () => {
+  test("Worker worktree/@worker dispatch, ProjectArchive single-row header & causal graph, bilingual parity & security guardrails", async () => {
     await i18n.changeLanguage("en")
-    const modeHtml = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <div>
-          <ExecutionModeToggle mode="governed" onChangeMode={() => {}} />
-          <GovernedContractConfirmBar
-            contract={{ title: "Add audit verifier", goal: "Verify exported JSONL hash chains", scopeLabel: "ai4j-sdk" }}
-            onConfirm={() => {}}
-            onCancel={() => {}}
-          />
-        </div>
-      </I18nextProvider>,
-    )
-    expect(modeHtml).toContain('data-testid="composer-exec-mode-direct"')
-    expect(modeHtml).toContain('data-testid="composer-exec-mode-governed"')
-    expect(modeHtml).toContain('data-testid="governed-contract-bar"')
-    expect(modeHtml).toContain('data-testid="governed-contract-confirm"')
 
     const workerHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -547,20 +589,22 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
         />
       </I18nextProvider>,
     )
-    expect(archiveHtml).toContain('data-testid="receipt-facet-chips"')
-    expect(archiveHtml).toContain('data-testid="archive-open-docsync"')
-    expect(archiveHtml).toContain('data-testid="archive-open-duty"')
-    expect(archiveHtml).toContain('data-testid="archive-open-topology"')
+    // Single-row header with overflow menu (no 6 inline shortcut buttons, no 4 repeated receipt pills on collapsed rows)
+    expect(archiveHtml).toContain('data-testid="archive-more-menu-btn"')
+    expect(archiveHtml).toContain('data-testid="archive-task-status-t1"')
+    expect(archiveHtml).not.toContain('data-testid="receipt-facet-chips"')
+    expect(archiveHtml).not.toContain('data-testid="archive-open-docsync"')
 
-    // Strict 1:1 zh-CN / en key parity for all new ade.* strings
+    // Strict 1:1 zh-CN / en key parity for all ade.* strings
     expect(Object.keys(adeFinalZh.ade).sort()).toEqual(Object.keys(adeFinalEn.ade).sort())
 
-    // Security & code-splitting guardrails across all newly added files
+    // Security & code-splitting guardrails across all owned pane files
     const newFiles = [
       "api/nativeHaTypes.ts", "api/nativeHaClient.ts", "lib/deliverableOfflineHtml.ts",
+      "panes/SplitPaneLayout.tsx", "panes/PaneManager.tsx", "panes/ProjectArchivePane.tsx",
       "panes/DeliverablePackPane.tsx", "panes/DocSyncConflictPane.tsx", "panes/FleetTopologyPane.tsx",
-      "panes/DutyGovernancePane.tsx", "panes/ArchiveCausalGraph.tsx",
-      "components/workbench/ExecutionModeBar.tsx", "components/workbench/PeerHandoffAndDossierSection.tsx",
+      "panes/FleetOnboardingPanel.tsx", "panes/DutyGovernancePane.tsx", "panes/ArchiveCausalGraph.tsx",
+      "components/workbench/PeerHandoffAndDossierSection.tsx",
     ]
     for (const rel of newFiles) {
       const src = readFileSync(resolve(SRC_ROOT, rel), "utf8")
@@ -573,18 +617,6 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
       expect(appSecondarySrc).toContain(lazyPane)
       expect(appSecondarySrc).toContain(`import(`)
     }
-
-    // B-03: Governed Work Enter/Send confirmation state machine (1st stages, 2nd confirms, edited draft re-stages, direct bypasses)
-    expect(resolveGovernedSubmitAction("direct", null, "Fix bug", "orders")).toEqual({ action: "direct" })
-    const staged = resolveGovernedSubmitAction("governed", null, "Ship SQLite WAL", "orders")
-    expect(staged.action).toBe("stage")
-    if (staged.action === "stage") {
-      expect(resolveGovernedSubmitAction("governed", staged.contract, "Ship SQLite WAL", "orders")).toEqual({ action: "confirm", contract: staged.contract })
-      expect(resolveGovernedSubmitAction("governed", staged.contract, "Ship SQLite WAL + vacuum", "orders").action).toBe("stage")
-    }
-    const composerSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/FloatingComposerCard.tsx"), "utf8")
-    expect(composerSrc).toContain("resolveGovernedSubmitAction")
-    expect(composerSrc).not.toContain(".catch(() => null)")
 
     // B-04: Force Takeover dialog renders takeoverError inside <DialogContent> instead of hiding behind modal
     const peerSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/PeerHandoffAndDossierSection.tsx"), "utf8")

@@ -224,11 +224,19 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
       </I18nextProvider>,
     )
     expect(html).toContain('data-testid="pane-manager-tabbar"')
+    expect(html).toContain('data-testid="split-pane-expand-btn"')
+    expect(html).toContain('data-testid="split-pane-close-btn"')
     expect(html).toContain('data-testid="split-pane-layout"')
     expect(html).toContain('data-split-active="true"')
     expect(html).toContain('role="separator"')
     expect(html).toContain('data-testid="pane-host-worker:alpha"')
     expect(html).toContain('data-pane-revision="50"')
+    // Expand/close controls live inside pane-manager-tabbar, NOT in a redundant secondary header inside SplitPaneLayout
+    expect(html.indexOf('data-testid="split-pane-expand-btn"')).toBeLessThan(html.indexOf('data-testid="split-pane-layout"'))
+    expect(html.indexOf('data-testid="split-pane-close-btn"')).toBeLessThan(html.indexOf('data-testid="split-pane-layout"'))
+    const splitLayoutSrc = readFileSync(resolve(SRC_ROOT, "panes/SplitPaneLayout.tsx"), "utf8")
+    expect(splitLayoutSrc).not.toContain("split-pane-expand-btn")
+    expect(splitLayoutSrc).not.toContain("h-9")
     expect(IsolatedPaneHost).toBeTruthy()
   })
 

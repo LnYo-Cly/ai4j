@@ -176,6 +176,18 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
     expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("knowledge")
     expect(container.querySelector('[data-testid="split-pane-secondary"]')).toBeTruthy()
+    // Expand/close split buttons sit inside pane-manager-tabbar (zero stacked secondary header in SplitPaneLayout)
+    const tabBar = container.querySelector('[data-testid="pane-manager-tabbar"]')
+    expect(tabBar?.querySelector('[data-testid="split-pane-expand-btn"]')).toBeTruthy()
+    expect(tabBar?.querySelector('[data-testid="split-pane-close-btn"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="split-pane-secondary"]')?.querySelector('[data-testid="split-pane-expand-btn"]')).toBeNull()
+
+    // Clicking expand button promotes split pane to full width; toggling split restores it
+    await act(async () => { tabBar!.querySelector('[data-testid="split-pane-expand-btn"]')!.click() })
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBeNull()
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("knowledge")
+    await act(async () => { paneStore.toggleSplitPane("knowledge") })
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("knowledge")
 
     // Compact viewport: switches to compact mode without unmounting PaneManager; tab click focuses partner full-width
     await act(async () => { setHarnessState!({ compact: true }) })
@@ -428,7 +440,7 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     expect(delivSrc).not.toContain("rightDock.deliverables.emptyHint")
     expect(decisionsSrc).not.toContain("overviewPanel.emptyDecisionsDesc")
     expect(drawerSrc).not.toContain("iceberg.drawerEmpty")
-    expect(archiveSrc.match(/\btext-xs\b/g) ?? []).toHaveLength(0)
+    expect(archiveSrc.match(/text-\[1[12]px\]/g) ?? []).toHaveLength(0)
   })
 
   test("F-02 regression: openControlPlane, goWorkbench('trajectory'), and right-dock setNavPage('workbench') never clobber non-chat activePaneId while chat actions still focus chat", async () => {

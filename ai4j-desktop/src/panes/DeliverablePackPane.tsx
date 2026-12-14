@@ -245,7 +245,7 @@ export function DeliverablePackPane({
   return (
     <div data-testid="deliverable-pack-pane" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
       {deliverables.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-3 py-2 text-xs">
+        <div className="flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-4 text-xs [scrollbar-width:none]">
           {deliverables.map((d) => {
             const dv = normalizeDeliverableItem(d)
             const selected = active?.id === d.id

@@ -26,6 +26,7 @@ import { formatFileSize } from "../src/lib/utils"
 import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
 import { buildFleetEdgeJoinCommand, FleetTopologyPane } from "../src/panes/FleetTopologyPane"
 import { createPaneStore } from "../src/panes/paneStore"
+import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
 import type { DeliverableItem } from "../src/types"
 import { installTestDom, makeMockSession, makeSecondaryProps, waitForSelector } from "./helpers/minimalDom"
 
@@ -194,6 +195,16 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
       )
     })
 
+    // Guided onboarding starts collapsed in local standalone mode (zero SVG topology, zero always-open form)
+    expect(container.querySelector('[data-testid="fleet-local-mode"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="fleet-topology-svg"]')).toBeNull()
+    expect(container.querySelector('[data-testid="fleet-pairing-section"]')).toBeNull()
+
+    const toggleBtn = container.querySelector('[data-testid="fleet-toggle-onboarding-btn"]')
+    expect(toggleBtn).toBeTruthy()
+    await act(async () => { toggleBtn!.click() })
+
+    // Defaults to Tab 1 (One-click join command)
     const genBtn = container.querySelector('[data-testid="fleet-generate-pair-btn"]')
     expect(genBtn).toBeTruthy()
     await act(async () => {
@@ -208,6 +219,59 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
     const copyBtn = container.querySelector('[data-testid="fleet-copy-join-cmd-btn"]')
     await act(async () => { copyBtn!.click() })
     expect(clipboardWrites[0]).toBe("ai4j-cli serve --fleet-center https://hub.example.com --fleet-token live-bearer-token-abc --fleet-node-id edge-node-1")
+
+    // Switch to Manual tab: ACP quick presets prefill defaults and hide unnecessary endpoint URL
+    const manualTab = container.querySelector('[data-testid="fleet-onboard-tab-manual"]')
+    expect(manualTab).toBeTruthy()
+    await act(async () => { manualTab!.click() })
+    expect(container.querySelector('[data-testid="fleet-acp-presets"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="fleet-register-endpoint-input"]')).toBeNull()
+
+    const claudePreset = container.querySelector('[data-testid="fleet-preset-claude"]')
+    await act(async () => { claudePreset!.click() })
+    const nameInput = container.querySelector('[data-testid="fleet-register-name-input"]') as HTMLInputElement | null
+    expect(nameInput?.value).toBe("Claude Code")
+
+    // Switching protocol to A2A reveals endpoint URL and hides ACP presets
+    const a2aBtn = container.querySelector('[data-testid="fleet-protocol-a2a"]')
+    await act(async () => { a2aBtn!.click() })
+    expect(container.querySelector('[data-testid="fleet-acp-presets"]')).toBeNull()
+    expect(container.querySelector('[data-testid="fleet-register-endpoint-input"]')).toBeTruthy()
+  })
+
+  test("ProjectArchivePane hides receipt-facet tags on collapsed rows and reveals them inside expandable task detail", async () => {
+    await i18n.changeLanguage("en")
+    const { container, root } = installTestDom(cleanups)
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <ProjectArchivePane
+            workspaceName="ai4j-sdk"
+            overview={{
+              verticals: [],
+              stats: { totalTasks: 1, activeTasks: 0, inReviewTasks: 0, doneTasks: 1, awaitingRuling: 0, openEscalations: 0, facts: 0, decisions: 0, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 1, writerEpoch: 1 },
+              tasks: [{ taskId: "t1", title: "Simplify desktop panes", status: "DONE", version: 2 }],
+              executions: [], submissions: [], executionReviews: [], consents: [], escalations: [], facts: [], decisions: [], evidence: [], relations: [], works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
+            }}
+            deliverables={[]}
+            onRefresh={() => {}}
+            onOpenDocSync={() => {}}
+          />
+        </I18nextProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="archive-more-menu-btn"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="archive-task-status-t1"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="receipt-facet-chips"]')).toBeNull()
+
+    const explainBtn = container.querySelector('[data-testid="archive-explain-t1"]')
+    expect(explainBtn).toBeTruthy()
+    await act(async () => { explainBtn!.click() })
+    const detail = container.querySelector('[data-testid="archive-task-detail-t1"]')
+    expect(detail).toBeTruthy()
+    expect(detail?.querySelector('[data-testid="receipt-facet-chips"]')).toBeTruthy()
   })
 
   test("ScheduleAutomationClient dynamically resolves baseUrl, auth token, and workspace per request", async () => {

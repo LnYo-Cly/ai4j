@@ -1,4 +1,3 @@
-import { Maximize2, X } from "lucide-react"
 import React, { useCallback, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
@@ -8,26 +7,20 @@ export interface SplitPaneLayoutProps {
   primaryNode: React.ReactNode
   secondaryPane: PaneDescriptor | null
   secondaryNode: React.ReactNode
-  secondaryIcon?: React.ReactNode
   splitRatio: number
   compact?: boolean
   onSplitRatioChange: (ratio: number) => void
   onResetSplitRatio: () => void
-  onExpandSecondary: () => void
-  onCloseSecondary: () => void
 }
 
 export const SplitPaneLayout = React.memo(function SplitPaneLayout({
   primaryNode,
   secondaryPane,
   secondaryNode,
-  secondaryIcon,
   splitRatio,
   compact = false,
   onSplitRatioChange,
   onResetSplitRatio,
-  onExpandSecondary,
-  onCloseSecondary,
 }: SplitPaneLayoutProps) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -110,36 +103,6 @@ export const SplitPaneLayout = React.memo(function SplitPaneLayout({
             data-pane-kind={secondaryPane.kind}
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]"
           >
-            <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/60 px-3">
-              <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-[var(--ai4j-text-primary)]">
-                {secondaryIcon}
-                <span className="truncate">{secondaryPane.title}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="split-pane-expand-btn"
-                  title={t("panes.expandFull")}
-                  aria-label={t("panes.expandFull")}
-                  onClick={onExpandSecondary}
-                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
-                {secondaryPane.closable && (
-                  <button
-                    type="button"
-                    data-testid="split-pane-close-btn"
-                    title={t("panes.closePane")}
-                    aria-label={t("panes.closePane")}
-                    onClick={onCloseSecondary}
-                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{secondaryNode}</div>
           </section>
         </>

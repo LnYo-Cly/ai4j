@@ -175,7 +175,7 @@ export function DutyGovernancePane({
   return (
     <div data-testid="duty-governance-pane" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
       {!hideTitle && (
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4 py-2.5">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4">
           <div className="flex min-w-0 items-center gap-2">
             {isPaused ? (
               <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--ai4j-danger)]" />

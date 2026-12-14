@@ -1,6 +1,6 @@
 import {
   Archive, BellDot, BookOpen, Bot, Brain, Columns2, FileCode, FileText, GitBranch,
-  GitMerge, MessageSquare, Network, Puzzle, Settings, ShieldAlert, ShieldCheck, X,
+  GitMerge, Maximize2, MessageSquare, Network, Puzzle, Settings, ShieldAlert, ShieldCheck, X,
 } from "lucide-react"
 import React, { useCallback } from "react"
 import { useTranslation } from "react-i18next"
@@ -187,23 +187,51 @@ export const PaneManager = React.memo(function PaneManager({
             })}
           </div>
           {canSplitCurrent && (
-            <button
-              type="button"
-              data-testid="pane-toggle-split"
-              title={splitPane ? t("panes.collapseSplit") : t("panes.splitAlongsideChat")}
-              aria-label={splitPane ? t("panes.collapseSplit") : t("panes.splitAlongsideChat")}
-              aria-pressed={Boolean(splitPane)}
-              onClick={() => store.toggleSplitPane()}
-              className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors",
-                splitPane
-                  ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]"
-                  : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                data-testid="pane-toggle-split"
+                title={splitPane ? t("panes.collapseSplit") : t("panes.splitAlongsideChat")}
+                aria-label={splitPane ? t("panes.collapseSplit") : t("panes.splitAlongsideChat")}
+                aria-pressed={Boolean(splitPane)}
+                onClick={() => store.toggleSplitPane()}
+                className={cn(
+                  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors",
+                  splitPane
+                    ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]"
+                    : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+                )}
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{splitPane ? t("panes.splitActive") : t("panes.split")}</span>
+              </button>
+              {splitPane && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="split-pane-expand-btn"
+                    title={t("panes.expandFull")}
+                    aria-label={t("panes.expandFull")}
+                    onClick={handleExpandSecondary}
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  {splitPane.closable && (
+                    <button
+                      type="button"
+                      data-testid="split-pane-close-btn"
+                      title={t("panes.closePane")}
+                      aria-label={t("panes.closePane")}
+                      onClick={handleCloseSecondary}
+                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </>
               )}
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{splitPane ? t("panes.splitActive") : t("panes.split")}</span>
-            </button>
+            </div>
           )}
         </div>
       )}
@@ -212,13 +240,10 @@ export const PaneManager = React.memo(function PaneManager({
         primaryNode={primaryContent}
         secondaryPane={splitPane}
         secondaryNode={secondaryContent}
-        secondaryIcon={splitPane ? renderPaneIcon(splitPane.kind) : undefined}
         splitRatio={layout.splitRatio}
         compact={compact}
         onSplitRatioChange={handleSplitRatioChange}
         onResetSplitRatio={handleResetSplitRatio}
-        onExpandSecondary={handleExpandSecondary}
-        onCloseSecondary={handleCloseSecondary}
       />
     </div>
   )
