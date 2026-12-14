@@ -214,6 +214,7 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     uSession()
 
     // IsolatedPaneHost renders each pane under its own data-pane-revision boundary
+    // Case A (2+ secondary tabs in split mode): NO full-width top pane-manager-tabbar; right column owns split-pane-header
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <PaneManager
@@ -223,7 +224,9 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
         />
       </I18nextProvider>,
     )
-    expect(html).toContain('data-testid="pane-manager-tabbar"')
+    expect(html).not.toContain('data-testid="pane-manager-tabbar"')
+    expect(html).not.toContain('data-testid="pane-toggle-split"')
+    expect(html).toContain('data-testid="split-pane-header"')
     expect(html).toContain('data-testid="split-pane-expand-btn"')
     expect(html).toContain('data-testid="split-pane-close-btn"')
     expect(html).toContain('data-testid="split-pane-layout"')
@@ -231,12 +234,58 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     expect(html).toContain('role="separator"')
     expect(html).toContain('data-testid="pane-host-worker:alpha"')
     expect(html).toContain('data-pane-revision="50"')
-    // Expand/close controls live inside pane-manager-tabbar, NOT in a redundant secondary header inside SplitPaneLayout
-    expect(html.indexOf('data-testid="split-pane-expand-btn"')).toBeLessThan(html.indexOf('data-testid="split-pane-layout"'))
-    expect(html.indexOf('data-testid="split-pane-close-btn"')).toBeLessThan(html.indexOf('data-testid="split-pane-layout"'))
-    const splitLayoutSrc = readFileSync(resolve(SRC_ROOT, "panes/SplitPaneLayout.tsx"), "utf8")
-    expect(splitLayoutSrc).not.toContain("split-pane-expand-btn")
-    expect(splitLayoutSrc).not.toContain("h-9")
+    // Split group header & controls live strictly inside split-pane-secondary (never above left Chat)
+    const secIdx = html.indexOf('data-testid="split-pane-secondary"')
+    expect(html.indexOf('data-testid="split-pane-header"')).toBeGreaterThan(secIdx)
+    expect(html.indexOf('data-testid="split-pane-expand-btn"')).toBeGreaterThan(secIdx)
+    expect(html.indexOf('data-testid="split-pane-close-btn"')).toBeGreaterThan(secIdx)
+    // Right split tab strip contains ONLY secondary panes, no chat tab, no blue dot, and no duplicate × on active split tab
+    expect(html).not.toContain('data-testid="pane-tab-chat"')
+    expect(html).toContain('data-testid="pane-tab-worker:alpha"')
+    expect(html).toContain('data-testid="pane-tab-diff:main"')
+    expect(html).not.toContain('data-testid="pane-tab-close-worker:alpha"')
+    expect(html).toContain('data-testid="pane-tab-close-diff:main"')
+    expect(html).not.toContain("bg-[var(--ai4j-accent)]")
+
+    // Case A (single secondary pane in split mode): clean icon + title (no tablist chrome, no duplicate ×)
+    store.closePane("diff:main")
+    const singleSplitHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <PaneManager
+          store={store}
+          primaryChatNode={<div data-testid="mock-primary-chat">Primary Chat</div>}
+          renderPane={({ pane, payload }) => <div data-testid={`body-${pane.id}`}>{pane.title}:{payload.revision}</div>}
+        />
+      </I18nextProvider>,
+    )
+    expect(singleSplitHtml).not.toContain('data-testid="pane-manager-tabbar"')
+    expect(singleSplitHtml).not.toContain('role="tablist"')
+    expect(singleSplitHtml).toContain('data-testid="split-pane-header"')
+    expect(singleSplitHtml).toContain('data-testid="pane-tab-worker:alpha"')
+    expect(singleSplitHtml).not.toContain('data-testid="pane-tab-close-worker:alpha"')
+    expect(singleSplitHtml).toContain('data-testid="split-pane-expand-btn"')
+    expect(singleSplitHtml).toContain('data-testid="split-pane-close-btn"')
+
+    // Case B (non-split multi-tab mode): single full-width pane-manager-tabbar with strictly 1 active tab & 1 split toggle button
+    store.expandSplitToFull()
+    const nonSplitHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <PaneManager
+          store={store}
+          primaryChatNode={<div data-testid="mock-primary-chat">Primary Chat</div>}
+          renderPane={({ pane, payload }) => <div data-testid={`body-${pane.id}`}>{pane.title}:{payload.revision}</div>}
+        />
+      </I18nextProvider>,
+    )
+    expect(nonSplitHtml).toContain('data-testid="pane-manager-tabbar"')
+    expect(nonSplitHtml).toContain('data-testid="pane-toggle-split"')
+    expect(nonSplitHtml).toContain('data-testid="pane-tab-chat"')
+    expect(nonSplitHtml).toContain('data-testid="pane-tab-worker:alpha"')
+    expect(nonSplitHtml).toContain('data-testid="pane-tab-close-worker:alpha"')
+    expect(nonSplitHtml).not.toContain('data-testid="split-pane-header"')
+    expect(nonSplitHtml).not.toContain('data-testid="split-pane-expand-btn"')
+    expect(nonSplitHtml).not.toContain('data-testid="split-pane-close-btn"')
+    expect(nonSplitHtml.match(/aria-selected="true"/g) ?? []).toHaveLength(1)
     expect(IsolatedPaneHost).toBeTruthy()
   })
 

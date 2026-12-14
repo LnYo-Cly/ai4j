@@ -6,6 +6,7 @@ import { DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, type PaneDescrip
 export interface SplitPaneLayoutProps {
   primaryNode: React.ReactNode
   secondaryPane: PaneDescriptor | null
+  secondaryHeader?: React.ReactNode
   secondaryNode: React.ReactNode
   splitRatio: number
   compact?: boolean
@@ -16,6 +17,7 @@ export interface SplitPaneLayoutProps {
 export const SplitPaneLayout = React.memo(function SplitPaneLayout({
   primaryNode,
   secondaryPane,
+  secondaryHeader,
   secondaryNode,
   splitRatio,
   compact = false,
@@ -103,6 +105,7 @@ export const SplitPaneLayout = React.memo(function SplitPaneLayout({
             data-pane-kind={secondaryPane.kind}
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]"
           >
+            {secondaryHeader}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{secondaryNode}</div>
           </section>
         </>

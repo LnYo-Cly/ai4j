@@ -221,7 +221,7 @@ export function ProjectArchivePane({
       aria-label={workspaceName}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]"
     >
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-4">
+      <header className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--ai4j-border-subtle)] px-3">
         <div role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
           {([
             ["work", t("panes.archiveWorkTab"), tasks.length + deliverables.length],
@@ -236,7 +236,7 @@ export function ProjectArchivePane({
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[13px] font-medium transition-colors",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition-colors",
                 tab === id
                   ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
                   : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
@@ -248,7 +248,7 @@ export function ProjectArchivePane({
           ))}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {hasMoreLinks && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
