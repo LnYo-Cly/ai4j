@@ -38,7 +38,6 @@ const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ d
 const ModelsAndRuntimesPanel = lazy(() => import("@/components/settings/ModelsAndRuntimesPanel").then((m) => ({ default: m.ModelsAndRuntimesPanel })))
 const PeerHandoffAndDossierSection = lazy(() => import("@/components/workbench/PeerHandoffAndDossierSection").then((m) => ({ default: m.PeerHandoffAndDossierSection })))
 const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
-const ProjectArchivePane = lazy(() => import("@/panes/ProjectArchivePane").then((m) => ({ default: m.ProjectArchivePane })))
 const RagModelsSection = lazy(() => import("@/components/settings/RagModelsSection").then((m) => ({ default: m.RagModelsSection })))
 const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })))
 const StatsView = lazy(() => import("@/components/StatsView").then((m) => ({ default: m.StatsView })))
@@ -84,8 +83,6 @@ function selectPaneSliceDeps(snap: SecondarySnapshot, pane: PaneDescriptor): rea
       return [p.client, daemon.connected, p.workspaceName, session.activeSessionId, t]
     case "trajectory":
       return [session.trajectory, t]
-    case "archive":
-      return [p.client, p.workspaceName, session.harnessOverview, session.deliverables, session.harnessLoading, session.activeWorkspacePath, t]
     case "docsync":
     case "fleet-topology":
     case "duty":
@@ -356,28 +353,6 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     }
     if (pane.kind === "memory") return <Suspense fallback={fallback}><MemoryView client={client} connected={daemon.connected} workspaceName={workspaceName} activeSessionId={session.activeSessionId} onToast={showToast} /></Suspense>
     if (pane.kind === "trajectory") return <Suspense fallback={fallback}><TrajectoryView entries={session.trajectory} /></Suspense>
-    if (pane.kind === "archive") {
-      return (
-        <Suspense fallback={fallback}>
-          <ProjectArchivePane
-            workspaceName={workspaceName} overview={session.harnessOverview} deliverables={session.deliverables} loading={session.harnessLoading}
-            client={client} onToast={showToast}
-            onRefresh={() => void latestRef.current.p.daemon.refreshHarnessOverview()}
-            onOpenDeliverable={(item) => {
-              const latestP = latestRef.current.p
-              latestP.session.set.setSelectedDeliverable(item)
-              latestP.paneStore?.openPane({ id: `deliverable:${item.id}`, kind: "deliverable", title: item.title || latestRef.current.t("panes.deliverablePaneTitle"), workspacePath: latestP.session.activeWorkspacePath, resourceId: item.id }, { split: canSplitNow() })
-            }}
-            onOpenDocSync={() => latestRef.current.p.paneStore?.openPane({ id: "docsync", kind: "docsync", title: latestRef.current.t("ade.docSyncTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenDuty={() => latestRef.current.p.paneStore?.openPane({ id: "duty", kind: "duty", title: latestRef.current.t("ade.dutyTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenTopology={() => latestRef.current.p.paneStore?.openPane({ id: "fleet-topology", kind: "fleet-topology", title: latestRef.current.t("ade.fleetTopologyTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenMemory={() => latestRef.current.p.paneStore?.openPane({ id: "memory", kind: "memory", title: latestRef.current.t("sidebar.memoryExplorer"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenTrajectory={() => latestRef.current.p.paneStore?.openPane({ id: "trajectory", kind: "trajectory", title: latestRef.current.t("header.trajectoryTitle"), workspacePath: latestRef.current.p.session.activeWorkspacePath }, { split: canSplitNow() })}
-            onOpenFleet={openControlPlane}
-          />
-        </Suspense>
-      )
-    }
     if (pane.kind === "docsync") return <Suspense fallback={fallback}><DocSyncConflictPane client={client} hideTitle={isSplit} onToast={showToast} /></Suspense>
     if (pane.kind === "fleet-topology") return <Suspense fallback={fallback}><FleetTopologyPane client={client} hideTitle={isSplit} onToast={showToast} /></Suspense>
     if (pane.kind === "duty") return <Suspense fallback={fallback}><DutyGovernancePane client={client} hideTitle={isSplit} onToast={showToast} /></Suspense>

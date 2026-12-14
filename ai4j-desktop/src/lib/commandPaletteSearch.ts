@@ -25,6 +25,10 @@ export const PALETTE_SYNONYMS: readonly PaletteSynonymEntry[] = [
     aliases: ["插件", "能力", "技能", "工具", "mcp", "plugins", "capabilities", "skills", "marketplace"],
   },
   {
+    canonicalTargetId: "nav:harness",
+    aliases: ["高级控制台", "控制台", "control plane", "harness", "治理", "决策", "事实", "关系图谱", "ledger", "relations", "topology", "docsync", "duty"],
+  },
+  {
     canonicalTargetId: "quick:open-file",
     aliases: ["打开文件", "open file", "file", "files", "文件", "文件树", "搜索文件", "workspace files"],
   },

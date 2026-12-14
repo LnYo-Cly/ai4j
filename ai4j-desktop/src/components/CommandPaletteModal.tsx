@@ -1,5 +1,5 @@
 import {
-  Archive, BarChart3, Bot, Brain, Check, Clock, Columns2, Cpu, Database, Download, FileCode, Folder, FolderOpen, FolderX,
+  BarChart3, Bot, Brain, Check, Clock, Columns2, Cpu, Database, Download, FileCode, Folder, FolderOpen, FolderX,
   GitBranch, Globe, Inbox, KeyRound, Keyboard, Languages, MessageSquare, Minimize2, Moon, PanelLeft,
   PanelRight, Plus, Puzzle, Search, Settings, ShieldCheck, Sun, Undo2,
 } from "lucide-react"
@@ -28,7 +28,7 @@ export interface CommandPaletteModalProps {
   onOpenDistillKnowledge?: () => void; onOpenSecretVault?: () => void
   onToggleTheme: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
   onOpenPreview: () => void; onOpenShortcuts: () => void; onNavigate: (page: NavPage, tab?: WorkbenchTab) => void
-  onOpenProjectArchive?: () => void; onToggleSplitPane?: () => void
+  onToggleSplitPane?: () => void
   onChangeMode?: (mode: AgentMode) => void; onResumeSession: (sessionId: string) => void
 }
 
@@ -53,7 +53,7 @@ export function CommandPaletteModal({
   client, onOpenFile, onOpenFilesPanel, onOpenCapabilitiesTab,
   onNewSession, onCompact, onUndo, onExportMarkdown, onOpenDistillKnowledge, onOpenSecretVault,
   onToggleTheme, onToggleSidebar, onToggleRightDock, onOpenPreview, onOpenShortcuts,
-  onNavigate, onOpenProjectArchive, onToggleSplitPane, onResumeSession,
+  onNavigate, onToggleSplitPane, onResumeSession,
 }: CommandPaletteModalProps) {
   const { t } = useTranslation()
   const [query, setQuery] = useState("")
@@ -131,14 +131,13 @@ export function CommandPaletteModal({
       mk("quick:preview", "quick", "paletteWave3.previewTitle", onOpenPreview, ic(Globe), "paletteWave3.previewSub", "preview live web html iframe localhost report", "/preview", undefined, activeWsDisplay),
       mk("quick:shortcuts", "quick", "paletteWave3.shortcutsTitle", onOpenShortcuts, ic(Keyboard), "paletteWave3.shortcutsSub", "shortcuts keys help", formatPlatformShortcut(isMac, ["MOD", "/"])),
       { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: `${getSynonymsForItem("nav:inbox")} needs you`, scopeLabel: globalScopeLabel, icon: ic(Inbox), run: () => onNavigate("inbox") },
-      ...(onOpenProjectArchive ? [mk("nav:archive", "nav", "panes.projectArchive", onOpenProjectArchive, ic(Archive), "panes.projectArchiveSub", "archive ledger decisions rules facts graph deliverables", undefined, undefined, activeWsDisplay)] : []),
       mk("nav:automation", "nav", "paletteWave3.navAutomation", () => openCapabilities("automation"), ic(Clock), "paletteWave3.navAutomationSub"),
       mk("nav:identities", "nav", "paletteWave3.navIdentities", () => openCapabilities("identities"), ic(Bot), "paletteWave3.navIdentitiesSub"),
       mk("nav:models", "nav", "paletteWave3.navModels", () => onNavigate("models"), ic(Cpu), "paletteWave3.navModelsSub"),
       mk("nav:chat", "nav", "paletteWave3.navChat", () => onNavigate("workbench", "chat"), ic(MessageSquare), undefined, "chat workbench conversation", undefined, undefined, activeWsDisplay),
       mk("nav:trajectory", "nav", "header.trajectoryTitle", () => onNavigate("workbench", "trajectory"), ic(GitBranch), "paletteWave3.navTrajectorySub", "trajectory trace timeline", undefined, undefined, activeWsDisplay),
       mk("nav:stats", "nav", "settingsNav.usageAndCost", () => onNavigate("workbench", "stats"), ic(BarChart3), "paletteWave3.navStatsSub", "stats usage tokens cache"),
-      { id: "nav:harness", group: "nav", title: t("iceberg.openControlPlane"), subtitle: t("paletteWave3.navHarness"), keywords: "harness control plane governance advanced", scopeLabel: activeWsDisplay, icon: ic(ShieldCheck), run: () => onNavigate("harness") },
+      { id: "nav:harness", group: "nav", title: t("iceberg.openControlPlane"), subtitle: t("paletteWave3.navHarness"), keywords: `${getSynonymsForItem("nav:harness")} harness control plane governance ledger decisions facts relations duty topology docsync advanced`, scopeLabel: activeWsDisplay, icon: ic(ShieldCheck), run: () => onNavigate("harness") },
       mk("nav:knowledge", "nav", "knowledge.pageTitle", () => onNavigate("knowledge"), ic(Database), "knowledge.chat.paletteSubtitle", "knowledge kb rag wiki dataset docs"),
       mk("nav:memory", "nav", "sidebar.memoryExplorer", () => onNavigate("memory"), ic(Brain), undefined, "memory brain claude"),
       mk("nav:plugins", "nav", "paletteWave3.navPlugins", () => openCapabilities("plugins"), ic(Puzzle), undefined, "plugins mcp marketplace skills capabilities"),
@@ -188,7 +187,7 @@ export function CommandPaletteModal({
       })
     }
     return items
-  }, [activeModel, activeSessionId, activeWorkspacePath, activeWsDisplay, currentTag, defaultWsLabel, globalScopeLabel, isMac, matchedFiles, models, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenCapabilitiesTab, onOpenDistillKnowledge, onOpenFile, onOpenFilesPanel, onOpenPreview, onOpenProjectArchive, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleSplitPane, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
+  }, [activeModel, activeSessionId, activeWorkspacePath, activeWsDisplay, currentTag, defaultWsLabel, globalScopeLabel, isMac, matchedFiles, models, onCompact, onExportMarkdown, onNavigate, onNewSession, onOpenCapabilitiesTab, onOpenDistillKnowledge, onOpenFile, onOpenFilesPanel, onOpenPreview, onOpenSecretVault, onOpenShortcuts, onResumeSession, onSelectModel, onSelectWorkspace, onToggleRightDock, onToggleSidebar, onToggleSplitPane, onToggleTheme, onUndo, sessions, sidebarOpen, t, theme, workspaces])
 
   const grouped = useMemo(() => {
     const scopedItems = scope === "all"

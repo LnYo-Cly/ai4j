@@ -1,5 +1,5 @@
 import {
-  Archive, BellDot, BookOpen, Bot, Brain, Columns2, FileCode, FileText, GitBranch,
+  BellDot, BookOpen, Bot, Brain, Columns2, FileCode, FileText, GitBranch,
   GitMerge, Maximize2, MessageSquare, Network, Puzzle, Settings, ShieldAlert, ShieldCheck, X,
 } from "lucide-react"
 import React, { useCallback } from "react"
@@ -30,7 +30,6 @@ const PANE_ICON_MAP: Record<PaneKind, typeof MessageSquare> = {
   worker: Bot,
   diff: FileCode,
   deliverable: FileText,
-  archive: Archive,
   knowledge: BookOpen,
   fleet: ShieldCheck,
   "fleet-topology": Network,

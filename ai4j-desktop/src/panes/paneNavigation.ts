@@ -185,22 +185,10 @@ export function useAppPaneController(p: UseAppPaneControllerParams) {
     p.closeMobile()
   }, [canSplitBesideChat, p, paneStore])
 
-  const handleOpenProjectArchive = useCallback(() => {
-    p.closePalette()
-    p.setSettingsModalOpen(false)
-    p.setNavPage("workbench")
-    void p.onRefreshHarnessOverview()
-    paneStore.openPane(
-      { id: "archive", kind: "archive", title: p.t("panes.projectArchive"), workspacePath: p.activeWorkspacePath },
-      { split: canSplitBesideChat },
-    )
-    p.closeMobile()
-  }, [canSplitBesideChat, p, paneStore])
-
   const activePaneKind = paneLayout.tabs.find((tab) => tab.id === paneLayout.activePaneId)?.kind ?? "chat"
   const splitPaneKind = !p.isCompactViewport && paneLayout.splitPaneId
     ? (paneLayout.tabs.find((tab) => tab.id === paneLayout.splitPaneId)?.kind ?? null)
     : null
 
-  return { paneStore, paneLayout, activePaneKind, splitPaneKind, focusPrimaryChat, handleNavigate, handleOpenProjectArchive }
+  return { paneStore, paneLayout, activePaneKind, splitPaneKind, focusPrimaryChat, handleNavigate }
 }

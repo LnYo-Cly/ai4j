@@ -20,6 +20,7 @@ import type {
   EvidenceViewModel,
   ExplainEntityResponse,
   FleetViewModel,
+  HarnessRelation,
   NativeHaOverview,
   NativeRuntimeInstanceRecord,
   NeedsYouItem,
@@ -76,6 +77,7 @@ export interface NativeHaClient {
   }): Promise<Record<string, unknown>>
   reckonDecision(input: { decisionId: string; satisfied: boolean; summary?: string; autoRevokeRules?: boolean }): Promise<{ result?: unknown; decision?: unknown }>
   getOverview(actorId?: string): Promise<NativeHaOverview | null>
+  listRelations(scope?: string): Promise<HarnessRelation[]>
 
   // Projections, Attention, Dossier, Capabilities, Explain
   getProjectedTasks(scope?: string): Promise<TaskViewModel[]>
@@ -233,6 +235,16 @@ export function createNativeHaClient(transport: HttpTransport): NativeHaClient {
     dispatchWorker: (input) => post("/harness/worker/dispatch", input),
     reckonDecision: (input) => post("/harness/decision/reckon", input),
     getOverview: (actorId = "owner") => getOrFallback<NativeHaOverview | null>("/harness/overview", { actorId }, null),
+    listRelations: async (scope) => {
+      try {
+        const res = await get<{ relations?: HarnessRelation[] }>("/harness/relations", { scope })
+        if (Array.isArray(res.relations)) return res.relations
+      } catch (err) {
+        if (!isMissingRouteError(err)) throw err
+      }
+      const ov = await getOrFallback<NativeHaOverview | null>("/harness/overview", { actorId: "owner" }, null)
+      return Array.isArray(ov?.relations) ? ov.relations : []
+    },
 
     // Projections, Attention, Dossier, Capabilities, Explain
     getProjectedTasks: async (scope) => {

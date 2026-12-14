@@ -3,7 +3,6 @@ export type PaneKind =
   | "worker"
   | "diff"
   | "deliverable"
-  | "archive"
   | "knowledge"
   | "fleet"
   | "fleet-topology"
@@ -14,6 +13,27 @@ export type PaneKind =
   | "needs-you"
   | "memory"
   | "trajectory"
+
+export const VALID_PANE_KINDS: ReadonlySet<PaneKind> = new Set<PaneKind>([
+  "chat",
+  "worker",
+  "diff",
+  "deliverable",
+  "knowledge",
+  "fleet",
+  "fleet-topology",
+  "docsync",
+  "duty",
+  "sandbox-plugin",
+  "settings",
+  "needs-you",
+  "memory",
+  "trajectory",
+])
+
+export function isValidPaneKind(kind: unknown): kind is PaneKind {
+  return typeof kind === "string" && VALID_PANE_KINDS.has(kind as PaneKind)
+}
 
 export interface PaneDescriptor {
   id: string
@@ -67,3 +87,4 @@ export const DEFAULT_SPLIT_RATIO = 0.56
 export const MIN_SPLIT_RATIO = 0.32
 export const MAX_SPLIT_RATIO = 0.72
 export const PANE_SPLIT_RATIO_STORAGE_KEY = "ai4j:panes:splitRatio:v1"
+export const PANE_LAYOUT_STORAGE_KEY = "ai4j:panes:layout:v1"

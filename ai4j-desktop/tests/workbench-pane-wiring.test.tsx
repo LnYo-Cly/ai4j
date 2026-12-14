@@ -12,6 +12,8 @@ import type { DesktopDaemonClient } from "../src/api/client"
 import { HttpStatusError, type HttpTransport } from "../src/api/http"
 import { createNativeHaClient } from "../src/api/nativeHaClient"
 import { createScheduleAutomationClientFromDaemon } from "../src/api/scheduleAutomationClient"
+import { HarnessLedgerTab } from "../src/components/control-plane/HarnessGovernanceTabs"
+import type { HarnessSubViewContext } from "../src/components/control-plane/harnessShared"
 import { HarnessView } from "../src/components/HarnessView"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { ModelConfigPopover } from "../src/components/ModelConfigPopover"
@@ -26,7 +28,6 @@ import { formatFileSize } from "../src/lib/utils"
 import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
 import { buildFleetEdgeJoinCommand, FleetTopologyPane } from "../src/panes/FleetTopologyPane"
 import { createPaneStore } from "../src/panes/paneStore"
-import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
 import type { DeliverableItem } from "../src/types"
 import { installTestDom, makeMockSession, makeSecondaryProps, waitForSelector } from "./helpers/minimalDom"
 
@@ -239,39 +240,128 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
     expect(container.querySelector('[data-testid="fleet-register-endpoint-input"]')).toBeTruthy()
   })
 
-  test("ProjectArchivePane hides receipt-facet tags on collapsed rows and reveals them inside expandable task detail", async () => {
+  test("HarnessLedgerTab fetches Relations via nativeHaClient.listRelations and LeftSidebar enforces 2-icon workspace toolbar without archive/inline-search", async () => {
     await i18n.changeLanguage("en")
     const { container, root } = installTestDom(cleanups)
+    const navigated: Array<{ nav: string; taskId?: string }> = []
+    let relationRequests = 0
+
+    const mockClient = {
+      request: async <R,>(method: string, path: string): Promise<R> => {
+        if (method === "GET" && path.startsWith("/harness/relations")) {
+          relationRequests += 1
+          return {
+            relations: [
+              { relationId: "rel_live_1", type: "DEPENDS_ON", fromKind: "task", fromId: "t2", toKind: "task", toId: "t1" },
+            ],
+          } as R
+        }
+        throw new HttpStatusError(404, `Unhandled ${method} ${path}`)
+      },
+    } as unknown as DesktopDaemonClient
+
+    const ledgerCtx = {
+      client: mockClient,
+      overview: {
+        verticals: [],
+        stats: { totalTasks: 2, activeTasks: 1, inReviewTasks: 0, doneTasks: 1, awaitingRuling: 0, openEscalations: 0, facts: 1, decisions: 1, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 3, writerEpoch: 1 },
+        tasks: [
+          { taskId: "t1", title: "Retire ProjectArchivePane", status: "DONE", version: 2 },
+          { taskId: "t2", title: "Mount Relations in HarnessLedgerTab", status: "ACTIVE", version: 1 },
+        ],
+        executions: [], submissions: [], executionReviews: [], consents: [], escalations: [],
+        facts: [{ factId: "f1", taskId: "t1", statement: "LeftSidebar toolbar reduced to 2 icons" }],
+        decisions: [{ decisionId: "d1", question: "Single search entry in LeftSidebar?", chosenOption: "Command Palette (Ctrl K)", status: "ACCEPTED" }],
+        evidence: [], relations: [], works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
+      },
+      activeNodeId: "local",
+      busyAction: null,
+      runAction: async () => {},
+      onNavigate: (nav: string, opts?: { taskId?: string }) => navigated.push({ nav, taskId: opts?.taskId }),
+      onSwitchToHarnessChat: () => {},
+      onSwitchNode: () => {},
+      onOpenRuntimeModal: () => {},
+      onOpenNodeModal: () => {},
+      onToast: () => {},
+    } as unknown as HarnessSubViewContext
 
     await act(async () => {
       root.render(
         <I18nextProvider i18n={i18n}>
-          <ProjectArchivePane
-            workspaceName="ai4j-sdk"
-            overview={{
-              verticals: [],
-              stats: { totalTasks: 1, activeTasks: 0, inReviewTasks: 0, doneTasks: 1, awaitingRuling: 0, openEscalations: 0, facts: 0, decisions: 0, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 1, writerEpoch: 1 },
-              tasks: [{ taskId: "t1", title: "Simplify desktop panes", status: "DONE", version: 2 }],
-              executions: [], submissions: [], executionReviews: [], consents: [], escalations: [], facts: [], decisions: [], evidence: [], relations: [], works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
-            }}
-            deliverables={[]}
-            onRefresh={() => {}}
-            onOpenDocSync={() => {}}
-          />
+          <TooltipProvider>
+            <HarnessLedgerTab ctx={ledgerCtx} />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 20))
+    })
+
+    expect(relationRequests).toBe(1)
+    expect(container.querySelector('[data-testid="harness-ledger-relations"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="archive-causal-svg"]')).toBeTruthy()
+    const relRow = container.querySelector('[data-testid="harness-relation-row-rel_live_1"]')
+    expect(relRow).toBeTruthy()
+    expect(relRow?.textContent).toContain("DEPENDS_ON")
+    expect(relRow?.textContent).toContain("Retire ProjectArchivePane")
+    expect(relRow?.textContent).toContain("Mount Relations in HarnessLedgerTab")
+
+    const taskBtn = relRow?.querySelector("button")
+    expect(taskBtn).toBeTruthy()
+    await act(async () => { taskBtn!.click() })
+    expect(navigated[0]).toEqual({ nav: "work", taskId: "t2" })
+
+    // Verify LeftSidebar workspace toolbar has strictly 2 icon triggers (FolderPlus + MoreHorizontal) and no archive/inline-search buttons
+    let createClicked = 0
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <LeftSidebar
+              open
+              onToggleOpen={() => {}}
+              brandSlot={<span>AI4J Studio</span>}
+              brandMarkOnly={<span>A</span>}
+              navPage="workbench"
+              workbenchTab="chat"
+              onSelectNav={() => {}}
+              onOpenCommandPalette={() => {}}
+              pluginMainPanels={[]}
+              workspaceName="ai4j-sdk"
+              workspacePath="/ws/ai4j-sdk"
+              workspaces={[]}
+              sessions={[{ sessionId: "s1", summary: "Clean sidebar", updatedAt: Date.now() }]}
+              activeSessionId="s1"
+              activeSessionBusy={false}
+              activePendingApprovalCount={0}
+              activePendingQuestionCount={0}
+              connected
+              onNewSession={() => {}}
+              onRefresh={() => {}}
+              onSwitchWorkspace={() => {}}
+              onOpenCreateWorkspace={() => { createClicked += 1 }}
+              onRemoveWorkspace={async () => {}}
+              onResumeSession={() => {}}
+              onRenameSession={async () => {}}
+              onPinSession={async () => {}}
+              onArchiveSession={async () => {}}
+              onAutoTitleSession={async () => {}}
+              onDeleteSession={async () => {}}
+              onCopySessionId={() => {}}
+            />
+          </TooltipProvider>
         </I18nextProvider>,
       )
     })
 
-    expect(container.querySelector('[data-testid="archive-more-menu-btn"]')).toBeTruthy()
-    expect(container.querySelector('[data-testid="archive-task-status-t1"]')).toBeTruthy()
-    expect(container.querySelector('[data-testid="receipt-facet-chips"]')).toBeNull()
-
-    const explainBtn = container.querySelector('[data-testid="archive-explain-t1"]')
-    expect(explainBtn).toBeTruthy()
-    await act(async () => { explainBtn!.click() })
-    const detail = container.querySelector('[data-testid="archive-task-detail-t1"]')
-    expect(detail).toBeTruthy()
-    expect(detail?.querySelector('[data-testid="receipt-facet-chips"]')).toBeTruthy()
+    const wsToolbar = container.querySelector('[data-testid="sidebar-workspace-toolbar"]')
+    expect(wsToolbar).toBeTruthy()
+    expect(wsToolbar!.querySelectorAll("button")).toHaveLength(2)
+    expect(wsToolbar!.querySelector('[data-testid="sidebar-create-workspace"]')).toBeTruthy()
+    expect(wsToolbar!.querySelector('[data-testid="sidebar-workspace-more"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="nav-project-archive"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Search sessions"]')).toBeNull()
+    await act(async () => { wsToolbar!.querySelector('[data-testid="sidebar-create-workspace"]')!.click() })
+    expect(createClicked).toBe(1)
   })
 
   test("ScheduleAutomationClient dynamically resolves baseUrl, auth token, and workspace per request", async () => {

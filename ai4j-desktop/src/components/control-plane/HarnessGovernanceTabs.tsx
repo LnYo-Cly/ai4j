@@ -12,6 +12,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { formatRelativeTime } from "@/lib/utils"
 import { EmptyState, PageShell, SearchField, SectionCard, SectionHeader } from "./controlPlanePrimitives"
+import { HarnessRelationsSection } from "./HarnessRelationsSection"
 import { formatShortId, type HarnessSubViewContext } from "./harnessShared"
 
 const DEC_STATUS_META: Record<string, ["emerald" | "rose" | "amber", string]> = {
@@ -250,6 +251,14 @@ export function HarnessLedgerTab({ ctx }: { ctx: HarnessSubViewContext }) {
           )}
         </div>
       </SectionCard>
+
+      <HarnessRelationsSection
+        client={client}
+        tasks={overview?.tasks ?? []}
+        overviewRelations={overview?.relations ?? []}
+        stateVersion={overview?.stats?.stateVersion}
+        onInspectTask={(taskId) => onNavigate("work", { workSubTab: "list", taskId })}
+      />
     </PageShell>
   )
 }

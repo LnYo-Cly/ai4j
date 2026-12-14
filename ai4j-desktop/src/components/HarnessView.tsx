@@ -332,7 +332,7 @@ export function HarnessView(props: HarnessViewProps) {
               onValueChange={(next) => setNav(next)}
               options={[
                 { value: "approvals", label: t("harness.nav.approvals.title"), count: attentionCount || undefined },
-                { value: "ledger", label: t("harness.nav.ledger.title"), count: (overview?.decisions?.length ?? 0) + (overview?.facts?.length ?? 0) },
+                { value: "ledger", label: t("harness.nav.ledger.title"), count: (overview?.decisions?.length ?? 0) + (overview?.facts?.length ?? 0) + (overview?.relations?.length ?? 0) },
                 { value: "duty", label: t("ade.archiveDutyBtn") },
               ]}
             />

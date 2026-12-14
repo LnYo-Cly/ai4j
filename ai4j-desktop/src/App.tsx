@@ -369,7 +369,7 @@ export default function App() {
   })
   const isCompactCenter = isMobile || chrome.isCompactCenter
   canSplitBesideChatRef.current = !isCompactCenter && session.turns.length > 0
-  const { activePaneKind, splitPaneKind, handleNavigate, handleOpenProjectArchive } = useAppPaneController({
+  const { activePaneKind, splitPaneKind, handleNavigate } = useAppPaneController({
     store: paneStore, t, activeWorkspacePath: session.activeWorkspacePath, turnsCount: session.turns.length, isCompactViewport: isCompactCenter,
     setNavPage, setWorkbenchTab, setSettingsModalOpen, closePalette: () => setModal("palette", false), closeMobile,
     onRefreshHarnessOverview: daemon.refreshHarnessOverview, onRefreshGlobalInbox: iceberg.refreshGlobalInbox, onRefreshDatasets: knowledge.refreshDatasets,
@@ -425,7 +425,7 @@ export default function App() {
       brandSlot={<SlotSingleView registry={slotRegistry} slotId="sidebar.brand" props={sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} fallback={<div className="flex min-w-0 items-center gap-2"><BrandMark /><span className="truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">AI4J Studio</span></div>} />}
       brandMarkOnly={<BrandMark />} navPage={navPage} settingsOpen={settingsModalOpen} workbenchTab={workbenchTab} onSelectNav={handleNavigate}
       activePaneKind={activePaneKind} splitPaneKind={splitPaneKind} needsYouCount={needsYouCount}
-      onOpenNeedsYou={() => handleNavigate("inbox")} onOpenProjectArchive={handleOpenProjectArchive}
+      onOpenNeedsYou={() => handleNavigate("inbox")}
       onOpenCommandPalette={() => {
         closeMobile()
         setModal("palette", !modals.palette)
@@ -578,7 +578,7 @@ export default function App() {
             onToggleSidebar={() => (isMobile ? chrome.setMobileDrawerOpen((v) => !v) : setSidebarOpen((v) => !v))}
             onToggleRightDock={handleToggleRightDock} onOpenPreview={() => openDock("preview", () => setNavPage("workbench"))}
             workspaceName={workspaceName} onOpenFile={(fp) => { setNavPage("workbench"); fileTabs.handleOpenWorkspaceFileCb(fp) }} onOpenFilesPanel={() => openDock("files", () => setNavPage("workbench"))}
-            onOpenCapabilitiesTab={(tab) => { setCapabilitiesInitialTab(tab); setNavPage("plugins") }} onOpenProjectArchive={handleOpenProjectArchive} onToggleSplitPane={() => paneStore.toggleSplitPane()} onNavigate={handleNavigate} showToast={showToast}
+            onOpenCapabilitiesTab={(tab) => { setCapabilitiesInitialTab(tab); setNavPage("plugins") }} onToggleSplitPane={() => paneStore.toggleSplitPane()} onNavigate={handleNavigate} showToast={showToast}
           />
         </div>
       </SlotHocView>

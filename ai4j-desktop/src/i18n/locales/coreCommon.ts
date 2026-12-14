@@ -46,6 +46,7 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     pluginsAndSkills: ["插件与技能", "Plugins & Skills"],
     telemetryStats: ["用量与成本", "Usage & Cost"],
     workspaces: ["工作区", "Workspaces"],
+    workspaceActions: ["工作区选项", "Workspace options"],
     archiveFilter: ["归档筛选", "Archive filter"],
     hideArchived: ["隐藏已归档", "Hide archived"],
     showAll: ["显示全部", "Show all"],

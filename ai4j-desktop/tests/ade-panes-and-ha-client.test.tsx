@@ -6,6 +6,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import { HttpStatusError, type HttpTransport } from "../src/api/http"
 import { createNativeHaClient } from "../src/api/nativeHaClient"
+import { HarnessLedgerTab } from "../src/components/control-plane/HarnessGovernanceTabs"
+import type { HarnessSubViewContext } from "../src/components/control-plane/harnessShared"
+import { TooltipProvider } from "../src/components/ui/tooltip"
 import { PeerHandoffAndDossierSection } from "../src/components/workbench/PeerHandoffAndDossierSection"
 import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
 import i18n from "../src/i18n"
@@ -16,7 +19,6 @@ import { DeliverablePackPane } from "../src/panes/DeliverablePackPane"
 import { computeSideBySideDiff, DocSyncConflictPane } from "../src/panes/DocSyncConflictPane"
 import { DutyGovernancePane, formatDelegationExpiry } from "../src/panes/DutyGovernancePane"
 import { FleetTopologyPane, isDistributedFleetMode } from "../src/panes/FleetTopologyPane"
-import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
 
 const DESKTOP_ROOT = resolve(import.meta.dir, "..")
 const SRC_ROOT = resolve(DESKTOP_ROOT, "src")
@@ -59,6 +61,7 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
       if (path === "/harness/steer") return { steer: { steerId: "st_1" } }
       if (path === "/harness/worker/dispatch") return { ok: true, activityId: "act_1" }
       if (path === "/harness/decision/reckon") return { decision: { decisionId: "dec_1", reckonStatus: "CONFIRMED" } }
+      if (path.startsWith("/harness/relations")) return { relations: [{ relationId: "rel_1", type: "BLOCKS", fromKind: "task", fromId: "t_1", toKind: "task", toId: "t_2" }] }
       if (path.startsWith("/harness/projections/tasks")) return { tasks: [{ taskId: "t_1", title: "T1", status: "ACTIVE" }], count: 1 }
       if (path.startsWith("/harness/projections/works")) return { works: [{ workId: "w_1", title: "W1", status: "ACTIVE", totalTasks: 2, completedTasks: 1, runningTasks: 1, blockedTasks: 0, failedTasks: 0, openEscalations: 0, progressRatio: 0.5 }], count: 1 }
       if (path.startsWith("/harness/projections/workers")) return { workers: [{ workerId: "wk_1", status: "READY", activeExecutions: 1, maxConcurrentExecutions: 2 }], count: 1 }
@@ -103,6 +106,7 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(await ha.steerExecution("ex_1", "use SQLite")).toHaveProperty("steer")
     expect(await ha.dispatchWorker({ instructions: "run tests", worktree: true })).toHaveProperty("ok", true)
     expect(await ha.reckonDecision({ decisionId: "dec_1", satisfied: true })).toHaveProperty("decision")
+    expect(await ha.listRelations("ws")).toHaveLength(1)
 
     expect(await ha.getProjectedTasks("ws")).toHaveLength(1)
     expect(await ha.getProjectedWorks("ws")).toHaveLength(1)
@@ -151,6 +155,19 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(await missing.listPeerPackets()).toEqual([])
     expect(await missing.getDocSyncStatus()).toBeNull()
     expect(await missing.listRuntimeInstances()).toEqual([])
+    expect(await missing.listRelations()).toEqual([])
+
+    // listRelations falls back cleanly to /harness/overview when /harness/relations is 404
+    const overviewFallback = createNativeHaClient(createMockTransport((_m, path) => {
+      if (path.startsWith("/harness/relations")) throw new HttpStatusError(404, "Not Found")
+      if (path.startsWith("/harness/overview")) {
+        return { relations: [{ relationId: "rel_ov", type: "DEPENDS_ON", fromKind: "task", fromId: "t_2", toKind: "task", toId: "t_1" }] }
+      }
+      throw new HttpStatusError(404, "Not Found")
+    }).transport)
+    expect(await overviewFallback.listRelations()).toEqual([
+      { relationId: "rel_ov", type: "DEPENDS_ON", fromKind: "task", fromId: "t_2", toKind: "task", toId: "t_1" },
+    ])
   })
 
   test("DeliverablePackPane enforces zero-script sandbox iframe, offline HTML export hygiene, and audit-verify states", async () => {
@@ -532,7 +549,7 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     await i18n.changeLanguage("en")
   })
 
-  test("Worker worktree/@worker dispatch, ProjectArchive single-row header & causal graph, bilingual parity & security guardrails", async () => {
+  test("Worker worktree/@worker dispatch, HarnessLedgerTab Decisions/Facts/Relations consolidation, bilingual parity & security guardrails", async () => {
     await i18n.changeLanguage("en")
 
     const workerHtml = renderToStaticMarkup(
@@ -572,28 +589,46 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     expect(graphHtml).toContain('data-testid="causal-node-t2"')
     expect(graphHtml).toContain("BLOCKS")
 
-    const archiveHtml = renderToStaticMarkup(
+    const ledgerCtx = {
+      client: {} as never,
+      overview: {
+        verticals: [], stats: { totalTasks: 2, activeTasks: 1, inReviewTasks: 0, doneTasks: 1, awaitingRuling: 0, openEscalations: 0, facts: 1, decisions: 1, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 1, writerEpoch: 1 },
+        tasks: [
+          { taskId: "t1", title: "Land SQLite", status: "DONE", version: 2 },
+          { taskId: "t2", title: "Expose relations graph", status: "ACTIVE", version: 1 },
+        ],
+        executions: [], submissions: [], executionReviews: [], consents: [], escalations: [],
+        facts: [{ factId: "f1", taskId: "t1", statement: "WAL journal mode enabled", confidence: "HIGH" }],
+        decisions: [{ decisionId: "d1", question: "Consolidate archive into HarnessView?", chosenOption: "Yes — single Control Plane", status: "ACCEPTED" }],
+        evidence: [],
+        relations: [{ relationId: "r1", type: "BLOCKS", fromKind: "task", fromId: "t1", toKind: "task", toId: "t2" }],
+        works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
+      },
+      activeNodeId: "local",
+      busyAction: null,
+      runAction: async () => {},
+      onNavigate: () => {},
+      onSwitchToHarnessChat: () => {},
+      onSwitchNode: () => {},
+      onOpenRuntimeModal: () => {},
+      onOpenNodeModal: () => {},
+      onToast: () => {},
+    } as unknown as HarnessSubViewContext
+
+    const ledgerHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <ProjectArchivePane
-          workspaceName="ai4j-sdk"
-          overview={{
-            verticals: [], stats: { totalTasks: 1, activeTasks: 0, inReviewTasks: 0, doneTasks: 1, awaitingRuling: 0, openEscalations: 0, facts: 0, decisions: 0, evidence: 0, fleetNodes: 0, remoteConnections: 0, blueprints: 0, squadRuns: 0, stateVersion: 1, writerEpoch: 1 },
-            tasks: [{ taskId: "t1", title: "Land SQLite", status: "DONE", version: 2 }],
-            executions: [], submissions: [], executionReviews: [], consents: [], escalations: [], facts: [], decisions: [], evidence: [], relations: [], works: [], todos: [], agentBlueprints: [], squadRuns: [], fleetNodes: [], remoteNodes: [], events: [],
-          }}
-          deliverables={[]}
-          onRefresh={() => {}}
-          onOpenDocSync={() => {}}
-          onOpenDuty={() => {}}
-          onOpenTopology={() => {}}
-        />
+        <TooltipProvider>
+          <HarnessLedgerTab ctx={ledgerCtx} />
+        </TooltipProvider>
       </I18nextProvider>,
     )
-    // Single-row header with overflow menu (no 6 inline shortcut buttons, no 4 repeated receipt pills on collapsed rows)
-    expect(archiveHtml).toContain('data-testid="archive-more-menu-btn"')
-    expect(archiveHtml).toContain('data-testid="archive-task-status-t1"')
-    expect(archiveHtml).not.toContain('data-testid="receipt-facet-chips"')
-    expect(archiveHtml).not.toContain('data-testid="archive-open-docsync"')
+    expect(ledgerHtml).toContain("Consolidate archive into HarnessView?")
+    expect(ledgerHtml).toContain("WAL journal mode enabled")
+    expect(ledgerHtml).toContain('data-testid="harness-ledger-relations"')
+    expect(ledgerHtml).toContain('data-testid="archive-causal-svg"')
+    expect(ledgerHtml).toContain('data-testid="harness-relations-list"')
+    expect(ledgerHtml).toContain('data-testid="harness-relation-row-r1"')
+    expect(ledgerHtml).toContain("BLOCKS")
 
     // Strict 1:1 zh-CN / en key parity for all ade.* strings
     expect(Object.keys(adeFinalZh.ade).sort()).toEqual(Object.keys(adeFinalEn.ade).sort())
@@ -601,9 +636,10 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
     // Security & code-splitting guardrails across all owned pane files
     const newFiles = [
       "api/nativeHaTypes.ts", "api/nativeHaClient.ts", "lib/deliverableOfflineHtml.ts",
-      "panes/SplitPaneLayout.tsx", "panes/PaneManager.tsx", "panes/ProjectArchivePane.tsx",
+      "panes/SplitPaneLayout.tsx", "panes/PaneManager.tsx",
       "panes/DeliverablePackPane.tsx", "panes/DocSyncConflictPane.tsx", "panes/FleetTopologyPane.tsx",
       "panes/FleetOnboardingPanel.tsx", "panes/DutyGovernancePane.tsx", "panes/ArchiveCausalGraph.tsx",
+      "components/control-plane/HarnessRelationsSection.tsx",
       "components/workbench/PeerHandoffAndDossierSection.tsx",
     ]
     for (const rel of newFiles) {

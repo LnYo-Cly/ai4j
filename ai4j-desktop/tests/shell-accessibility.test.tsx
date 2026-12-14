@@ -81,6 +81,7 @@ describe("W04: D09 Command Palette Synonyms, D10 Contrast & A11y, D11 Empty Stat
       { id: "nav:automation", title: "能力 / 自动化与定时" },
       { id: "nav:identities", title: "能力 / 专家身份" },
       { id: "nav:models", title: "设置 / 模型与运行实例" },
+      { id: "nav:harness", title: "高级控制台" },
       { id: "quick:open-file", title: "打开工作区文件" },
     ]
     const bestFor = (q: string) =>
@@ -92,6 +93,8 @@ describe("W04: D09 Command Palette Synonyms, D10 Contrast & A11y, D11 Empty Stat
     expect(bestFor("自动化").id).toBe("nav:automation")
     expect(bestFor("Squad").id).toBe("nav:identities")
     expect(bestFor("Runtime").id).toBe("nav:models")
+    expect(bestFor("高级控制台").id).toBe("nav:harness")
+    expect(bestFor("关系图谱").id).toBe("nav:harness")
     expect(bestFor("打开文件").id).toBe("quick:open-file")
 
     const searchLibSrc = readFileSync(resolve(SRC_ROOT, "lib/commandPaletteSearch.ts"), "utf8")
@@ -173,11 +176,12 @@ describe("W04: D09 Command Palette Synonyms, D10 Contrast & A11y, D11 Empty Stat
           </TooltipProvider>
         </I18nextProvider>,
       )
-      expect(html).toContain('aria-label="搜索会话"')
-      expect(html).toContain('aria-label="归档筛选"')
       expect(html).toContain('aria-label="添加工作区"')
-      expect(html).toContain('aria-label="刷新会话列表"')
+      expect(html).toContain('aria-label="工作区选项"')
       expect(html).toContain('aria-label="新会话"')
+      expect(html).not.toContain('aria-label="搜索会话"')
+      expect(html).not.toContain('aria-label="归档筛选"')
+      expect(html).not.toContain('data-testid="nav-project-archive"')
       expect(html).toContain("<kbd")
       expect(html).not.toContain("Sparkles")
     } finally {

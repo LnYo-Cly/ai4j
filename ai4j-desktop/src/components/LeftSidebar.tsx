@@ -1,15 +1,14 @@
 import {
   AlertTriangle, Archive, ArchiveRestore, BellDot, BookOpen, Check, ChevronDown, ChevronRight, Cloud, Copy, Edit3,
   Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
-  PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, SlidersHorizontal, Trash2, Upload, X,
+  PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, Trash2, Upload,
 } from "lucide-react"
-import React, { useEffect, useMemo, useRef, useState } from "react"
+import React, { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
-import { HighlightText } from "@/components/ui/marker"
 import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
 import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
@@ -36,7 +35,7 @@ export interface LeftSidebarProps {
   open: boolean; width?: number; dragging?: boolean; onToggleOpen: () => void; brandSlot: React.ReactNode; brandMarkOnly: React.ReactNode
   navPage: NavPage; settingsOpen?: boolean; workbenchTab?: WorkbenchTab; onSelectNav: (page: NavPage, tab?: WorkbenchTab) => void
   activePaneKind?: PaneKind | null; splitPaneKind?: PaneKind | null; needsYouCount?: number
-  onOpenNeedsYou?: () => void; onOpenProjectArchive?: () => void
+  onOpenNeedsYou?: () => void
   pluginMainPanels: KeyedSlotEntry[]; enabledPluginCount?: number; harnessAlertCount?: number; knowledgeDirtyCount?: number
   workspaceName: string; workspacePath?: string | null; switchingWorkspacePath?: string | null
   workspaces: SessionSnapshot[]; sessions: SessionListItem[]; sessionsLoading?: boolean
@@ -94,7 +93,7 @@ function buildThreaded(list: SessionListItem[]) {
 
 export const LeftSidebar = React.memo(function LeftSidebar({
   open, width = 252, dragging = false, onToggleOpen, brandSlot, brandMarkOnly, navPage, settingsOpen = false, onSelectNav,
-  activePaneKind = null, splitPaneKind = null, needsYouCount, onOpenNeedsYou, onOpenProjectArchive,
+  activePaneKind = null, splitPaneKind = null, needsYouCount, onOpenNeedsYou,
   pluginMainPanels, enabledPluginCount = 0, knowledgeDirtyCount = 0, workspaceName, workspacePath,
   switchingWorkspacePath = null, workspaces, sessions, sessionsLoading = false, activeSessionId,
   activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
@@ -112,35 +111,23 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     overrideBindings: propProjectBindings,
     overrideConnectivity: propCenterConnectivity,
   })
-  const [ui, setUi] = useState({ searchOpen: false, searchQuery: "", archiveFilter: "active" as ArchiveFilter, wsExpanded: true, visibleLimit: 6, spinning: false, rename: null as { id: string; draft: string } | null, confirm: null as ConfirmModal | null, confirmBusy: false })
+  const [ui, setUi] = useState({ archiveFilter: "active" as ArchiveFilter, wsExpanded: true, visibleLimit: 6, spinning: false, rename: null as { id: string; draft: string } | null, confirm: null as ConfirmModal | null, confirmBusy: false })
   const patchUi = (p: Partial<typeof ui>) => setUi((prev) => ({ ...prev, ...p }))
   const renameIme = useImeGuard()
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
-  const pendingFocusRef = useRef(false)
   const attention = useSessionAttention({ sessions, activeSessionId, activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount })
   const routingMap = useMemo(() => computeSessionRoutingMap({ workspacePath, harnessOverview, agents: agentsSnapshot, pendingDecisions, workspaceSummaries: workspaceInboxSummaries }), [workspacePath, harnessOverview, agentsSnapshot, pendingDecisions, workspaceInboxSummaries])
 
-  useEffect(() => { setUi((p) => ({ ...p, visibleLimit: 6, searchQuery: "", searchOpen: false, rename: null, confirm: null })) }, [workspacePath])
-  useEffect(() => {
-    if (!open || !ui.searchOpen || !pendingFocusRef.current) return
-    pendingFocusRef.current = false
-    const frame = requestAnimationFrame(() => searchInputRef.current?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [open, ui.searchOpen])
+  useEffect(() => { setUi((p) => ({ ...p, visibleLimit: 6, rename: null, confirm: null })) }, [workspacePath])
 
   const unnamedTitle = t("sidebar.unnamedSession")
-  const filteredSessions = useMemo(() => {
-    const q = ui.searchQuery.trim().toLowerCase()
-    return sessions.filter((s) => {
-      const archived = Boolean(s.archived)
-      if ((ui.archiveFilter === "active" && archived) || (ui.archiveFilter === "archived" && !archived)) return false
-      return !q || `${sanitizeSessionTitle(s.summary, s.sessionId, unnamedTitle)} ${s.sessionId} ${s.model || ""}`.toLowerCase().includes(q)
-    })
-  }, [sessions, ui.archiveFilter, ui.searchQuery, unnamedTitle])
+  const filteredSessions = useMemo(() => sessions.filter((s) => {
+    const archived = Boolean(s.archived)
+    return !((ui.archiveFilter === "active" && archived) || (ui.archiveFilter === "archived" && !archived))
+  }), [sessions, ui.archiveFilter])
 
   const pinned = useMemo(() => buildThreaded(filteredSessions.filter((s) => s.pinned && !s.archived)), [filteredSessions])
   const regular = useMemo(() => buildThreaded(filteredSessions.filter((s) => !s.pinned || s.archived)), [filteredSessions])
-  const visibleRegular = regular.slice(0, ui.searchQuery.trim() ? 20 : ui.visibleLimit)
+  const visibleRegular = regular.slice(0, ui.visibleLimit)
   const hiddenCount = Math.max(0, regular.length - visibleRegular.length)
 
   const orderedWorkspaces = useMemo(() => {
@@ -157,11 +144,6 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     return counts
   }, [orderedWorkspaces])
 
-  const openSearch = () => {
-    pendingFocusRef.current = true
-    patchUi({ searchOpen: true })
-  }
-  const closeSearch = () => patchUi({ searchQuery: "", searchOpen: false })
   const triggerRefresh = () => {
     patchUi({ spinning: true })
     onRefresh()
@@ -209,7 +191,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               e.stopPropagation()
               startRename()
             }} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer">
-              <span className="min-w-0 flex-1 truncate"><HighlightText text={title} query={ui.searchQuery} /></span>
+              <span className="min-w-0 flex-1 truncate">{title}</span>
               <SessionRowStatus sessionId={s.sessionId} level={level} route={route} updatedAt={s.updatedAt} />
             </button>
             <DropdownMenu>
@@ -236,9 +218,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   const newShortcut = isMac ? "⌘⇧N" : "Ctrl+Shift+N"
   const isRemoveWs = ui.confirm?.kind === "removeWorkspace"
   const handleTopSearch = () => {
-    if (onOpenCommandPalette) return onOpenCommandPalette()
-    openSearch()
-    if (!open) onToggleOpen()
+    onOpenCommandPalette?.()
   }
   const resolvedNeedsYouCount = needsYouCount ?? (pendingDecisions.length + activePendingApprovalCount + activePendingQuestionCount)
   const isPaneOpen = (kind: PaneKind) => activePaneKind === kind || splitPaneKind === kind
@@ -299,27 +279,49 @@ export const LeftSidebar = React.memo(function LeftSidebar({
       {open && (
         <div className="mt-1 flex min-h-0 flex-1 flex-col pt-2">
           <div className="flex items-center justify-between gap-1 px-[var(--ai4j-space-md)] pb-1.5">
-            {ui.searchOpen ? (
-              <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] px-2">
-                <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-muted)]" />
-                <input ref={searchInputRef} type="text" value={ui.searchQuery} onChange={(e) => patchUi({ searchQuery: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") closeSearch() }} placeholder={t("sidebar.searchPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
-                <button type="button" onClick={closeSearch} aria-label={t("common.clearSearch")} className="text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3 w-3" /></button>
-              </div>
-            ) : (
-              <>
-                <span className="px-1 text-[13px] font-medium whitespace-nowrap text-[var(--ai4j-text-muted)]">{t("sidebar.workspaces")}</span>
-                <div className="flex items-center gap-0.5">
-                  {onOpenProjectArchive && <Tip content={t("panes.projectArchive")}><button type="button" data-testid="nav-project-archive" aria-label={t("panes.projectArchive")} onClick={onOpenProjectArchive} className={cn(TB_BTN, isPaneOpen("archive") && "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]")}><Archive className="h-3.5 w-3.5" /></button></Tip>}
-                  <Tip content={t("sidebar.searchSessions")}><button type="button" aria-label={t("sidebar.searchSessions")} onClick={openSearch} className={TB_BTN}><Search className="h-3.5 w-3.5" /></button></Tip>
-                  <DropdownMenu>
-                    <Tip content={t("sidebar.archiveFilter")}><DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.archiveFilter")} className={cn("rounded-md p-1 transition-colors cursor-pointer", ui.archiveFilter !== "active" ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><SlidersHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger></Tip>
-                    <DropdownMenuContent align="end" className="w-36">{([["active", "sidebar.hideArchived"], ["all", "sidebar.showAll"], ["archived", "sidebar.onlyArchived"]] as const).map(([val, key]) => <DropdownMenuItem key={val} onSelect={() => patchUi({ archiveFilter: val })}><span className="flex-1">{t(key)}</span>{ui.archiveFilter === val && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</DropdownMenuItem>)}</DropdownMenuContent>
-                  </DropdownMenu>
-                  <Tip content={t("sidebar.createWorkspace")}><button type="button" aria-label={t("sidebar.createWorkspace")} onClick={onOpenCreateWorkspace} className={TB_BTN}><FolderPlus className="h-3.5 w-3.5" /></button></Tip>
-                  <Tip content={t("sidebar.refreshSessions")}><button type="button" aria-label={t("sidebar.refreshSessions")} onClick={triggerRefresh} className={TB_BTN}><RefreshCw className={cn("h-3 w-3", ui.spinning && "animate-spin text-[var(--ai4j-accent)]")} /></button></Tip>
-                </div>
-              </>
-            )}
+            <span className="px-1 text-[13px] font-medium whitespace-nowrap text-[var(--ai4j-text-muted)]">{t("sidebar.workspaces")}</span>
+            <div data-testid="sidebar-workspace-toolbar" className="flex items-center gap-0.5">
+              <Tip content={t("sidebar.createWorkspace")}>
+                <button type="button" data-testid="sidebar-create-workspace" aria-label={t("sidebar.createWorkspace")} onClick={onOpenCreateWorkspace} className={TB_BTN}>
+                  <FolderPlus className="h-3.5 w-3.5" />
+                </button>
+              </Tip>
+              <DropdownMenu>
+                <Tip content={t("sidebar.workspaceActions")}>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      data-testid="sidebar-workspace-more"
+                      aria-label={t("sidebar.workspaceActions")}
+                      className={cn(
+                        "relative rounded-md p-1 transition-colors cursor-pointer",
+                        ui.archiveFilter !== "active"
+                          ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
+                          : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+                      )}
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" />
+                      {ui.archiveFilter !== "active" && (
+                        <span data-testid="sidebar-archive-filter-dot" className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--ai4j-accent)]" />
+                      )}
+                    </button>
+                  </DropdownMenuTrigger>
+                </Tip>
+                <DropdownMenuContent align="end" className="w-40">
+                  {([["active", "sidebar.hideArchived"], ["all", "sidebar.showAll"], ["archived", "sidebar.onlyArchived"]] as const).map(([val, key]) => (
+                    <DropdownMenuItem key={val} data-testid={`sidebar-filter-${val}`} onSelect={() => patchUi({ archiveFilter: val })}>
+                      <span className="flex-1">{t(key)}</span>
+                      {ui.archiveFilter === val && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}
+                    </DropdownMenuItem>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem data-testid="sidebar-refresh-sessions" onSelect={triggerRefresh}>
+                    <RefreshCw className={cn("h-3.5 w-3.5 text-[var(--ai4j-text-dim)]", ui.spinning && "animate-spin text-[var(--ai4j-accent)]")} />
+                    <span>{t("sidebar.refreshSessions")}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
           <div className="ai4j-scroll-fade-b min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-5 [scrollbar-color:transparent_transparent] hover:[scrollbar-color:rgba(161,161,170,0.35)_transparent] [scrollbar-width:thin]">
             {orderedWorkspaces.map((w) => {
@@ -361,13 +363,13 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                   </div>
                   {expanded && (
                     <div className="mt-0.5 mb-1 space-y-0.5 pl-2.5">
-                      {filteredSessions.length === 0 ? <div className="px-2.5 py-3 text-center text-[13px] text-[var(--ai4j-text-dim)]">{sessionsLoading ? t("sidebar.loadingSessions") : ui.searchQuery.trim() ? t("sidebar.noMatchingSessions") : ui.archiveFilter === "archived" ? t("sidebar.noArchivedSessions") : t("sidebar.noHistorySessions")}</div> : (
+                      {filteredSessions.length === 0 ? <div className="px-2.5 py-3 text-center text-[13px] text-[var(--ai4j-text-dim)]">{sessionsLoading ? t("sidebar.loadingSessions") : ui.archiveFilter === "archived" ? t("sidebar.noArchivedSessions") : t("sidebar.noHistorySessions")}</div> : (
                         <>
                           {pinned.map((row) => renderSessionRow(row.session, row.depth))}
                           {pinned.length > 0 && visibleRegular.length > 0 && <div className="mx-2 my-1 h-px bg-[var(--ai4j-border-subtle)]" />}
                           {visibleRegular.map((row) => renderSessionRow(row.session, row.depth))}
-                          {!ui.searchQuery.trim() && hiddenCount > 0 && <button type="button" onClick={() => setUi((p) => ({ ...p, visibleLimit: p.visibleLimit + 10 }))} className={LINK_BTN}>{t("sidebar.showMoreSessions", { count: hiddenCount })}</button>}
-                          {!ui.searchQuery.trim() && ui.visibleLimit > 6 && regular.length > 6 && hiddenCount === 0 && <button type="button" onClick={() => patchUi({ visibleLimit: 6 })} className={LINK_BTN}>{t("sidebar.collapseHistory")}</button>}
+                          {hiddenCount > 0 && <button type="button" onClick={() => setUi((p) => ({ ...p, visibleLimit: p.visibleLimit + 10 }))} className={LINK_BTN}>{t("sidebar.showMoreSessions", { count: hiddenCount })}</button>}
+                          {ui.visibleLimit > 6 && regular.length > 6 && hiddenCount === 0 && <button type="button" onClick={() => patchUi({ visibleLimit: 6 })} className={LINK_BTN}>{t("sidebar.collapseHistory")}</button>}
                         </>
                       )}
                     </div>

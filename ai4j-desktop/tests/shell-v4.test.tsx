@@ -135,9 +135,10 @@ function makeHeaderProps(overrides: Partial<WorkbenchHeaderProps> = {}): Workben
 }
 
 describe("TP-M1-01 Shell v4 Contract (D13/D15/D16/D20/D21/D26/D27/D28)", () => {
-  test("Deleted legacy files: ProjectLedgerView.tsx and SidebarUtilityFooter.tsx do not exist", () => {
+  test("Deleted legacy files: ProjectLedgerView.tsx, SidebarUtilityFooter.tsx, and ProjectArchivePane.tsx do not exist", () => {
     expect(existsSync(resolve(SRC_ROOT, "components/iceberg/ProjectLedgerView.tsx"))).toBe(false)
     expect(existsSync(resolve(SRC_ROOT, "components/workbench/SidebarUtilityFooter.tsx"))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, "panes/ProjectArchivePane.tsx"))).toBe(false)
   })
 
   test("Single persistent LeftSidebar renders exact top rows, workspace tree, and minimal settings footer only", async () => {

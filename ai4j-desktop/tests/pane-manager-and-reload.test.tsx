@@ -5,6 +5,8 @@ import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import { readWindowBootstrap } from "../src/api/http"
+import { HarnessLedgerTab } from "../src/components/control-plane/HarnessGovernanceTabs"
+import type { HarnessSubViewContext } from "../src/components/control-plane/harnessShared"
 import { LeftSidebar, type LeftSidebarProps } from "../src/components/LeftSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import i18n from "../src/i18n"
@@ -25,9 +27,9 @@ import {
   DEFAULT_SPLIT_RATIO,
   MAX_SPLIT_RATIO,
   MIN_SPLIT_RATIO,
+  PANE_LAYOUT_STORAGE_KEY,
   PRIMARY_CHAT_PANE_ID,
 } from "../src/panes/paneTypes"
-import { ProjectArchivePane } from "../src/panes/ProjectArchivePane"
 import type { ChatTurn, TrajectoryEntry } from "../src/types"
 
 const DESKTOP_ROOT = resolve(import.meta.dir, "..")
@@ -69,7 +71,6 @@ function makeSidebarProps(overrides: Partial<LeftSidebarProps> = {}): LeftSideba
     harnessAlertCount: 2,
     needsYouCount: 3,
     onOpenNeedsYou: () => {},
-    onOpenProjectArchive: () => {},
     knowledgeDirtyCount: 0,
     workspaceName: "ai4j-sdk",
     workspacePath: "/ws/ai4j-sdk",
@@ -131,17 +132,17 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     store.closePane(PRIMARY_CHAT_PANE_ID)
     expect(store.getLayoutSnapshot().tabs).toHaveLength(1)
 
-    // Open archive beside chat in horizontal split
-    store.openPane({ id: "archive", kind: "archive", title: "Project Archive", workspacePath: "/ws/a" }, { split: true })
+    // Open fleet (Control Plane) beside chat in horizontal split
+    store.openPane({ id: "fleet", kind: "fleet", title: "Control Plane", workspacePath: "/ws/a" }, { split: true })
     let snap = store.getLayoutSnapshot()
-    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "archive"])
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet"])
     expect(snap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
-    expect(snap.splitPaneId).toBe("archive")
+    expect(snap.splitPaneId).toBe("fleet")
 
     // Open a workspace-scoped diff tab in full focus
     store.openPane({ id: "diff:src/App.tsx", kind: "diff", title: "App.tsx", workspacePath: "/ws/a" })
     snap = store.getLayoutSnapshot()
-    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "archive", "diff:src/App.tsx"])
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet", "diff:src/App.tsx"])
     expect(snap.activePaneId).toBe("diff:src/App.tsx")
 
     // Toggle split puts primary chat + diff side-by-side; expand promotes split pane to full width
@@ -161,17 +162,45 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     store.resetSplitRatio()
     expect(store.getLayoutSnapshot().splitRatio).toBe(DEFAULT_SPLIT_RATIO)
 
-    // Switching workspace closes workspace-scoped panes (diff/worker/deliverable/trajectory) while keeping chat + archive
+    // Switching workspace closes workspace-scoped panes (diff/worker/deliverable/trajectory) while keeping chat + fleet
     store.openPane({ id: "worker:w1", kind: "worker", title: "Worker 1", workspacePath: "/ws/a" }, { split: true })
     store.resetForWorkspace("/ws/b")
     snap = store.getLayoutSnapshot()
-    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "archive"])
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet"])
     expect(snap.splitPaneId).toBeNull()
     expect(snap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
 
-    // Closing archive returns cleanly to single pinned chat tab
-    store.closePane("archive")
+    // Closing fleet returns cleanly to single pinned chat tab
+    store.closePane("fleet")
     expect(store.getLayoutSnapshot().tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID])
+
+    // Legacy persisted "archive" pane in localStorage hydrates safely without crashing or leaving a blank pane
+    const prevWin = (globalThis as { window?: unknown }).window
+    try {
+      const mem = createMemoryStorage()
+      mem.setItem(PANE_LAYOUT_STORAGE_KEY, JSON.stringify({
+        tabs: [
+          { id: PRIMARY_CHAT_PANE_ID, kind: "chat", title: "Chat", closable: false },
+          { id: "archive", kind: "archive", title: "Project Archive", closable: true },
+          { id: "knowledge", kind: "knowledge", title: "Knowledge", closable: true },
+        ],
+        activePaneId: "archive",
+        splitPaneId: "archive",
+      }))
+      ;(globalThis as { window?: unknown }).window = { localStorage: mem }
+      const hydratedStore = createPaneStore("Chat")
+      const hydratedSnap = hydratedStore.getLayoutSnapshot()
+      expect(hydratedSnap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "knowledge"])
+      expect(hydratedSnap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+      expect(hydratedSnap.splitPaneId).toBeNull()
+
+      // Direct runtime openPane with retired "archive" kind is safely ignored
+      hydratedStore.openPane({ id: "archive", kind: "archive" as never, title: "Legacy Archive" })
+      expect(hydratedStore.getLayoutSnapshot().tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "knowledge"])
+    } finally {
+      if (prevWin === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWin
+    }
   })
 
   test("per-pane isolated subscriptions: high-frequency deltas in one pane trigger 0 sibling or layout notifications", () => {
@@ -289,7 +318,7 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     expect(IsolatedPaneHost).toBeTruthy()
   })
 
-  test("PaneManager auto-hides tab bar when only primary chat is open and renders ProjectArchivePane cleanly", async () => {
+  test("PaneManager auto-hides tab bar when only primary chat is open, retires ProjectArchivePane, and renders HarnessLedgerTab with Decisions, Facts & Relations", async () => {
     const store = createPaneStore("Chat")
     await i18n.changeLanguage("en")
     const singleHtml = renderToStaticMarkup(
@@ -305,7 +334,8 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     expect(singleHtml).not.toContain('data-testid="pane-manager-tabbar"')
     expect(singleHtml).toContain('data-split-active="false"')
 
-    // Verify resolveNavPaneDescriptor covers all consolidated routes
+    // Verify ProjectArchivePane is retired and resolveNavPaneDescriptor covers all consolidated routes
+    expect(existsSync(resolve(SRC_ROOT, "panes/ProjectArchivePane.tsx"))).toBe(false)
     const t = i18n.t.bind(i18n)
     expect(resolveNavPaneDescriptor("inbox", undefined, t, "/ws/a")?.kind).toBe("needs-you")
     expect(resolveNavPaneDescriptor("knowledge", undefined, t, "/ws/a")?.kind).toBe("knowledge")
@@ -314,36 +344,45 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     expect(resolveNavPaneDescriptor("workbench", "trajectory", t, "/ws/a")?.kind).toBe("trajectory")
     expect(resolveNavPaneDescriptor("plugin:demo", undefined, t, "/ws/a")?.kind).toBe("sandbox-plugin")
 
-    // Verify ProjectArchivePane renders honest done/total deliverables and decisions cleanly
-    const archiveHtml = renderToStaticMarkup(
+    // Verify HarnessLedgerTab consolidates Decisions, Facts, and Relations inside HarnessView cleanly
+    const ledgerCtx = {
+      client: {} as never,
+      overview: {
+        works: [{ workId: "w-1", title: "Checkout Perf", status: "ACTIVE" }],
+        tasks: [
+          { taskId: "t-1", workId: "w-1", title: "Add covering index", status: "DONE" },
+          { taskId: "t-2", workId: "w-1", title: "Verify p99 latency", status: "ACTIVE" },
+        ],
+        decisions: [{ decisionId: "d-1", question: "Use B-tree index", chosenOption: "Covering composite index", status: "ACCEPTED" }],
+        facts: [{ factId: "f-1", statement: "p99 dropped from 2400ms to 18ms" }],
+        relations: [{ relationId: "r-1", fromKind: "task", fromId: "t-1", toKind: "task", toId: "t-2", type: "BLOCKS" }],
+        events: [],
+      },
+      activeNodeId: "local",
+      busyAction: null,
+      runAction: async () => {},
+      onNavigate: () => {},
+      onSwitchToHarnessChat: () => {},
+      onSwitchNode: () => {},
+      onOpenRuntimeModal: () => {},
+      onOpenNodeModal: () => {},
+      onToast: () => {},
+    } as unknown as HarnessSubViewContext
+
+    const ledgerHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <ProjectArchivePane
-          overview={{
-            works: [{ workId: "w-1", title: "Checkout Perf", status: "ACTIVE" }],
-            tasks: [
-              { taskId: "t-1", workId: "w-1", title: "Add covering index", status: "COMPLETED" },
-              { taskId: "t-2", workId: "w-1", title: "Verify p99 latency", status: "IN_PROGRESS" },
-            ],
-            decisions: [{ decisionId: "d-1", title: "Use B-tree index", status: "ACCEPTED" }],
-            facts: [{ factId: "f-1", summary: "p99 dropped from 2400ms to 18ms" }],
-            relations: [{ fromId: "t-1", toId: "t-2", type: "BLOCKS" }],
-          } as never}
-          deliverables={[]}
-          loading={false}
-          workspaceName="orders"
-          onRefresh={() => {}}
-          onOpenMemory={() => {}}
-          onOpenTrajectory={() => {}}
-          onOpenFleet={() => {}}
-        />
+        <TooltipProvider>
+          <HarnessLedgerTab ctx={ledgerCtx} />
+        </TooltipProvider>
       </I18nextProvider>,
     )
-    expect(archiveHtml).toContain('data-testid="project-archive-pane"')
-    expect(archiveHtml).toContain("Add covering index")
-    expect(archiveHtml).toContain("1/2")
-    expect(archiveHtml).not.toContain("贾维斯")
-    expect(archiveHtml).not.toContain("CEO")
-    expect(archiveHtml).not.toContain("台账")
+    expect(ledgerHtml).toContain("Use B-tree index")
+    expect(ledgerHtml).toContain("p99 dropped from 2400ms to 18ms")
+    expect(ledgerHtml).toContain('data-testid="harness-ledger-relations"')
+    expect(ledgerHtml).toContain("BLOCKS")
+    expect(ledgerHtml).not.toContain("贾维斯")
+    expect(ledgerHtml).not.toContain("CEO")
+    expect(ledgerHtml).not.toContain("台账")
   })
 
   test("WorkbenchPersistenceStore persists drafts & scrollTop across reload with 0 cross-project leaks", () => {
@@ -473,7 +512,7 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     expect(streamWin.endIndex).toBe(80)
   })
 
-  test("Pure 3-column shell removes Harness/Memory/Trajectory primary nav jargon, adds Needs You + Archive, and has no bottom status bar", async () => {
+  test("Pure 3-column shell removes Harness/Memory/Trajectory/Archive primary clutter, keeps Needs You + 2-icon workspace toolbar, and has no bottom status bar", async () => {
     for (const lng of ["zh-CN", "en"] as const) {
       await i18n.changeLanguage(lng)
       const html = renderToStaticMarkup(
@@ -484,7 +523,13 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
         </I18nextProvider>,
       )
       expect(html).toContain('data-testid="nav-needs-you"')
-      expect(html).toContain('data-testid="nav-project-archive"')
+      expect(html).toContain('data-testid="nav-sidebar-search"')
+      expect(html).toContain('data-testid="sidebar-workspace-toolbar"')
+      expect(html).toContain('data-testid="sidebar-create-workspace"')
+      expect(html).toContain('data-testid="sidebar-workspace-more"')
+      expect(html).not.toContain('data-testid="nav-project-archive"')
+      expect(html).not.toContain('aria-label="搜索会话"')
+      expect(html).not.toContain('aria-label="Search sessions"')
       expect(html).toContain(">3<")
       expect(html).not.toContain('data-testid="nav-harness"')
       expect(html).not.toContain('data-testid="nav-memory"')
@@ -522,7 +567,6 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
       "PluginsView",
       "SettingsView",
       "StatsView",
-      "ProjectArchivePane",
     ]) {
       expect(appViewsSrc).toContain(`import(`)
       expect(appViewsSrc).toContain(lazyTarget)
@@ -578,7 +622,6 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
         "SettingsView-",
         "PluginsView-",
         "A2uiSurfaceRenderer-",
-        "ProjectArchivePane-",
         "LivePreviewPane-",
         "OrchestrationCanvas-",
       ]) {

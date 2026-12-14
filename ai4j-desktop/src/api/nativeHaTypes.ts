@@ -1,4 +1,6 @@
-import type { HarnessActorInfo, HarnessBlockerExplanation, HarnessOverview } from "../types/harness"
+import type { HarnessActorInfo, HarnessBlockerExplanation, HarnessOverview, HarnessRelation } from "../types/harness"
+
+export type { HarnessRelation }
 
 export interface ReceiptFacets {
   accepted: boolean

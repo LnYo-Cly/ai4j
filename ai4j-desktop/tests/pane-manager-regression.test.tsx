@@ -87,9 +87,9 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     await act(async () => { await actionsApi!.handleResumeSession("sess-2") })
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
 
-    // 2) New Session (handleNewSession) focuses chat from full-width archive pane
-    paneStore.openPane({ id: "archive", kind: "archive", title: "Archive" }, { split: false })
-    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("archive")
+    // 2) New Session (handleNewSession) focuses chat from full-width fleet pane
+    paneStore.openPane({ id: "fleet", kind: "fleet", title: "Control Plane" }, { split: false })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("fleet")
     await act(async () => { await actionsApi!.handleNewSession() })
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
 
@@ -341,25 +341,25 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     const { container, root, clipboardWrites } = installTestDom(cleanups)
     const paneStore = createPaneStore("Chat")
     paneStore.openPane({ id: "worker:worker-1", kind: "worker", title: "Worker 1", sessionId: "sess-w1" }, { split: true })
-    paneStore.openPane({ id: "archive", kind: "archive", title: "Archive" }, { focus: false })
+    paneStore.openPane({ id: "fleet", kind: "fleet", title: "Control Plane" }, { focus: false })
 
     let chatRenders = 0
-    let archiveRenders = 0
+    let fleetRenders = 0
     let workerRenders = 0
 
     const MemoChat = React.memo(function MemoChat() {
       chatRenders += 1
       return <div data-testid="memo-chat-node">Chat</div>
     })
-    const MemoArchive = React.memo(function MemoArchive() {
-      archiveRenders += 1
-      return <div data-testid="memo-archive-node">Archive</div>
+    const MemoFleet = React.memo(function MemoFleet() {
+      fleetRenders += 1
+      return <div data-testid="memo-fleet-node">Control Plane</div>
     })
 
     function IsolationHost() {
       const primaryChatNode = useMemo(() => <MemoChat />, [])
       const renderPane = useCallback(({ pane, payload }: IsolatedPaneRenderContext) => {
-        if (pane.id === "archive") return <MemoArchive />
+        if (pane.id === "fleet") return <MemoFleet />
         workerRenders += 1
         return <div data-testid="memo-worker-node">{payload.text}</div>
       }, [])
@@ -370,7 +370,7 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
       root.render(<I18nextProvider i18n={i18n}><IsolationHost /></I18nextProvider>)
     })
     const baseChat = chatRenders
-    const baseArchive = archiveRenders
+    const baseFleet = fleetRenders
     const baseWorker = workerRenders
 
     for (let i = 0; i < 20; i++) {
@@ -380,7 +380,7 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     }
     expect(workerRenders).toBe(baseWorker + 20)
     expect(chatRenders).toBe(baseChat)
-    expect(archiveRenders).toBe(baseArchive)
+    expect(fleetRenders).toBe(baseFleet)
     expect(paneStore.getPanePayload("worker:worker-1").revision).toBe(20)
 
     // Verify production SSE handler wires publishPaneDelta for chat & worker while dropping foreign sessions
@@ -457,13 +457,13 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     const delivSrc = readFileSync(resolve(SRC_ROOT, "components/dock/RightDockDeliverablesTab.tsx"), "utf8")
     const decisionsSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AsyncDecisionList.tsx"), "utf8")
     const drawerSrc = readFileSync(resolve(SRC_ROOT, "components/iceberg/TaskInspectDrawerPane.tsx"), "utf8")
-    const archiveSrc = readFileSync(resolve(SRC_ROOT, "panes/ProjectArchivePane.tsx"), "utf8")
+    const relationsSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/HarnessRelationsSection.tsx"), "utf8")
 
     expect(changesSrc).not.toContain("dock.noModifiedHint")
     expect(delivSrc).not.toContain("rightDock.deliverables.emptyHint")
     expect(decisionsSrc).not.toContain("overviewPanel.emptyDecisionsDesc")
     expect(drawerSrc).not.toContain("iceberg.drawerEmpty")
-    expect(archiveSrc.match(/text-\[1[12]px\]/g) ?? []).toHaveLength(0)
+    expect(relationsSrc.match(/text-\[1[12]px\]/g) ?? []).toHaveLength(0)
   })
 
   test("F-02 regression: openControlPlane, goWorkbench('trajectory'), and right-dock setNavPage('workbench') never clobber non-chat activePaneId while chat actions still focus chat", async () => {
@@ -510,10 +510,10 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe("fleet")
     await act(async () => { viewsApi!.goWorkbench("trajectory") })
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe("trajectory")
-    // Right-dock setNavPage("workbench") & handleOpenSideQuestion preserve active "archive" pane
-    await act(async () => { paneStore.openPane({ id: "archive", kind: "archive", title: "Archive" }, { split: false }) })
-    await act(async () => { setNavPageFn!("workbench"); convApi!.handleOpenSideQuestion("keep archive focused") })
-    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("archive")
+    // Right-dock setNavPage("workbench") & handleOpenSideQuestion preserve active "knowledge" pane
+    await act(async () => { paneStore.openPane({ id: "knowledge", kind: "knowledge", title: "Knowledge" }, { split: false }) })
+    await act(async () => { setNavPageFn!("workbench"); convApi!.handleOpenSideQuestion("keep knowledge focused") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("knowledge")
     // Real chat-returning actions still explicitly focus PRIMARY_CHAT_PANE_ID (F-01 preserved)
     await act(async () => { await actionsApi!.handleResumeSession("sess-2") })
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)

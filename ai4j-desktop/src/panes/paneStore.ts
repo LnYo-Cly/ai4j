@@ -1,8 +1,10 @@
 import { useCallback, useSyncExternalStore } from "react"
 import {
   DEFAULT_SPLIT_RATIO,
+  isValidPaneKind,
   MAX_SPLIT_RATIO,
   MIN_SPLIT_RATIO,
+  PANE_LAYOUT_STORAGE_KEY,
   PANE_SPLIT_RATIO_STORAGE_KEY,
   PRIMARY_CHAT_PANE_ID,
   type OpenPaneInput,
@@ -16,6 +18,71 @@ import {
 type Listener = () => void
 
 const WORKSPACE_SCOPED_KINDS = new Set<PaneKind>(["diff", "deliverable", "worker", "trajectory"])
+const RETIRED_PANE_IDS = new Set<string>(["archive"])
+
+function makePrimaryChatTab(title: string): PaneDescriptor {
+  return {
+    id: PRIMARY_CHAT_PANE_ID,
+    kind: "chat",
+    title,
+    closable: false,
+  }
+}
+
+function sanitizePersistedLayout(
+  raw: unknown,
+  initialChatTitle: string,
+): { tabs: PaneDescriptor[]; activePaneId: string; splitPaneId: string | null } | null {
+  if (!raw || typeof raw !== "object") return null
+  const record = raw as Record<string, unknown>
+  const rawTabs = Array.isArray(record.tabs) ? record.tabs : []
+  const seenIds = new Set<string>([PRIMARY_CHAT_PANE_ID])
+  let chatTab = makePrimaryChatTab(initialChatTitle)
+  const secondaryTabs: PaneDescriptor[] = []
+
+  for (const entry of rawTabs) {
+    if (!entry || typeof entry !== "object") continue
+    const item = entry as Record<string, unknown>
+    const id = typeof item.id === "string" ? item.id.trim() : ""
+    if (!id || RETIRED_PANE_IDS.has(id) || !isValidPaneKind(item.kind)) continue
+    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : id
+    if (id === PRIMARY_CHAT_PANE_ID) {
+      chatTab = makePrimaryChatTab(title)
+      continue
+    }
+    if (seenIds.has(id)) continue
+    seenIds.add(id)
+    secondaryTabs.push({
+      id,
+      kind: item.kind,
+      title,
+      closable: item.closable !== false,
+      sessionId: typeof item.sessionId === "string" ? item.sessionId : null,
+      workspacePath: typeof item.workspacePath === "string" ? item.workspacePath : null,
+      resourceId: typeof item.resourceId === "string" ? item.resourceId : null,
+      pluginId: typeof item.pluginId === "string" ? item.pluginId : null,
+      meta: item.meta && typeof item.meta === "object" ? (item.meta as Record<string, unknown>) : undefined,
+    })
+  }
+
+  const tabs = [chatTab, ...secondaryTabs]
+  const rawActive = typeof record.activePaneId === "string" ? record.activePaneId.trim() : ""
+  const activePaneId = seenIds.has(rawActive) ? rawActive : PRIMARY_CHAT_PANE_ID
+  const rawSplit = typeof record.splitPaneId === "string" ? record.splitPaneId.trim() : ""
+  const splitPaneId = rawSplit && rawSplit !== PRIMARY_CHAT_PANE_ID && seenIds.has(rawSplit) ? rawSplit : null
+  return { tabs, activePaneId, splitPaneId }
+}
+
+function readPersistedLayout(initialChatTitle: string): { tabs: PaneDescriptor[]; activePaneId: string; splitPaneId: string | null } | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = window.localStorage?.getItem(PANE_LAYOUT_STORAGE_KEY)
+    if (!raw) return null
+    return sanitizePersistedLayout(JSON.parse(raw), initialChatTitle)
+  } catch {
+    return null
+  }
+}
 
 function clampRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_RATIO
@@ -68,17 +135,31 @@ export class PaneStore {
   private readonly sessionPayloads = new Map<string, PaneStreamPayload>()
 
   constructor(initialChatTitle = "Chat") {
-    this.tabs = [
-      {
-        id: PRIMARY_CHAT_PANE_ID,
-        kind: "chat",
-        title: initialChatTitle,
-        closable: false,
-      },
-    ]
+    const restored = readPersistedLayout(initialChatTitle)
+    this.tabs = restored ? restored.tabs : [makePrimaryChatTab(initialChatTitle)]
+    this.activePaneId = restored ? restored.activePaneId : PRIMARY_CHAT_PANE_ID
+    this.splitPaneId = restored ? restored.splitPaneId : null
     this.splitRatio = readPersistedRatio()
-    this.panePayloads.set(PRIMARY_CHAT_PANE_ID, createEmptyPayload(PRIMARY_CHAT_PANE_ID))
+    for (const tab of this.tabs) {
+      this.panePayloads.set(tab.id, createEmptyPayload(tab.id, tab.sessionId ?? null))
+    }
     this.layoutSnapshot = this.buildLayoutSnapshot()
+  }
+
+  hydrateLayout(raw: unknown): SplitLayoutSnapshot {
+    const chatTitle = this.tabs[0]?.title || "Chat"
+    const sanitized = sanitizePersistedLayout(raw, chatTitle)
+    if (!sanitized) return this.layoutSnapshot
+    this.tabs = sanitized.tabs
+    this.activePaneId = sanitized.activePaneId
+    this.splitPaneId = sanitized.splitPaneId
+    for (const tab of this.tabs) {
+      if (!this.panePayloads.has(tab.id)) {
+        this.panePayloads.set(tab.id, createEmptyPayload(tab.id, tab.sessionId ?? null))
+      }
+    }
+    this.emitLayout()
+    return this.layoutSnapshot
   }
 
   private buildLayoutSnapshot(): SplitLayoutSnapshot {
@@ -220,6 +301,9 @@ export class PaneStore {
   }
 
   openPane(input: OpenPaneInput, opts: OpenPaneOptions = {}): PaneDescriptor {
+    if (!isValidPaneKind(input.kind) || RETIRED_PANE_IDS.has(input.id)) {
+      return this.tabs.find((t) => t.id === this.activePaneId) ?? this.tabs[0]
+    }
     const closable = input.id === PRIMARY_CHAT_PANE_ID ? false : (input.closable ?? true)
     const descriptor: PaneDescriptor = {
       id: input.id,

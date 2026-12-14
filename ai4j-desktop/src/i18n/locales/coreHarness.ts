@@ -217,6 +217,8 @@ const harnessBase = expandDotNamespaces({
     "governance.noDecisions": ["当前筛选下暂无决策记录", "No decisions match this filter"],
     "governance.chosenOption": ["选定方案：", "Decision: "],
     "governance.factsTitle": ["已验证事实", "Verified Facts"],
+    "governance.relationsTitle": ["关系图谱", "Relations"],
+    "governance.noRelations": ["暂无实体依赖或因果关系记录", "No workspace relations recorded yet"],
     "governance.searchFactsPlaceholder": ["搜索事实内容、来源或任务…", "Search facts, evidence, or task…"],
     "governance.noFacts": ["暂无项目级事实记录，任务级事实可在具体任务的文件页查看。", "No global facts yet. Task-level facts live inside each task's documents."],
     "governance.noMatchingFacts": ["无匹配的已验证事实", "No matching verified facts"],
