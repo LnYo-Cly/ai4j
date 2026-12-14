@@ -42,7 +42,7 @@ import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTi
 import { createAutoRevealSnapshot, detectAutoRevealTarget, executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution } from "@/lib/workbenchOverview"
 import { applyWorkbenchNavPage, buildDiffPaneDescriptor, buildSyncConflictMessages, buildWorkerPaneDescriptor, hasSessionGoalInteraction, resolveNavPaneDescriptor, useAppPaneController } from "@/panes/paneNavigation"
 import { createPaneStore } from "@/panes/paneStore"
-import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
+import { isPrimaryNavPane, PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { AgentActivityItem, BackgroundJobItem, DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeCitationItem, KnowledgeFocusTarget } from "@/types/knowledge"
@@ -133,7 +133,7 @@ export default function App() {
     }
     const desc = resolveNavPaneDescriptor("workbench", resolved, tRef.current, activeWorkspacePathRef.current)
     if (desc && desc.id !== PRIMARY_CHAT_PANE_ID) {
-      paneStore.openPane(desc, { split: canSplitBesideChatRef.current })
+      paneStore.openPane(desc, { split: isPrimaryNavPane(desc) ? false : canSplitBesideChatRef.current })
       setRawWorkbenchTab("chat")
       return
     }
@@ -252,7 +252,6 @@ export default function App() {
     setNavPage, setRightDockOpen, setRightDockTab, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionFocusSignal: conv.setSideQuestionFocusSignal,
     chatScrollRef: conv.chatScrollRef, composerRef, handleNewSessionRef, flushAllStreamingToTurns: session.flushAllStreamingToTurns, showToast,
   })
-  const sidePanelModalActive = navPage === "workbench" && rightDockOpen && chrome.isSidePanelModal && !settingsModalOpen
   const isMobile = useMobileViewport()
   useEffect(() => {
     if (!isMobile) {
@@ -369,11 +368,13 @@ export default function App() {
   })
   const isCompactCenter = isMobile || chrome.isCompactCenter
   canSplitBesideChatRef.current = !isCompactCenter && session.turns.length > 0
-  const { activePaneKind, splitPaneKind, handleNavigate } = useAppPaneController({
+  const { activePrimaryPane, activePaneKind, splitPaneKind, handleNavigate } = useAppPaneController({
     store: paneStore, t, activeWorkspacePath: session.activeWorkspacePath, turnsCount: session.turns.length, isCompactViewport: isCompactCenter,
     setNavPage, setWorkbenchTab, setSettingsModalOpen, closePalette: () => setModal("palette", false), closeMobile,
     onRefreshHarnessOverview: daemon.refreshHarnessOverview, onRefreshGlobalInbox: iceberg.refreshGlobalInbox, onRefreshDatasets: knowledge.refreshDatasets,
   })
+  const isChatStage = navPage === "workbench" && !activePrimaryPane
+  const sidePanelModalActive = isChatStage && rightDockOpen && chrome.isSidePanelModal && !settingsModalOpen
   const needsYouCount = overviewPendingItems.length + iceberg.syncConflicts.filter((c) => !overviewPendingItems.some((i) => i.id === c.id)).length + session.approvals.length + session.questions.length
 
   const branchPopover = (opts: { bordered?: boolean; compact?: boolean; dense?: boolean; side: "top" | "bottom" }) => (
@@ -424,7 +425,7 @@ export default function App() {
       onToggleOpen={() => (isMobile ? chrome.setMobileDrawerOpen(false) : setSidebarOpen((v) => !v))}
       brandSlot={<SlotSingleView registry={slotRegistry} slotId="sidebar.brand" props={sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} fallback={<div className="flex min-w-0 items-center gap-2"><BrandMark /><span className="truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">AI4J Studio</span></div>} />}
       brandMarkOnly={<BrandMark />} navPage={navPage} settingsOpen={settingsModalOpen} workbenchTab={workbenchTab} onSelectNav={handleNavigate}
-      activePaneKind={activePaneKind} splitPaneKind={splitPaneKind} needsYouCount={needsYouCount}
+      activePaneKind={activePaneKind} splitPaneKind={splitPaneKind} activePrimaryPane={activePrimaryPane} needsYouCount={needsYouCount}
       onOpenNeedsYou={() => handleNavigate("inbox")}
       onOpenCommandPalette={() => {
         closeMobile()
@@ -436,11 +437,11 @@ export default function App() {
       activeSessionId={session.activeSessionId} activeSessionBusy={session.busy} activePendingApprovalCount={session.approvals.length}
       activePendingQuestionCount={session.questions.length} harnessOverview={session.harnessOverview} agentsSnapshot={session.agentsSnapshot}
       pendingDecisions={overviewPendingItems} workspaceInboxSummaries={iceberg.globalInbox.workspaceSummaries} daemonClient={client} connected={daemon.connected} authMismatch={Boolean(daemon.authMismatch)} onRecoverAuthMismatch={() => void daemon.recoverTokenHandshake()}
-      theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onNewSession={afterMobile(() => void actions.handleNewSession())}
+      theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onNewSession={afterMobile(() => { focusPrimaryChat(); void actions.handleNewSession() })}
       onRefresh={() => void daemon.connectDaemon({ allowRestart: true })} onSwitchWorkspace={afterMobile((wsPath: string) => void actions.handleSwitchWorkspace(wsPath))}
       onOpenCreateWorkspace={afterMobile(() => setModal("createWs", true))} onEditWorkspace={afterMobile((ws: SessionSnapshot) => setEditingWorkspace(ws))}
       onRemoveWorkspace={(wsPath) => runToast(async () => session.set.setWorkspaces(await client.removeWorkspace(wsPath)), t("appWave3.workspaceRemoved"))}
-      onResumeSession={afterMobile((sid: string) => void actions.handleResumeSession(sid))}
+      onResumeSession={afterMobile((sid: string) => { focusPrimaryChat(); void actions.handleResumeSession(sid) })}
       onRenameSession={(sid, title) => runToast(async () => session.set.setSessions(await client.renameSession(sid, title)), t("appWave3.sessionRenamed"))}
       onPinSession={(sid, pinned) => runToast(async () => session.set.setSessions(await client.pinSession(sid, pinned)), t(pinned ? "appWave3.sessionPinned" : "appWave3.sessionUnpinned"))}
       onArchiveSession={(sid, archived) => runToast(async () => session.set.setSessions(await client.archiveSession(sid, archived)), t(archived ? "appWave3.sessionArchived" : "appWave3.sessionUnarchived"))}
@@ -481,9 +482,10 @@ export default function App() {
 
             <WorkbenchHeader
               navPage={navPage} workbenchTab={workbenchTab} showWorkbenchTabs={showWorkbenchTabs} isEmptyLanding={isEmptyLanding} isMobileViewport={isMobile} isMac={isMac}
+              activePrimaryPane={activePrimaryPane} onFocusChatPane={focusPrimaryChat}
               workspaceName={workspaceName} activeWorkspacePath={session.activeWorkspacePath}
-              workspaceSlot={navPage === "workbench" && !isEmptyLanding ? headerWorkspacePicker : undefined}
-              branchSlot={navPage === "workbench" && !isEmptyLanding ? branchPopover({ compact: true, dense: true, side: "bottom" }) : undefined}
+              workspaceSlot={isChatStage && !isEmptyLanding ? headerWorkspacePicker : undefined}
+              branchSlot={isChatStage && !isEmptyLanding ? branchPopover({ compact: true, dense: true, side: "bottom" }) : undefined}
               sessionTitle={session.activeSessionId ? sanitizeSessionTitle(session.sessions.find((s) => s.sessionId === session.activeSessionId)?.summary, session.activeSessionId, "") || null : null}
               hasPairedDeviceToken={daemon.hasPairedDeviceToken} modeInfo={modeInfo} agentsSnapshot={session.agentsSnapshot} jobs={session.jobs} files={session.files}
               deliverables={session.deliverables} activeGoal={session.activeGoal} enabledPluginCount={enabledPluginCount} turnsCount={session.turns.length}
@@ -533,7 +535,7 @@ export default function App() {
             </AppSecondaryViews>
           </main>
 
-          {navPage === "workbench" && rightDockOpen && (
+          {isChatStage && rightDockOpen && (
             <Suspense fallback={null}>
               <SidePanelHost
                 key={session.activeWorkspacePath || workspaceName} open={rightDockOpen} isMobileViewport={isMobile} isOverlay={chrome.isRightDockOverlay} activeTarget={rightDockTab} onSelectTarget={setRightDockTab}

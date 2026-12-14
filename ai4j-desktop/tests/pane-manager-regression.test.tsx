@@ -2,12 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import React, { act, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
+import { LeftSidebar } from "../src/components/LeftSidebar"
 import { RightDockChangesTab } from "../src/components/dock/RightDockChangesTab"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { AppSecondaryViews, useAppSecondaryViews } from "../src/components/workbench/AppSecondaryViews"
 import { ChatMessageStream } from "../src/components/workbench/ChatMessageStream"
 import { SessionOverviewCard } from "../src/components/workbench/SessionOverviewCard"
+import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
 import { useConversationUtils } from "../src/hooks/useConversationUtils"
 import { useDaemonSseHandler } from "../src/hooks/useDaemonSseHandler"
@@ -16,11 +19,12 @@ import { useWorkbenchPersistence } from "../src/hooks/useWorkbenchPersistence"
 import i18n from "../src/i18n"
 import { estimateTurnOffset, VIRTUALIZATION_TURN_THRESHOLD } from "../src/lib/chatVirtualization"
 import { createStreamingDeltaStore } from "../src/lib/streamingDeltaBuffer"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 import { WorkbenchPersistenceStore } from "../src/lib/workbenchPersistence"
 import { PaneManager, type IsolatedPaneRenderContext } from "../src/panes/PaneManager"
 import { applyWorkbenchNavPage, buildDiffPaneDescriptor, buildWorkerPaneDescriptor, useAppPaneController } from "../src/panes/paneNavigation"
 import { createPaneStore, type PaneStore } from "../src/panes/paneStore"
-import { PRIMARY_CHAT_PANE_ID } from "../src/panes/paneTypes"
+import { isPrimaryNavPane, PRIMARY_CHAT_PANE_ID } from "../src/panes/paneTypes"
 import { UiSlotRegistry } from "../src/slots/UiSlotRegistry"
 import type { AgentActivityItem, DeliverableItem, NavPage, WorkbenchTab } from "../src/types"
 import { createMemoryStorage, installTestDom, makeMockSession, makeSecondaryProps, makeSessionActionsBase, makeTurns, waitForSelector } from "./helpers/minimalDom"
@@ -156,25 +160,54 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     expect(primaryUnmountCount).toBe(0)
     expect(container.querySelector('[data-testid="pane-manager"]')).toBeTruthy()
 
-    // Empty session drill-ins (turnsCount = 0): open full-width inside PaneManager without unmounting primary chat
+    // Empty session drill-ins (turnsCount = 0): primary nav panes open full-stage with tabbar hidden and zero tab piling
     for (const [page, tab, expectedKind] of [
-      ["harness", undefined, "fleet"],
+      ["inbox", undefined, "needs-you"],
       ["knowledge", undefined, "knowledge"],
       ["plugins", undefined, "sandbox-plugin"],
+      ["harness", undefined, "fleet"],
       ["memory", undefined, "memory"],
-      ["workbench", "trajectory", "trajectory"],
     ] as const) {
       await act(async () => { navApi!(page, tab) })
       expect(container.querySelector('[data-testid="pane-manager"]')).toBeTruthy()
       expect(container.querySelector(`[data-testid="rendered-pane-${expectedKind}"]`)).toBeTruthy()
       expect(paneStore.getLayoutSnapshot().splitPaneId).toBeNull()
+      expect(container.querySelector('[data-testid="pane-manager-tabbar"]')).toBeNull()
+      expect(paneStore.getLayoutSnapshot().tabs.filter(isPrimaryNavPane)).toHaveLength(1)
     }
 
-    // Active session (turnsCount = 6, desktop): opens side-by-side split beside chat
+    // Active session (turnsCount = 6, desktop): primary sidebar destinations STILL open full-stage (2-column, NEVER split!)
     await act(async () => { setHarnessState!({ turnsCount: 6, compact: false }) })
-    await act(async () => { navApi!("knowledge") })
+    for (const [page, expectedId, expectedKind] of [
+      ["inbox", "needs-you", "needs-you"],
+      ["knowledge", "knowledge", "knowledge"],
+      ["plugins", "sandbox-plugin", "sandbox-plugin"],
+      ["harness", "fleet", "fleet"],
+      ["memory", "memory", "memory"],
+    ] as const) {
+      await act(async () => { navApi!(page) })
+      expect(paneStore.getLayoutSnapshot().activePaneId).toBe(expectedId)
+      expect(paneStore.getLayoutSnapshot().splitPaneId).toBeNull()
+      expect(paneStore.getLayoutSnapshot().tabs.filter(isPrimaryNavPane)).toHaveLength(1)
+      expect(container.querySelector(`[data-testid="rendered-pane-${expectedKind}"]`)).toBeTruthy()
+      expect(container.querySelector('[data-testid="split-pane-secondary"]')).toBeNull()
+      expect(container.querySelector('[data-testid="split-pane-header"]')).toBeNull()
+      expect(container.querySelector('[data-testid="pane-manager-tabbar"]')).toBeNull()
+    }
+
+    // Returning to Chat clears primary nav tabs so Chat has zero leftover tabbar
+    await act(async () => { paneStore.focusPane(PRIMARY_CHAT_PANE_ID) })
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
-    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("knowledge")
+    expect(paneStore.getLayoutSnapshot().tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID])
+    expect(container.querySelector('[data-testid="pane-manager-tabbar"]')).toBeNull()
+
+    // Active session (turnsCount = 6, desktop): contextual panes (trajectory, diff, worker) STILL open side-by-side split beside Chat
+    await act(async () => { navApi!("workbench", "trajectory") })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("trajectory")
+    await act(async () => { paneStore.openPane(buildDiffPaneDescriptor("src/App.tsx", "/ws/orders"), { split: true }) })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("diff:src/App.tsx")
     const secondary = container.querySelector('[data-testid="split-pane-secondary"]')
     expect(secondary).toBeTruthy()
     // Split mode hides top full-width pane-manager-tabbar and renders sleek right-column split-pane-header
@@ -185,40 +218,40 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     expect(splitHeader?.querySelector('[data-testid="split-pane-close-btn"]')).toBeTruthy()
     expect(splitHeader?.querySelector('[data-testid="pane-toggle-split"]')).toBeNull()
     expect(splitHeader?.querySelector('[data-testid="pane-tab-chat"]')).toBeNull()
-    expect(splitHeader?.querySelector('[data-testid="pane-tab-close-knowledge"]')).toBeNull()
+    expect(splitHeader?.querySelector('[data-testid="pane-tab-close-diff:src/App.tsx"]')).toBeNull()
 
-    // Clicking another secondary tab in split-pane-header switches only the right split column
-    await act(async () => { splitHeader!.querySelector('[data-testid="pane-tab-memory"]')!.click() })
+    // Clicking another contextual tab in split-pane-header switches only the right split column
+    await act(async () => { splitHeader!.querySelector('[data-testid="pane-tab-trajectory"]')!.click() })
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
-    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("memory")
-    await act(async () => { container.querySelector('[data-testid="pane-tab-knowledge"]')!.click() })
-    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("knowledge")
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("trajectory")
+    await act(async () => { container.querySelector('[data-testid="pane-tab-diff:src/App.tsx"]')!.click() })
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("diff:src/App.tsx")
 
-    // Clicking expand button promotes split pane to full width; top pane-manager-tabbar exposes strictly 1 split toggle
+    // Clicking expand button promotes contextual split pane to full width; top pane-manager-tabbar exposes strictly 1 split toggle
     await act(async () => { container.querySelector('[data-testid="split-pane-expand-btn"]')!.click() })
     expect(paneStore.getLayoutSnapshot().splitPaneId).toBeNull()
-    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("knowledge")
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("diff:src/App.tsx")
     const tabBar = container.querySelector('[data-testid="pane-manager-tabbar"]')
     expect(tabBar).toBeTruthy()
     expect(tabBar?.querySelector('[data-testid="pane-toggle-split"]')).toBeTruthy()
     expect(tabBar?.querySelector('[data-testid="split-pane-expand-btn"]')).toBeNull()
     expect(tabBar?.querySelector('[data-testid="split-pane-close-btn"]')).toBeNull()
-    expect(tabBar?.querySelector('[data-testid="pane-tab-knowledge"]')?.getAttribute("aria-selected")).toBe("true")
+    expect(tabBar?.querySelector('[data-testid="pane-tab-diff:src/App.tsx"]')?.getAttribute("aria-selected")).toBe("true")
     expect(tabBar?.querySelector('[data-testid="pane-tab-chat"]')?.getAttribute("aria-selected")).toBe("false")
     await act(async () => { tabBar!.querySelector('[data-testid="pane-toggle-split"]')!.click() })
-    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("knowledge")
+    expect(paneStore.getLayoutSnapshot().splitPaneId).toBe("diff:src/App.tsx")
     expect(paneStore.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
 
-    // Compact viewport: switches to compact mode without unmounting PaneManager; tab click focuses partner full-width
+    // Compact viewport: switches to compact mode without unmounting PaneManager; contextual tab click focuses partner full-width
     await act(async () => { setHarnessState!({ compact: true }) })
     expect(container.querySelector('[data-testid="pane-manager"]')?.getAttribute("data-compact")).toBe("true")
     expect(container.querySelector('[data-testid="split-pane-secondary"]')).toBeNull()
     expect(container.querySelector('[data-testid="split-pane-header"]')).toBeNull()
     expect(container.querySelector('[data-testid="pane-manager-tabbar"]')).toBeTruthy()
     expect(container.querySelector('[data-testid="pane-toggle-split"]')).toBeNull()
-    await act(async () => { paneStore.focusPane("knowledge", { forceFull: true }) })
-    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("knowledge")
-    expect(container.querySelector('[data-testid="rendered-pane-knowledge"]')).toBeTruthy()
+    await act(async () => { paneStore.focusPane("diff:src/App.tsx", { forceFull: true }) })
+    expect(paneStore.getLayoutSnapshot().activePaneId).toBe("diff:src/App.tsx")
+    expect(container.querySelector('[data-testid="rendered-pane-diff"]')).toBeTruthy()
 
     expect(primaryMountCount).toBe(1)
     expect(primaryUnmountCount).toBe(0)
@@ -341,25 +374,25 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     const { container, root, clipboardWrites } = installTestDom(cleanups)
     const paneStore = createPaneStore("Chat")
     paneStore.openPane({ id: "worker:worker-1", kind: "worker", title: "Worker 1", sessionId: "sess-w1" }, { split: true })
-    paneStore.openPane({ id: "fleet", kind: "fleet", title: "Control Plane" }, { focus: false })
+    paneStore.openPane({ id: "diff:src/sibling.ts", kind: "diff", title: "sibling.ts" }, { focus: false })
 
     let chatRenders = 0
-    let fleetRenders = 0
+    let siblingRenders = 0
     let workerRenders = 0
 
     const MemoChat = React.memo(function MemoChat() {
       chatRenders += 1
       return <div data-testid="memo-chat-node">Chat</div>
     })
-    const MemoFleet = React.memo(function MemoFleet() {
-      fleetRenders += 1
-      return <div data-testid="memo-fleet-node">Control Plane</div>
+    const MemoSibling = React.memo(function MemoSibling() {
+      siblingRenders += 1
+      return <div data-testid="memo-sibling-node">Sibling Diff</div>
     })
 
     function IsolationHost() {
       const primaryChatNode = useMemo(() => <MemoChat />, [])
       const renderPane = useCallback(({ pane, payload }: IsolatedPaneRenderContext) => {
-        if (pane.id === "fleet") return <MemoFleet />
+        if (pane.id === "diff:src/sibling.ts") return <MemoSibling />
         workerRenders += 1
         return <div data-testid="memo-worker-node">{payload.text}</div>
       }, [])
@@ -370,7 +403,7 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
       root.render(<I18nextProvider i18n={i18n}><IsolationHost /></I18nextProvider>)
     })
     const baseChat = chatRenders
-    const baseFleet = fleetRenders
+    const baseSibling = siblingRenders
     const baseWorker = workerRenders
 
     for (let i = 0; i < 20; i++) {
@@ -380,7 +413,7 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     }
     expect(workerRenders).toBe(baseWorker + 20)
     expect(chatRenders).toBe(baseChat)
-    expect(fleetRenders).toBe(baseFleet)
+    expect(siblingRenders).toBe(baseSibling)
     expect(paneStore.getPanePayload("worker:worker-1").revision).toBe(20)
 
     // Verify production SSE handler wires publishPaneDelta for chat & worker while dropping foreign sessions
@@ -535,11 +568,11 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     const paneStore = createPaneStore("Chat")
     const slotRegistry = new UiSlotRegistry()
     let siblingPluginRenders = 0
-    slotRegistry.createScopedApi("probe").registerKeyed("main.panel", "probe-pane", {
+    slotRegistry.createScopedApi("probe").registerKeyed("conversation.view", "probe-pane", {
       title: "Probe", order: 1,
       render: () => { siblingPluginRenders += 1; return <div data-testid="probe-sibling">Probe</div> },
     })
-    paneStore.openPane({ id: "plugin:probe-pane", kind: "sandbox-plugin", title: "Probe", pluginId: "probe-pane" }, { split: true })
+    paneStore.openPane({ id: "conv-plugin:probe-pane", kind: "sandbox-plugin", title: "Probe", pluginId: "probe-pane", meta: { slotId: "conversation.view" } }, { split: true })
 
     const seenRenderFns: Array<ReturnType<typeof useAppSecondaryViews>["renderCenterPane"]> = []
     const seenSwitchWs: Array<ReturnType<typeof useSessionActions>["handleSwitchWorkspace"]> = []
@@ -625,5 +658,171 @@ describe("W3A Panes & Virtualization Closeout Review Fixes (F-01 .. F-05)", () =
     const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
     expect(appSrc).toContain("onOpenDiffPane={handleOpenDiffPane}")
     expect(appSrc).toContain("onOpenWorkerPane={handleOpenWorkerPane}")
+  })
+
+  test("2-column primary sidebar chrome: classification, LeftSidebar single highlight, WorkbenchHeader destination mode, openControlPlane full-stage, and SidePanelHost gating", async () => {
+    // 1) Explicit primary nav vs contextual pane classification
+    for (const kind of ["needs-you", "knowledge", "fleet", "memory"] as const) {
+      expect(isPrimaryNavPane({ kind })).toBe(true)
+    }
+    expect(isPrimaryNavPane({ kind: "sandbox-plugin" })).toBe(true)
+    expect(isPrimaryNavPane({ kind: "sandbox-plugin", meta: { slotId: "main.panel" } })).toBe(true)
+    expect(isPrimaryNavPane({ kind: "sandbox-plugin", meta: { slotId: "conversation.view" } })).toBe(false)
+    for (const kind of ["chat", "diff", "worker", "deliverable", "trajectory", "docsync", "duty", "fleet-topology", "settings"] as const) {
+      expect(isPrimaryNavPane({ kind })).toBe(false)
+    }
+    expect(isPrimaryNavPane(null)).toBe(false)
+
+    // 2) LeftSidebar highlights ONLY one item at a time (never both primary nav & active session)
+    const baseSidebarProps = {
+      open: true, onToggleOpen: () => {}, brandSlot: <span>AI4J Studio</span>, brandMarkOnly: <span>A</span>,
+      navPage: "workbench" as const, workbenchTab: "chat" as const, onSelectNav: () => {}, pluginMainPanels: [],
+      workspaceName: "ai4j-sdk", workspacePath: "/ws/ai4j-sdk", workspaces: [],
+      sessions: [{ sessionId: "s-1", summary: "Active Chat", updatedAt: Date.now() }],
+      activeSessionId: "s-1", activeSessionBusy: false, activePendingApprovalCount: 0, activePendingQuestionCount: 0,
+      connected: true, onNewSession: () => {}, onRefresh: () => {}, onSwitchWorkspace: () => {}, onOpenCreateWorkspace: () => {},
+      onRemoveWorkspace: async () => {}, onResumeSession: () => {}, onRenameSession: async () => {}, onPinSession: async () => {},
+      onArchiveSession: async () => {}, onAutoTitleSession: async () => {}, onDeleteSession: async () => {}, onCopySessionId: () => {},
+    }
+    const capsSidebarHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <LeftSidebar
+            {...baseSidebarProps}
+            activePaneKind="sandbox-plugin"
+            activePrimaryPane={{ id: "sandbox-plugin", kind: "sandbox-plugin", pluginId: null }}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    )
+    expect(capsSidebarHtml).toContain('data-testid="nav-utility-capabilities" data-active="true"')
+    expect(capsSidebarHtml.match(/data-active="true"/g) ?? []).toHaveLength(1)
+
+    const chatSidebarHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <LeftSidebar {...baseSidebarProps} activePaneKind="chat" activePrimaryPane={null} />
+        </TooltipProvider>
+      </I18nextProvider>,
+    )
+    expect(chatSidebarHtml).not.toContain('data-testid="nav-utility-capabilities" data-active="true"')
+    expect(chatSidebarHtml.match(/data-active="true"/g) ?? []).toHaveLength(1)
+
+    // 3) WorkbenchHeader: hides on desktop for knowledge/fleet; renders clean destination header for needs-you/sandbox-plugin/memory
+    const baseHeaderProps = {
+      navPage: "workbench" as const, workbenchTab: "chat" as const, showWorkbenchTabs: true, isEmptyLanding: false,
+      isMobileViewport: false, isMac: false, workspaceName: "ai4j-sdk", activeWorkspacePath: "/ws/ai4j-sdk",
+      sessionTitle: "Active Chat Session", hasPairedDeviceToken: false,
+      modeInfo: { label: "Standard", desc: "", icon: null }, agentsSnapshot: null,
+      jobs: { jobs: [], runningCount: 0, totalCount: 0 }, files: [], deliverables: [], activeGoal: null,
+      enabledPluginCount: 1, turnsCount: 4, trajectoryCount: 2, pluginConversationViews: [],
+      rightDockOpen: true, rightDockOverlay: false, rightDockTab: "changes" as const,
+      daemonReconnect: null, connectError: null, ambientRunningCount: 2, ambientPendingCount: 1, poolAlertCount: 1,
+      onOpenMobileDrawer: () => {}, onSelectNavPage: () => {}, onSelectWorkbenchTab: () => {},
+      onOpenRightDockTab: () => {}, onToggleRightDock: () => {}, onReconnectDaemon: () => {},
+      onExportMarkdown: () => {}, onOpenCommandPalette: () => {}, onUndo: () => {},
+    }
+    const prevLang = i18n.language
+    const prevWin = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    await i18n.changeLanguage("zh-CN")
+    setTauriBridgeForTests({ isTauri: () => true, invoke: async () => null as never })
+    Object.defineProperty(globalThis, "window", { value: { innerWidth: 1440, addEventListener: () => {}, removeEventListener: () => {} }, configurable: true, writable: true })
+    Object.defineProperty(globalThis, "navigator", { value: { platform: "Win32", userAgent: "Windows" }, configurable: true, writable: true })
+    try {
+      for (const ownHeaderKind of ["knowledge", "fleet"] as const) {
+        const desktopHtml = renderToStaticMarkup(
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <WorkbenchHeader {...baseHeaderProps} activePrimaryPane={{ id: ownHeaderKind, kind: ownHeaderKind, title: ownHeaderKind }} />
+            </TooltipProvider>
+          </I18nextProvider>,
+        )
+        expect(desktopHtml).toBe("")
+        const mobileHtml = renderToStaticMarkup(
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <WorkbenchHeader {...baseHeaderProps} isMobileViewport activePrimaryPane={{ id: ownHeaderKind, kind: ownHeaderKind, title: ownHeaderKind }} />
+            </TooltipProvider>
+          </I18nextProvider>,
+        )
+        expect(mobileHtml).toContain('data-testid="mobile-sidebar-trigger"')
+        expect(mobileHtml).toContain('data-testid="primary-pane-back-btn"')
+      }
+
+      for (const [pane, expectedTitle] of [
+        [{ id: "needs-you", kind: "needs-you" as const, title: "需要你" }, "需要你"],
+        [{ id: "sandbox-plugin", kind: "sandbox-plugin" as const, title: "能力", pluginId: null }, "能力"],
+        [{ id: "memory", kind: "memory" as const, title: "记忆库" }, "记忆库"],
+      ] as const) {
+        const html = renderToStaticMarkup(
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <WorkbenchHeader {...baseHeaderProps} activePrimaryPane={pane} />
+            </TooltipProvider>
+          </I18nextProvider>,
+        )
+        expect(html).toContain('data-testid="primary-pane-header"')
+        expect(html).toContain('data-testid="primary-pane-back-btn"')
+        expect(html).toContain(expectedTitle)
+        expect(html).toContain('data-tauri-drag-region="true"')
+        expect(html).toContain('data-window-controls-inset="true"')
+        expect(html).toContain("sm:pr-[148px]")
+        // Zero chat-only chrome in destination header
+        expect(html).not.toContain('data-testid="header-breadcrumb"')
+        expect(html).not.toContain('data-testid="header-session-actions"')
+        expect(html).not.toContain('data-testid="header-overview-btn"')
+        expect(html).not.toContain('data-testid="header-side-panel-btn"')
+        expect(html).not.toContain('data-testid="workbench-ambient-pulse"')
+        expect(html).not.toContain('data-testid="workbench-pool-alert"')
+        expect(html).not.toContain("Active Chat Session")
+      }
+    } finally {
+      resetTauriBridgeForTests()
+      if (prevWin) Object.defineProperty(globalThis, "window", prevWin)
+      else delete (globalThis as Record<string, unknown>).window
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav)
+      else delete (globalThis as Record<string, unknown>).navigator
+      await i18n.changeLanguage(prevLang)
+    }
+
+    // 4) Interactive back button calls onFocusChatPane; openControlPlane opens fleet full-stage even when turnsCount > 0 on desktop
+    const { container, root } = installTestDom(cleanups)
+    let backCalls = 0
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <WorkbenchHeader
+              {...baseHeaderProps}
+              activePrimaryPane={{ id: "needs-you", kind: "needs-you", title: "需要你" }}
+              onFocusChatPane={() => { backCalls += 1 }}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+    })
+    await act(async () => { container.querySelector('[data-testid="primary-pane-back-btn"]')!.click() })
+    expect(backCalls).toBe(1)
+
+    const cpStore = createPaneStore("Chat")
+    let cpViews: ReturnType<typeof useAppSecondaryViews> | null = null
+    function ControlPlaneProbe() {
+      const sessionWithTurns = useMemo(() => makeMockSession({ turns: makeTurns(6) }), [])
+      cpViews = useAppSecondaryViews(makeSecondaryProps(cpStore, { session: sessionWithTurns as never, isCompactCenter: false }))
+      return null
+    }
+    await act(async () => { root.render(<I18nextProvider i18n={i18n}><ControlPlaneProbe /></I18nextProvider>) })
+    await act(async () => { cpViews!.openControlPlane() })
+    expect(cpStore.getLayoutSnapshot().activePaneId).toBe("fleet")
+    expect(cpStore.getLayoutSnapshot().splitPaneId).toBeNull()
+
+    // 5) App.tsx gates SidePanelHost on isChatStage && rightDockOpen, and AppSecondaryViews passes embeddedInPane: isSplit
+    const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+    expect(appSrc).toContain("const isChatStage = navPage === \"workbench\" && !activePrimaryPane")
+    expect(appSrc).toContain("{isChatStage && rightDockOpen && (")
+    const secondarySrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
+    expect(secondarySrc).toContain('renderKnowledgeView(snap, { embeddedInPane: isSplit })')
+    expect(secondarySrc).toContain('renderFleetView(snap, { embeddedInPane: isSplit })')
   })
 })

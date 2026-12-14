@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 import {
   DEFAULT_SPLIT_RATIO,
+  isPrimaryNavPane,
   isValidPaneKind,
   MAX_SPLIT_RATIO,
   MIN_SPLIT_RATIO,
@@ -65,11 +66,15 @@ function sanitizePersistedLayout(
     })
   }
 
-  const tabs = [chatTab, ...secondaryTabs]
   const rawActive = typeof record.activePaneId === "string" ? record.activePaneId.trim() : ""
   const activePaneId = seenIds.has(rawActive) ? rawActive : PRIMARY_CHAT_PANE_ID
+  // Drop redundant/stale primary nav tabs (keep at most the active one if activePaneId is a primary nav pane).
+  const cleanedSecondary = secondaryTabs.filter((tab) => !isPrimaryNavPane(tab) || tab.id === activePaneId)
+  const tabs = [chatTab, ...cleanedSecondary]
+  const activeTab = tabs.find((tab) => tab.id === activePaneId) ?? chatTab
   const rawSplit = typeof record.splitPaneId === "string" ? record.splitPaneId.trim() : ""
-  const splitPaneId = rawSplit && rawSplit !== PRIMARY_CHAT_PANE_ID && seenIds.has(rawSplit) ? rawSplit : null
+  const splitTab = rawSplit && rawSplit !== PRIMARY_CHAT_PANE_ID ? tabs.find((tab) => tab.id === rawSplit) : undefined
+  const splitPaneId = splitTab && !isPrimaryNavPane(splitTab) && !isPrimaryNavPane(activeTab) ? splitTab.id : null
   return { tabs, activePaneId, splitPaneId }
 }
 
@@ -300,6 +305,22 @@ export class PaneStore {
     this.emitLayout()
   }
 
+  private prunePrimaryNavPanes(keepId?: string): boolean {
+    let removed = false
+    const nextTabs: PaneDescriptor[] = []
+    for (const tab of this.tabs) {
+      if (tab.id !== keepId && isPrimaryNavPane(tab)) {
+        this.panePayloads.delete(tab.id)
+        if (this.splitPaneId === tab.id) this.splitPaneId = null
+        removed = true
+      } else {
+        nextTabs.push(tab)
+      }
+    }
+    if (removed) this.tabs = nextTabs
+    return removed
+  }
+
   openPane(input: OpenPaneInput, opts: OpenPaneOptions = {}): PaneDescriptor {
     if (!isValidPaneKind(input.kind) || RETIRED_PANE_IDS.has(input.id)) {
       return this.tabs.find((t) => t.id === this.activePaneId) ?? this.tabs[0]
@@ -316,6 +337,11 @@ export class PaneStore {
       pluginId: input.pluginId ?? null,
       meta: input.meta,
     }
+    const primaryNav = isPrimaryNavPane(descriptor)
+    if (primaryNav) {
+      // Primary sidebar destinations replace any other primary nav pane cleanly without piling up tabs.
+      this.prunePrimaryNavPanes(descriptor.id)
+    }
     const idx = this.tabs.findIndex((t) => t.id === descriptor.id)
     if (idx >= 0) {
       this.tabs = this.tabs.map((t, i) => (i === idx ? { ...t, ...descriptor, closable: t.closable } : t))
@@ -327,11 +353,17 @@ export class PaneStore {
     }
 
     if (descriptor.id === PRIMARY_CHAT_PANE_ID) {
+      this.prunePrimaryNavPanes()
       this.activePaneId = PRIMARY_CHAT_PANE_ID
+    } else if (primaryNav) {
+      this.splitPaneId = null
+      this.activePaneId = descriptor.id
     } else if (opts.split) {
+      this.prunePrimaryNavPanes()
       this.activePaneId = PRIMARY_CHAT_PANE_ID
       this.splitPaneId = descriptor.id
     } else if (opts.focus !== false) {
+      this.prunePrimaryNavPanes()
       this.activePaneId = descriptor.id
       if (this.splitPaneId === descriptor.id || opts.split === false) this.splitPaneId = null
     }
@@ -352,17 +384,29 @@ export class PaneStore {
   }
 
   focusPane(paneId: string, opts?: { forceFull?: boolean }): void {
-    const exists = this.tabs.some((t) => t.id === paneId)
-    if (!exists) return
+    const target = this.tabs.find((t) => t.id === paneId)
+    if (!target) return
     if (paneId === PRIMARY_CHAT_PANE_ID) {
-      if (this.activePaneId === PRIMARY_CHAT_PANE_ID) return
+      const pruned = this.prunePrimaryNavPanes()
+      const splitTab = this.splitPaneId ? this.tabs.find((t) => t.id === this.splitPaneId) : undefined
+      const splitWasPrimary = Boolean(splitTab && isPrimaryNavPane(splitTab))
+      if (splitWasPrimary) this.splitPaneId = null
+      if (!pruned && !splitWasPrimary && this.activePaneId === PRIMARY_CHAT_PANE_ID) return
       this.activePaneId = PRIMARY_CHAT_PANE_ID
+      this.emitLayout()
+      return
+    }
+    if (isPrimaryNavPane(target)) {
+      this.prunePrimaryNavPanes(target.id)
+      this.activePaneId = target.id
+      this.splitPaneId = null
       this.emitLayout()
       return
     }
     if (!opts?.forceFull && this.splitPaneId === paneId && this.activePaneId === PRIMARY_CHAT_PANE_ID) {
       return
     }
+    this.prunePrimaryNavPanes()
     this.activePaneId = paneId
     if (this.splitPaneId === paneId || opts?.forceFull) this.splitPaneId = null
     this.emitLayout()
@@ -385,14 +429,19 @@ export class PaneStore {
   }
 
   toggleSplitPane(paneId?: string): void {
-    const targetId = paneId ?? (this.splitPaneId || (this.activePaneId !== PRIMARY_CHAT_PANE_ID ? this.activePaneId : this.tabs.find((t) => t.id !== PRIMARY_CHAT_PANE_ID)?.id))
+    const activeTab = this.tabs.find((t) => t.id === this.activePaneId)
+    const activeContextualId = activeTab && activeTab.id !== PRIMARY_CHAT_PANE_ID && !isPrimaryNavPane(activeTab) ? activeTab.id : undefined
+    const fallbackContextualId = this.tabs.find((t) => t.id !== PRIMARY_CHAT_PANE_ID && !isPrimaryNavPane(t))?.id
+    const targetId = paneId ?? (this.splitPaneId || activeContextualId || fallbackContextualId)
     if (!targetId || targetId === PRIMARY_CHAT_PANE_ID) return
-    if (!this.tabs.some((t) => t.id === targetId)) return
+    const target = this.tabs.find((t) => t.id === targetId)
+    if (!target || isPrimaryNavPane(target)) return
 
     if (this.splitPaneId === targetId) {
       this.splitPaneId = null
       this.activePaneId = PRIMARY_CHAT_PANE_ID
     } else {
+      this.prunePrimaryNavPanes()
       this.activePaneId = PRIMARY_CHAT_PANE_ID
       this.splitPaneId = targetId
     }
@@ -401,7 +450,16 @@ export class PaneStore {
 
   expandSplitToFull(paneId?: string): void {
     const targetId = paneId ?? this.splitPaneId
-    if (!targetId || !this.tabs.some((t) => t.id === targetId)) return
+    if (!targetId) return
+    const target = this.tabs.find((t) => t.id === targetId)
+    if (!target || isPrimaryNavPane(target)) {
+      const curSplit = this.splitPaneId ? this.tabs.find((t) => t.id === this.splitPaneId) : undefined
+      if (curSplit && isPrimaryNavPane(curSplit)) {
+        this.splitPaneId = null
+        this.emitLayout()
+      }
+      return
+    }
     this.splitPaneId = null
     this.activePaneId = targetId
     this.emitLayout()

@@ -137,7 +137,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
       cur.setNavPage("workbench")
       cur.paneStore.openPane(
         { id: "fleet", kind: "fleet", title: curT("iceberg.openControlPlane"), workspacePath: cur.session.activeWorkspacePath },
-        { split: canSplitNow() },
+        { split: false },
       )
       return
     }
@@ -284,11 +284,13 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
   const renderNeedsYouView = useCallback((snap = latestRef.current) => {
     const { client, iceberg, session, actions, onResolveConflict, showToast } = snap.p
     return (
-      <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
-        <Suspense fallback={null}>
-          <PeerHandoffAndDossierSection client={client} onToast={showToast} onChanged={() => { void latestRef.current.p.iceberg.refreshGlobalInbox(); void latestRef.current.p.daemon.refreshHarnessOverview() }} />
-        </Suspense>
-        <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
+      <div data-testid="needs-you-stage" className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] px-4 py-3 sm:px-8 sm:py-5">
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden">
+          <Suspense fallback={null}>
+            <PeerHandoffAndDossierSection client={client} onToast={showToast} onChanged={() => { void latestRef.current.p.iceberg.refreshGlobalInbox(); void latestRef.current.p.daemon.refreshHarnessOverview() }} />
+          </Suspense>
+          <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
+        </div>
       </div>
     )
   }, [openControlPlane, openWorkspaceFromInbox])
@@ -341,8 +343,8 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     const { client, daemon, session, fileTabs, workspaceName, slotRegistry, sharedSlotProps, showToast } = cur
     const fallback = <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{curT("common.loading")}</div>
     if (pane.kind === "needs-you") return <Suspense fallback={fallback}>{renderNeedsYouView(snap)}</Suspense>
-    if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView(snap, { embeddedInPane: true })}</Suspense>
-    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView(snap, { embeddedInPane: true })}</Suspense>
+    if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView(snap, { embeddedInPane: isSplit })}</Suspense>
+    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView(snap, { embeddedInPane: isSplit })}</Suspense>
     if (pane.kind === "settings") {
       const section = typeof pane.meta?.initialSection === "string" ? pane.meta.initialSection : null
       return (

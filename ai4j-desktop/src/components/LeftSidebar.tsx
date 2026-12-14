@@ -26,7 +26,7 @@ import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle
 import { cn } from "@/lib/utils"
 import { matchesWorkspacePath } from "@/lib/workbenchOverview"
 import { computeSessionRoutingMap } from "@/lib/workerRouting"
-import type { PaneKind } from "@/panes/paneTypes"
+import { isPrimaryNavPane, type PaneDescriptor, type PaneKind } from "@/panes/paneTypes"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { AgentsSnapshot, HarnessOverview, NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
 import type { IcebergInboxItem, IcebergWorkspaceInboxSummary } from "@/types/iceberg"
@@ -34,7 +34,9 @@ import type { IcebergInboxItem, IcebergWorkspaceInboxSummary } from "@/types/ice
 export interface LeftSidebarProps {
   open: boolean; width?: number; dragging?: boolean; onToggleOpen: () => void; brandSlot: React.ReactNode; brandMarkOnly: React.ReactNode
   navPage: NavPage; settingsOpen?: boolean; workbenchTab?: WorkbenchTab; onSelectNav: (page: NavPage, tab?: WorkbenchTab) => void
-  activePaneKind?: PaneKind | null; splitPaneKind?: PaneKind | null; needsYouCount?: number
+  activePaneKind?: PaneKind | null; splitPaneKind?: PaneKind | null
+  activePrimaryPane?: Pick<PaneDescriptor, "id" | "kind" | "pluginId" | "meta"> | null
+  needsYouCount?: number
   onOpenNeedsYou?: () => void
   pluginMainPanels: KeyedSlotEntry[]; enabledPluginCount?: number; harnessAlertCount?: number; knowledgeDirtyCount?: number
   workspaceName: string; workspacePath?: string | null; switchingWorkspacePath?: string | null
@@ -93,7 +95,7 @@ function buildThreaded(list: SessionListItem[]) {
 
 export const LeftSidebar = React.memo(function LeftSidebar({
   open, width = 252, dragging = false, onToggleOpen, brandSlot, brandMarkOnly, navPage, settingsOpen = false, onSelectNav,
-  activePaneKind = null, splitPaneKind = null, needsYouCount, onOpenNeedsYou,
+  activePaneKind = null, splitPaneKind = null, activePrimaryPane, needsYouCount, onOpenNeedsYou,
   pluginMainPanels, enabledPluginCount = 0, knowledgeDirtyCount = 0, workspaceName, workspacePath,
   switchingWorkspacePath = null, workspaces, sessions, sessionsLoading = false, activeSessionId,
   activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
@@ -163,8 +165,12 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     } finally { patchUi({ confirmBusy: false }) }
   }
 
+  const isPrimaryNavPaneActive = activePrimaryPane !== undefined
+    ? Boolean(activePrimaryPane)
+    : isPrimaryNavPane(activePaneKind ? { kind: activePaneKind } : null)
+
   const renderSessionRow = (s: SessionListItem, depth = 0) => {
-    const isActiveNav = activeSessionId === s.sessionId && navPage === "workbench"
+    const isActiveNav = activeSessionId === s.sessionId && navPage === "workbench" && !isPrimaryNavPaneActive
     const title = sanitizeSessionTitle(s.summary, s.sessionId, unnamedTitle)
     const isRenaming = ui.rename?.id === s.sessionId
     const level = attention.getLevel(s)
@@ -223,10 +229,10 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   const resolvedNeedsYouCount = needsYouCount ?? (pendingDecisions.length + activePendingApprovalCount + activePendingQuestionCount)
   const isPaneOpen = (kind: PaneKind) => activePaneKind === kind || splitPaneKind === kind
   const topNavItems = [
-    { key: "needs-you", testId: "nav-needs-you", label: t("panes.needsYou"), Icon: BellDot, active: navPage === "inbox" || isPaneOpen("needs-you"), shortcut: undefined, badgeCount: resolvedNeedsYouCount, dot: false, title: undefined as string | undefined, onClick: () => (onOpenNeedsYou ? onOpenNeedsYou() : onSelectNav("inbox")) },
+    { key: "needs-you", testId: "nav-needs-you", label: t("panes.needsYou"), Icon: BellDot, active: navPage === "inbox" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "needs-you" : isPaneOpen("needs-you")), shortcut: undefined, badgeCount: resolvedNeedsYouCount, dot: false, title: undefined as string | undefined, onClick: () => (onOpenNeedsYou ? onOpenNeedsYou() : onSelectNav("inbox")) },
     { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: formatSearchShortcut(isMac), badgeCount: 0, dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
-    { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge" || isPaneOpen("knowledge"), shortcut: undefined, badgeCount: 0, dot: knowledgeDirtyCount > 0, title: undefined, onClick: () => onSelectNav("knowledge") },
-    { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins" || isPaneOpen("sandbox-plugin"), shortcut: undefined, badgeCount: 0, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
+    { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "knowledge" : isPaneOpen("knowledge")), shortcut: undefined, badgeCount: 0, dot: knowledgeDirtyCount > 0, title: undefined, onClick: () => onSelectNav("knowledge") },
+    { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "sandbox-plugin" && !activePrimaryPane.pluginId : isPaneOpen("sandbox-plugin")), shortcut: undefined, badgeCount: 0, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
   ]
 
   return (
@@ -261,7 +267,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
       <nav className={cn("shrink-0", open ? "space-y-0.5 px-2.5 pb-2" : "flex flex-1 flex-col items-center gap-1 px-2 pt-1")}>
         {topNavItems.map(({ key, testId, label, Icon, active, shortcut, badgeCount, dot, title, onClick }) => (
           <Tip key={key} content={label} shortcut={shortcut} side="right" disabled={open}>
-            <button type="button" data-testid={testId} aria-label={shortcut ? `${label} (${shortcut})` : label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
+            <button type="button" data-testid={testId} data-active={active ? "true" : undefined} aria-label={shortcut ? `${label} (${shortcut})` : label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
               <Icon className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
               {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>}
               {open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums text-amber-700 dark:text-amber-300">{badgeCount}</span>}
@@ -271,9 +277,10 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             </button>
           </Tip>
         ))}
-        {open && pluginMainPanels.map((panel) => (
-          <button key={`plugin-nav:${panel.key}`} type="button" onClick={() => onSelectNav(`plugin:${panel.key}`)} className={navRowCls(true, navPage === `plugin:${panel.key}`)}><Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{panel.title}</span></button>
-        ))}
+        {open && pluginMainPanels.map((panel) => {
+          const panelActive = navPage === `plugin:${panel.key}` || activePrimaryPane?.id === `plugin:${panel.key}`
+          return <button key={`plugin-nav:${panel.key}`} type="button" data-active={panelActive ? "true" : undefined} onClick={() => onSelectNav(`plugin:${panel.key}`)} className={navRowCls(true, panelActive)}><Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{panel.title}</span></button>
+        })}
       </nav>
 
       {open && (

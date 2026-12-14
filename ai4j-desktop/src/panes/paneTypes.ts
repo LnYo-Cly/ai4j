@@ -35,6 +35,19 @@ export function isValidPaneKind(kind: unknown): kind is PaneKind {
   return typeof kind === "string" && VALID_PANE_KINDS.has(kind as PaneKind)
 }
 
+export function isPrimaryNavPane(
+  pane: Pick<PaneDescriptor, "kind" | "meta"> | null | undefined,
+): boolean {
+  if (!pane) return false
+  return (
+    pane.kind === "needs-you" ||
+    pane.kind === "knowledge" ||
+    pane.kind === "fleet" ||
+    pane.kind === "memory" ||
+    (pane.kind === "sandbox-plugin" && pane.meta?.slotId !== "conversation.view")
+  )
+}
+
 export interface PaneDescriptor {
   id: string
   kind: PaneKind

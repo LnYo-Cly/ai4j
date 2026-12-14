@@ -6,7 +6,7 @@ import React, { useCallback } from "react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import { usePaneLayout, usePaneState, type PaneStore } from "./paneStore"
-import { PRIMARY_CHAT_PANE_ID, type PaneDescriptor, type PaneKind, type PaneStreamPayload } from "./paneTypes"
+import { isPrimaryNavPane, PRIMARY_CHAT_PANE_ID, type PaneDescriptor, type PaneKind, type PaneStreamPayload } from "./paneTypes"
 import { SplitPaneLayout } from "./SplitPaneLayout"
 
 export interface IsolatedPaneRenderContext {
@@ -106,14 +106,17 @@ export const PaneManager = React.memo(function PaneManager({
   const { t } = useTranslation()
   const layout = usePaneLayout(store)
   const activePane = layout.tabs.find((tab) => tab.id === layout.activePaneId) ?? layout.tabs[0]
-  const splitPane = !compact && layout.splitPaneId && layout.splitPaneId !== PRIMARY_CHAT_PANE_ID
+  const activeIsPrimaryNav = isPrimaryNavPane(activePane)
+  const rawSplitPane = !compact && !activeIsPrimaryNav && layout.splitPaneId && layout.splitPaneId !== PRIMARY_CHAT_PANE_ID
     ? (layout.tabs.find((tab) => tab.id === layout.splitPaneId) ?? null)
     : null
+  const splitPane = rawSplitPane && !isPrimaryNavPane(rawSplitPane) ? rawSplitPane : null
   const isSplitMode = Boolean(splitPane && !compact)
-  const showTopTabBar = !isSplitMode && layout.tabs.length > 1
-  const secondaryTabs = layout.tabs.filter((tab) => tab.id !== PRIMARY_CHAT_PANE_ID)
+  const secondaryTabs = layout.tabs.filter((tab) => tab.id !== PRIMARY_CHAT_PANE_ID && !isPrimaryNavPane(tab))
+  const topBarTabs = layout.tabs.filter((tab) => tab.id === PRIMARY_CHAT_PANE_ID || !isPrimaryNavPane(tab))
+  const showTopTabBar = !isSplitMode && !activeIsPrimaryNav && secondaryTabs.length > 0
   const primaryShowsChat = activePane.id === PRIMARY_CHAT_PANE_ID
-  const canSplitCurrent = layout.tabs.length > 1 && !compact
+  const canSplitCurrent = secondaryTabs.length > 0 && !compact
 
   const handleSplitRatioChange = useCallback((ratio: number) => store.setSplitRatio(ratio), [store])
   const handleResetSplitRatio = useCallback(() => store.resetSplitRatio(), [store])
@@ -237,7 +240,7 @@ export const PaneManager = React.memo(function PaneManager({
           className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/50 px-2.5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-            {layout.tabs.map((tab) => {
+            {topBarTabs.map((tab) => {
               const isActive = tab.id === layout.activePaneId
               return (
                 <div

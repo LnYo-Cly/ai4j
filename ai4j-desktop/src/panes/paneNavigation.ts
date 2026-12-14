@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, type Dispatch, type SetStateAction } f
 import type { TFunction } from "i18next"
 import type { AgentActivityItem, ChatTurn, NavPage, WorkbenchTab } from "@/types"
 import { createPaneStore, usePaneLayout, type PaneStore } from "./paneStore"
-import { PRIMARY_CHAT_PANE_ID, type OpenPaneInput } from "./paneTypes"
+import { isPrimaryNavPane, PRIMARY_CHAT_PANE_ID, type OpenPaneInput } from "./paneTypes"
+
+export { isPrimaryNavPane } from "./paneTypes"
 
 export function hasSessionGoalInteraction(turns: ReadonlyArray<ChatTurn>, editingGoal: boolean): boolean {
   if (editingGoal) return true
@@ -82,7 +84,7 @@ export function applyWorkbenchNavPage(
 ): void {
   const desc = resolveNavPaneDescriptor(resolved, undefined, opts.t, opts.workspacePath)
   if (desc && desc.id !== PRIMARY_CHAT_PANE_ID) {
-    opts.paneStore.openPane(desc, { split: opts.split })
+    opts.paneStore.openPane(desc, { split: isPrimaryNavPane(desc) ? false : opts.split })
     opts.setRawNavPage("workbench")
     opts.setRawWorkbenchTab("chat")
     return
@@ -171,12 +173,12 @@ export function useAppPaneController(p: UseAppPaneControllerParams) {
       p.setWorkbenchTab("chat")
       paneStore.focusPane(PRIMARY_CHAT_PANE_ID)
     } else if (desc) {
-      // Always host secondary views inside PaneManager (split beside chat when room + turns exist,
-      // full-width tab inside PaneManager on empty sessions or compact viewports — zero unmount).
+      // Primary sidebar destinations always open full-stage (2-column, never split beside chat).
+      // Only session-contextual panes (trajectory, conversation.view plugins, etc.) split beside chat.
       p.setSettingsModalOpen(false)
       p.setNavPage("workbench")
       p.setWorkbenchTab("chat")
-      paneStore.openPane(desc, { split: canSplitBesideChat })
+      paneStore.openPane(desc, { split: isPrimaryNavPane(desc) ? false : canSplitBesideChat })
     } else {
       p.setNavPage(page)
       if (tab) p.setWorkbenchTab(tab)
@@ -185,10 +187,12 @@ export function useAppPaneController(p: UseAppPaneControllerParams) {
     p.closeMobile()
   }, [canSplitBesideChat, p, paneStore])
 
-  const activePaneKind = paneLayout.tabs.find((tab) => tab.id === paneLayout.activePaneId)?.kind ?? "chat"
+  const activePane = paneLayout.tabs.find((tab) => tab.id === paneLayout.activePaneId) ?? paneLayout.tabs[0] ?? null
+  const activePaneKind = activePane?.kind ?? "chat"
+  const activePrimaryPane = isPrimaryNavPane(activePane) ? activePane : null
   const splitPaneKind = !p.isCompactViewport && paneLayout.splitPaneId
     ? (paneLayout.tabs.find((tab) => tab.id === paneLayout.splitPaneId)?.kind ?? null)
     : null
 
-  return { paneStore, paneLayout, activePaneKind, splitPaneKind, focusPrimaryChat, handleNavigate }
+  return { paneStore, paneLayout, activePane, activePrimaryPane, activePaneKind, splitPaneKind, focusPrimaryChat, handleNavigate }
 }

@@ -7,11 +7,13 @@ import { MobileOverviewSheet } from "@/components/workbench/MobileWorkbenchOverl
 import { UpdateCapsule } from "@/components/workbench/UpdateCapsule"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
+import type { PaneDescriptor } from "@/panes/paneTypes"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { ActiveGoal, AgentsSnapshot, DeliverableItem, JobsSnapshot, NavPage, RightDockTab, WorkbenchTab } from "@/types"
 
 export interface WorkbenchHeaderProps {
   navPage: NavPage; workbenchTab: WorkbenchTab; showWorkbenchTabs: boolean; isEmptyLanding: boolean
+  activePrimaryPane?: Pick<PaneDescriptor, "id" | "kind" | "title" | "pluginId" | "meta"> | null
   isMobileViewport: boolean; isMac: boolean; workspaceName: string; activeWorkspacePath?: string | null; sessionTitle?: string | null
   hasPairedDeviceToken: boolean; modeInfo: { label: string; desc: string; icon: React.ReactNode }; agentsSnapshot: AgentsSnapshot | null
   jobs: JobsSnapshot; files: Array<{ path: string; added: number; removed: number }>; deliverables: DeliverableItem[]
@@ -22,6 +24,7 @@ export interface WorkbenchHeaderProps {
   daemonReconnect: { attempt: number; delayMs: number; reason?: string } | null; connectError: string | null
   ambientRunningCount?: number; ambientPendingCount?: number; poolAlertCount?: number; poolAlertLabel?: string
   onOpenMobileDrawer: () => void; onSelectNavPage: (page: NavPage) => void; onSelectWorkbenchTab: (tab: WorkbenchTab) => void
+  onFocusChatPane?: () => void
   onOpenRightDockTab: (tab: RightDockTab) => void; onOpenAmbientDrawer?: () => void; onOpenControlPlane?: () => void
   onOpenComputePool?: () => void; onToggleRightDock: () => void; onToggleFilesDrawer?: () => void; onCloseFilesDrawer?: () => void
   onSetOverviewPopoverOpen?: (open: boolean) => void; onReconnectDaemon: () => void; onExportMarkdown: () => void
@@ -38,12 +41,73 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
   const { t } = useTranslation()
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const { navPage, workbenchTab, isEmptyLanding, isMobileViewport, workspaceName, turnsCount, onOpenDistillKnowledge, onOpenControlPlane } = p
+  const primaryPane = p.activePrimaryPane ?? null
+  const hideForOwnHeader = primaryPane?.kind === "knowledge" || primaryPane?.kind === "fleet"
 
-  if (!isMobileViewport && HIDDEN_PAGES.has(navPage)) return null
+  if (!isMobileViewport && (HIDDEN_PAGES.has(navPage) || hideForOwnHeader)) return null
 
   const isNoProject = isNoProjectWorkspace(p.activeWorkspacePath ?? null)
-  const needsControlsInset = hasOverlayWindowControls() && (!p.rightDockOpen || navPage !== "workbench" || Boolean(p.rightDockOverlay))
+  const needsControlsInset = hasOverlayWindowControls() && (!p.rightDockOpen || navPage !== "workbench" || Boolean(primaryPane) || Boolean(p.rightDockOverlay))
   const needsMacInset = isMacTauriDesktop() && isMobileViewport
+  const reconnectText = p.daemonReconnect ? t("header.reconnecting", { attempt: p.daemonReconnect.attempt, sec: (p.daemonReconnect.delayMs / 1000).toFixed(1) }) : ""
+
+  if (primaryPane) {
+    const primaryTitle = primaryPane.kind === "needs-you"
+      ? t("panes.needsYou")
+      : primaryPane.kind === "sandbox-plugin"
+        ? (primaryPane.pluginId ? (primaryPane.title || primaryPane.pluginId) : t("iceberg.navCapabilities"))
+        : primaryPane.kind === "memory"
+          ? t("sidebar.memoryExplorer")
+          : primaryPane.kind === "knowledge"
+            ? t("knowledge.navTitle")
+            : primaryPane.kind === "fleet"
+              ? t("iceberg.openControlPlane")
+              : primaryPane.title
+    const handleBackToChat = () => {
+      if (p.onFocusChatPane) p.onFocusChatPane()
+      else p.onSelectWorkbenchTab("chat")
+    }
+    return (
+      <header
+        data-testid="primary-pane-header"
+        data-window-chrome="true"
+        data-macos-header-inset={needsMacInset ? "true" : undefined}
+        data-window-controls-inset={needsControlsInset ? "true" : undefined}
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        className={cn(
+          "flex h-12 w-full max-w-full shrink-0 select-none items-center justify-between gap-1.5 overflow-hidden border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2.5 sm:gap-2 sm:px-5",
+          needsMacInset && "pl-[80px] sm:pl-[80px]",
+          needsControlsInset && "pr-[144px] sm:pr-[148px]",
+        )}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden sm:gap-2">
+          {isMobileViewport && <button type="button" data-testid="mobile-sidebar-trigger" onClick={p.onOpenMobileDrawer} aria-label={t("mobile.openMenu")} className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><Menu className="h-4.5 w-4.5" /></button>}
+          <button
+            type="button"
+            data-testid="primary-pane-back-btn"
+            onClick={handleBackToChat}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{t("header.backToChat")}</span>
+          </button>
+          <span className="shrink-0 text-[var(--ai4j-border-strong)]">/</span>
+          <h1 data-testid="primary-pane-title" className="min-w-0 truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{primaryTitle}</h1>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {p.daemonReconnect && (
+            <div title={p.daemonReconnect.reason || p.connectError || reconnectText} className="flex max-w-[136px] items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[13px] font-medium text-amber-700 sm:max-w-none sm:gap-1.5 sm:px-2.5 dark:text-amber-300">
+              <RefreshCw className="h-3 w-3 shrink-0 animate-spin" /><span className="truncate tabular-nums">{reconnectText}</span>
+              {!isMobileViewport && <button type="button" onClick={p.onReconnectDaemon} className="ml-0.5 shrink-0 cursor-pointer rounded px-1 py-0.5 font-semibold underline-offset-2 hover:underline">{t("header.reconnectNow")}</button>}
+            </div>
+          )}
+          {!isMobileViewport && <UpdateCapsule />}
+        </div>
+      </header>
+    )
+  }
+
   const directRun = (p.agentsSnapshot?.subagentRunning || 0) + (p.agentsSnapshot?.teamRunning || 0) + (p.agentsSnapshot?.workerRunning || 0)
   const activeAgents = directRun > 0 ? directRun : (p.agentsSnapshot?.activities || []).filter((a) => (a.status || "").toLowerCase() === "running").length
   const runningCount = p.agentsSnapshot != null ? activeAgents : (p.ambientRunningCount ?? 0)
@@ -55,7 +119,6 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
   const showBreadcrumb = navPage === "workbench" && !isEmptyLanding && !isNoProject && Boolean(workspaceName) && Boolean(trimmedTitle) && trimmedTitle !== workspaceName
   const singleTitle = PAGE_TITLES[navPage] ? t(PAGE_TITLES[navPage]) : isNoProject ? (trimmedTitle || t("workspacePicker.generalChatTitle")) : isEmptyLanding ? (workspaceName || "AI4J Studio") : (trimmedTitle || workspaceName || "AI4J Studio")
   const subTitle = workbenchTab === "trajectory" ? `${t("header.trajectoryTitle")}${p.trajectoryCount > 0 ? ` (${p.trajectoryCount})` : ""}` : p.pluginConversationViews.find((v) => `plugin:${v.key}` === workbenchTab)?.title ?? (workbenchTab === "stats" ? t("settingsNav.usageAndCost") : singleTitle)
-  const reconnectText = p.daemonReconnect ? t("header.reconnecting", { attempt: p.daemonReconnect.attempt, sec: (p.daemonReconnect.delayMs / 1000).toFixed(1) }) : ""
 
   const runMenu = (fn: () => void) => {
     setActionsMenuOpen(false)

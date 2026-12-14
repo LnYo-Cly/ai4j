@@ -25,6 +25,7 @@ import { resolveNavPaneDescriptor } from "../src/panes/paneNavigation"
 import { createPaneStore } from "../src/panes/paneStore"
 import {
   DEFAULT_SPLIT_RATIO,
+  isPrimaryNavPane,
   MAX_SPLIT_RATIO,
   MIN_SPLIT_RATIO,
   PANE_LAYOUT_STORAGE_KEY,
@@ -122,7 +123,7 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
   beforeEach(() => { prevLang = i18n.language || "zh-CN" })
   afterEach(async () => { await i18n.changeLanguage(prevLang) })
 
-  test("PaneStore manages multi-tab, horizontal split, ratio clamping, workspace reset, and pinned chat tab", () => {
+  test("PaneStore keeps primary nav panes full-stage without tab piling, supports contextual split panes, ratio clamping, workspace reset, and v0.8.89 upgrade sanitization", () => {
     const store = createPaneStore("Chat")
     expect(store.getLayoutSnapshot().tabs).toHaveLength(1)
     expect(store.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
@@ -132,20 +133,45 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     store.closePane(PRIMARY_CHAT_PANE_ID)
     expect(store.getLayoutSnapshot().tabs).toHaveLength(1)
 
-    // Open fleet (Control Plane) beside chat in horizontal split
-    store.openPane({ id: "fleet", kind: "fleet", title: "Control Plane", workspacePath: "/ws/a" }, { split: true })
+    // Primary nav panes ALWAYS open full-stage (never split) and replace previous primary nav panes without piling up
+    store.openPane({ id: "needs-you", kind: "needs-you", title: "Needs You", workspacePath: "/ws/a" }, { split: true })
     let snap = store.getLayoutSnapshot()
-    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet"])
-    expect(snap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
-    expect(snap.splitPaneId).toBe("fleet")
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "needs-you"])
+    expect(snap.activePaneId).toBe("needs-you")
+    expect(snap.splitPaneId).toBeNull()
 
-    // Open a workspace-scoped diff tab in full focus
+    store.openPane({ id: "knowledge", kind: "knowledge", title: "Knowledge", workspacePath: "/ws/a" }, { split: true })
+    snap = store.getLayoutSnapshot()
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "knowledge"])
+    expect(snap.activePaneId).toBe("knowledge")
+    expect(snap.splitPaneId).toBeNull()
+
+    store.openPane({ id: "fleet", kind: "fleet", title: "Control Plane", workspacePath: "/ws/a" }, { split: true })
+    snap = store.getLayoutSnapshot()
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet"])
+    expect(snap.activePaneId).toBe("fleet")
+    expect(snap.splitPaneId).toBeNull()
+
+    // toggleSplitPane / expandSplitToFull never split a primary nav pane
+    store.toggleSplitPane("fleet")
+    expect(store.getLayoutSnapshot().splitPaneId).toBeNull()
+    expect(store.getLayoutSnapshot().activePaneId).toBe("fleet")
+    store.toggleSplitPane()
+    expect(store.getLayoutSnapshot().splitPaneId).toBeNull()
+
+    // Returning to Chat via focusPane(PRIMARY_CHAT_PANE_ID) clears primary nav tabs (zero leftover tabbar)
+    store.focusPane(PRIMARY_CHAT_PANE_ID)
+    snap = store.getLayoutSnapshot()
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID])
+    expect(snap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+    expect(snap.splitPaneId).toBeNull()
+
+    // Open a contextual workspace-scoped diff tab in full focus, then split & expand beside Chat
     store.openPane({ id: "diff:src/App.tsx", kind: "diff", title: "App.tsx", workspacePath: "/ws/a" })
     snap = store.getLayoutSnapshot()
-    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet", "diff:src/App.tsx"])
+    expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "diff:src/App.tsx"])
     expect(snap.activePaneId).toBe("diff:src/App.tsx")
 
-    // Toggle split puts primary chat + diff side-by-side; expand promotes split pane to full width
     store.toggleSplitPane("diff:src/App.tsx")
     expect(store.getLayoutSnapshot().activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
     expect(store.getLayoutSnapshot().splitPaneId).toBe("diff:src/App.tsx")
@@ -162,19 +188,26 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
     store.resetSplitRatio()
     expect(store.getLayoutSnapshot().splitRatio).toBe(DEFAULT_SPLIT_RATIO)
 
-    // Switching workspace closes workspace-scoped panes (diff/worker/deliverable/trajectory) while keeping chat + fleet
+    // Opening a primary nav pane keeps open contextual tabs intact; switching back to Chat preserves contextual tabs
+    store.openPane({ id: "fleet", kind: "fleet", title: "Control Plane", workspacePath: "/ws/a" })
+    expect(store.getLayoutSnapshot().tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "diff:src/App.tsx", "fleet"])
+    expect(store.getLayoutSnapshot().activePaneId).toBe("fleet")
+    expect(store.getLayoutSnapshot().splitPaneId).toBeNull()
+
+    // Switching workspace closes workspace-scoped contextual panes (diff/worker/deliverable/trajectory) while keeping chat + active fleet
     store.openPane({ id: "worker:w1", kind: "worker", title: "Worker 1", workspacePath: "/ws/a" }, { split: true })
+    store.openPane({ id: "fleet", kind: "fleet", title: "Control Plane", workspacePath: "/ws/a" })
     store.resetForWorkspace("/ws/b")
     snap = store.getLayoutSnapshot()
     expect(snap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "fleet"])
     expect(snap.splitPaneId).toBeNull()
-    expect(snap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
+    expect(snap.activePaneId).toBe("fleet")
 
     // Closing fleet returns cleanly to single pinned chat tab
     store.closePane("fleet")
     expect(store.getLayoutSnapshot().tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID])
 
-    // Legacy persisted "archive" pane in localStorage hydrates safely without crashing or leaving a blank pane
+    // Persisted localStorage sanitization: retired "archive" pane + v0.8.89 stale primary nav splitPaneId upgrade path
     const prevWin = (globalThis as { window?: unknown }).window
     try {
       const mem = createMemoryStorage()
@@ -182,17 +215,37 @@ describe("W3 PaneManager, Per-Pane Isolation, Reload Persistence, Virtualization
         tabs: [
           { id: PRIMARY_CHAT_PANE_ID, kind: "chat", title: "Chat", closable: false },
           { id: "archive", kind: "archive", title: "Project Archive", closable: true },
+          { id: "sandbox-plugin", kind: "sandbox-plugin", title: "Capabilities", closable: true },
           { id: "knowledge", kind: "knowledge", title: "Knowledge", closable: true },
+          { id: "needs-you", kind: "needs-you", title: "Needs You", closable: true },
+          { id: "diff:src/App.tsx", kind: "diff", title: "App.tsx", closable: true },
         ],
-        activePaneId: "archive",
-        splitPaneId: "archive",
+        activePaneId: PRIMARY_CHAT_PANE_ID,
+        splitPaneId: "needs-you",
       }))
       ;(globalThis as { window?: unknown }).window = { localStorage: mem }
       const hydratedStore = createPaneStore("Chat")
       const hydratedSnap = hydratedStore.getLayoutSnapshot()
-      expect(hydratedSnap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "knowledge"])
+      expect(hydratedSnap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "diff:src/App.tsx"])
       expect(hydratedSnap.activePaneId).toBe(PRIMARY_CHAT_PANE_ID)
       expect(hydratedSnap.splitPaneId).toBeNull()
+      expect(hydratedSnap.tabs.filter(isPrimaryNavPane)).toHaveLength(0)
+
+      // Active primary nav pane in localStorage keeps only that active primary pane and clears splitPaneId
+      hydratedStore.hydrateLayout({
+        tabs: [
+          { id: PRIMARY_CHAT_PANE_ID, kind: "chat", title: "Chat", closable: false },
+          { id: "sandbox-plugin", kind: "sandbox-plugin", title: "Capabilities", closable: true },
+          { id: "knowledge", kind: "knowledge", title: "Knowledge", closable: true },
+          { id: "needs-you", kind: "needs-you", title: "Needs You", closable: true },
+        ],
+        activePaneId: "knowledge",
+        splitPaneId: "needs-you",
+      })
+      const activePrimarySnap = hydratedStore.getLayoutSnapshot()
+      expect(activePrimarySnap.tabs.map((t) => t.id)).toEqual([PRIMARY_CHAT_PANE_ID, "knowledge"])
+      expect(activePrimarySnap.activePaneId).toBe("knowledge")
+      expect(activePrimarySnap.splitPaneId).toBeNull()
 
       // Direct runtime openPane with retired "archive" kind is safely ignored
       hydratedStore.openPane({ id: "archive", kind: "archive" as never, title: "Legacy Archive" })

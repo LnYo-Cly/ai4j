@@ -159,8 +159,8 @@ export function PluginsView(props: PluginsViewProps) {
   })
 
   return (
-    <div data-testid="capabilities-view" className="flex-1 overflow-y-auto bg-[var(--ai4j-surface-1)] px-4 py-5 sm:px-8 sm:py-6">
-      <div className="mx-auto max-w-3xl space-y-5">
+    <div data-testid="capabilities-view" className="flex-1 overflow-y-auto bg-[var(--ai4j-surface-0)] px-5 py-6 sm:px-8 sm:py-7">
+      <div className="mx-auto max-w-4xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-default)] pb-3">
           <PillTabBar role="tablist" testIdPrefix="capabilities-tab-" value={tab} onChange={setTab} btnCls="px-3 py-1.5 text-[12px]" items={[
             { id: "plugins", label: t("capabilities.tabPlugins"), count: plugins.length + skills.length }, { id: "mcp", label: t("capabilities.tabMcp"), count: servers.length },
