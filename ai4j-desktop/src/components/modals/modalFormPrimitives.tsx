@@ -6,6 +6,8 @@ import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 
 export const LIST_CARD_CLS = "divide-y divide-[var(--ai4j-border-subtle)] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]"
+export const FLAT_LIST_CLS = "divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]"
+export const ROW_ICON_CLS = "flex size-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]"
 export const MODAL_SECTION_CLS = "space-y-3 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4"
 export const COMPACT_INPUT_CLS = "h-8 flex-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-0)]"
 
@@ -57,58 +59,94 @@ export function ModalFooterButtons({ cancelLabel, submitLabel, onCancel, onSubmi
   )
 }
 
-export function SearchBox({ value, onChange, placeholder, clearAriaLabel, className, inputClassName }: { value: string; onChange: (v: string) => void; placeholder: string; clearAriaLabel: string; className?: string; inputClassName?: string }) {
+export function SearchBox({ value, onChange, placeholder, clearAriaLabel, variant = "default", className, inputClassName }: { value: string; onChange: (v: string) => void; placeholder: string; clearAriaLabel: string; variant?: "default" | "compact"; className?: string; inputClassName?: string }) {
+  const compact = variant === "compact"
   return (
     <div className={cn("relative flex items-center", className)}>
-      <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
-      <input type="text" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className={cn("h-9 w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-8 pl-9 text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none", inputClassName)} />
-      {value && <button type="button" onClick={() => onChange("")} aria-label={clearAriaLabel} className="absolute right-2.5 rounded-md p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><X className="h-3.5 w-3.5" /></button>}
+      <Search className={cn("pointer-events-none absolute h-3.5 w-3.5 text-[var(--ai4j-text-dim)]", compact ? "left-2.5" : "left-3")} />
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={cn(
+          compact
+            ? "h-8 w-full rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] pr-7 pl-8 text-xs text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] transition-colors focus:border-[var(--ai4j-accent)] focus:outline-none"
+            : "h-9 w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-8 pl-9 text-xs text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none",
+          inputClassName,
+        )}
+      />
+      {value && <button type="button" onClick={() => onChange("")} aria-label={clearAriaLabel} className={cn("absolute rounded-md p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer", compact ? "right-2" : "right-2.5")}><X className="h-3.5 w-3.5" /></button>}
     </div>
   )
 }
 
-export function EmptyStateCard({ icon, title, description, action, clearLabel, onClear, stateKind = "missing", testId, className }: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; clearLabel?: string; onClear?: () => void; stateKind?: "missing" | "no-permission" | "disconnected"; testId?: string; className?: string }) {
+export function EmptyStateCard({ icon, title, description, action, clearLabel, onClear, stateKind = "missing", variant = "card", testId, className }: { icon?: ReactNode; title: ReactNode; description?: ReactNode; action?: ReactNode; clearLabel?: string; onClear?: () => void; stateKind?: "missing" | "no-permission" | "disconnected"; variant?: "card" | "flat"; testId?: string; className?: string }) {
+  const flat = variant === "flat"
   return (
-    <div data-testid={testId} data-empty-state-kind={stateKind} className={cn("flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-6 py-10 text-center", className)}>
-      {icon && <div className="flex size-10 items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]">{icon}</div>}
-      <p className={cn("text-[14px] font-medium text-[var(--ai4j-text-primary)]", icon && "mt-4")}>{title}</p>
-      {description && <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">{description}</p>}
+    <div
+      data-testid={testId}
+      data-empty-state-kind={stateKind}
+      className={cn(
+        flat
+          ? "flex flex-col items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-alpha-subtle)] px-6 py-10 text-center"
+          : "flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-6 py-10 text-center",
+        className,
+      )}
+    >
+      {icon && (
+        <div className={cn(flat ? "flex size-9 items-center justify-center rounded-lg bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]" : "flex size-10 items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]")}>
+          {icon}
+        </div>
+      )}
+      <p className={cn("text-[14px] font-medium text-[var(--ai4j-text-primary)]", icon && (flat ? "mt-3" : "mt-4"))}>{title}</p>
+      {description && <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[var(--ai4j-text-muted)]">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
-      {!action && clearLabel && onClear && <button type="button" onClick={onClear} className="mt-3 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">{clearLabel}</button>}
+      {!action && clearLabel && onClear && <button type="button" onClick={onClear} className="mt-3 text-xs font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">{clearLabel}</button>}
     </div>
   )
 }
 
-export function PillTabBar<T extends string>({ items, value, onChange, role, testIdPrefix, className, activeCls = "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs", btnCls = "px-2.5 py-1 text-[12px]" }: {
+export function PillTabBar<T extends string>({ items, value, onChange, role, testIdPrefix, variant = "pill", className, activeCls, btnCls = "px-2.5 py-1 text-xs" }: {
   items: ReadonlyArray<{ id: T; label: ReactNode; count?: number; icon?: ReactNode }>
-  value: T; onChange: (v: T) => void; role?: "tablist"; testIdPrefix?: string; className?: string; activeCls?: string; btnCls?: string
+  value: T; onChange: (v: T) => void; role?: "tablist"; testIdPrefix?: string; variant?: "pill" | "flat"; className?: string; activeCls?: string; btnCls?: string
 }) {
+  const flat = variant === "flat"
+  const resolvedActiveCls = activeCls ?? (flat ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs")
   return (
-    <div role={role} className={cn("flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[var(--ai4j-surface-2)] p-1", className)}>
+    <div role={role} className={cn(flat ? "flex max-w-full items-center gap-1 overflow-x-auto" : "flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[var(--ai4j-surface-2)] p-1", className)}>
       {items.map((item) => (
         <button key={item.id} type="button" role={role ? "tab" : undefined} aria-selected={role ? value === item.id : undefined} data-testid={testIdPrefix ? `${testIdPrefix}${item.id}` : undefined} onClick={() => onChange(item.id)}
-          className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-lg transition-colors cursor-pointer", btnCls, value === item.id ? activeCls : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+          className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-lg transition-colors cursor-pointer", btnCls, value === item.id ? resolvedActiveCls : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
           {item.icon}<span>{item.label}</span>
-          {typeof item.count === "number" && <span className="font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">{item.count}</span>}
+          {typeof item.count === "number" && <span className="font-mono text-xs tabular-nums text-[var(--ai4j-text-muted)]">{item.count}</span>}
         </button>
       ))}
     </div>
   )
 }
 
-export function SectionList({ title, count, emptyText, emptyDescription, emptyIcon, emptyAction, emptyStateKind, emptyTestId, children }: { title?: string; count: number; emptyText: string; emptyDescription?: ReactNode; emptyIcon?: ReactNode; emptyAction?: ReactNode; emptyStateKind?: "missing" | "no-permission" | "disconnected"; emptyTestId?: string; children: ReactNode }) {
+export function SectionList({ title, count, emptyText, emptyDescription, emptyIcon, emptyAction, emptyStateKind, emptyTestId, variant = "card", children }: { title?: string; count: number; emptyText: string; emptyDescription?: ReactNode; emptyIcon?: ReactNode; emptyAction?: ReactNode; emptyStateKind?: "missing" | "no-permission" | "disconnected"; emptyTestId?: string; variant?: "card" | "flat"; children: ReactNode }) {
+  const flat = variant === "flat"
   return (
     <div className="space-y-2">
-      {title && <div className="flex items-center justify-between px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"><span>{title}</span><span className="font-mono text-[12px] tabular-nums">{count}</span></div>}
-      {count === 0 ? <EmptyStateCard icon={emptyIcon} title={emptyText} description={emptyDescription} action={emptyAction} stateKind={emptyStateKind} testId={emptyTestId} className="py-10" /> : <div className={LIST_CARD_CLS}>{children}</div>}
+      {title && <div className={cn("flex items-center justify-between text-xs font-medium text-[var(--ai4j-text-muted)]", !flat && "px-1")}><span>{title}</span><span className="font-mono text-xs tabular-nums">{count}</span></div>}
+      {count === 0 ? <EmptyStateCard variant={variant} icon={emptyIcon} title={emptyText} description={emptyDescription} action={emptyAction} stateKind={emptyStateKind} testId={emptyTestId} className="py-10" /> : <div className={flat ? FLAT_LIST_CLS : LIST_CARD_CLS}>{children}</div>}
     </div>
   )
 }
 
-export function ListRow({ title, sub, right, className }: { title: ReactNode; sub?: ReactNode; right?: ReactNode; className?: string }) {
+export function ListRow({ leading, title, sub, right, className }: { leading?: ReactNode; title: ReactNode; sub?: ReactNode; right?: ReactNode; className?: string }) {
   return (
     <div className={cn("group flex flex-wrap items-center justify-between gap-3 px-4 py-3", className)}>
-      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2">{title}</div>{sub}</div>
+      {leading ? (
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          {leading}
+          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2">{title}</div>{sub}</div>
+        </div>
+      ) : (
+        <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2">{title}</div>{sub}</div>
+      )}
       {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
     </div>
   )

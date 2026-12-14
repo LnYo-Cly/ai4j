@@ -15,7 +15,7 @@ import { useLiveA2aExpertDirectory } from "@/components/a2a/useLiveA2aExpertDire
 import { CreateScheduleModal } from "@/components/control-plane/CreateScheduleModal"
 import { CrossChannelEscalationPanel } from "@/components/control-plane/CrossChannelEscalationPanel"
 import { ScheduleProposalCard } from "@/components/control-plane/ScheduleProposalCard"
-import { ListRow, ModalCloseButton, PillTabBar, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
+import { ListRow, ModalCloseButton, PillTabBar, ROW_ICON_CLS, SearchBox, SectionList } from "@/components/modals/modalFormPrimitives"
 import { PluginsInstalledTab } from "@/components/plugins/PluginsInstalledTab"
 import { PluginsMarketplaceTab, PluginsRegistriesTab } from "@/components/plugins/PluginsMarketTabs"
 import { parseSmartMcpInput, PluginsMcpTab, SmartMcpModal } from "@/components/plugins/PluginsMcpTab"
@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { StructuredEmptyState } from "@/components/ui/empty-state"
+import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import type { HarnessOverview, MarketplaceItem, McpGatewayServerItem, McpGatewaySnapshot, PluginCatalogItem, PluginItem, PluginRegistrySource, SkillItem } from "@/types"
@@ -160,9 +161,9 @@ export function PluginsView(props: PluginsViewProps) {
 
   return (
     <div data-testid="capabilities-view" className="flex-1 overflow-y-auto bg-[var(--ai4j-surface-0)] px-5 py-6 sm:px-8 sm:py-7">
-      <div className="mx-auto max-w-4xl space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-default)] pb-3">
-          <PillTabBar role="tablist" testIdPrefix="capabilities-tab-" value={tab} onChange={setTab} btnCls="px-3 py-1.5 text-[12px]" items={[
+      <div className="mx-auto max-w-4xl space-y-4">
+        <div data-testid="capabilities-header-row" className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-3">
+          <PillTabBar variant="flat" role="tablist" testIdPrefix="capabilities-tab-" value={tab} onChange={setTab} btnCls="px-2.5 py-1.5 text-[14px]" activeCls="bg-[var(--ai4j-alpha-subtle)] font-semibold text-[var(--ai4j-text-primary)]" items={[
             { id: "plugins", label: t("capabilities.tabPlugins"), count: plugins.length + skills.length }, { id: "mcp", label: t("capabilities.tabMcp"), count: servers.length },
             { id: "automation", label: t("capabilities.tabAutomation"), count: schedules.length }, { id: "identities", label: t("capabilities.tabIdentities"), count: blueprints.length + squads.length },
           ]} />
@@ -177,19 +178,39 @@ export function PluginsView(props: PluginsViewProps) {
             </>}
             {tab === "automation" && client && <Button variant="outline" size="sm" data-testid="capabilities-new-schedule-btn" onClick={() => setSchedModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button>}
             {tab === "identities" && onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button>}
-            <Button variant="primary" size="sm" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
+            <Button variant="default" size="sm" className="rounded-full px-3" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
           </div>
         </div>
-        {tab === "plugins" && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <PillTabBar testIdPrefix="plugins-subtab-" value={pluginsSub} onChange={setPluginsSub} className="border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)]" activeCls="bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" items={[
-              { id: "installed", label: t("capabilities.subInstalled"), count: plugins.length }, { id: "skills", label: t("capabilities.subSkills"), count: skills.length },
-              { id: "market", label: t("capabilities.subMarket"), count: marketplace.length }, { id: "registries", label: t("capabilities.subRegistries"), count: registryCatalog.length },
-            ]} />
-            {pluginsSub === "registries" && onRefreshRegistries && <Button variant="ghost" size="sm" disabled={busy.reg !== null} onClick={() => void handleRegistryAction("refresh-all", () => onRefreshRegistries())}><RefreshCw className={cn("h-3.5 w-3.5", busy.reg === "refresh-all" && "animate-spin")} /><span>{t("pluginsView.registries.refreshAll")}</span></Button>}
-          </div>
-        )}
-        <SearchBox value={searchQuery} onChange={setSearchQuery} placeholder={t(SEARCH_KEY[tab === "plugins" ? pluginsSub : tab])} clearAriaLabel={t("pluginsView.search.clearAria")} />
+        <div data-testid="capabilities-filter-row" className="flex flex-wrap items-center justify-between gap-2.5">
+          {tab === "plugins" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <PillTabBar variant="flat" testIdPrefix="plugins-subtab-" value={pluginsSub} onChange={setPluginsSub} btnCls="px-2.5 py-1 text-xs" items={[
+                { id: "installed", label: t("capabilities.subInstalled"), count: plugins.length }, { id: "skills", label: t("capabilities.subSkills"), count: skills.length },
+                { id: "market", label: t("capabilities.subMarket"), count: marketplace.length }, { id: "registries", label: t("capabilities.subRegistries"), count: registryCatalog.length },
+              ]} />
+              {pluginsSub === "registries" && onRefreshRegistries && (
+                <Button variant="ghost" size="sm" disabled={busy.reg !== null} onClick={() => void handleRegistryAction("refresh-all", () => onRefreshRegistries())}>
+                  <RefreshCw className={cn("h-3.5 w-3.5", busy.reg === "refresh-all" && "animate-spin")} /><span>{t("pluginsView.registries.refreshAll")}</span>
+                </Button>
+              )}
+            </div>
+          ) : tab === "mcp" ? (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--ai4j-text-muted)]">
+              <span>{t("pluginsView.mcp.enabledSummary", { enabled: mcpGateway?.enabledCount ?? 0, total: servers.length })}</span>
+              <span>{t("pluginsView.mcp.connectedSummary", { count: mcpGateway?.connectedCount ?? 0 })}</span>
+              {(mcpGateway?.reuseHits ?? 0) > 0 && <span>{t("pluginsView.mcp.reuseHits", { count: mcpGateway?.reuseHits ?? 0 })}</span>}
+              <SegmentedControl<"gateway" | "eager"> size="xs" disabled={busy.mcp !== null} value={mcpGateway?.toolMode === "eager" ? "eager" : "gateway"}
+                onValueChange={(mode) => { if (onChangeMcpMode) void handleMcpAction(`mode:${mode}`, () => onChangeMcpMode(mode)) }}
+                options={[{ value: "gateway", label: t("pluginsView.mcp.modeGateway") }, { value: "eager", label: t("pluginsView.mcp.modeEager") }]} />
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs font-medium text-[var(--ai4j-text-muted)]">
+              <span>{t(tab === "automation" ? "capabilities.schedulesTitle" : "capabilities.identitiesTitle")}</span>
+              <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{tab === "automation" ? filtered.schedules.length : filtered.blueprints.length}</span>
+            </div>
+          )}
+          <SearchBox variant="compact" value={searchQuery} onChange={setSearchQuery} placeholder={t(SEARCH_KEY[tab === "plugins" ? pluginsSub : tab])} clearAriaLabel={t("pluginsView.search.clearAria")} className="w-full sm:ml-auto sm:w-64" />
+        </div>
         {!connected ? (
           <StructuredEmptyState
             kind="disconnected"
@@ -197,6 +218,7 @@ export function PluginsView(props: PluginsViewProps) {
             icon={<WifiOff className="h-5 w-5" />}
             title={t("capabilities.emptyDisconnectedTitle")}
             description={t("capabilities.emptyDisconnectedDesc")}
+            className="rounded-xl border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-alpha-subtle)]"
             primaryAction={<Button variant="primary" size="sm" data-testid="capabilities-empty-reconnect-btn" onClick={() => (onReconnect ? onReconnect() : void onReload())}>{t("capabilities.emptyDisconnectedCta")}</Button>}
           />
         ) : permissionDenied ? (
@@ -206,6 +228,7 @@ export function PluginsView(props: PluginsViewProps) {
             icon={<Lock className="h-5 w-5" />}
             title={t("capabilities.emptyNoPermTitle")}
             description={t("capabilities.emptyNoPermDesc")}
+            className="rounded-xl border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-alpha-subtle)]"
             primaryAction={<Button variant="primary" size="sm" data-testid="capabilities-empty-request-access-btn" onClick={() => (onRequestPermission ? onRequestPermission() : onToast?.(t("capabilities.emptyNoPermToast")))}>{t("capabilities.emptyNoPermCta")}</Button>}
           />
         ) : (
@@ -213,6 +236,7 @@ export function PluginsView(props: PluginsViewProps) {
         {tab === "plugins" && pluginsSub === "installed" && <PluginsInstalledTab plugins={plugins} filteredPlugins={filtered.plugins} pluginsDir={pluginsDir} searchQuery={searchQuery} onClearSearch={() => setSearchQuery("")} onBrowseMarket={() => setPluginsSub("market")} onOpenInstall={() => setInstall({ open: true, source: "" })} onToggle={onToggle} onUpdate={onUpdate} onRemove={onRemove} />}
         {tab === "plugins" && pluginsSub === "skills" && (
           <SectionList
+            variant="flat"
             count={filtered.skills.length}
             emptyIcon={<Wrench className="h-5 w-5" />}
             emptyText={t("capabilities.skillsEmpty")}
@@ -220,38 +244,59 @@ export function PluginsView(props: PluginsViewProps) {
             emptyTestId="capabilities-empty-skills"
             emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : <Button variant="primary" size="sm" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.emptySkillsCta")}</span></Button>}
           >
-            {filtered.skills.map((sk) => <ListRow key={sk.name} title={<><span className="font-mono text-[14px] font-medium text-[var(--ai4j-text-primary)]">/{sk.name}</span>{sk.source && <Badge variant="outline">{sk.source}</Badge>}</>} sub={sk.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{sk.description}</p>} />)}
+            {filtered.skills.map((sk) => (
+              <ListRow
+                key={sk.name}
+                className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+                leading={<div className={ROW_ICON_CLS}><Wrench className="h-4 w-4" /></div>}
+                title={<><span className="font-mono text-[14px] font-medium text-[var(--ai4j-text-primary)]">/{sk.name}</span>{sk.source && <Badge variant="outline">{sk.source}</Badge>}</>}
+                sub={sk.description && <p className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{sk.description}</p>}
+              />
+            ))}
           </SectionList>
         )}
         {tab === "plugins" && pluginsSub === "market" && <PluginsMarketplaceTab filteredMarketplace={filtered.marketplace} normalizedQuery={q} searchQuery={searchQuery} busyKey={busy.main} onClearSearch={() => setSearchQuery("")} onRefresh={() => void onReload()} onInstall={handleInstall} />}
         {tab === "plugins" && pluginsSub === "registries" && <PluginsRegistriesTab registrySources={registrySources} filteredRegistryCatalog={filtered.registryCatalog} installedPluginIds={installedIds} normalizedQuery={q} searchQuery={searchQuery} busyKey={busy.main} registryBusy={busy.reg} registryError={registryError} onClearSearch={() => setSearchQuery("")} onInstall={handleInstall} onAddRegistry={onAddRegistry} onRemoveRegistry={onRemoveRegistry} onRefreshRegistries={onRefreshRegistries} onRegistryAction={handleRegistryAction} />}
-        {tab === "mcp" && <PluginsMcpTab mcpGateway={mcpGateway} servers={servers} filteredServers={filtered.servers} searchQuery={searchQuery} mcpBusy={busy.mcp} snapFetchedAt={clock.fetchedAt} nowMs={clock.now} onClearSearch={() => setSearchQuery("")} onOpenAddServer={() => setMcpForm({ ...EMPTY_MCP, open: true })} onChangeMcpMode={onChangeMcpMode} onToggleMcp={onToggleMcp} onDeleteMcpServer={onDeleteMcpServer} onOpenEditMcp={openEditMcp} onMcpAction={handleMcpAction} />}
+        {tab === "mcp" && <PluginsMcpTab hideToolbar mcpGateway={mcpGateway} servers={servers} filteredServers={filtered.servers} searchQuery={searchQuery} mcpBusy={busy.mcp} snapFetchedAt={clock.fetchedAt} nowMs={clock.now} onClearSearch={() => setSearchQuery("")} onOpenAddServer={() => setMcpForm({ ...EMPTY_MCP, open: true })} onChangeMcpMode={onChangeMcpMode} onToggleMcp={onToggleMcp} onDeleteMcpServer={onDeleteMcpServer} onOpenEditMcp={openEditMcp} onMcpAction={handleMcpAction} />}
         {tab === "automation" && (
           <div data-testid="capabilities-automation-panel" className="space-y-4">
-            <ListRow className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4"
-              title={<><Clock className="h-4 w-4 text-[var(--ai4j-text-muted)]" /><span className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("capabilities.patrolTitle")}</span>{ambient?.quietHours?.enabled && <Badge variant="outline">{t("capabilities.patrolQuietHours")} {ambient.quietHours.startHour ?? 22}:00–{ambient.quietHours.endHour ?? 8}:00</Badge>}</>}
-              sub={<p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{t("capabilities.patrolDesc")}</p>}
-              right={client && <>
-                <Button variant="outline" size="sm" disabled={busy.main === "patrol-tick"} onClick={() => void runHarness("patrol-tick", async () => { await client.triggerAmbientTick() }, "capabilities.patrolTickToast")}><Play className="h-3 w-3" /><span>{t("capabilities.patrolTickNow")}</span></Button>
-                <Switch checked={Boolean(ambient?.enabled)} aria-label={t("capabilities.patrolEnabled")} onCheckedChange={(enabled) => void runHarness("patrol-toggle", async () => { await client.updateAmbientConfig({ enabled }) }, "capabilities.scheduleToggleToast")} />
-              </>} />
-            <SectionList
-              title={t("capabilities.schedulesTitle")}
-              count={filtered.schedules.length}
-              emptyIcon={<Clock className="h-5 w-5" />}
-              emptyText={t("capabilities.schedulesEmpty")}
-              emptyDescription={t("capabilities.emptySchedulesDesc")}
-              emptyTestId="capabilities-empty-schedules"
-              emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : client ? <Button variant="primary" size="sm" onClick={() => setSchedModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button> : undefined}
-            >
-              {filtered.schedules.map((s) => <ListRow key={s.scheduleId}
-                title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{s.name}</span><Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge><span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span></>}
-                sub={s.lastRunSummary && <p className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</p>}
-                right={client && <>
-                  <Button variant="outline" size="sm" disabled={busy.main === `run-${s.scheduleId}`} onClick={() => void runHarness(`run-${s.scheduleId}`, async () => { await client.triggerHarnessSchedule(s.scheduleId) }, "capabilities.scheduleRunToast")}><Play className="h-3 w-3" /><span>{t("capabilities.scheduleRunNow")}</span></Button>
-                  <Switch checked={Boolean(s.enabled)} aria-label={s.name} onCheckedChange={(checked) => void runHarness(`tog-${s.scheduleId}`, async () => { await client.toggleHarnessSchedule(s.scheduleId, checked) }, "capabilities.scheduleToggleToast")} />
-                </>} />)}
-            </SectionList>
+            <div className={filtered.schedules.length > 0 ? "" : "space-y-4"}>
+              <div className={cn("border-t border-[var(--ai4j-border-subtle)]", filtered.schedules.length === 0 && "border-b")}>
+                <ListRow
+                  className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+                  leading={<div className={ROW_ICON_CLS}><Clock className="h-4 w-4" /></div>}
+                  title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("capabilities.patrolTitle")}</span>{ambient?.quietHours?.enabled && <Badge variant="outline">{t("capabilities.patrolQuietHours")} {ambient.quietHours.startHour ?? 22}:00–{ambient.quietHours.endHour ?? 8}:00</Badge>}</>}
+                  sub={<p className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{t("capabilities.patrolDesc")}</p>}
+                  right={client && <>
+                    <Button variant="outline" size="sm" disabled={busy.main === "patrol-tick"} onClick={() => void runHarness("patrol-tick", async () => { await client.triggerAmbientTick() }, "capabilities.patrolTickToast")}><Play className="h-3 w-3" /><span>{t("capabilities.patrolTickNow")}</span></Button>
+                    <Switch checked={Boolean(ambient?.enabled)} aria-label={t("capabilities.patrolEnabled")} onCheckedChange={(enabled) => void runHarness("patrol-toggle", async () => { await client.updateAmbientConfig({ enabled }) }, "capabilities.scheduleToggleToast")} />
+                  </>}
+                />
+              </div>
+              <SectionList
+                variant="flat"
+                count={filtered.schedules.length}
+                emptyIcon={<Clock className="h-5 w-5" />}
+                emptyText={t("capabilities.schedulesEmpty")}
+                emptyDescription={t("capabilities.emptySchedulesDesc")}
+                emptyTestId="capabilities-empty-schedules"
+                emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : client ? <Button variant="primary" size="sm" onClick={() => setSchedModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button> : undefined}
+              >
+                {filtered.schedules.map((s) => (
+                  <ListRow
+                    key={s.scheduleId}
+                    className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+                    leading={<div className={ROW_ICON_CLS}><Clock className="h-4 w-4" /></div>}
+                    title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{s.name}</span><Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge><span className="font-mono text-xs text-[var(--ai4j-text-dim)]">{s.cronExpression || "interval:1800"}</span></>}
+                    sub={s.lastRunSummary && <p className="mt-0.5 truncate font-mono text-xs text-[var(--ai4j-text-muted)]">{s.lastRunSummary}</p>}
+                    right={client && <>
+                      <Button variant="outline" size="sm" disabled={busy.main === `run-${s.scheduleId}`} onClick={() => void runHarness(`run-${s.scheduleId}`, async () => { await client.triggerHarnessSchedule(s.scheduleId) }, "capabilities.scheduleRunToast")}><Play className="h-3 w-3" /><span>{t("capabilities.scheduleRunNow")}</span></Button>
+                      <Switch checked={Boolean(s.enabled)} aria-label={s.name} onCheckedChange={(checked) => void runHarness(`tog-${s.scheduleId}`, async () => { await client.toggleHarnessSchedule(s.scheduleId, checked) }, "capabilities.scheduleToggleToast")} />
+                    </>}
+                  />
+                ))}
+              </SectionList>
+            </div>
             <ScheduleProposalCard
               automationClient={automationClient}
               availableHostIds={(harnessOverview?.fleetNodes ?? [])
@@ -287,7 +332,7 @@ export function PluginsView(props: PluginsViewProps) {
         {tab === "identities" && (
           <div data-testid="capabilities-identities-panel" className="space-y-4">
             <SectionList
-              title={t("capabilities.identitiesTitle")}
+              variant="flat"
               count={filtered.blueprints.length}
               emptyIcon={<Bot className="h-5 w-5" />}
               emptyText={t("capabilities.identitiesEmpty")}
@@ -295,14 +340,28 @@ export function PluginsView(props: PluginsViewProps) {
               emptyTestId="capabilities-empty-identities"
               emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : onDispatchPrompt ? <Button variant="primary" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button> : undefined}
             >
-              {filtered.blueprints.map((bp) => <ListRow key={bp.name}
-                title={<><Bot className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
-                sub={bp.description && <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">{bp.description}</p>}
-                right={onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.dispatchIdentityPrompt", { name: bp.name }))}><Play className="h-3 w-3" /><span>{t("capabilities.dispatchIdentity")}</span></Button>} />)}
+              {filtered.blueprints.map((bp) => (
+                <ListRow
+                  key={bp.name}
+                  className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+                  leading={<div className={ROW_ICON_CLS}><Bot className="h-4 w-4" /></div>}
+                  title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-xs text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
+                  sub={bp.description && <p className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{bp.description}</p>}
+                  right={onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.dispatchIdentityPrompt", { name: bp.name }))}><Play className="h-3 w-3" /><span>{t("capabilities.dispatchIdentity")}</span></Button>}
+                />
+              ))}
             </SectionList>
             {filtered.squads.length > 0 && (
-              <SectionList title={t("capabilities.squadsTitle")} count={filtered.squads.length} emptyText="">
-                {filtered.squads.map((sq) => <ListRow key={sq.squadRunId} title={<><Users className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span></>} sub={<p className="mt-0.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>} />)}
+              <SectionList variant="flat" title={t("capabilities.squadsTitle")} count={filtered.squads.length} emptyText="">
+                {filtered.squads.map((sq) => (
+                  <ListRow
+                    key={sq.squadRunId}
+                    className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+                    leading={<div className={ROW_ICON_CLS}><Users className="h-4 w-4" /></div>}
+                    title={<span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span>}
+                    sub={<p className="mt-0.5 truncate font-mono text-xs text-[var(--ai4j-text-muted)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>}
+                  />
+                ))}
               </SectionList>
             )}
             <ExpertSharePanel
@@ -334,7 +393,7 @@ export function PluginsView(props: PluginsViewProps) {
             <ModalCloseButton ariaLabel={t("common.close")} onClick={() => setInstall((p) => ({ ...p, open: false }))} />
           </div>
           <div className="flex items-center justify-between bg-[var(--ai4j-surface-1)] px-4 py-2.5">
-            <span className="text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installModal.hint")}</span>
+            <span className="text-xs text-[var(--ai4j-text-dim)]">{t("pluginsView.installModal.hint")}</span>
             <Button variant="primary" size="sm" disabled={!install.source.trim() || busy.main !== null} onClick={() => void handleInstall(install.source)}>{t(busy.main ? "pluginsView.actions.installing" : "pluginsView.actions.install")}</Button>
           </div>
         </DialogContent>

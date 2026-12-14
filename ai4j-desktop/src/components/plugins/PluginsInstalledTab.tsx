@@ -1,6 +1,6 @@
 import { Package, RefreshCw, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { EmptyStateCard, LIST_CARD_CLS, ListRow, RowActionMenu } from "@/components/modals/modalFormPrimitives"
+import { EmptyStateCard, FLAT_LIST_CLS, ListRow, ROW_ICON_CLS, RowActionMenu } from "@/components/modals/modalFormPrimitives"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
@@ -20,6 +20,7 @@ export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, sear
     <div className="space-y-3">
       {plugins.length === 0 ? (
         <EmptyStateCard
+          variant="flat"
           testId="capabilities-empty-plugins"
           stateKind="missing"
           icon={<Package className="h-5 w-5" />}
@@ -30,22 +31,23 @@ export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, sear
               <span>{t(onBrowseMarket ? "capabilities.emptyPluginsCta" : "pluginsView.actions.install")}</span>
             </Button>
           }
-          className="py-12"
+          className="py-10"
         />
       ) : filteredPlugins.length === 0 ? (
-        <EmptyStateCard title={t("pluginsView.installed.noMatch", { query: searchQuery })} clearLabel={t("pluginsView.search.clearFilter")} onClear={onClearSearch} />
+        <EmptyStateCard variant="flat" title={t("pluginsView.installed.noMatch", { query: searchQuery })} clearLabel={t("pluginsView.search.clearFilter")} onClear={onClearSearch} />
       ) : (
-        <div className={LIST_CARD_CLS}>
+        <div className={FLAT_LIST_CLS}>
           {filteredPlugins.map((p) => (
             <ListRow
               key={p.id}
-              className="px-5 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+              className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+              leading={<div className={ROW_ICON_CLS}><Package className="h-4 w-4" /></div>}
               title={<>
-                <span className={cn("h-2 w-2 shrink-0 rounded-full", !p.enabled ? "bg-[var(--ai4j-border-strong)]" : p.error ? "bg-rose-500" : p.status === "active" || p.status === "loaded" ? "bg-emerald-500" : "bg-amber-400")} />
                 <span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</span>
-                <span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">v{p.version}</span>
+                <span className="font-mono text-xs text-[var(--ai4j-text-dim)]">v{p.version}</span>
+                <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", !p.enabled ? "bg-[var(--ai4j-border-strong)]" : p.error ? "bg-rose-500" : p.status === "active" || p.status === "loaded" ? "bg-emerald-500" : "bg-amber-400")} />
               </>}
-              sub={<p className="mt-0.5 truncate pl-4 text-[12px] text-[var(--ai4j-text-muted)]">{p.error ? <span className="text-[var(--ai4j-danger)]">{p.error}</span> : p.description || p.id}</p>}
+              sub={<p className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{p.error ? <span className="text-[var(--ai4j-danger)]">{p.error}</span> : p.description || p.id}</p>}
               right={<>
                 <Switch checked={p.enabled} aria-label={t("pluginsView.installed.toggleAria", { name: p.name })} onCheckedChange={() => void onToggle(p.id, !p.enabled)} />
                 <RowActionMenu title={t("pluginsView.actions.moreActions")}>
@@ -57,7 +59,7 @@ export function PluginsInstalledTab({ plugins, filteredPlugins, pluginsDir, sear
           ))}
         </div>
       )}
-      <p className="px-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{t("pluginsView.installed.dirLabel", { dir: pluginsDir || "~/.ai4j/plugins" })}</p>
+      <p className="pt-1 font-mono text-xs text-[var(--ai4j-text-dim)]">{t("pluginsView.installed.dirLabel", { dir: pluginsDir || "~/.ai4j/plugins" })}</p>
     </div>
   )
 }
