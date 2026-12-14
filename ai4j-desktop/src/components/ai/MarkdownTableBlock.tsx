@@ -32,7 +32,7 @@ function serializeTableAsCsv(matrix: string[][]): string {
   }).join(",")).join("\n")
 }
 
-const MODAL_BTN = "inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+const MODAL_BTN = "inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 
 export function MarkdownTableBlock({ children }: { children?: React.ReactNode }) {
   const { t } = useTranslation()
@@ -73,16 +73,16 @@ export function MarkdownTableBlock({ children }: { children?: React.ReactNode })
         </>
       }
     >
-      <div className="ai4j-prose min-h-0 flex-1 overflow-auto p-4">
-        <div className="overflow-x-auto rounded-xl border border-[var(--ai4j-border-default)]"><table>{children}</table></div>
+      <div className="ai4j-prose min-h-0 flex-1 overflow-auto px-5 py-4">
+        <div className="overflow-x-auto"><table>{children}</table></div>
       </div>
     </LightboxFrame>
   ) : null
 
   return (
     <>
-      <div className="group/mdtable relative my-3 overflow-visible rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-2xs">
-        <div className={cn("absolute top-1.5 right-1.5 z-20 transition-opacity duration-150", copiedMode ? "opacity-100" : "opacity-0 group-hover/mdtable:opacity-100 focus-within:opacity-100")}>
+      <div className="group/mdtable relative my-4 overflow-visible">
+        <div className={cn("absolute top-1 right-0 z-20 transition-opacity duration-150", copiedMode ? "opacity-100" : "opacity-0 group-hover/mdtable:opacity-100 focus-within:opacity-100")}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label={t("common.more")} className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] text-[var(--ai4j-text-muted)] shadow-xs backdrop-blur-xs transition-colors hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
@@ -98,7 +98,7 @@ export function MarkdownTableBlock({ children }: { children?: React.ReactNode })
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <div className="overflow-x-auto rounded-xl"><table ref={tableRef}>{children}</table></div>
+        <div className="overflow-x-auto"><table ref={tableRef}>{children}</table></div>
       </div>
       {modal && (typeof document !== "undefined" ? createPortal(modal, document.body) : modal)}
     </>

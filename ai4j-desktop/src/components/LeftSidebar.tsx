@@ -1,14 +1,13 @@
 import {
   AlertTriangle, Archive, ArchiveRestore, BellDot, BookOpen, Check, ChevronDown, ChevronRight, Cloud, Copy, Edit3,
   Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
-  PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, Trash2, Upload,
+  PenLine, Pin, PinOff, Puzzle, RefreshCw, Search, Server, Settings, SquarePen, Trash2, Upload,
 } from "lucide-react"
 import React, { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Kbd } from "@/components/ui/kbd"
 import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
 import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
@@ -222,18 +221,25 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   const isMac = isMacPlatform()
   const macTauri = isMacTauriDesktop()
   const newShortcut = isMac ? "⌘⇧N" : "Ctrl+Shift+N"
+  const searchShortcut = formatSearchShortcut(isMac)
+  const searchLabel = `${t("common.search")} (${searchShortcut})`
   const isRemoveWs = ui.confirm?.kind === "removeWorkspace"
   const handleTopSearch = () => {
     onOpenCommandPalette?.()
   }
   const resolvedNeedsYouCount = needsYouCount ?? (pendingDecisions.length + activePendingApprovalCount + activePendingQuestionCount)
   const isPaneOpen = (kind: PaneKind) => activePaneKind === kind || splitPaneKind === kind
-  const topNavItems = [
-    { key: "needs-you", testId: "nav-needs-you", label: t("panes.needsYou"), Icon: BellDot, active: navPage === "inbox" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "needs-you" : isPaneOpen("needs-you")), shortcut: undefined, badgeCount: resolvedNeedsYouCount, dot: false, title: undefined as string | undefined, onClick: () => (onOpenNeedsYou ? onOpenNeedsYou() : onSelectNav("inbox")) },
-    { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: formatSearchShortcut(isMac), badgeCount: 0, dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
-    { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "knowledge" : isPaneOpen("knowledge")), shortcut: undefined, badgeCount: 0, dot: knowledgeDirtyCount > 0, title: undefined, onClick: () => onSelectNav("knowledge") },
-    { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "sandbox-plugin" && !activePrimaryPane.pluginId : isPaneOpen("sandbox-plugin")), shortcut: undefined, badgeCount: 0, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
+  const primaryNavItems = [
+    { key: "needs-you", testId: "nav-needs-you", label: t("panes.needsYou"), Icon: BellDot, active: navPage === "inbox" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "needs-you" : isPaneOpen("needs-you")), shortcut: undefined as string | undefined, badgeCount: resolvedNeedsYouCount, dot: false, title: undefined as string | undefined, onClick: () => (onOpenNeedsYou ? onOpenNeedsYou() : onSelectNav("inbox")) },
+    { key: "knowledge", testId: "nav-utility-knowledge", label: t("knowledge.navTitle"), Icon: BookOpen, active: navPage === "knowledge" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "knowledge" : isPaneOpen("knowledge")), shortcut: undefined as string | undefined, badgeCount: 0, dot: knowledgeDirtyCount > 0, title: undefined as string | undefined, onClick: () => onSelectNav("knowledge") },
+    { key: "capabilities", testId: "nav-utility-capabilities", label: t("iceberg.navCapabilities"), Icon: Puzzle, active: navPage === "plugins" || (activePrimaryPane !== undefined ? activePrimaryPane?.kind === "sandbox-plugin" && !activePrimaryPane.pluginId : isPaneOpen("sandbox-plugin")), shortcut: undefined as string | undefined, badgeCount: 0, dot: false, title: `${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`, onClick: () => onSelectNav("plugins") },
   ]
+  const topNavItems = open
+    ? primaryNavItems
+    : [
+        { key: "search", testId: "nav-sidebar-search", label: t("common.search"), Icon: Search, active: false, shortcut: searchShortcut, badgeCount: 0, dot: false, title: undefined as string | undefined, onClick: handleTopSearch },
+        ...primaryNavItems,
+      ]
 
   return (
     <aside data-window-chrome="true" data-collapsed={!open ? "true" : "false"} style={{ width: open ? width : getCollapsedSidebarWidth() }} className={cn("flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]", dragging && "select-none")}>
@@ -242,7 +248,14 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         {open ? (
           <>
             <button type="button" onClick={onNewSession} className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-left cursor-pointer">{brandSlot}</button>
-            <Tip content={t("sidebar.collapseSidebar")} side="right"><button type="button" onClick={onToggleOpen} aria-label={t("sidebar.collapseSidebar")} className="shrink-0 rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelLeftClose className="h-4 w-4" /></button></Tip>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Tip content={t("common.search")} shortcut={searchShortcut} side="bottom">
+                <button type="button" data-testid="nav-sidebar-search" aria-label={searchLabel} onClick={handleTopSearch} className="shrink-0 rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><Search className="h-4 w-4" /></button>
+              </Tip>
+              <Tip content={t("sidebar.collapseSidebar")} side="right">
+                <button type="button" onClick={onToggleOpen} aria-label={t("sidebar.collapseSidebar")} className="shrink-0 rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><PanelLeftClose className="h-4 w-4" /></button>
+              </Tip>
+            </div>
           </>
         ) : (
           <Tip content={t("sidebar.expandSidebar")} side="right">
@@ -254,11 +267,19 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         )}
       </div>
 
-      <div className={cn("shrink-0 pb-1.5", open ? "px-3" : "flex flex-col items-center px-2")}>
+      <div className={cn("shrink-0 pb-0.5", open ? "px-2.5" : "flex flex-col items-center px-2")}>
         <Tip content={t("sidebar.newSession")} shortcut={newShortcut} side="right" disabled={open}>
-          <button type="button" aria-label={t("sidebar.newSession")} onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg bg-[var(--ai4j-alpha-soft)] text-[14px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-medium)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
-            <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />{open && <span>{t("sidebar.newSession")}</span>}</span>
-            {open && <span className="font-mono text-xs text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
+          <button
+            type="button"
+            aria-label={t("sidebar.newSession")}
+            onClick={onNewSession}
+            className={cn(
+              "group flex items-center overflow-hidden rounded-lg text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] cursor-pointer",
+              open ? "h-[var(--ai4j-control-h)] w-full justify-between px-2.5" : "h-9 w-9 justify-center px-0",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2.5 whitespace-nowrap"><SquarePen className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />{open && <span className="truncate">{t("sidebar.newSession")}</span>}</span>
+            {open && <kbd className="shrink-0 font-mono text-xs font-normal text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">{newShortcut}</kbd>}
           </button>
         </Tip>
       </div>
@@ -272,7 +293,6 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>}
               {open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums text-amber-700 dark:text-amber-300">{badgeCount}</span>}
               {!open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500" />}
-              {open && shortcut && <Kbd size="xs">{shortcut}</Kbd>}
               {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500", !open && "absolute top-1.5 right-1.5")} />}
             </button>
           </Tip>

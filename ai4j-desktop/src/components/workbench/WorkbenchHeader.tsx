@@ -35,7 +35,7 @@ export interface WorkbenchHeaderProps {
 const HIDDEN_PAGES = new Set<string>(["harness", "inbox", "settings", "models", "knowledge"])
 const PAGE_TITLES: Record<string, string> = { memory: "memory.title", plugins: "plugins.title", knowledge: "knowledge.navTitle", settings: "sidebar.settings", models: "sidebar.settings", harness: "iceberg.openControlPlane", inbox: "overviewPanel.pendingTitle" }
 const MENU_CLS = "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
-const iconBtn = (active?: boolean) => cn("relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors", active ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")
+const iconBtn = (active?: boolean) => cn("relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors", active ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")
 
 export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchHeaderProps) {
   const { t } = useTranslation()
@@ -142,43 +142,38 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
           {isMobileViewport && <button type="button" data-testid="mobile-sidebar-trigger" onClick={p.onOpenMobileDrawer} aria-label={t("mobile.openMenu")} className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><Menu className="h-4.5 w-4.5" /></button>}
           {isSubView ? (
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-              <button type="button" onClick={() => p.onSelectWorkbenchTab("chat")} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ArrowLeft className="h-3.5 w-3.5" /><span>{t("header.backToChat")}</span></button>
-              <span className="text-[var(--ai4j-border-strong)]">/</span>
-              <h1 className="min-w-0 truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{subTitle}</h1>
+              <button type="button" onClick={() => p.onSelectWorkbenchTab("chat")} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"><ArrowLeft className="h-3.5 w-3.5" /><span>{t("header.backToChat")}</span></button>
+              <span className="text-[var(--ai4j-text-dim)]/70">/</span>
+              <h1 className="min-w-0 truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{subTitle}</h1>
             </div>
           ) : hasContextSlots ? (
             isMobileViewport ? (
               <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden">
-                <h1 className="truncate text-[14px] leading-tight font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle || singleTitle}</h1>
+                <h1 className="truncate text-[14px] leading-tight font-medium text-[var(--ai4j-text-primary)]">{trimmedTitle || singleTitle}</h1>
                 <div className="mt-0.5 flex min-w-0 items-center gap-0.5 overflow-hidden">
                   {p.workspaceSlot}
-                  {!isNoProject && p.branchSlot && (
-                    <>
-                      
-                      {p.branchSlot}
-                    </>
-                  )}
+                  {!isNoProject && p.branchSlot}
                 </div>
               </div>
             ) : (
-              <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] sm:gap-1.5 sm:text-[14px]">
+              <div data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] sm:gap-1.5">
                 <div className="shrink-0">{p.workspaceSlot}</div>
                 {trimmedTitle && trimmedTitle !== workspaceName && (
                   <>
-                    <span className="shrink-0 text-[var(--ai4j-text-dim)]">/</span>
-                    <h1 className="min-w-0 truncate font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle}</h1>
+                    <span className="shrink-0 text-[var(--ai4j-text-dim)]/70">/</span>
+                    <h1 className="min-w-0 truncate font-medium text-[var(--ai4j-text-primary)]">{trimmedTitle}</h1>
                   </>
                 )}
                 {!isNoProject && p.branchSlot && <div className="ml-0.5 shrink-0">{p.branchSlot}</div>}
               </div>
             )
           ) : showBreadcrumb ? (
-            <h1 data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] sm:gap-1.5 sm:text-[14px]"><span className="max-w-[96px] shrink truncate font-normal text-[var(--ai4j-text-muted)] sm:max-w-[180px] sm:shrink-0">{workspaceName}</span><span className="shrink-0 text-[var(--ai4j-text-dim)]">/</span><span className="min-w-0 flex-1 truncate font-semibold text-[var(--ai4j-text-primary)]">{trimmedTitle}</span></h1>
+            <h1 data-testid="header-breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-[14px] sm:gap-1.5"><span className="max-w-[96px] shrink truncate font-normal text-[var(--ai4j-text-muted)] sm:max-w-[180px] sm:shrink-0">{workspaceName}</span><span className="shrink-0 text-[var(--ai4j-text-dim)]/70">/</span><span className="min-w-0 flex-1 truncate font-medium text-[var(--ai4j-text-primary)]">{trimmedTitle}</span></h1>
           ) : (
-            <h1 data-testid="header-breadcrumb" title={navPage === "knowledge" ? t("knowledge.navTooltip") : undefined} className="min-w-0 truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{singleTitle}</h1>
+            <h1 data-testid="header-breadcrumb" title={navPage === "knowledge" ? t("knowledge.navTooltip") : undefined} className="min-w-0 truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{singleTitle}</h1>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {p.daemonReconnect && (
             <div title={p.daemonReconnect.reason || p.connectError || reconnectText} className="flex max-w-[136px] items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[13px] font-medium text-amber-700 sm:max-w-none sm:gap-1.5 sm:px-2.5 dark:text-amber-300">
               <RefreshCw className="h-3 w-3 shrink-0 animate-spin" /><span className="truncate tabular-nums">{reconnectText}</span>

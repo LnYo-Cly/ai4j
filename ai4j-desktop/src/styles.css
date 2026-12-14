@@ -231,12 +231,15 @@
 .ai4j-prose blockquote { margin: 0.65em 0; padding: 0.25em 0.9em; border-left: var(--ai4j-hairline) solid var(--ai4j-border-strong); color: var(--ai4j-text-muted); }
 .ai4j-prose .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.35em 0; }
 .ai4j-prose input[type="checkbox"] { accent-color: var(--ai4j-accent); margin-right: 0.45em; transform: translateY(1px); }
-.ai4j-prose table { width: 100%; border-collapse: collapse; margin: 0; font-size: var(--ai4j-text-xs); line-height: 1.55; }
-.ai4j-prose thead tr { background: var(--ai4j-surface-1); }
-.ai4j-prose th, .ai4j-prose td { border-bottom: var(--ai4j-hairline) solid var(--ai4j-border-subtle); border-right: var(--ai4j-hairline) solid var(--ai4j-border-subtle); padding: var(--ai4j-space-sm) var(--ai4j-space-md); text-align: left; vertical-align: top; }
-.ai4j-prose th:last-child, .ai4j-prose td:last-child { border-right: 0; }
+.ai4j-prose table { width: 100%; border-collapse: collapse; border: 0; margin: 0; font-size: var(--ai4j-text-sm); line-height: 1.55; }
+.ai4j-prose thead tr { background: transparent; border-bottom: var(--ai4j-hairline) solid var(--ai4j-border-subtle); }
+.ai4j-prose tbody tr { border-bottom: var(--ai4j-hairline) solid var(--ai4j-border-subtle); }
+.ai4j-prose tbody tr:last-child { border-bottom: 0; }
+.ai4j-prose th, .ai4j-prose td { border: 0; border-bottom: var(--ai4j-hairline) solid var(--ai4j-border-subtle); padding: 0.625rem 0.75rem; text-align: left; vertical-align: top; }
+.ai4j-prose th:first-child, .ai4j-prose td:first-child { padding-left: 0; }
+.ai4j-prose th:last-child, .ai4j-prose td:last-child { padding-right: 0; }
 .ai4j-prose tbody tr:last-child td { border-bottom: 0; }
-.ai4j-prose th { font-weight: 500; color: var(--ai4j-text-muted); white-space: nowrap; }
+.ai4j-prose th { font-weight: 600; color: var(--ai4j-text-primary); white-space: nowrap; }
 .ai4j-prose tbody tr:hover td { background: var(--ai4j-alpha-subtle); }
 .ai4j-prose hr { border: 0; border-top: var(--ai4j-hairline) solid var(--ai4j-border-default); margin: 1em 0; }
 .ai4j-prose a { color: var(--ai4j-accent-text, var(--ai4j-accent)); text-decoration: underline; text-underline-offset: 2px; }

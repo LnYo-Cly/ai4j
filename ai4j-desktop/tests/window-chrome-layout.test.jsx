@@ -372,6 +372,89 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     expect(renderSidebar("Win32")).not.toContain(">Shift+N<")
   })
 
+  test("LeftSidebar places Search in expanded brand header, keeps 3 primary nav rows + transparent new-session row, and keeps Search in collapsed icon stack", () => {
+    const renderWithOpen = (open, platform = "Win32") =>
+      withRuntimeEnv({ tauri: true, platform }, () =>
+        renderToStaticMarkup(
+          <TooltipProvider>
+            <LeftSidebar
+              open={open}
+              width={252}
+              onToggleOpen={noop}
+              brandSlot={<span>AI4J Studio</span>}
+              brandMarkOnly={<span>A</span>}
+              navPage="workbench"
+              workbenchTab="chat"
+              onSelectNav={noop}
+              pluginMainPanels={[]}
+              enabledPluginCount={0}
+              harnessAlertCount={0}
+              workspaceName="ai4j"
+              workspacePath="/ws/ai4j"
+              workspaces={[{ workspace: "/ws/ai4j", workspaceName: "ai4j", mode: "standard", busy: false }]}
+              sessions={[]}
+              activeSessionId={null}
+              activeSessionBusy={false}
+              activePendingApprovalCount={0}
+              activePendingQuestionCount={0}
+              connected={true}
+              theme="light"
+              onToggleTheme={noop}
+              onNewSession={noop}
+              onRefresh={noop}
+              onSwitchWorkspace={noop}
+              onOpenCreateWorkspace={noop}
+              onRemoveWorkspace={asyncNoop}
+              onResumeSession={noop}
+              onRenameSession={asyncNoop}
+              onPinSession={asyncNoop}
+              onArchiveSession={asyncNoop}
+              onAutoTitleSession={asyncNoop}
+              onDeleteSession={asyncNoop}
+              onCopySessionId={noop}
+            />
+          </TooltipProvider>,
+        ),
+      )
+
+    const expandedHtml = renderWithOpen(true, "Win32")
+    const searchIdx = expandedHtml.indexOf('data-testid="nav-sidebar-search"')
+    const navIdx = expandedHtml.indexOf("<nav")
+    expect(searchIdx).toBeGreaterThan(-1)
+    expect(navIdx).toBeGreaterThan(searchIdx)
+
+    const navSlice = expandedHtml.slice(navIdx, expandedHtml.indexOf("</nav>", navIdx))
+    expect(navSlice).not.toContain('data-testid="nav-sidebar-search"')
+    expect(navSlice).toContain('data-testid="nav-needs-you"')
+    expect(navSlice).toContain('data-testid="nav-utility-knowledge"')
+    expect(navSlice).toContain('data-testid="nav-utility-capabilities"')
+
+    // Resting new-session row stays whisper-light without filled card background
+    const newSessionBtn = expandedHtml.slice(0, navIdx).split("<button").find((part) => part.includes("<kbd"))
+    expect(newSessionBtn).toBeDefined()
+    expect(newSessionBtn).not.toContain("bg-[var(--ai4j-alpha-soft)]")
+
+    // Collapsed icon rail keeps Search inside <nav>
+    const collapsedHtml = renderWithOpen(false, "Win32")
+    const collapsedNavIdx = collapsedHtml.indexOf("<nav")
+    const collapsedNavSlice = collapsedHtml.slice(collapsedNavIdx, collapsedHtml.indexOf("</nav>", collapsedNavIdx))
+    expect(collapsedNavSlice).toContain('data-testid="nav-sidebar-search"')
+    expect(collapsedNavSlice).toContain('data-testid="nav-needs-you"')
+    expect(collapsedNavSlice).toContain('data-testid="nav-utility-knowledge"')
+    expect(collapsedNavSlice).toContain('data-testid="nav-utility-capabilities"')
+
+    // Chat WorkbenchHeader remains borderless while preserving core controls & insets
+    const chatHeaderHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, () =>
+      renderWorkbenchHeader({ rightDockOpen: false, rightDockOverlay: false }),
+    )
+    const headerTag = chatHeaderHtml.match(/<header[^>]*>/)?.[0] ?? ""
+    expect(headerTag).not.toContain("border-b")
+    expect(chatHeaderHtml).toContain('data-testid="header-breadcrumb"')
+    expect(chatHeaderHtml).toContain('data-testid="header-session-actions"')
+    expect(chatHeaderHtml).toContain('data-testid="header-overview-btn"')
+    expect(chatHeaderHtml).toContain('data-testid="header-side-panel-btn"')
+  })
+
   test("App shell anchors WindowControls outside <main>, adds Splash drag region, enforces Z-Index & focus-visible, and removes dead assets", () => {
     const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
     const wcIdx = appSrc.indexOf("<WindowControls />")
@@ -420,6 +503,12 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     const tableSrc = readFileSync(join(import.meta.dir, "../src/components/ai/MarkdownTableBlock.tsx"), "utf8")
     expect(tableSrc).toContain("z-[var(--ai4j-z-lightbox,130)]")
     expect(tableSrc).toContain("createPortal")
+    expect(tableSrc).toContain("group/mdtable relative my-4 overflow-visible")
+    expect(tableSrc).not.toContain("bg-[var(--ai4j-surface-elevated)] shadow-2xs")
+    expect(stylesSrc).toContain(".ai4j-prose thead tr { background: transparent;")
+    expect(stylesSrc).toContain(".ai4j-prose th:first-child, .ai4j-prose td:first-child { padding-left: 0; }")
+    expect(stylesSrc).toContain(".ai4j-prose th:last-child, .ai4j-prose td:last-child { padding-right: 0; }")
+    expect(stylesSrc).not.toContain("border-right: var(--ai4j-hairline)")
 
     const minimapSrc = readFileSync(join(import.meta.dir, "../src/components/ai/ConversationMinimap.tsx"), "utf8")
     expect(minimapSrc).toContain("focus-visible:ring-2")
