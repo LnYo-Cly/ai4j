@@ -99,7 +99,7 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
             ))}
           </div>
         )}
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13px] text-[var(--ai4j-text-muted)]">
+        <div data-testid="landing-shortcut-hints" className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13px] text-[var(--ai4j-text-muted)]">
           {hints.map(([kbd, key]) => <span key={key} className="inline-flex items-center gap-1.5"><Kbd size="xs">{kbd}</Kbd><span>{t(key)}</span></span>)}
         </div>
       </div>

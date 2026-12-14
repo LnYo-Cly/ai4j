@@ -230,9 +230,9 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</span>
-                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
+                  <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
                   {worktreePath && (
                     <span data-testid="worker-worktree-badge" title={worktreePath} className="inline-flex max-w-[220px] items-center gap-1 truncate rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-secondary)]">
                       <FolderGit2 className="h-3 w-3 shrink-0" />

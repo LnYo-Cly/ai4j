@@ -338,7 +338,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
             </Popover>
           )}
           <SlotListView registry={p.slotRegistry} slotId="message.assistant.actions" props={{ ...p.sharedSlotProps, turn, text: turn.text }} compact onDisablePlugin={p.onDisablePlugin} />
-          {turn.timestamp && <span className="ml-1 font-mono text-[11px] text-[var(--ai4j-text-dim)]">{turn.timestamp}</span>}
+          {turn.timestamp && <span className="ml-1 font-mono text-xs text-[var(--ai4j-text-dim)]">{turn.timestamp}</span>}
         </div>
       )}
     </div>

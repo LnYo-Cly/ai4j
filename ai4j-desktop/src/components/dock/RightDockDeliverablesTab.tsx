@@ -115,12 +115,12 @@ export function RightDockDeliverablesTab({
               <button type="button" disabled={safe >= slides.length - 1} onClick={() => setSlideIdx((i) => Math.min(slides.length - 1, i + 1))} className={navCls}><ChevronRight className="h-3.5 w-3.5" /></button>
             </div>
           </div>
-          <div className="min-h-[210px] rounded-xl border border-orange-500/30 bg-[var(--ai4j-surface-elevated)] p-4 shadow-xs">
-            <div className="mb-2"><span className="rounded bg-orange-500/15 px-1.5 py-0.5 font-mono font-semibold text-orange-600 dark:text-orange-300">{t("dockWave3.slideLabel", { index: cur.index })}</span></div>
+          <div className="min-h-[210px] rounded-xl border border-[var(--radix-amber-6)] bg-[var(--ai4j-surface-elevated)] p-4 shadow-xs">
+            <div className="mb-2"><span className="rounded bg-[var(--radix-amber-3)] px-1.5 py-0.5 font-mono font-semibold text-[var(--radix-amber-11)]">{t("dockWave3.slideLabel", { index: cur.index })}</span></div>
             <div className="text-[14px] font-semibold leading-snug text-[var(--ai4j-text-primary)]">{cur.title}</div>
             {cur.bullets.length > 0 && (
               <ul className="mt-2.5 space-y-1.5 leading-relaxed text-[var(--ai4j-text-secondary)]">
-                {cur.bullets.map((b, bi) => <li key={bi} className="flex items-start gap-1.5"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange-400" /><span>{b}</span></li>)}
+                {cur.bullets.map((b, bi) => <li key={bi} className="flex items-start gap-1.5"><span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--radix-amber-9)]" /><span>{b}</span></li>)}
               </ul>
             )}
           </div>
@@ -128,7 +128,7 @@ export function RightDockDeliverablesTab({
           {slides.length > 1 && (
             <div className="flex gap-1.5 overflow-x-auto pb-1">
               {slides.map((s, si) => (
-                <button key={s.index} type="button" onClick={() => setSlideIdx(si)} className={cn("w-28 shrink-0 cursor-pointer rounded-lg border p-1.5 text-left transition-colors", si === safe ? "border-orange-500/60 bg-orange-500/10" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] hover:border-[var(--ai4j-border-strong)]")}>
+                <button key={s.index} type="button" onClick={() => setSlideIdx(si)} className={cn("w-28 shrink-0 cursor-pointer rounded-lg border p-1.5 text-left transition-colors", si === safe ? "border-[var(--radix-amber-6)] bg-[var(--radix-amber-3)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] hover:border-[var(--ai4j-border-strong)]")}>
                   <div className="font-mono text-[var(--ai4j-text-dim)]">#{s.index}</div>
                   <div className="truncate font-medium text-[var(--ai4j-text-primary)]">{s.title}</div>
                 </button>
@@ -228,41 +228,41 @@ export function RightDockDeliverablesTab({
         {sel && selMeta && selView ? (
           <div className="flex flex-col gap-3" data-testid="deliverables-detail-pane" data-availability-scope={selView.availabilityScope}>
             <div className="flex flex-col gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={cn("shrink-0 rounded border px-1.5 py-0 font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
-                    <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{selView.title}</span>
-                    {selView.submissionVersion && <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono">{selView.submissionVersion}</Badge>}
-                    <DeliverableScopeBadge scope={selView.availabilityScope} />
-                  </div>
-                  {selSize && <div className="mt-1 font-mono tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</div>}
+              <div className="min-w-0">
+                <div className="flex items-start gap-1.5">
+                  <span className={cn("mt-0.5 shrink-0 rounded border px-1.5 py-0 text-xs font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
+                  <span className="min-w-0 flex-1 break-words text-[14px] font-semibold leading-snug text-[var(--ai4j-text-primary)]">{selView.title}</span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    data-testid="deliverable-copy-btn"
-                    onClick={() => handleCopyDeliverable(sel)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
-                  >
-                    {copiedId === sel.id ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    <span>{t(copiedId === sel.id ? "turnActions.copied" : "turnActions.copy")}</span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
+                  {selView.submissionVersion && <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono">{selView.submissionVersion}</Badge>}
+                  {selSize && <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</span>}
+                  <DeliverableScopeBadge scope={selView.availabilityScope} />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="deliverable-copy-btn"
+                  onClick={() => handleCopyDeliverable(sel)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                >
+                  {copiedId === sel.id ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                  <span>{t(copiedId === sel.id ? "turnActions.copied" : "turnActions.copy")}</span>
+                </button>
+                {selView.isShareableUrl && selView.accessibleLocation && (
+                  <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
+                    <ExternalLink className="h-3 w-3" /><span>{t("rightDock.deliverables.openPublishedLink")}</span>
+                  </a>
+                )}
+                {selIsHtml && selView.path && <LivePreviewBtn label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(selView.path!)} />}
+                {selDl && (
+                  <button type="button" onClick={onDownload(selDl, selView.path || selView.title)} className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
+                    <Download className="h-3 w-3" /><span>{t("rightDock.deliverables.download")}</span>
                   </button>
-                  {selView.isShareableUrl && selView.accessibleLocation && (
-                    <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
-                      <ExternalLink className="h-3 w-3" /><span>{t("rightDock.deliverables.openPublishedLink")}</span>
-                    </a>
-                  )}
-                  {selIsHtml && selView.path && <LivePreviewBtn label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(selView.path!)} />}
-                  {selDl && (
-                    <button type="button" onClick={onDownload(selDl, selView.path || selView.title)} className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
-                      <Download className="h-3 w-3" /><span>{t("rightDock.deliverables.download")}</span>
-                    </button>
-                  )}
-                  {selView.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
-                    <button type="button" onClick={() => onOpenFile(selView.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
-                  )}
-                </div>
+                )}
+                {selView.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
+                  <button type="button" onClick={() => onOpenFile(selView.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
+                )}
               </div>
               <DeliverableHonestMetadata view={selView} onToast={onToast} />
             </div>

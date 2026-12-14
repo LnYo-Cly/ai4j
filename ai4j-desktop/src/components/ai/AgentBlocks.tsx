@@ -32,7 +32,7 @@ const TOOL_ICON_RULES: Array<[RegExp, typeof Wrench, string]> = [
   [/^teamrun$/, Users, "text-[var(--ai4j-accent)]"],
   [/^(worker|reviewer)$/, Cpu, "text-emerald-600 dark:text-emerald-400"],
   [/^harness/, ShieldCheck, "text-emerald-600 dark:text-emerald-400"],
-  [/run_?code|ptc/, Code2, "text-indigo-500 dark:text-indigo-400"],
+  [/run_?code|ptc/, Code2, "text-[var(--ai4j-accent)]"],
   [/bash|shell|run|exec/, Terminal, "text-[var(--ai4j-text-dim)]"],
   [/skill/, Sparkles, "text-violet-500 dark:text-violet-400"],
 ]

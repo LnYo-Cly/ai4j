@@ -658,8 +658,8 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
       expect(emptyHtml).toContain('data-testid="overview-quick-files"')
       expect(emptyHtml).toContain('data-testid="overview-quick-preview"')
       expect(emptyHtml).toContain('data-testid="overview-quick-control-plane"')
-      expect(emptyHtml).toContain("Review")
-      expect(emptyHtml).toContain("Files")
+      expect(emptyHtml).toContain("变更审查")
+      expect(emptyHtml).toContain("文件")
       expect(emptyHtml).toContain("终端 / 预览")
       expect(emptyHtml).toContain("高级控制台")
 

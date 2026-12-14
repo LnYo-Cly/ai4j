@@ -61,12 +61,12 @@ const NAV_IDLE = "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-s
 const TB_BTN = "rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const LINK_BTN = "w-full rounded-lg px-2.5 py-1 text-left text-[13px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const navRowCls = (open: boolean, active: boolean) => cn("relative flex items-center overflow-hidden rounded-lg text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer", open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center", active ? NAV_ACTIVE : NAV_IDLE)
-const CLOUD_META = { Icon: Cloud, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[11px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "center.remoteCenterBadge" }
+const CLOUD_META = { Icon: Cloud, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-xs font-medium text-[var(--ai4j-text-muted)]", labelKey: "center.remoteCenterBadge" }
 const SOURCE_META: Record<string, { Icon: typeof Server; iconCls: string; tagCls: string; labelKey?: string; literal?: string }> = {
-  ssh: { Icon: Server, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] font-mono text-[11px] font-medium text-[var(--ai4j-text-muted)]", literal: "SSH" },
-  github: { Icon: GitBranch, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[11px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagGit" },
+  ssh: { Icon: Server, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] font-mono text-xs font-medium text-[var(--ai4j-text-muted)]", literal: "SSH" },
+  github: { Icon: GitBranch, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-xs font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagGit" },
   cloud: { ...CLOUD_META, labelKey: "sidebar.tagCloud" },
-  upload: { Icon: Upload, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-[11px] font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagUpload" },
+  upload: { Icon: Upload, iconCls: "text-[var(--ai4j-text-muted)]", tagCls: "bg-[var(--ai4j-alpha-soft)] text-xs font-medium text-[var(--ai4j-text-muted)]", labelKey: "sidebar.tagUpload" },
   center: CLOUD_META, remote: CLOUD_META,
 }
 
@@ -272,7 +272,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         <Tip content={t("sidebar.newSession")} shortcut={newShortcut} side="right" disabled={open}>
           <button type="button" aria-label={t("sidebar.newSession")} onClick={onNewSession} className={cn("group flex h-8 items-center overflow-hidden rounded-lg bg-[var(--ai4j-alpha-soft)] text-[14px] font-medium text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-medium)] cursor-pointer", open ? "w-full justify-between px-2.5" : "w-9 justify-center px-0")}>
             <span className="flex items-center gap-2 whitespace-nowrap"><Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />{open && <span>{t("sidebar.newSession")}</span>}</span>
-            {open && <span className="font-mono text-[11px] text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
+            {open && <span className="font-mono text-xs text-[var(--ai4j-text-muted)] opacity-0 transition-opacity group-hover:opacity-100">{newShortcut}</span>}
           </button>
         </Tip>
       </div>
@@ -284,7 +284,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             <button type="button" data-testid={testId} aria-label={shortcut ? `${label} (${shortcut})` : label} title={open ? title : undefined} onClick={onClick} className={navRowCls(open, active)}>
               <Icon className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
               {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>}
-              {open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{badgeCount}</span>}
+              {open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="shrink-0 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-xs font-medium tabular-nums text-amber-700 dark:text-amber-300">{badgeCount}</span>}
               {!open && badgeCount > 0 && <span data-testid={`${testId}-badge`} className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500" />}
               {open && shortcut && <Kbd size="xs">{shortcut}</Kbd>}
               {dot && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500", !open && "absolute top-1.5 right-1.5")} />}
@@ -351,10 +351,10 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                       {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
                       <WsIcon className={cn("h-3.5 w-3.5 shrink-0", remoteBound || meta ? "text-[var(--ai4j-text-muted)]" : expanded ? "text-[var(--ai4j-text-secondary)]" : "text-[var(--ai4j-text-dim)]")} />
                       <span className="truncate">{displayName}</span>
-                      {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-[11px] text-[var(--ai4j-text-dim)]">{qualifier}</span>}
+                      {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-xs text-[var(--ai4j-text-dim)]">{qualifier}</span>}
                       <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
-                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-accent-text)]">{t("centerW08.sidebar.remoteBadge")}</span>}
-                      {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
+                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">{t("centerW08.sidebar.remoteBadge")}</span>}
+                      {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>
                     <WorkspaceRowActions workspace={w} displayName={displayName} active={active} onNewSession={onNewSession} onEditWorkspace={onEditWorkspace} onRequestRemove={(target) => patchUi({ confirm: { kind: "removeWorkspace", ...target } })} />

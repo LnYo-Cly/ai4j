@@ -87,7 +87,7 @@ export function DropdownMenuLabel({
   return (
     <DropdownMenuPrimitive.Label
       className={cn(
-        "px-2.5 py-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase",
+        "px-2.5 py-1 text-xs font-semibold text-[var(--ai4j-text-dim)]",
         inset && "pl-8",
         className,
       )}

@@ -1136,7 +1136,8 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
 
         const pulse = container.querySelector('[data-testid="workbench-ambient-pulse"]')
         expect(pulse).not.toBeNull()
-        expect(pulse!.textContent).toContain("◐")
+        expect(pulse!.querySelector("svg")).not.toBeNull()
+        expect(pulse!.textContent).not.toContain("◐")
         expect(pulse!.textContent).toContain("3")
         await clickNode(pulse)
       })

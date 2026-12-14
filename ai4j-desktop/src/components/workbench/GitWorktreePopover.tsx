@@ -112,7 +112,7 @@ export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = 
         <div className="max-h-[340px] space-y-2.5 overflow-y-auto p-1.5">
           <div>
             <div className="flex items-center justify-between px-2 pb-1">
-              <span className="text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{t("worktree.activeWorktrees")}</span>
+              <span className="text-xs font-semibold text-[var(--ai4j-text-dim)]">{t("worktree.activeWorktrees")}</span>
               <button type="button" data-testid="worktree-create-toggle" onClick={() => setNewBranch((v) => (v === null ? "" : null))} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"><Plus className="h-3 w-3" /><span>{t("worktree.createNew")}</span></button>
             </div>
             {newBranch !== null && (
@@ -156,7 +156,7 @@ export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = 
           </div>
           {filteredBranches.length > 0 && (
             <div className="border-t border-[var(--ai4j-border-subtle)] pt-2">
-              <div className="px-2 pb-1 text-[12px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">{t("worktree.branches")}</div>
+              <div className="px-2 pb-1 text-xs font-semibold text-[var(--ai4j-text-dim)]">{t("worktree.branches")}</div>
               <div className="max-h-36 space-y-0.5 overflow-y-auto">
                 {filteredBranches.map((branch) => {
                   const isCurrent = branch === state.currentBranch

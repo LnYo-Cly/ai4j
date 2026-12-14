@@ -142,12 +142,12 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
             </>
           }
         >
-          <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-[12px] text-indigo-700 transition-colors dark:text-indigo-300">
+          <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2.5 py-1 text-xs text-[var(--ai4j-accent-text)] transition-colors">
             <button type="button" onClick={() => setPreviewPastedId((cur) => (cur === chip.id ? null : chip.id))} title={t("composer.pastedTextHint")} className="inline-flex items-center gap-1.5 font-medium cursor-pointer">
-              <ClipboardType className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+              <ClipboardType className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
               <span>{t("composer.pastedTextChip", { count: chip.text.length })}</span>
             </button>
-            {onRemovePastedText && <RemoveChipBtn onClick={() => onRemovePastedText(chip.id)} label={t("common.remove")} className="opacity-75 hover:bg-indigo-500/20 hover:opacity-100" />}
+            {onRemovePastedText && <RemoveChipBtn onClick={() => onRemovePastedText(chip.id)} label={t("common.remove")} className="opacity-75 hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100" />}
           </div>
         </HoverPreviewChip>
       ))}

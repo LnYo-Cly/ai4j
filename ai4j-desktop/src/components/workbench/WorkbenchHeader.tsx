@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, BookOpen, Download, FileText, GitCommitHorizontal, Menu, MoreVertical, PanelRight, Puzzle, RefreshCw, ShieldCheck, Undo2 } from "lucide-react"
+import { AlertTriangle, ArrowLeft, BookOpen, Download, FileText, GitCommitHorizontal, Loader2, Menu, MoreVertical, PanelRight, Puzzle, RefreshCw, ShieldCheck, Undo2 } from "lucide-react"
 import React, { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
@@ -124,12 +124,12 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
           )}
           {navPage === "workbench" && poolAlerts > 0 && !isMobileViewport && (
             <button type="button" data-testid="workbench-pool-alert" onClick={p.onOpenComputePool} title={p.poolAlertLabel || t("computePool.headerPoolExhaustedTooltip")} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/12 px-2.5 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-300">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" /><AlertTriangle className="h-3 w-3 shrink-0" /><span className="tabular-nums">{p.poolAlertLabel || t("computePool.headerPoolExhausted", { count: poolAlerts })}</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /><AlertTriangle className="h-3 w-3 shrink-0" /><span className="tabular-nums">{p.poolAlertLabel || t("computePool.headerPoolExhausted", { count: poolAlerts })}</span>
             </button>
           )}
           {navPage === "workbench" && !isNoProject && runningCount > 0 && (
             <button type="button" data-testid="workbench-ambient-pulse" onClick={() => p.onOpenRightDockTab("worker")} title={t("iceberg.ambientRunning", { count: runningCount })} aria-label={t("iceberg.ambientRunning", { count: runningCount })} className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 text-[13px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 sm:px-2 dark:text-emerald-300">
-              <span className="inline-block animate-spin leading-none" aria-hidden="true">◐</span><span className="tabular-nums">{runningCount}</span>
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" /><span className="tabular-nums">{runningCount}</span>
             </button>
           )}
           {!isMobileViewport && <UpdateCapsule />}
@@ -137,7 +137,7 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
             <Popover open={actionsMenuOpen} onOpenChange={setActionsMenuOpen}>
               <PopoverTrigger asChild><button type="button" data-testid="header-session-actions" aria-label={t("header.sessionActions")} title={t("header.sessionActions")} className={iconBtn(actionsMenuOpen)}><MoreVertical className="h-4 w-4" /></button></PopoverTrigger>
               <PopoverContent align="end" sideOffset={6} className="w-52 max-w-[calc(100vw-24px)] rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-1 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
-                <button type="button" onClick={() => runMenu(() => p.onSelectWorkbenchTab(workbenchTab === "trajectory" ? "chat" : "trajectory"))} className={cn(MENU_CLS, "justify-between")}><span className="inline-flex items-center gap-2"><GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("header.trajectoryTitle")}</span></span>{p.trajectoryCount > 0 && <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{p.trajectoryCount}</span>}</button>
+                <button type="button" onClick={() => runMenu(() => p.onSelectWorkbenchTab(workbenchTab === "trajectory" ? "chat" : "trajectory"))} className={cn(MENU_CLS, "justify-between")}><span className="inline-flex items-center gap-2"><GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("header.trajectoryTitle")}</span></span>{p.trajectoryCount > 0 && <span className="font-mono text-xs tabular-nums text-[var(--ai4j-text-dim)]">{p.trajectoryCount}</span>}</button>
                 {turnsCount > 0 && <button type="button" onClick={() => runMenu(p.onExportMarkdown)} className={MENU_CLS}><Download className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("chat.exportMarkdown")}</span></button>}
                 {p.files.length > 0 && <button type="button" onClick={() => runMenu(p.onUndo)} className={MENU_CLS}><Undo2 className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("header.undoRecent")}</span></button>}
                 {turnsCount > 0 && onOpenDistillKnowledge && <button type="button" data-testid="workbench-distill-kb-btn" title={t("knowledgeV2.actions.distillCardsTip")} onClick={() => runMenu(onOpenDistillKnowledge)} className={MENU_CLS}><BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" /><span>{t("knowledgeV2.actions.distillCards")}</span></button>}

@@ -417,6 +417,8 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
         </I18nextProvider>,
       )
       expect(localHtmlZh).toContain('data-availability-scope="LOCAL_ONLY"')
+      expect(localHtmlZh).toContain('data-testid="deliverable-details-disclosure"')
+      expect(localHtmlZh).not.toMatch(/<details\b[^>]*\bopen(?:=|\s|>)/)
       expect(localHtmlZh).toContain("仅在本机")
       expect(localHtmlZh).toContain("v2")
       expect(localHtmlZh).toContain("agent:terra")
@@ -501,7 +503,22 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
         <I18nextProvider i18n={i18n}>
           <SessionOverviewCard
             {...emptyProps}
-            harnessOverview={T09_OVERVIEW}
+            harnessOverview={{
+              ...T09_OVERVIEW,
+              runtimes: [{ id: "rt-codex", name: "Codex CLI", runtimeType: "acp", health: "ready", model: "gpt-5.3-codex" }],
+            }}
+            agents={{
+              subagentTotal: 1,
+              subagentRunning: 0,
+              teamTotal: 0,
+              teamRunning: 0,
+              workerTotal: 1,
+              workerRunning: 1,
+              activities: [
+                { id: "w-codex", category: "worker", label: "SKU Cache Refactor", runtimeType: "acp", runtimeInstanceId: "rt-codex", taskId: "task_t09_1", status: "running" },
+                { id: "sub-sdk", category: "subagent", label: "Local Helper", runtimeType: "ai4j-sdk", status: "completed" },
+              ],
+            }}
             sessions={ARCHIVED_SESSIONS}
             deliverables={[{
               id: "d-ov-1", title: "local-trace.html", path: "reports/local-trace.html",
@@ -511,6 +528,11 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
           />
         </I18nextProvider>,
       )
+      expect(populatedHtml).toContain('data-testid="overview-section-workers"')
+      expect(populatedHtml).toContain('data-testid="overview-entity-kind-w-codex"')
+      expect(populatedHtml).toContain("text-[#10A37F]")
+      expect(populatedHtml).toContain("ai4j-mark-lav-outer")
+      expect(populatedHtml).not.toContain(">Worker / Worktree<")
       expect(populatedHtml).toContain('data-testid="overview-section-tasks"')
       expect(populatedHtml).toContain('data-testid="overview-task-archived-task_t09_1"')
       expect(populatedHtml).toContain("原会话已归档")

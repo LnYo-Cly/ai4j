@@ -1,8 +1,7 @@
 import { ArrowUp, Compass, Edit3, PauseCircle, PlayCircle, Square, Target, Trash2, X } from "lucide-react"
-import { useMemo, useRef, useState, type MutableRefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { HttpStatusError } from "@/api/http"
 import { ComposerContextTray, ComposerPlusMenu, FileMentionPopup, PermissionDropdownButton, SlashCommandPopup } from "@/components/ai/ComposerParts"
 import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
@@ -11,13 +10,6 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
 import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
-import {
-  ExecutionModeToggle,
-  GovernedContractConfirmBar,
-  resolveGovernedSubmitAction,
-  type ComposerExecutionMode,
-  type PendingFrozenContract,
-} from "@/components/workbench/ExecutionModeBar"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
 import type { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
@@ -58,12 +50,28 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const navHistRef = useRef(false)
   const [kbMountOpen, setKbMountOpen] = useState(false)
-  const [executionMode, setExecutionMode] = useState<ComposerExecutionMode>("direct")
-  const [pendingContract, setPendingContract] = useState<PendingFrozenContract | null>(null)
-  const [contractStarting, setContractStarting] = useState(false)
+  const [isNarrowContainer, setIsNarrowContainer] = useState(false)
   const goalIme = useImeGuard()
   const historyRef = session.refs.promptHistoryStateRef
   const atPopupLen = composer.atFiles.length + composer.atMcpResources.length
+
+  useEffect(() => {
+    const el = composerDrop.composerContainerRef.current
+    if (!el) return
+    const syncWidth = (width: number) => {
+      if (width > 0) setIsNarrowContainer(width < 500)
+    }
+    syncWidth(el.getBoundingClientRect?.().width ?? 0)
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect?.width ?? el.getBoundingClientRect?.().width ?? 0
+      syncWidth(nextWidth)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [composerDrop.composerContainerRef])
+
+  const isCompactLayout = Boolean(p.isMobileViewport) || isNarrowContainer
   const mountedDatasets = useMemo(() => {
     const ids = new Set(knowledge.sessionMount.mountedDatasetIds || [])
     return knowledge.datasets.filter((d) => ids.has(d.id)).map((d) => ({ id: d.id, name: d.name }))
@@ -91,54 +99,6 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
       const picked = idx < composer.atFiles.length ? composer.atFiles[idx].path : composer.atMcpResources[idx - composer.atFiles.length]?.name ? `mcp:${composer.atMcpResources[idx - composer.atFiles.length].name}` : null
       if (picked) composer.pickMentionedFile(picked)
     } else if (composer.hashMatch !== null && composer.hashDatasets.length) composer.pickKnowledgeDataset(composer.hashDatasets[idx])
-  }
-
-  const handleSubmitOrStage = () => {
-    const snapText = (composerRef.current?.getSnapshot().inlineText ?? composer.input).trim()
-    const next = resolveGovernedSubmitAction(
-      executionMode,
-      pendingContract,
-      snapText,
-      session.rawWorkspaceName || "workspace",
-    )
-    if (next.action === "stage") {
-      setPendingContract(next.contract)
-      return
-    }
-    if (next.action === "confirm") {
-      void handleConfirmContract(next.contract)
-      return
-    }
-    void composer.handleSend()
-  }
-
-  const handleConfirmContract = async (contractOverride?: PendingFrozenContract) => {
-    const active = contractOverride ?? pendingContract
-    if (!active || contractStarting) return
-    setContractStarting(true)
-    try {
-      let created = false
-      try {
-        await client.createHarnessTask({
-          title: active.title,
-          goal: active.goal,
-          autoStart: true,
-          primarySessionId: session.activeSessionId ?? undefined,
-        })
-        created = true
-      } catch (err) {
-        const missingRoute = err instanceof HttpStatusError && (err.status === 404 || err.status === 405 || err.status === 501)
-        if (!missingRoute) {
-          showToast(err instanceof Error ? err.message : String(err))
-          return
-        }
-      }
-      setPendingContract(null)
-      if (created) showToast(t("ade.contractStartedToast"))
-      await composer.handleSend()
-    } finally {
-      setContractStarting(false)
-    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -178,20 +138,12 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
-      handleSubmitOrStage()
+      void composer.handleSend()
     }
   }
 
   const fusedControls = (
     <>
-      <ExecutionModeToggle
-        mode={executionMode}
-        onChangeMode={(next) => {
-          setExecutionMode(next)
-          if (next === "direct") setPendingContract(null)
-        }}
-        disabled={session.busy}
-      />
       <PermissionDropdownButton approvalMode={session.approvalMode} switching={actions.approvalSwitching} compact onSelectApprovalMode={(next) => void actions.handleApprovalModeChange(next)} />
       <SlotListView registry={p.slotRegistry} slotId="composer.dock" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
     </>
@@ -211,7 +163,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
   ) : null
 
   return (
-    <div ref={composerDrop.composerContainerRef} data-testid="floating-composer-card" data-slot-rev={p.slotRevision} {...composerDrop.htmlDropProps} className={cn("ai4j-composer-shell relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 focus-within:border-[var(--ai4j-accent)] sm:px-3.5 sm:pt-3 sm:pb-2.5", composerDrop.isDragOverComposer ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] ring-4 ring-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] hover:border-[var(--ai4j-border-strong)]")}>
+    <div ref={composerDrop.composerContainerRef} data-testid="floating-composer-card" data-compact-composer={isCompactLayout ? "true" : undefined} data-slot-rev={p.slotRevision} {...composerDrop.htmlDropProps} className={cn("ai4j-composer-shell relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-2.5 pt-2.5 pb-2 focus-within:border-[var(--ai4j-accent)] sm:px-3.5 sm:pt-3 sm:pb-2.5", composerDrop.isDragOverComposer ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] ring-4 ring-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] hover:border-[var(--ai4j-border-strong)]")}>
       {composerDrop.isDragOverComposer && <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-[13px] font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">{t("composer.dropFilesHint")}</div>}
       {composer.slashQuery !== null && <SlashCommandPopup query={composer.slashQuery} items={composer.filteredSlashCmds} activeIndex={Math.min(composer.popupIndex, Math.max(0, composer.filteredSlashCmds.length - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickSlashCommand} />}
       {composer.atToken !== null && <FileMentionPopup token={composer.atToken} files={composer.atFiles} mcpResources={composer.atMcpResources} loading={composer.atLoading} activeIndex={Math.min(composer.popupIndex, Math.max(0, atPopupLen - 1))} onHoverIndex={composer.setPopupIndex} onPick={composer.pickMentionedFile} />}
@@ -231,15 +183,6 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
         onRemoveAttachment={(idx) => composer.setAttachments((prev) => prev.filter((_, i) => i !== idx))}
         onPreviewImage={(img) => p.onPreviewImage({ src: img.src, name: img.name, path: img.path })}
       />
-
-      {pendingContract && (
-        <GovernedContractConfirmBar
-          contract={pendingContract}
-          busy={contractStarting}
-          onConfirm={() => void handleConfirmContract()}
-          onCancel={() => setPendingContract(null)}
-        />
-      )}
 
       <InlineTokenComposer
         ref={composerRef} initialValue={composer.input} minRows={p.isEmptyLanding ? 2 : 1} onPaste={composer.handleComposerPaste} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
@@ -262,7 +205,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           <KnowledgeMountPill triggerMode="anchor" open={kbMountOpen} onOpenChange={setKbMountOpen} datasets={knowledge.datasets} mount={knowledge.sessionMount} connected={daemon.connected} saving={knowledge.mountSaving} onToggleDataset={knowledge.toggleDatasetMount} onChangeMode={knowledge.setRetrievalMode} onOpenKnowledgeWorkspace={onOpenKnowledgeWorkspace}>
             <ComposerPlusMenu planMode={session.planMode} mountedKnowledgeCount={mountedDatasets.length} knowledgeDisabled={!daemon.connected} onAttachClick={() => fileInputRef.current?.click()} onOpenKnowledgeMount={() => setKbMountOpen(true)} onTogglePlanMode={() => void actions.handleTogglePlanMode(!session.planMode)} onOpenSecretVault={p.onOpenSecretVault} onOpenRightDock={p.onOpenRightDockFiles} />
           </KnowledgeMountPill>
-          {!p.isMobileViewport && (
+          {!isCompactLayout && (
             <>
               <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--ai4j-border-subtle)]" />
               {fusedControls}
@@ -313,7 +256,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           <SlotListView registry={p.slotRegistry} slotId="composer.actions" props={p.sharedSlotProps} compact onDisablePlugin={daemon.handleDisablePlugin} />
         </div>
         <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {!p.isMobileViewport && telemetryControl}
+          {!isCompactLayout && telemetryControl}
           <ModelConfigPopover
             open={p.effortMenuOpen} onToggle={() => p.onEffortMenuOpenChange(!p.effortMenuOpen)} onClose={() => p.onEffortMenuOpenChange(false)}
             model={session.model} protocol={session.protocol} reasoningEffort={session.reasoningEffort} config={session.config} activeModelMeta={session.activeModelMeta}
@@ -351,7 +294,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
               data-testid="composer-send-btn"
               aria-label={session.busy ? t("composer.enqueue") : t("composer.send")}
               disabled={!composer.hasComposerPayload}
-              onClick={() => handleSubmitOrStage()}
+              onClick={() => void composer.handleSend()}
               className="ai4j-interactive flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] shadow-[var(--ai4j-shadow-sm)] transition-colors hover:bg-[var(--ai4j-accent-hover)] disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-muted)] disabled:shadow-none"
               title={session.busy ? `${t("composer.enqueue")} (Enter)` : `${t("composer.send")} (Enter)`}
             >
@@ -360,7 +303,7 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           )}
         </div>
       </div>
-      {p.isMobileViewport && (
+      {isCompactLayout && (
         <div data-testid="composer-integrated-controls" className="mt-2 flex items-center justify-between gap-1 border-t border-[var(--ai4j-border-subtle)]/75 pt-1.5 select-none">
           <div className="flex min-w-0 flex-wrap items-center gap-0.5">{fusedControls}</div>
           {telemetryControl && <div className="flex shrink-0 items-center">{telemetryControl}</div>}

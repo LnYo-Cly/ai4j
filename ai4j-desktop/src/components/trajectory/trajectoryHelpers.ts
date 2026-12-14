@@ -21,7 +21,7 @@ const STATUS_KEYS: Record<string, string> = { running: "running", failed: "faile
 
 export function kindMeta(entry: TrajectoryEntry, t: TFunction) {
   if (entry.kind === "subcall") {
-    const [key, badge, barClass] = SUBCALL_META[entry.agentCategory || "subagent"] ?? ["subagent", "violet" as const, "bg-fuchsia-500"]
+    const [key, badge, barClass] = SUBCALL_META[entry.agentCategory || "subagent"] ?? ["subagent", "violet" as const, "bg-violet-500"]
     return { label: t(`trajectoryView.kinds.${key}`), badge, lane: 4, barClass, icon: null as "brain" | "reply" | null }
   }
   const [key, badge, lane, barClass, icon] = KIND_META[entry.kind] ?? ["error", "rose" as const, 4, "bg-rose-500", null]

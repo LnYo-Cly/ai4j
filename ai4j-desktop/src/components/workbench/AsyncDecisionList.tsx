@@ -200,7 +200,7 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
                   {item.source === "center" && showSyncSurface
                     ? <Badge variant="outline" data-testid="decision-remote-badge"><Globe className="size-3" />{item.workspaceName}</Badge>
                     : <Badge variant="outline"><FolderGit2 className="size-3" /><span className="max-w-[140px] truncate">{item.workspaceName}</span></Badge>}
-                  {relTime && <span className="text-[11px] text-[var(--ai4j-text-dim)]">{relTime}</span>}
+                  {relTime && <span className="text-xs text-[var(--ai4j-text-dim)]">{relTime}</span>}
                 </div>
                 {navActions(item.id, item.primarySessionId, item.workspacePath, item.taskId, item.source, undefined, isOtherWs && item.workspacePath && onSelectWorkspace && <Button size="sm" variant="ghost" onClick={() => void onSelectWorkspace(item.workspacePath!)}><ArrowUpRight className="size-3" /></Button>)}
               </div>

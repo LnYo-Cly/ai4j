@@ -565,11 +565,16 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
         </I18nextProvider>,
       )
       expect(html).toContain('data-testid="floating-composer-card"')
+      expect(html).not.toContain('data-testid="composer-execution-mode-toggle"')
       expect(countMatches(html, "composer-permission-trigger")).toBe(1)
       expect(countMatches(html, "composer-mode-trigger")).toBe(0)
       expect(countMatches(html, "context-window-trigger")).toBe(1)
       expect(html.includes('data-testid="composer-integrated-controls"')).toBe(isMobile)
     }
+    expect(existsSync(join(import.meta.dir, "../src/components/workbench/ExecutionModeBar.tsx"))).toBe(false)
+    const composerSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/FloatingComposerCard.tsx"), "utf8")
+    expect(composerSrc).not.toContain("ExecutionModeBar")
+    expect(composerSrc).toContain("ResizeObserver")
   })
 
   test("h) LeftSidebar enforces at most one hoverable status signal per row and hides workspace dot only while expanded", async () => {

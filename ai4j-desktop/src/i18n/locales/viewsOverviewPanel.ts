@@ -3,8 +3,8 @@ import { expandLocalePairs } from "../pairs"
 export const { zh: overviewPanelZh, en: overviewPanelEn } = expandLocalePairs({
   overviewPanel: {
     title: ["会话总览", "Session Overview"],
-    quickReview: ["Review", "Review"],
-    quickFiles: ["Files", "Files"],
+    quickReview: ["变更审查", "Review"],
+    quickFiles: ["文件", "Files"],
     quickPreview: ["终端 / 预览", "Terminal / Preview"],
     quickControlPlane: ["高级控制台", "Control Plane"],
     pendingTitle: ["待决事项", "Pending Decisions"],

@@ -251,7 +251,8 @@ describe("TP-M1-01 Shell v4 Contract (D13/D15/D16/D20/D21/D26/D27/D28)", () => {
       )
 
       expect(activeHtml).toContain('data-testid="workbench-ambient-pulse"')
-      expect(activeHtml).toContain("◐")
+      expect(activeHtml).not.toContain("◐")
+      expect(activeHtml).toContain("animate-spin")
       expect(activeHtml).toContain(">3<")
       expect(activeHtml).toContain('data-testid="header-overview-pending-dot"')
 

@@ -122,7 +122,7 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
         <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
           {renderPkgCol("dispatch-agent-list", <Bot className="h-3.5 w-3.5 text-blue-500" />, t("centerDispatch.agentPackages", { count: pkgs.agents.length }), t("centerDispatch.noAgentPackages"),
             pkgs.agents.map((pkg) => ({ key: pkg.blueprintId || pkg.name, testId: `dispatch-package-agent-${pkg.name}`, name: pkg.name, sub: pkg.model, version: pkg.version, extra: Boolean(pkg.metadata?.reviewEligible) && <Badge variant="emerald">{t("centerDispatch.reviewEligibleBadge")}</Badge>, onClick: () => void handleInspect("agent", pkg.name) })))}
-          {renderPkgCol("dispatch-squad-list", <Users className="h-3.5 w-3.5 text-indigo-500" />, t("centerDispatch.squadPackages", { count: pkgs.squads.length }), t("centerDispatch.noSquadPackages"),
+          {renderPkgCol("dispatch-squad-list", <Users className="h-3.5 w-3.5 text-violet-500" />, t("centerDispatch.squadPackages", { count: pkgs.squads.length }), t("centerDispatch.noSquadPackages"),
             pkgs.squads.map((pkg) => ({ key: pkg.squadPackageId || pkg.name, testId: `dispatch-package-squad-${pkg.name}`, name: pkg.name, sub: pkg.leaderAgentId ? t("centerDispatch.leaderLabel", { id: pkg.leaderAgentId }) : undefined, version: pkg.version, extra: <Badge variant="sky">{t("centerDispatch.membersCount", { count: pkg.memberAgentIds?.length ?? 0 })}</Badge>, onClick: () => void handleInspect("squad", pkg.name) })))}
         </div>
         {pkgs.inspected && (

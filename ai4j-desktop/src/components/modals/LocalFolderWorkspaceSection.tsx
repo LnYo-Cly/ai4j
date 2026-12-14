@@ -9,7 +9,7 @@ import type { FsBrowseResult, WorkspaceFolderItem } from "@/types"
 
 const noop = () => {}
 const BAR_BTN = "flex h-8 items-center justify-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[12px] text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-soft)] disabled:opacity-40 cursor-pointer"
-const HEADING_CLS = "mb-1 px-1.5 text-[12px] font-semibold uppercase tracking-wider text-[var(--ai4j-text-dim)]"
+const HEADING_CLS = "mb-1 px-1.5 text-xs font-semibold text-[var(--ai4j-text-dim)]"
 
 export interface LocalFolderWorkspaceSectionProps {
   nativeAvailable: boolean; useManualBrowser: boolean; onToggleManualBrowser: (useManual: boolean) => void

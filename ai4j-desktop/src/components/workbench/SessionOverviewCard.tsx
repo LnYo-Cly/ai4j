@@ -1,8 +1,9 @@
-import { AlertTriangle, Archive, BookOpen, ChevronRight, Columns2, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Terminal, Wrench, X } from "lucide-react"
+import { Archive, BookOpen, ChevronRight, Columns2, FileDiff, FileText, Folder, GitBranch, Globe, ShieldCheck, Terminal, Wrench, X } from "lucide-react"
 import type React from "react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DeliverableScopeBadge } from "@/components/ai/DeliverableCard"
+import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { Badge } from "@/components/ui/badge"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { normalizeDeliverableItem } from "@/lib/deliverableHonesty"
@@ -31,7 +32,7 @@ export interface SessionOverviewCardProps {
 type SectionKey = "workers" | "jobs" | "deliverables" | "files" | "tasks" | "skills"
 const ROW_CLS = "ai4j-interactive flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.99]"
 const QUICK_CLS = "ai4j-interactive flex cursor-pointer flex-col gap-1 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 text-left text-[13px] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] active:scale-[0.985]"
-const PENDING_CLS = "ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[13px] hover:bg-[var(--ai4j-surface-0)]"
+const PENDING_CLS = "ai4j-interactive flex w-full cursor-pointer items-center gap-2 rounded-lg bg-[var(--ai4j-surface-elevated)] px-2.5 py-1.5 text-left text-[13px] text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-soft)]"
 
 function SectionBlock({ testId, title, count, extra, open, onToggle, children }: { testId: string; title: string; count: number; extra?: React.ReactNode; open: boolean; onToggle: () => void; children: React.ReactNode }) {
   return (
@@ -49,7 +50,7 @@ function SectionBlock({ testId, title, count, extra, open, onToggle, children }:
 }
 
 function OverviewRow({ icon, label, labelCls, right, onClick, title, testId }: { icon?: React.ReactNode; label: string; labelCls?: string; right?: React.ReactNode; onClick: () => void; title?: string; testId?: string }) {
-  return <button type="button" data-testid={testId} onClick={onClick} title={title} className={ROW_CLS}><span className="flex min-w-0 items-center gap-1.5">{icon}<span className={cn("truncate", labelCls)}>{label}</span></span>{right}</button>
+  return <button type="button" data-testid={testId} onClick={onClick} title={title} className={ROW_CLS}><span className="flex min-w-0 items-center gap-2">{icon}<span className={cn("truncate", labelCls)}>{label}</span></span>{right}</button>
 }
 
 export function SessionOverviewCard(p: SessionOverviewCardProps) {
@@ -60,6 +61,7 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
 
   const diffTotals = useMemo(() => computeDiffTotals(p.modifiedFiles), [p.modifiedFiles])
   const activities = p.agents?.activities ?? []
+  const runtimes = p.harnessOverview?.runtimes ?? []
   const runningWorkers = activities.filter((a) => (a.status || "").toLowerCase() === "running").length
   const jobList = p.jobs.jobs ?? []
   const tasks = p.harnessOverview?.tasks ?? []
@@ -104,14 +106,18 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-[13px]">
         {pendingCount > 0 && (
-          <section data-testid="overview-pending-section" className="rounded-xl border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/70 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-[var(--ai4j-warning)]"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span>{t("overviewPanel.pendingTitle")}</span><span className="font-mono tabular-nums">{pendingCount}</span></div>
-              <button type="button" data-testid="overview-pending-open-btn" onClick={openDecisionsAll} className="cursor-pointer font-medium text-[var(--ai4j-warning)] underline-offset-2 hover:underline">{t("overviewPanel.pendingViewAll", { count: pendingCount })}</button>
+          <section data-testid="overview-pending-section" className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ai4j-text-primary)]">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--ai4j-warning-solid)]" aria-hidden="true" />
+                <span>{t("overviewPanel.pendingTitle")}</span>
+                <span className="font-mono tabular-nums text-[var(--ai4j-warning)]">{pendingCount}</span>
+              </div>
+              <button type="button" data-testid="overview-pending-open-btn" onClick={openDecisionsAll} className="cursor-pointer text-xs font-medium text-[var(--ai4j-accent-text)] underline-offset-2 hover:underline">{t("overviewPanel.pendingViewAll", { count: pendingCount })}</button>
             </div>
-            <div className="mt-1.5 flex flex-col gap-1">
-              {syncConflicts.slice(0, 2).map((c) => <button key={c.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><GitBranch className="h-3 w-3 shrink-0 text-[var(--ai4j-danger)]" /><span className="min-w-0 flex-1 truncate font-medium">{c.title}</span><Badge variant="rose">{c.code || "EPOCH_FENCED"}</Badge></button>)}
-              {dedupPendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => <button key={item.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><ShieldCheck className="h-3 w-3 shrink-0 text-[var(--ai4j-warning)]" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span></button>)}
+            <div className="mt-2 flex flex-col gap-1">
+              {syncConflicts.slice(0, 2).map((c) => <button key={c.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-danger)]" /><span className="min-w-0 flex-1 truncate font-medium">{c.title}</span><Badge variant="rose">{c.code || "EPOCH_FENCED"}</Badge></button>)}
+              {dedupPendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => <button key={item.id} type="button" onClick={openDecisionsAll} className={PENDING_CLS}><ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-warning)]" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span></button>)}
             </div>
           </section>
         )}
@@ -130,16 +136,46 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
               const entity = resolveAgentEntityKind(act)
               const quad = normalizeActivityQuadState(act, p.harnessOverview)
               const dotCls = quad === "working" ? "bg-[var(--radix-blue-9)]" : quad === "needs_you" ? "bg-[var(--radix-amber-9)]" : quad === "blocked" ? "bg-[var(--radix-red-9)]" : "bg-[var(--radix-green-9)]"
+              const rtKey = (act.runtimeInstanceId || "").trim()
+              const matchedRt = rtKey ? runtimes.find((r) => r.id === rtKey || r.name === rtKey) : undefined
+              const actExtra = act as AgentActivityItem & { icon?: string | null; clientKind?: string | null; command?: string | null; provider?: string | null; providerId?: string | null }
+              const resolvedRtType = (act.runtimeType || matchedRt?.runtimeType || "").trim()
+              const explicitSdk = resolvedRtType.toLowerCase() === "ai4j-sdk" && !actExtra.clientKind && !matchedRt?.clientKind && !actExtra.command && !matchedRt?.command
+              const entityTitle = t(entity.labelKey)
+              const workerIcon = (
+                <span
+                  data-testid={!entity.isolatedWorktree ? `overview-entity-kind-${act.id}` : undefined}
+                  title={!entity.isolatedWorktree ? entityTitle : undefined}
+                  className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--ai4j-surface-1)]"
+                >
+                  <AgentCliIcon
+                    kind={explicitSdk ? "ai4j" : undefined}
+                    icon={actExtra.icon ?? matchedRt?.icon}
+                    clientKind={actExtra.clientKind ?? matchedRt?.clientKind}
+                    command={actExtra.command ?? matchedRt?.command}
+                    runtimeType={resolvedRtType || "ai4j-sdk"}
+                    id={act.runtimeInstanceId || matchedRt?.id || act.id}
+                    name={[matchedRt?.name, act.model, matchedRt?.model, act.label, act.role].filter(Boolean).join(" ")}
+                    providerId={actExtra.providerId ?? actExtra.provider ?? matchedRt?.providerId}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  <span className={cn("absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-overlay)]", dotCls)} />
+                </span>
+              )
               return (
                 <div key={act.id} className="group flex items-center gap-1">
                   <OverviewRow
-                    icon={<span className={cn("h-2 w-2 shrink-0 rounded-full", dotCls)} />}
+                    icon={workerIcon}
                     label={act.label || act.role || act.id}
-                    labelCls="font-medium"
+                    labelCls="font-medium text-[var(--ai4j-text-primary)]"
                     right={(
                       <span className="flex shrink-0 items-center gap-1.5">
-                        <span data-testid={`overview-entity-kind-${act.id}`} className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[var(--ai4j-text-muted)]">{t(entity.labelKey)}</span>
-                        <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
+                        {entity.isolatedWorktree && (
+                          <span data-testid={`overview-entity-kind-${act.id}`} title={entityTitle} aria-label={entityTitle} className="inline-flex shrink-0 items-center text-[var(--ai4j-text-dim)]">
+                            <GitBranch className="h-3 w-3" />
+                          </span>
+                        )}
+                        <span className="font-mono text-xs tabular-nums text-[var(--ai4j-text-dim)]">{act.durationMs ? formatDuration(act.durationMs) : t(quad === "working" ? "overviewPanel.quadWorking" : quad === "needs_you" ? "overviewPanel.quadNeedsYou" : quad === "blocked" ? "overviewPanel.quadBlocked" : "overviewPanel.quadDone")}</span>
                       </span>
                     )}
                     onClick={() => fire(() => (p.onSelectWorker ? p.onSelectWorker(act.id) : p.onOpenTarget("worker")))}
