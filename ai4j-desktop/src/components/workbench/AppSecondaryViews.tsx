@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
@@ -203,6 +202,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
       <SettingsView
         modal={opts.modal}
         embeddedInPane={opts.embeddedInPane}
+        isMac={cur.isMac}
         onClose={opts.onClose}
         client={cur.client} connected={cur.daemon.connected} authMismatch={Boolean(cur.daemon.authMismatch)}
         onRecoverTokenHandshake={() => latestRef.current.p.daemon.recoverTokenHandshake()}
@@ -501,24 +501,61 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
   return { t, openControlPlane, goWorkbench, closeSettings, settingsModalVisible, renderSettingsView, renderKnowledgeView, renderNeedsYouView, renderFleetView, renderPluginsView, renderCenterPane }
 }
 
+const isEditableTarget = (node: EventTarget | null): boolean => {
+  if (!node || typeof node !== "object") return false
+  const el = node as HTMLElement
+  const tag = (el.tagName || "").toUpperCase()
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable)
+}
+const hasOpenInnerOverlay = (): boolean => {
+  if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return false
+  if (document.querySelector("[data-radix-popper-content-wrapper]") || document.querySelector("[data-lightbox]")) return true
+  for (const el of document.querySelectorAll('[data-state="open"]')) {
+    const role = el.getAttribute("role")
+    if (role === "dialog" || role === "alertdialog" || role === "menu" || role === "listbox") return true
+  }
+  return false
+}
+
 export function AppSecondaryViews(p: AppSecondaryViewsProps) {
   const { t, closeSettings, settingsModalVisible, renderSettingsView, renderKnowledgeView, renderNeedsYouView, renderFleetView, renderPluginsView, renderCenterPane } = useAppSecondaryViews(p)
   const { client, daemon, session, navPage, workbenchTab, workspaceName, slotRegistry, sharedSlotProps, showToast } = p
+  const stageRef = useRef<HTMLDivElement | null>(null)
 
-  const renderSettingsModal = () => (
-    <Dialog open={settingsModalVisible} onOpenChange={(open) => { if (!open) closeSettings() }}>
-      <DialogContent
-        hideClose
-        data-testid="settings-modal"
-        className="flex h-[min(82dvh,640px)] w-[min(92vw,860px)] max-w-[860px] flex-col overflow-hidden rounded-2xl p-0 shadow-[var(--ai4j-shadow-lg)] ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
-      >
-        <DialogTitle className="sr-only">{t("settings.title")}</DialogTitle>
-        <DialogDescription className="sr-only">{t("settings6.groupGeneral")}</DialogDescription>
-        <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
-          {renderSettingsView({ modal: true, onClose: closeSettings })}
-        </Suspense>
-      </DialogContent>
-    </Dialog>
+  useEffect(() => {
+    if (!settingsModalVisible || typeof window === "undefined") return
+    const stageEl = stageRef.current
+    if (stageEl && typeof document !== "undefined") {
+      const active = document.activeElement as HTMLElement | null
+      if (!active || !stageEl.contains(active)) stageEl.focus?.({ preventScroll: true })
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return
+      if (e.isComposing || (e as KeyboardEvent & { keyCode?: number }).keyCode === 229) return
+      if (isEditableTarget(e.target)) return
+      const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null
+      if (active && stageRef.current?.contains(active) && isEditableTarget(active)) return
+      if (hasOpenInnerOverlay()) return
+      e.preventDefault()
+      closeSettings()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [settingsModalVisible, closeSettings])
+
+  const renderSettingsStage = () => (
+    <div
+      ref={stageRef}
+      tabIndex={-1}
+      data-testid="settings-stage"
+      role="region"
+      aria-label={t("settings.title")}
+      className="fixed inset-0 z-[var(--ai4j-z-settings-stage,60)] flex h-full w-full overflow-hidden bg-[var(--ai4j-surface-0)] outline-none"
+    >
+      <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
+        {renderSettingsView({ modal: false, embeddedInPane: false, onClose: closeSettings })}
+      </Suspense>
+    </div>
   )
 
   const renderContent = () => {
@@ -545,7 +582,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
       <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}>
         {renderContent()}
       </Suspense>
-      {settingsModalVisible && renderSettingsModal()}
+      {settingsModalVisible && renderSettingsStage()}
     </>
   )
 }

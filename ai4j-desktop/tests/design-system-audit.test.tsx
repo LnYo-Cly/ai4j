@@ -63,24 +63,33 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(lastIdx(".sm\\:border-b-0 {")).toBeGreaterThan(lastIdx(".border-b {"))
   })
 
-  test("F-02: Settings modal closes on non-settings navigation, blocks '?' & Escape abort, and renders clean modal chrome", () => {
+  test("F-02: Full-page Settings stage closes on non-settings navigation, blocks '?' & Escape abort, stays below WindowControls, and renders back-to-chat button", () => {
     const appSrc = fs.readFileSync(path.join(SRC_ROOT, "App.tsx"), "utf8")
     const chromeSrc = fs.readFileSync(path.join(SRC_ROOT, "hooks/useShellChrome.ts"), "utf8")
     const secondarySrc = fs.readFileSync(path.join(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
     const sidebarSrc = fs.readFileSync(path.join(SRC_ROOT, "components/LeftSidebar.tsx"), "utf8")
+    const tokensCss = fs.readFileSync(path.join(SRC_ROOT, "styles/tokens.css"), "utf8")
 
     expect(appSrc).toContain("settingsModalOpen")
     expect(appSrc).toContain("setSettingsModalOpen(false)")
     expect(appSrc).toContain("hasBlockingModalOpen: Boolean(settingsModalOpen ||")
+    expect(appSrc).toContain("chrome.isSidePanelModal && !settingsModalOpen")
     expect(chromeSrc).toContain("if (cur.hasBlockingModalOpen) return")
     expect(sidebarSrc).toContain("settingsOpen || navPage === \"settings\"")
-    expect(secondarySrc).toContain('data-testid="settings-modal"')
-    expect(secondarySrc).toContain("<Dialog open={settingsModalVisible}")
+    expect(secondarySrc).toContain('data-testid="settings-stage"')
+    expect(secondarySrc).toContain('role="region"')
+    expect(secondarySrc).toContain("fixed inset-0 z-[var(--ai4j-z-settings-stage,60)]")
+    expect(secondarySrc).not.toContain('data-testid="settings-modal"')
+    expect(secondarySrc).not.toContain("<Dialog open={settingsModalVisible}")
 
-    const modalHtml = renderToStaticMarkup(
+    const zVal = (name: string) => Number(tokensCss.match(new RegExp(`${name}:\\s*(\\d+)`))?.[1] ?? NaN)
+    expect(zVal("--ai4j-z-settings-stage")).toBeGreaterThan(zVal("--ai4j-z-drawer"))
+    expect(zVal("--ai4j-z-settings-stage")).toBeLessThan(zVal("--ai4j-z-dialog-overlay"))
+    expect(zVal("--ai4j-z-settings-stage")).toBeLessThan(zVal("--ai4j-z-window-controls"))
+
+    const fullPageHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <SettingsView
-          modal
           onClose={() => {}}
           client={{} as never}
           connected
@@ -92,7 +101,25 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
         />
       </I18nextProvider>,
     )
-    expect(modalHtml).toContain('data-testid="settings-modal-close"')
+    expect(fullPageHtml).toContain('data-testid="settings-back-btn"')
+    expect(fullPageHtml).not.toContain('data-testid="settings-modal-close"')
+
+    const embeddedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView
+          embeddedInPane
+          onClose={() => {}}
+          client={{} as never}
+          connected
+          settings={{ revision: 1, values: {}, sections: [] } as never}
+          workspaceName="ai4j-sdk"
+          activeSessionId="sess-1"
+          onUpdateSection={async () => {}}
+          onOpenControlPlane={() => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(embeddedHtml).not.toContain('data-testid="settings-back-btn"')
   })
 
   test("F-01: Mobile Hub Fleet stacks responsively, return bar docks cleanly, and App root fills parent without 36px bottom clipping", () => {
@@ -108,7 +135,7 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(gateSrc).toContain('className="h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)]"')
   })
 
-  test("Craft pass: HarnessView eliminates double-sidebar with unified top nav, Settings modal uses balanced 860x640 proportions, and border restraint favors surfaces and spacing over noisy lines", () => {
+  test("Craft pass: HarnessView eliminates double-sidebar with unified top nav, Settings uses full-page stage without 860x640 modal box, and border restraint favors surfaces and spacing over noisy lines", () => {
     const harnessSrc = fs.readFileSync(path.join(SRC_ROOT, "components/HarnessView.tsx"), "utf8")
     const secondarySrc = fs.readFileSync(path.join(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
     const channelSrc = fs.readFileSync(path.join(SRC_ROOT, "components/workbench/AgentChannelTimeline.tsx"), "utf8")
@@ -118,7 +145,9 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(harnessSrc).not.toContain("<aside")
     const primaryMatches = harnessSrc.match(/testId:\s*"harness-nav-[a-z]+"/g) ?? []
     expect(primaryMatches.length).toBe(5)
-    expect(secondarySrc).toContain("h-[min(82dvh,640px)] w-[min(92vw,860px)]")
+    expect(secondarySrc).toContain('data-testid="settings-stage"')
+    expect(secondarySrc).not.toContain("h-[min(82dvh,640px)]")
+    expect(secondarySrc).not.toContain("w-[min(92vw,860px)]")
     expect(channelSrc).toContain("space-y-1")
     expect(channelSrc).not.toContain("divide-y")
     expect(channelSrc).toContain("ai4j-scroll-fade-x")

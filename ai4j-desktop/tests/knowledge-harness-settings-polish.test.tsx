@@ -1,7 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import React from "react"
+import React, { act, useEffect, useState } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import type { DesktopDaemonClient } from "../src/api/client"
@@ -11,14 +11,25 @@ import { KvGrid } from "../src/components/control-plane/controlPlanePrimitives"
 import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { AppearanceSettingsPanel } from "../src/components/settings/AppearanceSettingsPanel"
-import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "../src/components/settings/SettingsSidebar"
+import { SETTINGS_MODELS_ID, SETTINGS_SYSTEM_ID, SETTINGS_USAGE_ID } from "../src/components/settings/SettingsSidebar"
 import { SettingsSectionHeader } from "../src/components/settings/settingsPrimitives"
 import { TooltipProvider } from "../src/components/ui/tooltip"
+import { AppSecondaryViews } from "../src/components/workbench/AppSecondaryViews"
 import i18n from "../src/i18n"
 import { getPresetDefaultProfile } from "../src/lib/knowledgeUtils"
+import { createPaneStore } from "../src/panes/paneStore"
 import type { DatasetView } from "../src/types/knowledge"
+import { installTestDom, makeMockSession, makeSecondaryProps, waitForSelector } from "./helpers/minimalDom"
 
 const SRC_ROOT = join(import.meta.dir, "../src")
+const cleanups: Array<() => Promise<void>> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()
+    if (fn) await fn()
+  }
+})
 
 const SAMPLE_DATASET: DatasetView = {
   id: "kb-polish",
@@ -234,5 +245,167 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
     expect(appearanceHtml).not.toContain("共享参数化皮肤库")
     expect(appearanceHtml).not.toContain("桌面端与终端默认独立切换皮肤")
     expect(appearanceHtml).not.toContain("支持浅色、深色与跟随操作系统偏好")
+  })
+
+  test("Settings -> System shows only the 5 app/system sub-tabs without duplicated docsync or duty", async () => {
+    const settingsSrc = readFileSync(join(SRC_ROOT, "components/SettingsView.tsx"), "utf8")
+    expect(settingsSrc).not.toContain("DocSyncConflictPane")
+    expect(settingsSrc).not.toContain("DutyGovernancePane")
+    expect(settingsSrc).not.toContain("archiveDocSyncBtn")
+    expect(settingsSrc).not.toContain("archiveDutyBtn")
+
+    const prevLang = i18n.language
+    try {
+      await i18n.changeLanguage("zh-CN")
+      const zhSystemHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsView
+            client={{} as DesktopDaemonClient}
+            connected
+            settings={{ revision: 1, values: {}, sections: [] } as never}
+            initialSection={SETTINGS_SYSTEM_ID}
+            usagePanel={<div data-testid="mock-usage-panel">Usage</div>}
+            onUpdateSection={async () => {}}
+            onOpenControlPlane={() => {}}
+            onClose={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(zhSystemHtml).toContain('data-testid="settings-system-panel"')
+      expect(zhSystemHtml).toContain('data-testid="settings-back-btn"')
+      expect(zhSystemHtml).toContain("环境自检")
+      expect(zhSystemHtml).toContain("主机托管")
+      expect(zhSystemHtml).toContain("网络与代理")
+      expect(zhSystemHtml).toContain("更新与关于")
+      expect(zhSystemHtml).toContain("用量与统计")
+      expect(zhSystemHtml).not.toContain("文档同步")
+      expect(zhSystemHtml).not.toContain("值守护栏")
+
+      await i18n.changeLanguage("en")
+      const enSystemHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsView
+            client={{} as DesktopDaemonClient}
+            connected
+            settings={{ revision: 1, values: {}, sections: [] } as never}
+            initialSection={SETTINGS_SYSTEM_ID}
+            usagePanel={<div data-testid="mock-usage-panel">Usage</div>}
+            onUpdateSection={async () => {}}
+            onOpenControlPlane={() => {}}
+            onClose={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(enSystemHtml).toContain("Diagnostics")
+      expect(enSystemHtml).toContain("Host")
+      expect(enSystemHtml).toContain("Network &amp; Proxy")
+      expect(enSystemHtml).toContain("About &amp; Updates")
+      expect(enSystemHtml).toContain("Usage &amp; Stats")
+      expect(enSystemHtml).not.toContain("DocSync")
+      expect(enSystemHtml).not.toContain("Duty Guard")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("Full-page Settings stage preserves mounted chat state and closes via Back button or Escape while respecting inner overlays and inputs", async () => {
+    const { doc, container, root } = installTestDom(cleanups)
+    const paneStore = createPaneStore("Chat")
+    let chatMountCount = 0
+    let chatUnmountCount = 0
+    let setOpenFromTest: ((next: boolean) => void) | null = null
+
+    function ChatProbe() {
+      useEffect(() => {
+        chatMountCount += 1
+        return () => { chatUnmountCount += 1 }
+      }, [])
+      return <div data-testid="chat-probe-mounted">Live Chat Draft</div>
+    }
+
+    const baseProps = makeSecondaryProps(paneStore, { session: makeMockSession() as never })
+
+    function Host() {
+      const [open, setOpen] = useState(false)
+      setOpenFromTest = setOpen
+      return (
+        <I18nextProvider i18n={i18n}>
+          <AppSecondaryViews {...baseProps} settingsOpen={open} onCloseSettings={() => setOpen(false)}>
+            <ChatProbe />
+          </AppSecondaryViews>
+        </I18nextProvider>
+      )
+    }
+
+    await act(async () => { root.render(<Host />) })
+    expect(chatMountCount).toBe(1)
+    expect(chatUnmountCount).toBe(0)
+    expect(container.querySelector('[data-testid="settings-stage"]')).toBeNull()
+
+    // Open full-page Settings stage: covers window without unmounting chat
+    await act(async () => { setOpenFromTest!(true) })
+    const stage = await waitForSelector(container, '[data-testid="settings-stage"]')
+    expect(stage).not.toBeNull()
+    expect(stage?.getAttribute("role")).toBe("region")
+    expect(container.querySelector('[data-testid="settings-modal"]')).toBeNull()
+    const backBtn = await waitForSelector(container, '[data-testid="settings-back-btn"]')
+    expect(backBtn).not.toBeNull()
+    expect(container.querySelector('[data-testid="chat-probe-mounted"]')).not.toBeNull()
+    expect(chatMountCount).toBe(1)
+    expect(chatUnmountCount).toBe(0)
+
+    // Clicking Back returns cleanly to chat with zero unmount
+    await act(async () => { backBtn!.click() })
+    expect(container.querySelector('[data-testid="settings-stage"]')).toBeNull()
+    expect(container.querySelector('[data-testid="chat-probe-mounted"]')).not.toBeNull()
+    expect(chatMountCount).toBe(1)
+    expect(chatUnmountCount).toBe(0)
+
+    // Re-open and verify Escape ignores input focus / IME composing / inner Radix dialog, then closes on plain Escape
+    await act(async () => { setOpenFromTest!(true) })
+    await waitForSelector(container, '[data-testid="settings-back-btn"]')
+
+    const makeEscEvent = (extra: Record<string, unknown> = {}) => {
+      const ev: Record<string, unknown> = {
+        type: "keydown",
+        key: "Escape",
+        defaultPrevented: false,
+        isComposing: false,
+        preventDefault() { ev.defaultPrevented = true },
+        ...extra,
+      }
+      return ev
+    }
+
+    const searchInput = container.querySelector("input")
+    expect(searchInput).not.toBeNull()
+    await act(async () => {
+      doc.dispatchEvent(makeEscEvent({ target: searchInput }))
+    })
+    expect(container.querySelector('[data-testid="settings-stage"]')).not.toBeNull()
+
+    await act(async () => {
+      doc.dispatchEvent(makeEscEvent({ isComposing: true }))
+    })
+    expect(container.querySelector('[data-testid="settings-stage"]')).not.toBeNull()
+
+    const innerDialog = doc.createElement("div")
+    innerDialog.setAttribute("role", "dialog")
+    innerDialog.setAttribute("data-state", "open")
+    doc.body.appendChild(innerDialog)
+    await act(async () => {
+      doc.dispatchEvent(makeEscEvent())
+    })
+    expect(container.querySelector('[data-testid="settings-stage"]')).not.toBeNull()
+    innerDialog.remove()
+
+    const plainEsc = makeEscEvent()
+    await act(async () => {
+      doc.dispatchEvent(plainEsc)
+    })
+    expect(plainEsc.defaultPrevented).toBe(true)
+    expect(container.querySelector('[data-testid="settings-stage"]')).toBeNull()
+    expect(chatMountCount).toBe(1)
+    expect(chatUnmountCount).toBe(0)
   })
 })

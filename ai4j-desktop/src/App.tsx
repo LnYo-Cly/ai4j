@@ -252,7 +252,7 @@ export default function App() {
     setNavPage, setRightDockOpen, setRightDockTab, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionFocusSignal: conv.setSideQuestionFocusSignal,
     chatScrollRef: conv.chatScrollRef, composerRef, handleNewSessionRef, flushAllStreamingToTurns: session.flushAllStreamingToTurns, showToast,
   })
-  const sidePanelModalActive = navPage === "workbench" && rightDockOpen && chrome.isSidePanelModal
+  const sidePanelModalActive = navPage === "workbench" && rightDockOpen && chrome.isSidePanelModal && !settingsModalOpen
   const isMobile = useMobileViewport()
   useEffect(() => {
     if (!isMobile) {

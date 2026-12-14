@@ -242,3 +242,30 @@ test("In-stage SettingsSidebar stays inside persistent shell without duplicate m
     expect(html).toContain('data-testid="settings-nav-__system__"')
   }
 })
+
+test("Full-page SettingsSidebar with onBack renders tactile back button and macOS Tauri pt-9 clearance", () => {
+  const renderFullPageSidebar = () =>
+    renderToStaticMarkup(
+      <SettingsSidebar
+        width={240}
+        sections={[]}
+        activeId="general"
+        searchQuery=""
+        activeLocale="zh-CN"
+        remoteStatus={null}
+        onBack={noop}
+        onSelectSection={noop}
+        onSearchChange={noop}
+      />,
+    )
+
+  const macHtml = withRuntimeEnv({ tauri: true, platform: "MacIntel" }, renderFullPageSidebar)
+  expect(macHtml).toContain('data-testid="settings-back-btn"')
+  expect(macHtml).toContain("data-tauri-drag-region")
+  expect(macHtml).toContain("pt-9")
+
+  const winHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, renderFullPageSidebar)
+  expect(winHtml).toContain('data-testid="settings-back-btn"')
+  expect(winHtml).toContain("data-tauri-drag-region")
+  expect(winHtml).not.toContain("pt-9")
+})
