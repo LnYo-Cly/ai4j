@@ -101,7 +101,7 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
   const proxyStatusText = config.mode === "auto" ? formatSystemProxyLabel({ status: st.status, statusError: st.statusError, refreshing: st.refreshing, connected, isEn }) : config.mode === "off" ? L("Direct connection (proxy disabled)", "已关闭代理（直连）") : activeCustomUrl ? L(`Custom proxy: ${activeCustomUrl}`, `自定义代理: ${activeCustomUrl}`) : L("Custom proxy (not selected)", "自定义代理（未选择）")
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-3xl space-y-5">
       <SettingsSectionHeader title={L("Network & Proxy", "网络与代理")} />
       <div className={SETTINGS_DIVIDE_CARD_CLS}>
         <SettingsRow title={L("Proxy", "代理")} description={
@@ -138,11 +138,11 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
       </div>
 
       <div className="space-y-2">
-        <div className="px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]">{L("Saved Proxies", "代理")}</div>
+        <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{L("Saved Proxies", "代理")}</h3>
         <div className={SETTINGS_DIVIDE_CARD_CLS}>
           {config.savedProxies.map((entry) => (
-            <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-3">
-              <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{entry.name}</div><div className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{entry.url}</div></div>
+            <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-0 py-3.5">
+              <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{entry.name}</div><div className="truncate font-mono text-xs text-[var(--ai4j-text-dim)]">{entry.url}</div></div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <button type="button" disabled={!connected || st.testingKey !== null} onClick={() => void runProxyTest(entry.id, { proxyUrl: entry.url })} className={GHOST_BTN}>{st.testingKey === entry.id && <Loader2 className="h-3 w-3 animate-spin" />}<span>{L("Test", "测试")}</span></button>
                 <button type="button" disabled={st.saving} onClick={() => void handleDeleteProxy(entry.id)} title={L("Remove proxy", "删除代理")} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
@@ -150,20 +150,20 @@ export function NetworkProxySettingsPanel({ client, connected, settings, activeL
             </div>
           ))}
           {st.addingOpen ? (
-            <div className="space-y-2.5 px-[var(--ai4j-panel-px)] py-3.5">
+            <div className="space-y-2.5 px-0 py-3.5">
               <div className="flex flex-wrap items-center gap-2">
                 <select value={draft.protocol} onChange={(e) => setDraft((p) => ({ ...p, protocol: e.target.value as "http" | "socks5" }))} className={SETTINGS_INPUT_CLS}><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select>
                 <input type="text" value={draft.name} onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))} placeholder={L("Label (e.g. Clash)", "名称（如 Clash）")} className={cn(SETTINGS_INPUT_CLS, "w-36")} />
                 <input type="text" value={draft.address} onChange={(e) => setDraft((p) => ({ ...p, address: e.target.value }))} placeholder="127.0.0.1:7890" className={cn(SETTINGS_INPUT_CLS, "min-w-[180px] flex-1 font-mono")} />
               </div>
               <div className="flex items-center justify-end gap-2">
-                <button type="button" onClick={() => patchSt({ addingOpen: false })} className="h-7 rounded-lg px-2.5 text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer">{L("Cancel", "取消")}</button>
-                <button type="button" disabled={st.saving || !draft.address.trim()} onClick={() => void handleAddProxy()} className="h-7 rounded-lg bg-[var(--ai4j-accent)] px-3 text-[12px] font-medium text-[var(--ai4j-accent-fg)] disabled:opacity-45 cursor-pointer">{L("Save", "保存")}</button>
+                <button type="button" onClick={() => patchSt({ addingOpen: false })} className="h-7 rounded-lg px-2.5 text-xs text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer">{L("Cancel", "取消")}</button>
+                <button type="button" disabled={st.saving || !draft.address.trim()} onClick={() => void handleAddProxy()} className="h-7 rounded-lg bg-[var(--ai4j-accent)] px-3 text-xs font-medium text-[var(--ai4j-accent-fg)] disabled:opacity-45 cursor-pointer">{L("Save", "保存")}</button>
               </div>
             </div>
           ) : (
-            <div className="flex items-center justify-between px-[var(--ai4j-panel-px)] py-3">
-              <span className="text-[12px] text-[var(--ai4j-text-dim)]">{config.savedProxies.length === 0 ? L("No custom proxies saved yet", "暂未添加自定义代理") : L(`${config.savedProxies.length} saved proxy(ies)`, `已保存 ${config.savedProxies.length} 个代理`)}</span>
+            <div className="flex items-center justify-between px-0 py-3.5">
+              <span className="text-xs text-[var(--ai4j-text-dim)]">{config.savedProxies.length === 0 ? L("No custom proxies saved yet", "暂未添加自定义代理") : L(`${config.savedProxies.length} saved proxy(ies)`, `已保存 ${config.savedProxies.length} 个代理`)}</span>
               <button type="button" onClick={() => patchSt({ addingOpen: true })} className={GHOST_BTN}><Plus className="h-3.5 w-3.5" /><span>{L("Add Proxy", "添加代理")}</span></button>
             </div>
           )}

@@ -22,9 +22,9 @@ const tileCls = (selected: boolean, locked = false) => cn(
   locked ? "cursor-not-allowed opacity-65" : "cursor-pointer",
   selected ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] hover:border-[var(--ai4j-border-strong)]",
 )
-const SectionCard = ({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) => (
-  <div className={`${SETTINGS_CARD_CLS} space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]`}>
-    <div><div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{title}</div>{desc && <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">{desc}</div>}</div>
+const SectionCard = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <div className={`${SETTINGS_CARD_CLS} space-y-[var(--ai4j-space-sm)] px-0 py-[var(--ai4j-row-py)]`}>
+    <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{title}</h3>
     {children}
   </div>
 )
@@ -54,7 +54,7 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
   const handleDeleteCustomTheme = (id: string) => patchAppearance({ customThemes: appearance.customThemes.filter((c) => c.id !== id), ...(appearance.gui.preset === id ? { gui: { preset: "ai4j-neutral" } } : {}), ...(appearance.tui.preset === id ? { tui: { preset: "opencode" } } : {}) })
 
   return (
-    <div className="mx-auto max-w-2xl space-y-[var(--ai4j-space-md)]">
+    <div className="mx-auto max-w-3xl space-y-[var(--ai4j-space-md)]">
       <SettingsSectionHeader icon={<Palette className="h-4 w-4 text-[var(--ai4j-accent)]" />} title={t("appearance.title")} actions={<SegmentedControl<"gui" | "tui"> size="sm" value={target} onValueChange={setTarget} options={[{ value: "gui", label: t("appearance.targetGui"), icon: Monitor }, { value: "tui", label: t("appearance.targetTui"), icon: Terminal }]} />} />
       {errorMsg && <SettingsAlert tone="danger" icon={null}>{errorMsg}</SettingsAlert>}
 
@@ -91,10 +91,10 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
                 const pal = previewMode === "dark" ? preset.dark : preset.light
                 const selected = !resolvedGui.isCustom && resolvedGui.spec.id === preset.id
                 return (
-                  <button key={preset.id} type="button" disabled={busy} onClick={() => updateGui({ preset: preset.id })} className={cn(tileCls(selected), "gap-[var(--ai4j-space-xs)] p-[var(--ai4j-space-md)]")}>
-                    <div className="flex items-center justify-between gap-2"><span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{preset.label}</span>{selected && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</div>
-                    <div className="flex items-center justify-between rounded-lg border px-2.5 py-2" style={{ backgroundColor: pal.surface, color: pal.ink, ...SWATCH_BORDER }}><span className="font-mono text-[12px]">Aa 01</span><div className="flex items-center gap-1.5">{[pal.accent, pal.semanticColors.skill, pal.semanticColors.diffAdded, pal.semanticColors.diffRemoved].map((bg, i) => <span key={i} className="h-3 w-3 rounded-full" style={{ backgroundColor: bg }} />)}</div></div>
-                    <div className="text-[12px] leading-snug text-[var(--ai4j-text-muted)]">{activeLocale === "en" ? preset.descriptionEn : preset.descriptionZh}</div>
+                  <button key={preset.id} type="button" disabled={busy} onClick={() => updateGui({ preset: preset.id })} className={cn(tileCls(selected), "gap-[var(--ai4j-space-xs)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
+                    <div className="flex items-center justify-between gap-2"><span className="text-[length:var(--ai4j-font-size-body)] font-semibold text-[var(--ai4j-text-primary)]">{preset.label}</span>{selected && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}</div>
+                    <div className="flex items-center justify-between rounded-lg border px-2.5 py-2" style={{ backgroundColor: pal.surface, color: pal.ink, ...SWATCH_BORDER }}><span className="font-mono text-xs">Aa 01</span><div className="flex items-center gap-1.5">{[pal.accent, pal.semanticColors.skill, pal.semanticColors.diffAdded, pal.semanticColors.diffRemoved].map((bg, i) => <span key={i} className="h-3 w-3 rounded-full" style={{ backgroundColor: bg }} />)}</div></div>
+                    <div className="text-[length:var(--ai4j-font-size-meta)] leading-snug text-[var(--ai4j-text-muted)]">{activeLocale === "en" ? preset.descriptionEn : preset.descriptionZh}</div>
                   </button>
                 )
               })}

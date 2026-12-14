@@ -11,7 +11,7 @@ import { KvGrid } from "../src/components/control-plane/controlPlanePrimitives"
 import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { AppearanceSettingsPanel } from "../src/components/settings/AppearanceSettingsPanel"
-import { SETTINGS_MODELS_ID, SETTINGS_SYSTEM_ID, SETTINGS_USAGE_ID } from "../src/components/settings/SettingsSidebar"
+import { SETTINGS_APPEARANCE_ID, SETTINGS_DOCTOR_ID, SETTINGS_GENERAL_ID, SETTINGS_HOST_ID, SETTINGS_MODELS_ID, SETTINGS_NETWORK_ID, SETTINGS_SYSTEM_ID, SETTINGS_USAGE_ID, SETTINGS_ABOUT_ID } from "../src/components/settings/SettingsSidebar"
 import { SettingsSectionHeader } from "../src/components/settings/settingsPrimitives"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { AppSecondaryViews } from "../src/components/workbench/AppSecondaryViews"
@@ -192,16 +192,61 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
     expect(kvHtml).not.toContain("sm:grid-cols-4")
   })
 
-  test("SettingsSectionHeader prevents title wrapping, SettingsView wraps lazy panels in inner Suspense, and Appearance panel trims filler copy", () => {
+  test("SettingsSectionHeader prevents title wrapping and omits subtitles, SettingsView wraps lazy panels in inner Suspense, and Appearance panel trims filler copy", () => {
     const hdrHtml = renderToStaticMarkup(
-      <SettingsSectionHeader title="系统与诊断" actions={<button type="button">Tabs</button>} />,
+      <SettingsSectionHeader title="系统与诊断" subtitle="不应该出现的二级说明" actions={<button type="button">Tabs</button>} />,
     )
     expect(hdrHtml).toContain("whitespace-nowrap")
     expect(hdrHtml).toContain("shrink-0")
+    expect(hdrHtml).not.toContain("不应该出现的二级说明")
+    expect(hdrHtml).not.toContain("<p")
 
     const settingsSrc = readFileSync(join(SRC_ROOT, "components/SettingsView.tsx"), "utf8")
     expect(settingsSrc).toMatch(/<Suspense[\s\S]*?\{modelsPanel\}[\s\S]*?<\/Suspense>/)
     expect(settingsSrc).toMatch(/<Suspense[\s\S]*?\{usagePanel\}[\s\S]*?<\/Suspense>/)
+    expect(settingsSrc).not.toContain("generalSub")
+    expect(settingsSrc).not.toContain("systemSub")
+
+    const settingsGeneralHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView
+          client={{} as DesktopDaemonClient}
+          connected
+          settings={{
+            revision: 1,
+            values: {},
+            sections: [
+              {
+                id: "general",
+                namespace: "general",
+                title: "通用与界面",
+                description: "外观、过程折叠密度与工作区布局",
+                icon: "sliders",
+                order: 10,
+                source: "builtin",
+                fields: [],
+              },
+              {
+                id: "agent",
+                namespace: "agent",
+                title: "Agent 与上下文",
+                description: "大输出自动截断、上下文压缩与自动重试重连",
+                icon: "bot",
+                order: 20,
+                source: "builtin",
+                fields: [],
+              },
+            ],
+          } as never}
+          initialSection={SETTINGS_GENERAL_ID}
+          onUpdateSection={async () => {}}
+        />
+      </I18nextProvider>,
+    )
+    expect(settingsGeneralHtml).toContain("通用与界面")
+    expect(settingsGeneralHtml).toContain("Agent 与上下文")
+    expect(settingsGeneralHtml).not.toContain("外观、过程折叠密度与工作区布局")
+    expect(settingsGeneralHtml).not.toContain("大输出自动截断、上下文压缩与自动重试重连")
 
     const settingsModelsHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -245,14 +290,17 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
     expect(appearanceHtml).not.toContain("共享参数化皮肤库")
     expect(appearanceHtml).not.toContain("桌面端与终端默认独立切换皮肤")
     expect(appearanceHtml).not.toContain("支持浅色、深色与跟随操作系统偏好")
+    expect(appearanceHtml).not.toContain("微调基底色、文字色、强调色与独立 Skill 紫色")
   })
 
-  test("Settings -> System shows only the 5 app/system sub-tabs without duplicated docsync or duty", async () => {
+  test("Settings flattens System entries into the 1-level grouped left rail without second-level sub-tabs or duplicated docsync/duty", async () => {
     const settingsSrc = readFileSync(join(SRC_ROOT, "components/SettingsView.tsx"), "utf8")
     expect(settingsSrc).not.toContain("DocSyncConflictPane")
     expect(settingsSrc).not.toContain("DutyGovernancePane")
     expect(settingsSrc).not.toContain("archiveDocSyncBtn")
     expect(settingsSrc).not.toContain("archiveDutyBtn")
+    expect(settingsSrc).not.toContain("generalSub")
+    expect(settingsSrc).not.toContain("systemSub")
 
     const prevLang = i18n.language
     try {
@@ -273,6 +321,12 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
       )
       expect(zhSystemHtml).toContain('data-testid="settings-system-panel"')
       expect(zhSystemHtml).toContain('data-testid="settings-back-btn"')
+      for (const id of [SETTINGS_APPEARANCE_ID, SETTINGS_DOCTOR_ID, SETTINGS_HOST_ID, SETTINGS_NETWORK_ID, SETTINGS_USAGE_ID, SETTINGS_ABOUT_ID]) {
+        expect(zhSystemHtml).toContain(`data-testid="settings-nav-${id}"`)
+      }
+      expect(zhSystemHtml).toContain("应用")
+      expect(zhSystemHtml).toContain("数据与协作")
+      expect(zhSystemHtml).toContain("系统")
       expect(zhSystemHtml).toContain("环境自检")
       expect(zhSystemHtml).toContain("主机托管")
       expect(zhSystemHtml).toContain("网络与代理")
@@ -296,11 +350,14 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
           />
         </I18nextProvider>,
       )
-      expect(enSystemHtml).toContain("Diagnostics")
-      expect(enSystemHtml).toContain("Host")
+      expect(enSystemHtml).toContain("App")
+      expect(enSystemHtml).toContain("Data &amp; Sync")
+      expect(enSystemHtml).toContain("System")
+      expect(enSystemHtml).toContain("Doctor")
+      expect(enSystemHtml).toContain("Host Service")
       expect(enSystemHtml).toContain("Network &amp; Proxy")
-      expect(enSystemHtml).toContain("About &amp; Updates")
-      expect(enSystemHtml).toContain("Usage &amp; Stats")
+      expect(enSystemHtml).toContain("Updates &amp; About")
+      expect(enSystemHtml).toContain("Usage &amp; Cost")
       expect(enSystemHtml).not.toContain("DocSync")
       expect(enSystemHtml).not.toContain("Duty Guard")
     } finally {

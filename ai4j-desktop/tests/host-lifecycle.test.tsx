@@ -275,26 +275,29 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
     expect(src).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
 
-  test("HostLifecyclePanel is live-mounted inside SettingsView when system host sub-tab is selected", () => {
+  test("HostLifecyclePanel is live-mounted inside SettingsView when host rail page is selected (both legacy 'host' and SETTINGS_HOST_ID)", () => {
     const stubClient = {
       getRemoteStatus: async () => null,
       request: async () => SAMPLE_OVERVIEW,
     } as unknown as DesktopDaemonClient
 
-    const html = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <SettingsView
-          client={stubClient}
-          connected
-          settings={{ revision: 1, sections: [], values: {} }}
-          initialSection="host"
-          onUpdateSection={async () => {}}
-        />
-      </I18nextProvider>,
-    )
+    for (const initialSection of ["host", "__host__"]) {
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsView
+            client={stubClient}
+            connected
+            settings={{ revision: 1, sections: [], values: {} }}
+            initialSection={initialSection}
+            onUpdateSection={async () => {}}
+          />
+        </I18nextProvider>,
+      )
 
-    expect(html).toContain("data-testid=\"settings-system-panel\"")
-    expect(html).toContain("data-testid=\"host-lifecycle-panel\"")
+      expect(html).toContain("data-testid=\"settings-system-panel\"")
+      expect(html).toContain("data-testid=\"host-lifecycle-panel\"")
+      expect(html).toContain("data-testid=\"settings-nav-__host__\"")
+    }
   })
 
   test("HTTP 401 mismatch detection and standalone vs desktop_managed quit impact summary", async () => {

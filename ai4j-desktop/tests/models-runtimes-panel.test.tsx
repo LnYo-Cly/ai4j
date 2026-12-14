@@ -11,8 +11,13 @@ import { MemoryView } from "../src/components/MemoryView"
 import { PluginsView } from "../src/components/PluginsView"
 import { ModelsAndRuntimesPanel } from "../src/components/settings/ModelsAndRuntimesPanel"
 import {
+  SETTINGS_ABOUT_ID,
+  SETTINGS_APPEARANCE_ID,
+  SETTINGS_DOCTOR_ID,
   SETTINGS_GENERAL_ID,
-  SETTINGS_SYSTEM_ID,
+  SETTINGS_HOST_ID,
+  SETTINGS_NETWORK_ID,
+  SETTINGS_USAGE_ID,
 } from "../src/components/settings/SettingsSidebar"
 import { SettingsView } from "../src/components/SettingsView"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -945,7 +950,7 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
     }
   })
 
-  test("SettingsView mounted DOM: switches across all 6 in-stage groups, omits Back button, and triggers settings-open-control-plane", async () => {
+  test("SettingsView mounted DOM: switches across all 11 flat grouped rail pages without sub-tab bars, omits Back button, and triggers settings-open-control-plane", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -974,6 +979,7 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
               settings={{ revision: 1, sections: [], values: {} }}
               initialSection={SETTINGS_GENERAL_ID}
               modelsPanel={<div data-testid="mounted-models-slot">Models Slot</div>}
+              usagePanel={<div data-testid="mounted-usage-slot">Usage Slot</div>}
               onUpdateSection={async () => {}}
               onOpenControlPlane={() => {
                 controlPlaneOpened += 1
@@ -985,32 +991,60 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
         expect(container.querySelector('[data-testid="settings-stage-sidebar"]')).not.toBeNull()
         expect(container.querySelector('[data-testid="settings-back-to-workbench"]')).toBeNull()
         expect(container.querySelector('[data-macos-titlebar-inset="true"]')).toBeNull()
+        expect(container.querySelector('[data-testid="settings-rail-group-app"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="settings-rail-group-data"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="settings-rail-group-system"]')).not.toBeNull()
 
-        // 1. General -> 2. Models & Runtimes
+        // 1. General -> 2. Appearance -> 3. Models & Runtimes
+        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_APPEARANCE_ID}"]`))
+        expect(container.textContent).toContain("Appearance & Themes")
+
         await clickNode(container.querySelector('[data-testid="settings-nav-__models__"]'))
         expect(container.querySelector('[data-testid="mounted-models-slot"]')).not.toBeNull()
 
-        // 3. Memory
+        // 4. Memory
         await clickNode(container.querySelector('[data-testid="settings-nav-__memory__"]'))
         expect(container.querySelector('[data-testid="memory-view"]')).not.toBeNull()
 
-        // 4. Center & Sync
+        // 5. Center & Sync
         await clickNode(container.querySelector('[data-testid="settings-nav-__center__"]'))
         expect(container.querySelector('[data-testid="settings-center-panel"]')).not.toBeNull()
 
-        // 5. Mobile & Channels
+        // 6. Mobile & Channels
         await clickNode(container.querySelector('[data-testid="settings-nav-__remote_access__"]'))
         expect(container.querySelector('[data-testid="settings-center-panel"]')).toBeNull()
+        expect(container.querySelector('[data-testid="remote-access-panel"]')).not.toBeNull()
 
-        // 6. System & Diagnostics + Advanced Control Plane button
-        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_SYSTEM_ID}"]`))
+        // 7. Doctor + Advanced Control Plane button
+        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_DOCTOR_ID}"]`))
         expect(container.querySelector('[data-testid="settings-system-panel"]')).not.toBeNull()
         await clickNode(container.querySelector('[data-testid="settings-open-control-plane"]'))
         expect(controlPlaneOpened).toBe(1)
 
+        // 8. Host Service
+        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_HOST_ID}"]`))
+        expect(container.querySelector('[data-testid="settings-system-panel"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="host-lifecycle-panel"]')).not.toBeNull()
+
+        // 9. Network & Proxy
+        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_NETWORK_ID}"]`))
+        expect(container.querySelector('[data-testid="settings-system-panel"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="network-proxy-system-status"]')).not.toBeNull()
+
+        // 10. Usage & Cost
+        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_USAGE_ID}"]`))
+        expect(container.querySelector('[data-testid="settings-system-panel"]')).not.toBeNull()
+        expect(container.querySelector('[data-testid="mounted-usage-slot"]')).not.toBeNull()
+
+        // 11. Updates & About
+        await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_ABOUT_ID}"]`))
+        expect(container.querySelector('[data-testid="settings-system-panel"]')).not.toBeNull()
+        expect(container.textContent).toContain("AI4J Studio")
+
         // Switch back to General
         await clickNode(container.querySelector('[data-testid="settings-nav-general"]'))
-        expect(container.textContent).toContain("General & Appearance")
+        expect(container.textContent).toContain("General")
+        expect(container.textContent).not.toContain("General & Appearance")
       })
     } finally {
       await i18n.changeLanguage(prevLang)

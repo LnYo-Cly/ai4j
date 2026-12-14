@@ -168,7 +168,7 @@ export function HostLifecyclePanel({
 
   const eligibleTargetHosts = useMemo(() => {
     if (!overview || !migrateTargetSchedule) return []
-    return overview.hosts.filter(
+    return (overview.hosts ?? []).filter(
       (h) => h.authorized && h.hostHealthStatus === "ONLINE" && h.hostId !== migrateTargetSchedule.assignedHostId,
     )
   }, [migrateTargetSchedule, overview])
@@ -315,13 +315,13 @@ export function HostLifecyclePanel({
       </div>
 
       <div className="flex flex-col gap-2">
-        <h3 className="px-1 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{copy.schedulesTitle}</h3>
-        {!overview || overview.schedules.length === 0 ? (
+        <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{copy.schedulesTitle}</h3>
+        {!overview?.schedules?.length ? (
           <EmptyDashedBox>{copy.schedulesEmpty}</EmptyDashedBox>
         ) : (
           <div data-testid="host-schedules-list" className={SETTINGS_DIVIDE_CARD_CLS}>
             {overview.schedules.map((item) => (
-              <div key={item.scheduleId} data-testid={`host-schedule-row-${item.scheduleId}`} className="flex flex-col gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+              <div key={item.scheduleId} data-testid={`host-schedule-row-${item.scheduleId}`} className="flex flex-col gap-3 px-0 py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-[200px] flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -382,10 +382,10 @@ export function HostLifecyclePanel({
       </div>
 
       {selectedScheduleId && (
-        <div data-testid="missed-run-ledger-card" className={cn(SETTINGS_CARD_CLS, "flex flex-col gap-3 p-4")}>
+        <div data-testid="missed-run-ledger-card" className={cn(SETTINGS_CARD_CLS, "flex flex-col gap-3 py-4")}>
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{copy.runsTableTitle}</h3>
-            <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{selectedScheduleId}</span>
+            <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{copy.runsTableTitle}</h3>
+            <span className="font-mono text-xs text-[var(--ai4j-text-muted)]">{selectedScheduleId}</span>
           </div>
           {runsLoading ? (
             <div className="py-4 text-center text-[12px] text-[var(--ai4j-text-muted)]">...</div>

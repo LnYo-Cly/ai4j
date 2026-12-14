@@ -7,6 +7,16 @@ import { I18nextProvider } from "react-i18next"
 import { compile } from "tailwindcss"
 import i18n from "../src/i18n/index"
 import { SettingsView } from "../src/components/SettingsView"
+import {
+  resolveSettingsSection,
+  SETTINGS_COMPUTE_POOL_ID,
+  SETTINGS_DOCTOR_ID,
+  SETTINGS_HOST_ID,
+  SETTINGS_MODELS_ID,
+  SETTINGS_NETWORK_ID,
+  SETTINGS_SYSTEM_ID,
+} from "../src/components/settings/SettingsSidebar"
+import { SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsSectionHeader } from "../src/components/settings/settingsPrimitives"
 import { contrastRatio } from "../src/lib/themeEngine"
 
 const DESKTOP_ROOT = path.resolve(import.meta.dir, "..")
@@ -203,5 +213,32 @@ describe("Desktop UI Layout, Accessibility & Settings Modal Guardrails", () => {
     expect(readSrc("components/control-plane/CenterAuthShell.tsx")).not.toContain("zinc-")
     expect(readSrc("App.tsx")).not.toContain('<BrandMark className="h-8 w-8 animate-pulse"')
     expect(readSrc("components/TrajectoryView.tsx")).not.toContain("italic ")
+  })
+
+  test("Codex-style flat Settings contract: hairline canvas, zero section subtitles, 1-level grouped rail, and backward-compatible section resolution", () => {
+    const readSrc = (rel: string) => fs.readFileSync(path.join(SRC_ROOT, rel), "utf8")
+
+    expect(SETTINGS_CARD_CLS).toBe("border-t border-[var(--ai4j-border-subtle)]")
+    expect(SETTINGS_DIVIDE_CARD_CLS).toBe("divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]")
+    expect(SETTINGS_CARD_CLS).not.toContain("rounded-2xl")
+    expect(SETTINGS_CARD_CLS).not.toContain("bg-[var(--ai4j-surface-1)]")
+
+    const headerHtml = renderToStaticMarkup(<SettingsSectionHeader title="General" subtitle="Hidden subtitle" />)
+    expect(headerHtml).toContain("General")
+    expect(headerHtml).not.toContain("Hidden subtitle")
+    expect(headerHtml).not.toContain("<p")
+
+    const settingsSrc = readSrc("components/SettingsView.tsx")
+    expect(settingsSrc).not.toContain("generalSub")
+    expect(settingsSrc).not.toContain("systemSub")
+    expect(settingsSrc).not.toContain("locSec.description")
+    expect(readSrc("components/settings/RagModelsSection.tsx")).not.toMatch(/<p[^>]*>\{t\("ragModels\.sectionSubtitle"\)\}<\/p>/)
+    expect(readSrc("components/settings/AppearanceSkinBuilder.tsx")).not.toContain("appearance.builderDesc")
+    expect(readSrc("components/center/CenterMeshCard.tsx")).not.toContain("mesh.subtitle")
+
+    expect(resolveSettingsSection(SETTINGS_SYSTEM_ID)).toBe(SETTINGS_DOCTOR_ID)
+    expect(resolveSettingsSection("host")).toBe(SETTINGS_HOST_ID)
+    expect(resolveSettingsSection("network")).toBe(SETTINGS_NETWORK_ID)
+    expect(resolveSettingsSection(SETTINGS_COMPUTE_POOL_ID)).toBe(SETTINGS_MODELS_ID)
   })
 })

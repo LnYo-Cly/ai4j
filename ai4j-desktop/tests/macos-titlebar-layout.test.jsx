@@ -234,12 +234,25 @@ test("In-stage SettingsSidebar stays inside persistent shell without duplicate m
     expect(html).not.toContain('data-macos-titlebar-inset="true"')
     expect(html).not.toContain('data-testid="settings-back-to-workbench"')
     expect(html).not.toContain("pl-[78px]")
-    expect(html).toContain('data-testid="settings-nav-general"')
-    expect(html).toContain('data-testid="settings-nav-__models__"')
-    expect(html).toContain('data-testid="settings-nav-__memory__"')
-    expect(html).toContain('data-testid="settings-nav-__center__"')
-    expect(html).toContain('data-testid="settings-nav-__remote_access__"')
-    expect(html).toContain('data-testid="settings-nav-__system__"')
+    expect(html).toContain('data-testid="settings-rail-group-app"')
+    expect(html).toContain('data-testid="settings-rail-group-data"')
+    expect(html).toContain('data-testid="settings-rail-group-system"')
+    for (const id of [
+      "general",
+      "appearance",
+      "__models__",
+      "__memory__",
+      "__center__",
+      "__remote_access__",
+      "__doctor__",
+      "__host__",
+      "__network__",
+      "__usage__",
+      "__about__",
+    ]) {
+      expect(html).toContain(`data-testid="settings-nav-${id}"`)
+    }
+    expect(html).not.toContain('data-testid="settings-nav-__system__"')
   }
 })
 

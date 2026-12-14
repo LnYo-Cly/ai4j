@@ -59,11 +59,8 @@ export function AppearanceSkinBuilder({ activeSpec, resolvedMode, contrast, targ
   }
 
   return (
-    <div className={cn(SETTINGS_CARD_CLS, "space-y-[var(--ai4j-space-md)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
-      <div>
-        <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{t("appearance.builderTitle")}</div>
-        <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">{t("appearance.builderDesc")}</div>
-      </div>
+    <div className={cn(SETTINGS_CARD_CLS, "space-y-[var(--ai4j-space-md)] px-0 py-4")}>
+      <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("appearance.builderTitle")}</h3>
       <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
         <label className="space-y-1 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
           <span>{t("appearance.skinName")}</span>

@@ -267,7 +267,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
         </div>
       )}
 
-      <section data-testid="model-connection-status-card" data-connection-state={connectionState} className={cn(SETTINGS_CARD_CLS, "space-y-3 border border-[var(--ai4j-border-default)] p-4")}>
+      <section data-testid="model-connection-status-card" data-connection-state={connectionState} className={cn(SETTINGS_CARD_CLS, "space-y-3 py-4")}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -319,11 +319,11 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
       </section>
 
       <section className="space-y-3">
-        <div className="px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]">{t("modelsView.configuredConnectionsCount", { count: providers.length })}</div>
+        <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("modelsView.configuredConnectionsCount", { count: providers.length })}</h3>
         {providers.length === 0 ? (
           <EmptyDashedBox className="rounded-2xl bg-[var(--ai4j-surface-elevated)] py-8">
             <div className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("modelsView.emptyTitle")}</div>
-            <p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{t("modelsView.emptyDesc")}</p>
+            <p className="mt-1 text-xs text-[var(--ai4j-text-muted)]">{t("modelsView.emptyDesc")}</p>
           </EmptyDashedBox>
         ) : (
           <div className="space-y-3">
@@ -334,27 +334,27 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
         )}
       </section>
 
-      <section data-testid="models-advanced-section" className={cn(SETTINGS_CARD_CLS, "overflow-hidden border border-[var(--ai4j-border-default)]")}>
+      <section data-testid="models-advanced-section" className={cn(SETTINGS_CARD_CLS, "overflow-hidden")}>
         <button
           type="button"
           data-testid="models-advanced-toggle"
           aria-expanded={advancedOpen}
           aria-label={t(advancedOpen ? "modelsRuntimes.collapseAdvanced" : "modelsRuntimes.expandAdvanced")}
           onClick={() => setAdvancedUserToggled(!advancedOpen)}
-          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-0 py-3.5 text-left transition-colors hover:text-[var(--ai4j-text-primary)]"
         >
           <div className="flex min-w-0 items-center gap-2">
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
-            <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{t("modelsRuntimes.advancedSectionTitle")}</span>
+            <span className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("modelsRuntimes.advancedSectionTitle")}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
+          <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--ai4j-text-muted)]">
             <span className="hidden font-mono tabular-nums sm:inline">{t("modelsRuntimes.advancedSectionSummary", { active: machineActive, max: machineMax, wl: wlCount })}</span>
             {advancedOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
           </div>
         </button>
         {advancedOpen && (
           <div className="divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]">
-            <div data-testid="worker-whitelist-status" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[12px]">
+            <div data-testid="worker-whitelist-status" className="flex flex-wrap items-center justify-between gap-2 px-0 py-3 text-xs">
               <div className="flex min-w-0 flex-1 items-center gap-2 text-[var(--ai4j-text-secondary)]">
                 <Shield className={cn("h-3.5 w-3.5 shrink-0", wlCount > 0 ? "text-[var(--ai4j-success)]" : "text-[var(--ai4j-text-muted)]")} />
                 <span>{wlCount > 0 ? t("modelsRuntimes.whitelistActiveBanner", { count: wlCount }) : t("modelsRuntimes.whitelistFallbackBanner")}</span>
@@ -392,7 +392,7 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
               const degraded = state !== "HEALTHY"
               const rowBusy = busyKey === item.id
               return (
-                <div key={item.id} data-testid={`compute-account-${item.id}`} className={cn("flex flex-wrap items-center justify-between gap-3 px-4 py-3", item.enabled === false && "opacity-60")}>
+                <div key={item.id} data-testid={`compute-account-${item.id}`} className={cn("flex flex-wrap items-center justify-between gap-3 px-0 py-3.5", item.enabled === false && "opacity-60")}>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>

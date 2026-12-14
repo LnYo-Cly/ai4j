@@ -11,7 +11,24 @@ import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSetting
 import { HostLifecyclePanel } from "@/components/settings/HostLifecyclePanel"
 import { NetworkProxySettingsPanel } from "@/components/settings/NetworkProxySettingsPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
-import { resolveSettingsGroup, SETTINGS_ABOUT_ID, SETTINGS_APPEARANCE_ID, SETTINGS_CENTER_ID, SETTINGS_GENERAL_ID, SETTINGS_MEMORY_ID, SETTINGS_MODELS_ID, SETTINGS_REMOTE_ID, SETTINGS_SYSTEM_ID, SETTINGS_USAGE_ID, SettingsSidebar, type SettingsGroupId } from "@/components/settings/SettingsSidebar"
+import {
+  getSettingsSectionLabel,
+  isSystemSettingsSection,
+  resolveSettingsSection,
+  SETTINGS_ABOUT_ID,
+  SETTINGS_APPEARANCE_ID,
+  SETTINGS_CENTER_ID,
+  SETTINGS_DOCTOR_ID,
+  SETTINGS_GENERAL_ID,
+  SETTINGS_HOST_ID,
+  SETTINGS_MEMORY_ID,
+  SETTINGS_MODELS_ID,
+  SETTINGS_NETWORK_ID,
+  SETTINGS_REMOTE_ID,
+  SETTINGS_USAGE_ID,
+  type SettingsSectionId,
+} from "@/components/settings/settingsIds"
+import { SettingsSidebar } from "@/components/settings/SettingsSidebar"
 import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { Button } from "@/components/ui/button"
@@ -20,7 +37,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { setAppLanguage, type AppLocale } from "@/i18n"
-import { getHostLifecycleCopy } from "@/i18n/hostLifecycleLocales"
 import { localizeSettingsField, localizeSettingsOption, localizeSettingsSection } from "@/i18n/settingsSchema"
 import { cn } from "@/lib/utils"
 import type { DoctorExportResponse, DoctorReportResponse, RemoteAccessStatus, SettingsFieldDescriptor, SettingsSectionDescriptor, SettingsSnapshot, WebConfigSnapshot } from "@/types"
@@ -36,13 +52,7 @@ export interface SettingsViewProps {
   modal?: boolean; embeddedInPane?: boolean; isMac?: boolean; onClose?: () => void
 }
 
-type GeneralSubTab = "general" | "appearance"
-type SystemSubTab = "doctor" | "host" | "network" | "about" | "usage"
-
-const initGeneralSub = (sec?: string | null): GeneralSubTab => (sec === SETTINGS_APPEARANCE_ID ? "appearance" : "general")
-const initSystemSub = (sec?: string | null): SystemSubTab => (sec === "host" ? "host" : sec === "network" ? "network" : sec === SETTINGS_ABOUT_ID ? "about" : sec === SETTINGS_USAGE_ID ? "usage" : "doctor")
-const resolveGroup = (sec?: string | null): SettingsGroupId => (sec === "host" ? SETTINGS_SYSTEM_ID : resolveSettingsGroup(sec))
-const FIELD_INPUT_CLS = "h-[var(--ai4j-control-h)] rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] placeholder:text-[var(--ai4j-text-dim)] focus:ring-[var(--ai4j-accent)]"
+const FIELD_INPUT_CLS = "h-[var(--ai4j-control-h)] rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-xs text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] placeholder:text-[var(--ai4j-text-dim)] focus:ring-[var(--ai4j-accent)]"
 
 function downloadJsonFile(data: unknown, fileName: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" }))
@@ -62,14 +72,14 @@ export function SettingsView({
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
   const sections = settings?.sections ?? []
-  const [nav, setNav] = useState<{ group: SettingsGroupId; generalSub: GeneralSubTab; systemSub: SystemSubTab; query: string }>(() => ({ group: resolveGroup(initialSection), generalSub: initGeneralSub(initialSection), systemSub: initSystemSub(initialSection), query: "" }))
+  const [nav, setNav] = useState<{ section: SettingsSectionId; query: string }>(() => ({ section: resolveSettingsSection(initialSection), query: "" }))
   const [savingKey, setSavingKey] = useState<string | null>(null)
   const [flash, setFlash] = useState<{ kind: "saved" | "error"; text: string } | null>(null)
   const [remoteStatus, setRemoteStatus] = useState<RemoteAccessStatus | null>(null)
   const [doctor, setDoctor] = useState({ report: null as DoctorReportResponse | null, loading: false, exporting: false, exportResult: null as DoctorExportResponse | null, error: null as string | null })
   const railPane = useResizablePane("ai4j:pane:settings-rail", 240, 200, 300)
 
-  useEffect(() => { if (initialSection) setNav({ group: resolveGroup(initialSection), generalSub: initGeneralSub(initialSection), systemSub: initSystemSub(initialSection), query: "" }) }, [initialSection])
+  useEffect(() => { if (initialSection) setNav({ section: resolveSettingsSection(initialSection), query: "" }) }, [initialSection])
   useEffect(() => {
     let active = true
     void client.getRemoteStatus?.().then((st) => { if (active && st) setRemoteStatus(st) }).catch(() => {})
@@ -77,7 +87,7 @@ export function SettingsView({
   }, [client])
   useEffect(() => {
     if (autoCheckUpdateToken <= 0) return
-    setNav((p) => ({ ...p, group: SETTINGS_SYSTEM_ID, systemSub: "about", query: "" }))
+    setNav((p) => ({ ...p, section: SETTINGS_ABOUT_ID, query: "" }))
     onConsumeUpdateCheckToken?.()
   }, [autoCheckUpdateToken, onConsumeUpdateCheckToken])
 
@@ -89,7 +99,7 @@ export function SettingsView({
     const report = await client.getDoctorReport()
     setDoctor((p) => ({ ...p, report }))
   })
-  useEffect(() => { if (nav.group === SETTINGS_SYSTEM_ID && nav.systemSub === "doctor" && !doctor.report && !doctor.loading && connected) void runDoctorChecks() }, [nav.group, nav.systemSub, connected])
+  useEffect(() => { if (nav.section === SETTINGS_DOCTOR_ID && !doctor.report && !doctor.loading && connected) void runDoctorChecks() }, [nav.section, connected])
 
   const handleExportDoctor = () => runDoctorOp("exporting", async () => {
     const res = await client.exportDoctorBundle()
@@ -149,12 +159,12 @@ export function SettingsView({
 
   const renderSchemaRow = (section: SettingsSectionDescriptor, field: SettingsFieldDescriptor, badgeTitle?: string) => {
     const loc = localizeSettingsField(activeLocale, section.id, field.key, field.label, field.description)
-    return <SettingsRow key={`${section.namespace}.${field.key}`} title={loc.label} description={loc.description} control={renderField(section, field)} badge={badgeTitle && <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-normal text-[var(--ai4j-text-muted)]">{badgeTitle}</span>} />
+    return <SettingsRow key={`${section.namespace}.${field.key}`} title={loc.label} description={loc.description} control={renderField(section, field)} badge={badgeTitle && <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-xs font-normal text-[var(--ai4j-text-muted)]">{badgeTitle}</span>} />
   }
 
   return (
     <div data-testid="settings-view" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] sm:flex-row">
-      <SettingsSidebar width={modal ? 208 : railPane.size} activeId={nav.group} searchQuery={nav.query} remoteStatus={remoteStatus} poolAlertCount={poolAlertCount} onBack={!embeddedInPane ? onClose : undefined} isMac={isMac} onSelectSection={(id) => setNav((p) => ({ ...p, group: resolveSettingsGroup(id), query: "" }))} onSearchChange={(query) => setNav((p) => ({ ...p, query }))} />
+      <SettingsSidebar width={modal ? 208 : railPane.size} activeId={nav.section} activeLocale={activeLocale} searchQuery={nav.query} remoteStatus={remoteStatus} poolAlertCount={poolAlertCount} hasUsagePanel={Boolean(usagePanel)} onBack={!embeddedInPane ? onClose : undefined} isMac={isMac} onSelectSection={(id) => setNav((p) => ({ ...p, section: resolveSettingsSection(id), query: "" }))} onSearchChange={(query) => setNav((p) => ({ ...p, query }))} />
       {!modal && <ResizeHandle edge="grow-right" currentSize={railPane.size} minSize={200} maxSize={300} onResize={railPane.setSize} onReset={railPane.resetSize} className="hidden sm:block" />}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         <div
@@ -178,65 +188,72 @@ export function SettingsView({
 
           {q ? (
             <div className="mx-auto max-w-3xl space-y-3">
-              <div className="flex items-center justify-between px-1 text-xs text-[var(--ai4j-text-muted)]"><span>{t("settingsView.searchResultsTitle")}</span><span className="font-mono tabular-nums">{t("settingsView.searchMatchCount", { count: searchResults.length })}</span></div>
+              <div className="flex items-center justify-between text-xs text-[var(--ai4j-text-muted)]"><span>{t("settingsView.searchResultsTitle")}</span><span className="font-mono tabular-nums">{t("settingsView.searchMatchCount", { count: searchResults.length })}</span></div>
               {searchResults.length === 0 ? <EmptyDashedBox className="rounded-2xl py-12"><p className="text-[14px]">{t("settingsView.noSearchMatch", { query: nav.query })}</p><button type="button" onClick={() => setNav((p) => ({ ...p, query: "" }))} className="mt-2 text-xs font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer">{t("common.clearSearch")}</button></EmptyDashedBox>
                 : <div className={SETTINGS_DIVIDE_CARD_CLS}>{searchResults.map(({ section, field, locSec }) => renderSchemaRow(section, field, locSec.title))}</div>}
             </div>
-          ) : nav.group === SETTINGS_GENERAL_ID ? (
-            <div className="mx-auto max-w-3xl space-y-5">
-              <SettingsSectionHeader title={t("settings6.groupGeneral")} actions={<SegmentedControl<GeneralSubTab> size="sm" value={nav.generalSub} onValueChange={(generalSub) => setNav((p) => ({ ...p, generalSub }))} options={[{ value: "general", label: t("settings6.subGeneral") }, { value: "appearance", label: t("settings6.subAppearance") }]} />} />
-              {nav.generalSub === "appearance" ? <AppearanceSettingsPanel settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} /> : (
-                <div className="space-y-5">
-                  <div className={SETTINGS_DIVIDE_CARD_CLS}>
-                    <SettingsRow icon={<Languages className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.displayLanguage")} control={<SegmentedControl<"zh-CN" | "en"> size="sm" value={activeLocale === "en" ? "en" : "zh-CN"} onValueChange={(code) => setAppLanguage(code)} options={[{ value: "zh-CN", label: t("settingsView.localeZh") }, { value: "en", label: "English" }]} />} />
-                    {onToggleTeamCollaboration && <SettingsRow icon={<Users className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settingsNav.teamCollabTitle")} control={<Switch checked={teamCollaborationEnabled} onCheckedChange={onToggleTeamCollaboration} />} />}
-                    {onToggleDesktopNotifications && <SettingsRow icon={<Bell className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.desktopNotifications")} description={typeof window !== "undefined" && "Notification" in window && Notification.permission === "denied" ? t("settings.desktopNotificationsDenied") : undefined} control={<Switch checked={desktopNotificationsEnabled} onCheckedChange={onToggleDesktopNotifications} />} />}
-                    <SettingsRow icon={<Smartphone className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settingsView.remote.title")} badge={<span className={cn("rounded-[var(--ai4j-radius-sm)] px-1.5 py-0.5 font-mono text-xs", remoteStatus?.enabled ? "bg-[var(--radix-green-3)] text-[var(--radix-green-11)]" : "bg-[var(--radix-gray-3)] text-[var(--radix-gray-11)]")}>{remoteStatus?.enabled ? t("common.enabled") : "127.0.0.1"}</span>} control={<button type="button" onClick={() => setNav((p) => ({ ...p, group: SETTINGS_REMOTE_ID }))} className="inline-flex items-center gap-1 rounded-lg bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-colors duration-200 hover:bg-[var(--ai4j-surface-2)] cursor-pointer"><span>{t("settingsView.remoteAccessManage")}</span><ChevronRight className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /></button>} />
-                  </div>
-                  {generalSchemaSections.map((section) => {
-                    const locSec = localizeSettingsSection(activeLocale, section.id, section.title, section.description)
-                    return (
-                      <div key={section.id} className="space-y-2">
-                        <div className="px-1"><h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{locSec.title}</h3>{locSec.description && <p className="mt-0.5 text-xs text-[var(--ai4j-text-muted)]">{locSec.description}</p>}</div>
-                        {section.namespace === "web" && webConfig && <div className="px-1 text-xs text-[var(--ai4j-text-muted)]">{t("settingsView.webStrategySummary", { searchMode: webConfig.searchMode, clientProvider: webConfig.effectiveClientSearchProvider, fetchProvider: webConfig.fetchProvider })}</div>}
-                        <div className={SETTINGS_DIVIDE_CARD_CLS}>{section.fields.map((field) => renderSchemaRow(section, field))}</div>
-                      </div>
-                    )
-                  })}
+          ) : nav.section === SETTINGS_GENERAL_ID ? (
+            <div className="mx-auto max-w-3xl space-y-6">
+              <SettingsSectionHeader title={getSettingsSectionLabel(SETTINGS_GENERAL_ID, activeLocale)} />
+              <div className="space-y-6">
+                <div className={SETTINGS_DIVIDE_CARD_CLS}>
+                  <SettingsRow icon={<Languages className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.displayLanguage")} control={<SegmentedControl<"zh-CN" | "en"> size="sm" value={activeLocale === "en" ? "en" : "zh-CN"} onValueChange={(code) => setAppLanguage(code)} options={[{ value: "zh-CN", label: t("settingsView.localeZh") }, { value: "en", label: "English" }]} />} />
+                  {onToggleTeamCollaboration && <SettingsRow icon={<Users className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settingsNav.teamCollabTitle")} control={<Switch checked={teamCollaborationEnabled} onCheckedChange={onToggleTeamCollaboration} />} />}
+                  {onToggleDesktopNotifications && <SettingsRow icon={<Bell className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.desktopNotifications")} description={typeof window !== "undefined" && "Notification" in window && Notification.permission === "denied" ? t("settings.desktopNotificationsDenied") : undefined} control={<Switch checked={desktopNotificationsEnabled} onCheckedChange={onToggleDesktopNotifications} />} />}
+                  <SettingsRow icon={<Smartphone className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settingsView.remote.title")} badge={<span className={cn("rounded-[var(--ai4j-radius-sm)] px-1.5 py-0.5 font-mono text-xs", remoteStatus?.enabled ? "bg-[var(--radix-green-3)] text-[var(--radix-green-11)]" : "bg-[var(--radix-gray-3)] text-[var(--radix-gray-11)]")}>{remoteStatus?.enabled ? t("common.enabled") : "127.0.0.1"}</span>} control={<button type="button" onClick={() => setNav((p) => ({ ...p, section: SETTINGS_REMOTE_ID }))} className="inline-flex items-center gap-1 rounded-lg bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-colors duration-200 hover:bg-[var(--ai4j-surface-2)] cursor-pointer"><span>{t("settingsView.remoteAccessManage")}</span><ChevronRight className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /></button>} />
                 </div>
-              )}
+                {generalSchemaSections.map((section) => {
+                  const locSec = localizeSettingsSection(activeLocale, section.id, section.title, section.description)
+                  return (
+                    <div key={section.id} className="space-y-2">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{locSec.title}</h3>
+                        {section.namespace === "web" && webConfig && <span className="font-mono text-xs text-[var(--ai4j-text-dim)]">{t("settingsView.webStrategySummary", { searchMode: webConfig.searchMode, clientProvider: webConfig.effectiveClientSearchProvider, fetchProvider: webConfig.fetchProvider })}</span>}
+                      </div>
+                      <div className={SETTINGS_DIVIDE_CARD_CLS}>{section.fields.map((field) => renderSchemaRow(section, field))}</div>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
-          ) : nav.group === SETTINGS_MODELS_ID ? (
+          ) : nav.section === SETTINGS_APPEARANCE_ID ? (
+            <AppearanceSettingsPanel settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
+          ) : nav.section === SETTINGS_MODELS_ID ? (
             <div className="mx-auto max-w-4xl">
               <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
                 {modelsPanel}
               </Suspense>
             </div>
-          )
-            : nav.group === SETTINGS_MEMORY_ID ? <div className="-mx-6 -mt-1 sm:-mx-10"><MemoryView client={client} connected={connected} workspaceName={workspaceName} activeSessionId={activeSessionId} onToast={(m) => onToast?.(m)} /></div>
-            : nav.group === SETTINGS_CENTER_ID ? (
-              <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-4">
-                <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} actions={onOpenControlPlane && <Button variant="outline" size="sm" onClick={onOpenControlPlane}>{t("settings6.centerOpenOps")}</Button>} />
-                <CenterMeshCard transport={client} onToast={onToast} />
-                <div className={SETTINGS_CARD_CLS}><SettingsRow title={t("settings6.centerChannelsTitle")} control={<Button variant="outline" size="sm" onClick={() => setNav((p) => ({ ...p, group: SETTINGS_MODELS_ID }))}><span>{t("settings6.groupModels")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>
-              </div>
-            ) : nav.group === SETTINGS_REMOTE_ID ? <div className="mx-auto max-w-3xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div> : (
-              <div data-testid="settings-system-panel" className="mx-auto max-w-3xl space-y-5">
-                <SettingsSectionHeader title={t("settings6.groupSystem")} actions={<SegmentedControl<SystemSubTab> size="sm" value={nav.systemSub} onValueChange={(systemSub) => setNav((p) => ({ ...p, systemSub }))} options={[{ value: "doctor", label: t("settings6.subDoctor") }, { value: "host", label: getHostLifecycleCopy(activeLocale).subTabLabel }, { value: "network", label: t("settings6.subNetwork") }, { value: "about", label: t("settings6.subAbout") }, ...(usagePanel ? [{ value: "usage" as const, label: t("settings6.subUsage") }] : [])]} />} />
-                {onOpenControlPlane && <div className={SETTINGS_CARD_CLS}><SettingsRow icon={<ShieldCheck className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.controlPlaneTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-control-plane" onClick={onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>}
-                {nav.systemSub === "doctor" && <SettingsDoctorPanel activeLocale={activeLocale} doctorReport={doctor.report} doctorLoading={doctor.loading} doctorExporting={doctor.exporting} doctorExportResult={doctor.exportResult} doctorError={doctor.error} onRunChecks={() => void runDoctorChecks()} onExportDoctor={() => void handleExportDoctor()} />}
-                {nav.systemSub === "host" && <HostLifecyclePanel client={client} connected={connected} authMismatch={authMismatch} onRecoverTokenHandshake={onRecoverTokenHandshake} activeLocale={activeLocale} onToast={onToast} />}
-                {nav.systemSub === "network" && <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />}
-                {nav.systemSub === "about" && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} client={client} onReconnectDaemon={onReconnectDaemon} onToast={onToast} />}
-                {nav.systemSub === "usage" && usagePanel && (
-                  <div className="-mx-6 sm:-mx-10">
-                    <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-                      {usagePanel}
-                    </Suspense>
-                  </div>
-                )}
-              </div>
-            )}
+          ) : nav.section === SETTINGS_MEMORY_ID ? (
+            <div className="-mx-6 -mt-1 sm:-mx-10"><MemoryView client={client} connected={connected} workspaceName={workspaceName} activeSessionId={activeSessionId} onToast={(m) => onToast?.(m)} /></div>
+          ) : nav.section === SETTINGS_CENTER_ID ? (
+            <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-5">
+              <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} actions={onOpenControlPlane && <Button variant="outline" size="sm" onClick={onOpenControlPlane}>{t("settings6.centerOpenOps")}</Button>} />
+              <CenterMeshCard transport={client} onToast={onToast} />
+              <div className={SETTINGS_CARD_CLS}><SettingsRow title={t("settings6.centerChannelsTitle")} control={<Button variant="outline" size="sm" onClick={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))}><span>{t("settings6.groupModels")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>
+            </div>
+          ) : nav.section === SETTINGS_REMOTE_ID ? (
+            <div className="mx-auto max-w-3xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div>
+          ) : isSystemSettingsSection(nav.section) ? (
+            <div data-testid="settings-system-panel" className="mx-auto max-w-3xl space-y-5">
+              {nav.section === SETTINGS_DOCTOR_ID && (
+                <>
+                  <SettingsDoctorPanel activeLocale={activeLocale} doctorReport={doctor.report} doctorLoading={doctor.loading} doctorExporting={doctor.exporting} doctorExportResult={doctor.exportResult} doctorError={doctor.error} onRunChecks={() => void runDoctorChecks()} onExportDoctor={() => void handleExportDoctor()} />
+                  {onOpenControlPlane && <div className={SETTINGS_CARD_CLS}><SettingsRow icon={<ShieldCheck className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.controlPlaneTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-control-plane" onClick={onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>}
+                </>
+              )}
+              {nav.section === SETTINGS_HOST_ID && <HostLifecyclePanel client={client} connected={connected} authMismatch={authMismatch} onRecoverTokenHandshake={onRecoverTokenHandshake} activeLocale={activeLocale} onToast={onToast} />}
+              {nav.section === SETTINGS_NETWORK_ID && <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />}
+              {nav.section === SETTINGS_ABOUT_ID && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} client={client} onReconnectDaemon={onReconnectDaemon} onToast={onToast} />}
+              {nav.section === SETTINGS_USAGE_ID && usagePanel && (
+                <div className="-mx-6 sm:-mx-10">
+                  <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                    {usagePanel}
+                  </Suspense>
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
