@@ -1,4 +1,6 @@
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, Globe, Loader2 } from "lucide-react"
+import {
+  AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileCode2, FileText, Globe, Loader2,
+} from "lucide-react"
 import { type MouseEvent, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -10,11 +12,13 @@ import {
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
 import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
-import { Badge } from "@/components/ui/badge"
 import { normalizeDeliverableItem } from "@/lib/deliverableHonesty"
 import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn, formatFileSize } from "@/lib/utils"
 import type { DeliverableItem, DocumentPreviewPayload, FileReadResult } from "@/types"
+
+const HEADER_ACTION_BTN = "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+const HEADER_ICON_BTN = "inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 export interface RightDockDeliverablesTabProps {
   client: DesktopDaemonClient
@@ -155,8 +159,8 @@ export function RightDockDeliverablesTab({
       return (
         <div className="space-y-2">
           {sheets.length > 1 && (
-            <div className="flex gap-1 overflow-x-auto">
-              {sheets.map((s, si) => <button key={s.name} type="button" onClick={() => setSheetIdx(si)} className={cn("cursor-pointer rounded-md px-2 py-0.5 text-[13px]", si === safe ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{s.name}</button>)}
+            <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {sheets.map((s, si) => <button key={s.name} type="button" onClick={() => setSheetIdx(si)} className={cn("shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs", si === safe ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-300" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]")}>{s.name}</button>)}
             </div>
           )}
           <div className="max-h-[500px] overflow-auto rounded-lg border border-[var(--ai4j-border-default)]"><SimpleTable rows={sheets[safe].rows} sticky nowrap /></div>
@@ -208,88 +212,185 @@ export function RightDockDeliverablesTab({
   const selDl = selView?.isLocalOnly && selView?.path ? client.resolveRawFileUrl(selView.path, true) : null
   const selSize = sel ? formatFileSize(sel.sizeBytes) : ""
   const selIsHtml = Boolean(selView?.path && (/\.(html?|xhtml)$/i.test(selView.path) || docPreview?.kind === "html" || selMeta?.kind === "html"))
+  const selGapCount = selView?.uncoveredItems.length ?? 0
+  const selSummaryLabel = selView
+    ? selView.verificationSummary && selGapCount > 0
+      ? `${t("rightDock.deliverables.detailsVerified")} · ${t("rightDock.deliverables.detailsGaps", { count: selGapCount })}`
+      : selView.verificationSummary
+        ? t("rightDock.deliverables.detailsVerified")
+        : selGapCount > 0
+          ? t("rightDock.deliverables.detailsGaps", { count: selGapCount })
+          : t("rightDock.deliverables.detailsSource")
+    : ""
 
   return (
-    <div className="flex h-full flex-col">
-      {deliverables.length > 0 && (
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-2.5 py-1.5 text-[13px]">
+    <div className="flex h-full min-h-0 flex-col">
+      {deliverables.length > 1 && (
+        <div
+          role="tablist"
+          data-testid="right-dock-deliverable-switcher"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] px-3 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {deliverables.map((d) => {
             const dv = normalizeDeliverableItem(d)
+            const active = sel?.id === d.id
             return (
-              <button key={d.id} type="button" onClick={() => onSelectDeliverable(d)} className={cn("inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 transition-colors", sel?.id === d.id ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]" : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
-                <span>{d.kind === "plan" ? t("rightDock.deliverables.planPrefix") : ""}{d.title}</span>
-                {dv.submissionVersion && <span className="font-mono opacity-80">{dv.submissionVersion}</span>}
+              <button
+                key={d.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                title={d.title}
+                onClick={() => onSelectDeliverable(d)}
+                className={cn(
+                  "inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs transition-colors",
+                  active
+                    ? "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent-text)]"
+                    : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+                )}
+              >
+                <span className="max-w-[160px] truncate">{d.kind === "plan" ? t("rightDock.deliverables.planPrefix") : ""}{d.title}</span>
+                {dv.submissionVersion && <span className="font-mono tabular-nums opacity-75">{dv.submissionVersion}</span>}
               </button>
             )
           })}
         </div>
       )}
-      <div className="flex-1 overflow-y-auto p-3 text-[13px]">
-        {sel && selMeta && selView ? (
-          <div className="flex flex-col gap-3" data-testid="deliverables-detail-pane" data-availability-scope={selView.availabilityScope}>
-            <div className="flex flex-col gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
-              <div className="min-w-0">
-                <div className="flex items-start gap-1.5">
-                  <span className={cn("mt-0.5 shrink-0 rounded border px-1.5 py-0 text-xs font-semibold leading-4", selMeta.accentClass)}>{selMeta.badge}</span>
-                  <span className="min-w-0 flex-1 break-words text-[14px] font-semibold leading-snug text-[var(--ai4j-text-primary)]">{selView.title}</span>
-                </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
-                  {selView.submissionVersion && <Badge variant="outline" data-testid="deliverable-version-badge" className="font-mono">{selView.submissionVersion}</Badge>}
-                  {selSize && <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</span>}
-                  <DeliverableScopeBadge scope={selView.availabilityScope} />
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+      {sel && selMeta && selView ? (
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="deliverables-detail-pane" data-availability-scope={selView.availabilityScope}>
+          <div
+            data-testid="right-dock-deliverable-header"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className={cn("shrink-0 rounded border px-1.5 py-0.5 text-xs font-semibold leading-none", selMeta.accentClass)}>
+                {selMeta.badge}
+              </span>
+              <span title={selView.title} className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+                {selView.title}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {selIsHtml && selView.path && (
                 <button
                   type="button"
-                  data-testid="deliverable-copy-btn"
-                  onClick={() => handleCopyDeliverable(sel)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+                  onClick={() => onOpenInLivePreview(selView.path!)}
+                  title={t("rightDock.deliverables.openInPreview")}
+                  aria-label={t("rightDock.deliverables.openInPreview")}
+                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85"
                 >
-                  {copiedId === sel.id ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                  <span>{t(copiedId === sel.id ? "turnActions.copied" : "turnActions.copy")}</span>
+                  <Globe className="h-3.5 w-3.5" />
                 </button>
-                {selView.isShareableUrl && selView.accessibleLocation && (
-                  <a href={selView.accessibleLocation} target="_blank" rel="noopener noreferrer" data-testid="deliverable-header-remote-link" className="inline-flex items-center gap-1 rounded border border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85">
-                    <ExternalLink className="h-3 w-3" /><span>{t("rightDock.deliverables.openPublishedLink")}</span>
-                  </a>
-                )}
-                {selIsHtml && selView.path && <LivePreviewBtn label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(selView.path!)} />}
-                {selDl && (
-                  <button type="button" onClick={onDownload(selDl, selView.path || selView.title)} className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
-                    <Download className="h-3 w-3" /><span>{t("rightDock.deliverables.download")}</span>
-                  </button>
-                )}
-                {selView.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
-                  <button type="button" onClick={() => onOpenFile(selView.path!)} className="cursor-pointer rounded border border-[var(--ai4j-border-default)] px-2 py-0.5 text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">{t("dock.viewCode")}</button>
-                )}
-              </div>
-              <DeliverableHonestMetadata view={selView} onToast={onToast} />
+              )}
+              {selView.isShareableUrl && selView.accessibleLocation && (
+                <a
+                  href={selView.accessibleLocation}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="deliverable-header-remote-link"
+                  title={t("rightDock.deliverables.openPublishedLink")}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-[var(--ai4j-accent-soft)] px-2 text-xs font-medium text-[var(--ai4j-accent-text)] transition-opacity hover:opacity-85"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>{t("rightDock.deliverables.openRemoteShort")}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                data-testid="deliverable-copy-btn"
+                onClick={() => handleCopyDeliverable(sel)}
+                title={t(copiedId === sel.id ? "turnActions.copied" : "turnActions.copy")}
+                className={HEADER_ACTION_BTN}
+              >
+                {copiedId === sel.id ? <Check className="h-3.5 w-3.5 text-[var(--ai4j-success)]" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{t(copiedId === sel.id ? "turnActions.copied" : "turnActions.copy")}</span>
+              </button>
+              {selView.path && !["pdf", "ppt", "doc", "sheet", "image"].includes(selMeta.kind) && (
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(selView.path!)}
+                  title={t("dock.viewCode")}
+                  className={HEADER_ACTION_BTN}
+                >
+                  <FileCode2 className="h-3.5 w-3.5" />
+                  <span>{t("dock.viewCode")}</span>
+                </button>
+              )}
+              {selDl && (
+                <button
+                  type="button"
+                  onClick={onDownload(selDl, selView.path || selView.title)}
+                  title={t("rightDock.deliverables.download")}
+                  aria-label={t("rightDock.deliverables.download")}
+                  className={HEADER_ICON_BTN}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            {renderPreview(sel, selMeta, selRaw, selDl)}
           </div>
-        ) : previewFile ? (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-1.5">
-              <span className="truncate font-mono font-medium text-[var(--ai4j-text-primary)]">{previewFile.path}</span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {/\.(html?|xhtml)$/i.test(previewFile.path) && <LivePreviewBtn compact label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(previewFile.path)} />}
-                <span className="text-[var(--ai4j-text-dim)]">{(previewFile.size / 1024).toFixed(1)} KB</span>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <details
+              key={selView.id}
+              data-testid="right-dock-deliverable-details"
+              className="group/details border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/40 px-3 py-1.5"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-[var(--ai4j-radius-sm)] py-0.5 text-xs text-[var(--ai4j-text-muted)] transition-colors hover:text-[var(--ai4j-text-primary)] [&::-webkit-details-marker]:hidden">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {selGapCount > 0 ? (
+                    <AlertTriangle className="h-3 w-3 shrink-0 text-[var(--ai4j-warning)]" />
+                  ) : selView.verificationSummary ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--ai4j-success)]" />
+                  ) : null}
+                  <span className="truncate">{selSummaryLabel}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {selView.submissionVersion && (
+                    <span data-testid="deliverable-version-badge" className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">
+                      {selView.submissionVersion}
+                    </span>
+                  )}
+                  {selSize && (
+                    <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{selSize}</span>
+                  )}
+                  <DeliverableScopeBadge scope={selView.availabilityScope} compact />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150 group-open/details:rotate-90" />
+                </span>
+              </summary>
+              <div className="mt-2 pb-1">
+                <DeliverableHonestMetadata view={selView} compact onToast={onToast} />
               </div>
+            </details>
+            <div className="p-3 text-[13px]">
+              {renderPreview(sel, selMeta, selRaw, selDl)}
             </div>
-            {/\.(mmd|mermaid)$/i.test(previewFile.path) ? (
-              <MermaidDiagramBlock source={previewFile.content} title={previewFile.path.split(/[\\/]/).pop() || previewFile.path} />
-            ) : (
-              <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)]"><PierreCodeSurface code={previewFile.content} fileName={previewFile.path} showLineNumbers /></div>
-            )}
           </div>
-        ) : (
-          <div className="flex h-40 flex-col items-center justify-center text-center text-[var(--ai4j-text-dim)]">
-            <FileText className="mb-2 h-5 w-5 opacity-50" />
-            <div>{t("rightDock.deliverables.emptyTitle")}</div>
-          </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 text-[13px]">
+          {previewFile ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-1.5">
+                <span className="truncate font-mono font-medium text-[var(--ai4j-text-primary)]">{previewFile.path}</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {/\.(html?|xhtml)$/i.test(previewFile.path) && <LivePreviewBtn compact label={t("rightDock.deliverables.openInPreview")} onClick={() => onOpenInLivePreview(previewFile.path)} />}
+                  <span className="text-[var(--ai4j-text-dim)]">{(previewFile.size / 1024).toFixed(1)} KB</span>
+                </div>
+              </div>
+              {/\.(mmd|mermaid)$/i.test(previewFile.path) ? (
+                <MermaidDiagramBlock source={previewFile.content} title={previewFile.path.split(/[\\/]/).pop() || previewFile.path} />
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)]"><PierreCodeSurface code={previewFile.content} fileName={previewFile.path} showLineNumbers /></div>
+              )}
+            </div>
+          ) : (
+            <div className="flex h-40 flex-col items-center justify-center text-center text-[var(--ai4j-text-dim)]">
+              <FileText className="mb-2 h-5 w-5 opacity-50" />
+              <div>{t("rightDock.deliverables.emptyTitle")}</div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -453,7 +453,7 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
       expect(centerHtml).not.toContain('data-testid="deliverable-verification-summary"')
       expect(centerHtml).not.toContain('data-testid="deliverable-uncovered-items"')
 
-      // Repo ref renders honestly in RightDockDeliverablesTab
+      // Repo ref renders honestly in RightDockDeliverablesTab with multi-deliverable switcher & collapsed details
       const dockHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
           <RightDockDeliverablesTab
@@ -467,10 +467,65 @@ describe("W06: Session-Task Recovery (T09), Honest Deliverables (T11) & Overview
           />
         </I18nextProvider>,
       )
+      expect(dockHtml).toContain('data-testid="right-dock-deliverable-switcher"')
+      expect(dockHtml).toContain("[scrollbar-width:none]")
+      expect(dockHtml).toContain("[&amp;::-webkit-scrollbar]:hidden")
+      expect(dockHtml).toContain('data-testid="right-dock-deliverable-header"')
+      expect(dockHtml).toContain('data-testid="right-dock-deliverable-details"')
+      expect(dockHtml).not.toMatch(/<details\b[^>]*\bopen(?:=|\s|>)/)
       expect(dockHtml).toContain('data-availability-scope="REPO_REF"')
       expect(dockHtml).toContain("Repo ref")
       expect(dockHtml).toContain("commit:a1b2c3d")
       expect(dockHtml).toContain("v2")
+      expect(dockHtml).toContain('data-testid="deliverable-producer"')
+
+      // Single deliverable hides redundant switcher strip, keeps compact header + collapsed details with all metadata testids intact
+      await i18n.changeLanguage("zh-CN")
+      const singleLocalDockHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <RightDockDeliverablesTab
+            client={{ resolveRawFileUrl: (p: string) => `/raw/${p}`, previewWorkspaceFile: async () => ({ kind: "text", content: "" }) } as never}
+            deliverables={[{ ...localItem, sizeBytes: 18432 }]}
+            selectedDeliverable={{ ...localItem, sizeBytes: 18432 }}
+            previewFile={null}
+            onSelectDeliverable={() => {}}
+            onOpenFile={() => {}}
+            onOpenInLivePreview={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(singleLocalDockHtml).not.toContain('data-testid="right-dock-deliverable-switcher"')
+      expect(singleLocalDockHtml).toContain('data-testid="right-dock-deliverable-header"')
+      expect(singleLocalDockHtml).toContain('data-testid="deliverable-copy-btn"')
+      expect(singleLocalDockHtml).toContain('data-testid="right-dock-deliverable-details"')
+      expect(singleLocalDockHtml).not.toMatch(/<details\b[^>]*\bopen(?:=|\s|>)/)
+      expect(singleLocalDockHtml).toContain("已验证 · 1 项待确认")
+      expect(singleLocalDockHtml).toContain("18.0 KB")
+      expect(singleLocalDockHtml).toContain("仅在本机")
+      expect(singleLocalDockHtml).toContain('data-testid="deliverable-producer"')
+      expect(singleLocalDockHtml).toContain('data-testid="deliverable-local-only-hint"')
+      expect(singleLocalDockHtml).toContain('data-testid="deliverable-verification-summary"')
+      expect(singleLocalDockHtml).toContain('data-testid="deliverable-uncovered-items"')
+
+      // Center-published deliverable exposes compact remote link in header and full remote link inside collapsed details
+      const publishedDockHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <RightDockDeliverablesTab
+            client={{ resolveRawFileUrl: (p: string) => `/raw/${p}`, previewWorkspaceFile: async () => ({ kind: "text", content: "" }) } as never}
+            deliverables={[publishedItem]}
+            selectedDeliverable={publishedItem}
+            previewFile={null}
+            onSelectDeliverable={() => {}}
+            onOpenFile={() => {}}
+            onOpenInLivePreview={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(publishedDockHtml).not.toContain('data-testid="right-dock-deliverable-switcher"')
+      expect(publishedDockHtml).toContain('data-testid="deliverable-header-remote-link"')
+      expect(publishedDockHtml).toContain('data-testid="deliverable-remote-link"')
+      expect(publishedDockHtml).toContain("已发布")
+      expect(publishedDockHtml).toContain("来源与详情")
     } finally {
       await i18n.changeLanguage(prevLang)
     }

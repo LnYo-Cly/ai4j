@@ -33,6 +33,7 @@ export const { zh: dockTrajectoryZh, en: dockTrajectoryEn } = expandDotNamespace
     "deliverables.copyLocalPath": ["复制路径", "Copy path"],
     "deliverables.copyExportPatch": ["复制导出补丁命令", "Copy patch command"],
     "deliverables.openPublishedLink": ["打开远端地址", "Open remote link"],
+    "deliverables.openRemoteShort": ["打开远端", "Remote"],
     "deliverables.copyLocation": ["复制引用", "Copy ref"],
     "deliverables.producerLabel": ["生成者", "Producer"],
     "deliverables.verificationLabel": ["验证", "Verification"],
