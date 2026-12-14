@@ -20,6 +20,41 @@ interface GraphNode {
   y: number
 }
 
+const SVG_SANS_FONT = "var(--ai4j-font-sans, var(--font-sans, system-ui, sans-serif))"
+const SVG_MONO_FONT = "var(--ai4j-font-mono, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace))"
+
+function charDisplayUnits(ch: string): number {
+  const code = ch.charCodeAt(0)
+  if (code > 0x2e7f) return 1.8
+  if (code >= 0x41 && code <= 0x5a) return 1.15
+  return 1
+}
+
+function truncateSvgLabel(raw: string, maxUnits: number): string {
+  const text = raw.trim()
+  let total = 0
+  for (const ch of text) total += charDisplayUnits(ch)
+  if (total <= maxUnits) return text
+  const budget = Math.max(1, maxUnits - 1.1)
+  let used = 0
+  let out = ""
+  for (const ch of text) {
+    const w = charDisplayUnits(ch)
+    if (used + w > budget) break
+    out += ch
+    used += w
+  }
+  return `${out.replace(/[\s\-_·]+$/, "") || text.slice(0, 1)}…`
+}
+
+function computeEdgePillWidth(label: string, maxWidth: number): number {
+  let monoCols = 0
+  for (const ch of label) {
+    monoCols += ch.charCodeAt(0) > 0x2e7f ? 2 : 1
+  }
+  return Math.max(48, Math.min(maxWidth, Math.round(monoCols * 6.2 + 16)))
+}
+
 function statusStroke(status: string): string {
   const s = status.toUpperCase()
   if (s === "DONE" || s === "COMPLETED") return "var(--ai4j-success-solid)"
@@ -76,19 +111,30 @@ export function ArchiveCausalGraph({ tasks, relations, onInspectBlocker }: Archi
       byLayer.set(l, arr)
     }
 
-    const nodeW = 168
-    const nodeH = 44
-    const colGap = 224
-    const rowGap = 68
+    const nodeW = 200
+    const nodeH = 48
+    const edgeGap = 132
+    const colGap = nodeW + edgeGap
+    const rowGap = 72
     const nodes: GraphNode[] = []
-    let maxCols = 1
-    let maxRows = 1
 
     const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b)
-    maxCols = Math.max(1, sortedLayers.length)
+    const maxCols = Math.max(1, sortedLayers.length)
+    let maxRows = 1
+    for (const layerKey of sortedLayers) {
+      maxRows = Math.max(maxRows, (byLayer.get(layerKey) ?? []).length)
+    }
+
+    const contentW = (maxCols - 1) * colGap + nodeW
+    const width = Math.max(640, contentW + 48)
+    const offsetX = Math.round((width - contentW) / 2)
+    const contentH = (maxRows - 1) * rowGap + nodeH
+    const height = Math.max(120, contentH + 56)
+
     for (let colIdx = 0; colIdx < sortedLayers.length; colIdx++) {
       const layerIds = byLayer.get(sortedLayers[colIdx]) ?? []
-      maxRows = Math.max(maxRows, layerIds.length)
+      const colH = (Math.max(1, layerIds.length) - 1) * rowGap + nodeH
+      const colOffsetY = Math.round((height - colH) / 2)
       for (let rowIdx = 0; rowIdx < layerIds.length; rowIdx++) {
         const id = layerIds[rowIdx]
         const tk = taskById.get(id)
@@ -97,16 +143,14 @@ export function ArchiveCausalGraph({ tasks, relations, onInspectBlocker }: Archi
           label: tk?.title || id,
           status: tk?.status || "NODE",
           layer: colIdx,
-          x: 24 + colIdx * colGap,
-          y: 28 + rowIdx * rowGap,
+          x: offsetX + colIdx * colGap,
+          y: colOffsetY + rowIdx * rowGap,
         })
       }
     }
 
     const nodeMap = new Map(nodes.map((n) => [n.id, n]))
-    const width = Math.max(460, 48 + (maxCols - 1) * colGap + nodeW)
-    const height = Math.max(150, 56 + (maxRows - 1) * rowGap + nodeH)
-    return { nodes, nodeMap, nodeW, nodeH, width, height }
+    return { nodes, nodeMap, nodeW, nodeH, edgeGap, width, height }
   }, [relations, tasks])
 
   if (layout.nodes.length === 0) {
@@ -119,55 +163,97 @@ export function ArchiveCausalGraph({ tasks, relations, onInspectBlocker }: Archi
 
   const selected = layout.nodes.find((n) => n.id === selectedNodeId) ?? layout.nodes[0]
   const selectedEdges = relations.filter((r) => r.fromId === selected?.id || r.toId === selected?.id)
+  const renderedEdges = relations
+    .map((rel, idx) => {
+      const from = layout.nodeMap.get(rel.fromId)
+      const to = layout.nodeMap.get(rel.toId)
+      if (!from || !to) return null
+      const x1 = from.x + layout.nodeW
+      const y1 = from.y + layout.nodeH / 2
+      const x2 = to.x - 1
+      const y2 = to.y + layout.nodeH / 2
+      const midX = Math.round((x1 + x2) / 2)
+      const midY = Math.round((y1 + y2) / 2)
+      const highlighted = Boolean(selected && (selected.id === rel.fromId || selected.id === rel.toId))
+      return {
+        key: rel.relationId || `${rel.fromId}-${rel.toId}-${idx}`,
+        type: rel.type,
+        x1,
+        y1,
+        x2,
+        y2,
+        midX,
+        midY,
+        highlighted,
+      }
+    })
+    .filter((edge): edge is NonNullable<typeof edge> => edge !== null)
 
   return (
     <div data-testid="archive-causal-graph" className="space-y-3">
-      <div className="overflow-x-auto rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-2">
+      <div className="overflow-x-auto rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3">
         <svg
           data-testid="archive-causal-svg"
           viewBox={`0 0 ${layout.width} ${layout.height}`}
-          className="h-auto w-full min-w-[440px]"
+          className="mx-auto block h-auto w-full max-w-[680px]"
+          style={layout.width > 680 ? { maxWidth: `${layout.width}px` } : undefined}
+          fontFamily={SVG_SANS_FONT}
           role="img"
           aria-label={t("panes.archiveRelations")}
         >
           <defs>
-            <marker id="ai4j-causal-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <marker id="ai4j-causal-arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
               <polygon points="0 0, 8 3, 0 6" fill="var(--ai4j-text-dim)" />
+            </marker>
+            <marker id="ai4j-causal-arrow-active" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+              <polygon points="0 0, 8 3, 0 6" fill="var(--ai4j-accent)" />
             </marker>
           </defs>
 
-          {relations.map((rel, idx) => {
-            const from = layout.nodeMap.get(rel.fromId)
-            const to = layout.nodeMap.get(rel.toId)
-            if (!from || !to) return null
-            const x1 = from.x + layout.nodeW
-            const y1 = from.y + layout.nodeH / 2
-            const x2 = to.x
-            const y2 = to.y + layout.nodeH / 2
-            const midX = Math.round((x1 + x2) / 2)
-            const midY = Math.round((y1 + y2) / 2)
-            const highlighted = selected && (selected.id === rel.fromId || selected.id === rel.toId)
+          {renderedEdges.map((edge) => (
+            <path
+              key={`path-${edge.key}`}
+              d={`M ${edge.x1} ${edge.y1} C ${edge.midX} ${edge.y1}, ${edge.midX} ${edge.y2}, ${edge.x2} ${edge.y2}`}
+              fill="none"
+              stroke={edge.highlighted ? "var(--ai4j-accent)" : "var(--ai4j-border-strong)"}
+              strokeWidth={edge.highlighted ? 1.75 : 1.25}
+              markerEnd={edge.highlighted ? "url(#ai4j-causal-arrow-active)" : "url(#ai4j-causal-arrow)"}
+            />
+          ))}
+
+          {renderedEdges.map((edge) => {
+            if (!edge.type) return null
+            const labelText = truncateSvgLabel(edge.type, 16)
+            const pillW = computeEdgePillWidth(labelText, layout.edgeGap - 16)
+            const pillH = 18
+            const isHorizontal = Math.abs(edge.y1 - edge.y2) < 1
+            const labelCy = isHorizontal ? edge.midY - 16 : edge.midY
             return (
-              <g key={rel.relationId || `${rel.fromId}-${rel.toId}-${idx}`}>
-                <path
-                  d={`M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`}
-                  fill="none"
-                  stroke={highlighted ? "var(--ai4j-accent)" : "var(--ai4j-border-strong)"}
-                  strokeWidth={highlighted ? 1.8 : 1.2}
-                  markerEnd="url(#ai4j-causal-arrow)"
+              <g key={`label-${edge.key}`} data-testid={`causal-edge-label-${edge.key}`}>
+                <rect
+                  x={edge.midX - pillW / 2}
+                  y={labelCy - pillH / 2}
+                  width={pillW}
+                  height={pillH}
+                  rx={9}
+                  fill={edge.highlighted ? "var(--ai4j-accent-soft)" : "var(--ai4j-surface-2)"}
+                  stroke={edge.highlighted ? "var(--ai4j-accent-border)" : "var(--ai4j-border-default)"}
+                  strokeWidth={1}
                 />
-                {rel.type && (
-                  <text
-                    x={midX}
-                    y={midY - 4}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fontFamily="monospace"
-                    fill="var(--ai4j-text-dim)"
-                  >
-                    {rel.type}
-                  </text>
-                )}
+                <text
+                  x={edge.midX}
+                  y={labelCy}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={9.5}
+                  fontWeight={500}
+                  letterSpacing="0.02em"
+                  className="font-mono"
+                  fontFamily={SVG_MONO_FONT}
+                  fill={edge.highlighted ? "var(--ai4j-accent-text)" : "var(--ai4j-text-muted)"}
+                >
+                  {labelText}
+                </text>
               </g>
             )
           })}
@@ -181,34 +267,37 @@ export function ArchiveCausalGraph({ tasks, relations, onInspectBlocker }: Archi
                 onClick={() => setSelectedNodeId(node.id)}
                 className="cursor-pointer"
               >
+                <title>{node.label}</title>
                 <rect
                   x={node.x}
                   y={node.y}
                   width={layout.nodeW}
                   height={layout.nodeH}
-                  rx={10}
+                  rx={12}
                   fill={isSel ? "var(--ai4j-accent-soft)" : "var(--ai4j-surface-1)"}
                   stroke={isSel ? "var(--ai4j-accent)" : "var(--ai4j-border-default)"}
                   strokeWidth={isSel ? 1.5 : 1}
                 />
-                <circle cx={node.x + 14} cy={node.y + layout.nodeH / 2} r={4} fill={statusStroke(node.status)} />
+                <circle cx={node.x + 16} cy={node.y + layout.nodeH / 2} r={4} fill={statusStroke(node.status)} />
                 <text
-                  x={node.x + 26}
-                  y={node.y + 19}
-                  fontSize={11.5}
+                  x={node.x + 28}
+                  y={node.y + 20}
+                  fontSize={12}
                   fontWeight={600}
+                  fontFamily={SVG_SANS_FONT}
                   fill="var(--ai4j-text-primary)"
                 >
-                  {node.label.slice(0, 18)}
+                  {truncateSvgLabel(node.label, 20)}
                 </text>
                 <text
-                  x={node.x + 26}
-                  y={node.y + 34}
-                  fontSize={10}
-                  fontFamily="monospace"
+                  x={node.x + 28}
+                  y={node.y + 36}
+                  fontSize={10.5}
+                  className="font-mono"
+                  fontFamily={SVG_MONO_FONT}
                   fill="var(--ai4j-text-muted)"
                 >
-                  {node.status}
+                  {truncateSvgLabel(node.status, 22)}
                 </text>
               </g>
             )

@@ -578,16 +578,20 @@ describe("Wave 3-B Track J: Native HA Client & ADE Final Panes", () => {
         <ArchiveCausalGraph
           tasks={[
             { taskId: "t1", title: "Schema migration", status: "DONE" },
-            { taskId: "t2", title: "HTTP routes", status: "ACTIVE" },
+            { taskId: "t2", title: "HTTP routes for causal relation graph explorer", status: "ACTIVE" },
           ]}
           relations={[{ relationId: "r1", type: "BLOCKS", fromKind: "task", fromId: "t1", toKind: "task", toId: "t2" }]}
         />
       </I18nextProvider>,
     )
     expect(graphHtml).toContain('data-testid="archive-causal-svg"')
+    expect(graphHtml).toContain("max-w-[680px]")
     expect(graphHtml).toContain('data-testid="causal-node-t1"')
     expect(graphHtml).toContain('data-testid="causal-node-t2"')
+    expect(graphHtml).toContain('data-testid="causal-edge-label-r1"')
     expect(graphHtml).toContain("BLOCKS")
+    expect(graphHtml).toContain("…")
+    expect(graphHtml).not.toContain('font-family="monospace"')
 
     const ledgerCtx = {
       client: {} as never,
