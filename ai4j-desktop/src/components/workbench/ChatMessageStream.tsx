@@ -234,10 +234,11 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="hidden md:block"><ConversationMinimap turnPairs={p.minimapTurnPairs} activeTurnId={p.activeMinimapTurnId} compactBoundaries={p.minimapCompactBoundaries} onJumpToTurn={handleMinimapJump} /></div>
+      <div className="ai4j-overview-minimap-slot hidden md:block"><ConversationMinimap turnPairs={p.minimapTurnPairs} activeTurnId={p.activeMinimapTurnId} compactBoundaries={p.minimapCompactBoundaries} onJumpToTurn={handleMinimapJump} /></div>
       <SelectionQuoteToolbar containerRef={p.chatScrollRef} onQuote={p.onQuoteSelection} onSideQuestion={p.onOpenSideQuestion} />
       <div ref={p.chatScrollRef} data-testid="chat-message-scroll" data-virtualized={virtualWindow.virtualized ? "true" : "false"} data-mounted-turns={renderedTurns.length} data-total-turns={turns.length} data-virtual-total-height={virtualWindow.totalEstimatedHeightPx} onWheel={scrollHandlers.onWheel} onTouchStart={scrollHandlers.onTouchStart} onTouchMove={scrollHandlers.onTouchMove} onTouchEnd={scrollHandlers.onTouchEnd} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6", scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined)}>
-        <div ref={contentRef} style={{ maxWidth: `${p.readingMaxWidthPx}px` }} className="mx-auto min-w-0">
+        <div className="ai4j-overview-shift min-w-0">
+          <div ref={contentRef} style={{ maxWidth: `${p.readingMaxWidthPx}px` }} className="mx-auto min-w-0">
           {p.loadingOlderHistory && <div className="flex items-center justify-center gap-2 py-2 text-[13px] text-[var(--ai4j-text-dim)]"><RefreshCw className="h-3.5 w-3.5 animate-spin" /><span>{t("chatModern.loadingOlderHistory")}</span></div>}
           {virtualWindow.virtualized && virtualWindow.topSpacerPx > 0 && <div aria-hidden="true" data-virtual-spacer="top" style={{ height: `${virtualWindow.topSpacerPx}px` }} />}
           {renderedTurns.map((turn, rIdx) => {
@@ -319,13 +320,14 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
             </div>
           )}
           <div ref={p.chatBottomRef} />
+          </div>
         </div>
       </div>
       {p.showScrollDown && (
         <button type="button" onClick={() => {
           pinToBottom({ smooth: true })
           p.onShowScrollDownChange(false)
-        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="ai4j-reveal-up ai4j-interactive absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
+        }} title={t("chatModern.scrollToBottom")} aria-label={t("chatModern.scrollToBottom")} className="ai4j-reveal-up ai4j-interactive ai4j-overview-center-shift absolute bottom-4 z-20 flex h-8 w-8 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
           {busy && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-surface-0)]" />}
           <ArrowDown className="h-3.5 w-3.5" />
         </button>

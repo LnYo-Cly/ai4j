@@ -21,7 +21,8 @@ import type { NavPage, QuotedSnippet, RightDockTab, SettingsSnapshot } from "@/t
 type SetState<T> = Dispatch<SetStateAction<T>>
 export interface UseShellChromeParams {
   client: DesktopDaemonClient, t: TFunction, connected: boolean, busy: boolean, sidebarOpen: boolean
-  rightDockOpen?: boolean, onRestoreTriggerFocus?: () => void
+  rightDockOpen?: boolean, overviewOpen?: boolean, onToggleOverview?: () => void, onCloseOverview?: () => void
+  onRestoreTriggerFocus?: () => void
   settings: SettingsSnapshot | null, setSettings: SetState<SettingsSnapshot | null>
   commandPaletteOpen: boolean, setCommandPaletteOpen: SetState<boolean>
   shortcutsModalOpen: boolean, setShortcutsModalOpen: SetState<boolean>, hasBlockingModalOpen: boolean
@@ -166,6 +167,9 @@ export function useShellChrome(p: UseShellChromeParams) {
       e.preventDefault()
       fn()
     }
+    if (mod && e.altKey && !e.shiftKey && (e.code === "KeyO" || key === "o")) {
+      if (cur.onToggleOverview) return run(() => cur.onToggleOverview?.())
+    }
     if (mod && !e.altKey) {
       if (key === "k" || e.key === "/") return run(() => {
         cur.setShortcutsModalOpen(key === "k" ? false : (v) => !v)
@@ -208,6 +212,7 @@ export function useShellChrome(p: UseShellChromeParams) {
         if (sidePanelWideRef.current) return run(() => setSidePanelWide(false))
         return run(() => cur.setRightDockOpen(false))
       }
+      if (cur.overviewOpen && cur.onCloseOverview) return run(() => cur.onCloseOverview?.())
       if (!cur.busy) return
       const now = Date.now()
       if (now - lastEscAtRef.current < 1200) {

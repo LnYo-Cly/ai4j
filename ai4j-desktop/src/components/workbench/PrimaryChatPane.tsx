@@ -131,23 +131,25 @@ export const PrimaryChatPane = React.memo(function PrimaryChatPane(p: PrimaryCha
               />
             </Suspense>
             <div className="shrink-0 px-2.5 pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3.5">
-              <div style={{ maxWidth: `${p.readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
-                {(session.queuedPrompts.length > 0 || p.activeApproval || p.activeQuestion || a2ui.activeBlockingSurface || session.canRedo) && (
-                  <Suspense fallback={null}>
-                    <ComposerInteractionCards
-                      queuedPrompts={session.queuedPrompts} queuedTrayExpanded={composer.queuedTrayExpanded} onToggleQueuedTray={() => composer.setQueuedTrayExpanded((v) => !v)}
-                      onSteerQueued={(item) => void composer.handleSteerQueuedPrompt(item)} onEditQueued={(item) => void composer.handleEditQueuedPrompt(item)}
-                      onRemoveQueued={(item) => void composer.handleRemoveQueuedPrompt(item)} activeApproval={p.activeApproval} approvalsCount={session.approvals.length}
-                      isMobileViewport={p.isMobile} hasPairedDeviceToken={daemon.hasPairedDeviceToken} pendingHighRiskApproval={p.pendingHighRiskApproval}
-                      onSetPendingHighRisk={p.onSetPendingHighRisk} onApprove={(id, decision) => void client.approve(id, decision)} activeQuestion={p.activeQuestion}
-                      questionDraft={p.questionDraft} onChangeQuestionDraft={p.onChangeQuestionDraft} onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
-                      activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath}
-                      onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
-                      canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} onRedo={() => void actions.handleRedo()}
-                    />
-                  </Suspense>
-                )}
-                {p.composerCardElement}
+              <div className="ai4j-overview-shift">
+                <div style={{ maxWidth: `${p.readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
+                  {(session.queuedPrompts.length > 0 || p.activeApproval || p.activeQuestion || a2ui.activeBlockingSurface || session.canRedo) && (
+                    <Suspense fallback={null}>
+                      <ComposerInteractionCards
+                        queuedPrompts={session.queuedPrompts} queuedTrayExpanded={composer.queuedTrayExpanded} onToggleQueuedTray={() => composer.setQueuedTrayExpanded((v) => !v)}
+                        onSteerQueued={(item) => void composer.handleSteerQueuedPrompt(item)} onEditQueued={(item) => void composer.handleEditQueuedPrompt(item)}
+                        onRemoveQueued={(item) => void composer.handleRemoveQueuedPrompt(item)} activeApproval={p.activeApproval} approvalsCount={session.approvals.length}
+                        isMobileViewport={p.isMobile} hasPairedDeviceToken={daemon.hasPairedDeviceToken} pendingHighRiskApproval={p.pendingHighRiskApproval}
+                        onSetPendingHighRisk={p.onSetPendingHighRisk} onApprove={(id, decision) => void client.approve(id, decision)} activeQuestion={p.activeQuestion}
+                        questionDraft={p.questionDraft} onChangeQuestionDraft={p.onChangeQuestionDraft} onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
+                        activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath}
+                        onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
+                        canRedo={session.canRedo} redoing={actions.redoing} busy={session.busy} onRedo={() => void actions.handleRedo()}
+                      />
+                    </Suspense>
+                  )}
+                  {p.composerCardElement}
+                </div>
               </div>
             </div>
           </>

@@ -17,6 +17,7 @@ import { AppModalsHost, type AppModalsState, type LightboxImageTarget } from "@/
 import { AppSecondaryViews } from "@/components/workbench/AppSecondaryViews"
 import { DaemonAuthMismatchBanner } from "@/components/workbench/DaemonAuthMismatchBanner"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
+import { buildOverviewStageStyle, FloatingOverviewHost, resolveOverviewInlineMode, useOverviewPanelControls } from "@/components/workbench/FloatingOverviewHost"
 import { PrimaryChatPane } from "@/components/workbench/PrimaryChatPane"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
 import { MobileSidebarDrawer } from "@/components/workbench/MobileWorkbenchOverlays"
@@ -245,8 +246,9 @@ export default function App() {
     onShowSecretEntry: () => iceberg.setShowSecretEntryCard(true),
   }
 
+  const overviewCtrl = useOverviewPanelControls({ overviewOpen: modals.overview, setModals, setNavPage, rightDockOpen, setRightDockOpen })
   const chrome = useShellChrome({
-    client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, rightDockOpen, onRestoreTriggerFocus: restoreTriggerFocus, settings: session.settings, setSettings: session.set.setSettings,
+    client, t, connected: daemon.connected, busy: session.busy, sidebarOpen, rightDockOpen, overviewOpen: modals.overview, onToggleOverview: overviewCtrl.toggleOverview, onCloseOverview: overviewCtrl.closeOverview, onRestoreTriggerFocus: restoreTriggerFocus, settings: session.settings, setSettings: session.set.setSettings,
     commandPaletteOpen: modals.palette, setCommandPaletteOpen, shortcutsModalOpen: modals.shortcuts, setShortcutsModalOpen,
     hasBlockingModalOpen: Boolean(settingsModalOpen || modals.createWs || modals.teamDisable || actions.rewindDialogTarget || actions.forkDialogTarget || lightboxImage),
     setNavPage, setRightDockOpen, setRightDockTab, setSideQuestionQuote: conv.setSideQuestionQuote, setSideQuestionFocusSignal: conv.setSideQuestionFocusSignal,
@@ -374,6 +376,8 @@ export default function App() {
     onRefreshHarnessOverview: daemon.refreshHarnessOverview, onRefreshGlobalInbox: iceberg.refreshGlobalInbox, onRefreshDatasets: knowledge.refreshDatasets,
   })
   const isChatStage = navPage === "workbench" && !activePrimaryPane
+  const overviewInline = resolveOverviewInlineMode({ isChatStage, workbenchTab, centerNetWidth: chrome.centerNetWidth, isMobile, rightDockOpen, hasSplitPane: Boolean(splitPaneKind) })
+  const overviewDesktopOpen = !isMobile && isChatStage && modals.overview && !rightDockOpen
   const sidePanelModalActive = isChatStage && rightDockOpen && chrome.isSidePanelModal && !settingsModalOpen
   const needsYouCount = overviewPendingItems.length + iceberg.syncConflicts.filter((c) => !overviewPendingItems.some((i) => i.id === c.id)).length + session.approvals.length + session.questions.length
 
@@ -418,6 +422,19 @@ export default function App() {
       onPreviewDeliverable={handlePreviewDeliverable} resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
     />
   ), [a2ui, a2uiTurnCallbacks, actions, activeApproval, activeQuestion, activeWsObj?.branch, chatProcessMode, client, composer, composerCardElement, conv, daemon, fileTabs, gitChangedFilesCount, handleContinueErrorTurn, handleOpenHarnessBrief, handleOpenKnowledgeCitation, handlePreviewDeliverable, handleRegenerateTurn, handleReviewChanges, iceberg, isEmptyLanding, isMac, isMobile, knowledge, landingBranchSlot, openCreateWorkspaceModal, openDock, pendingHighRiskApproval, persistence, questionDraft, readingMaxWidthPx, resolveKnowledgeMediaUrl, session, sharedSlotProps, skillsByName, slotRegistry, workspaceName])
+
+  const renderOverviewCard = (surfaceMode: "inline" | "overlay" | "mobile") => (
+    <Suspense fallback={null}>
+      <SessionOverviewCard
+        mobileSheet={surfaceMode === "mobile"} surfaceMode={surfaceMode} modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
+        harnessOverview={session.harnessOverview} sessions={session.sessions} pendingItems={overviewPendingItems} syncConflicts={iceberg.syncConflicts} turns={session.turns} availableSkills={session.skills}
+        citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openDock} onOpenCapabilities={() => setNavPage("plugins")} onOpenInKnowledge={openKnowledgeDoc} onOpenControlPlane={openControlPlane} onClose={overviewCtrl.closeOverview}
+        onOpenDecisions={(sc) => openDock("decisions", () => setDockFocus((f) => ({ ...f, decisionsScope: sc ?? "workspace" })))} onInspectJob={(j) => openDock("jobs", () => setDockFocus((f) => ({ ...f, inspectJob: j })))} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
+        onSelectDeliverable={session.set.setSelectedDeliverable} onSelectTask={iceberg.setSelectedDrawerTaskId} onSelectWorker={(wid) => openDock("worker", () => setDockFocus((f) => ({ ...f, workerId: wid })))} onOpenWorkerPane={handleOpenWorkerPane}
+        onOpenKnowledgeCitation={(citation, all) => openDock("knowledge", () => knowledge.setActiveCitationTarget({ citation, allCitations: all }))}
+      />
+    </Suspense>
+  )
 
   const leftSidebarElement = (
     <LeftSidebar
@@ -492,48 +509,35 @@ export default function App() {
               deliverables={session.deliverables} activeGoal={session.activeGoal} enabledPluginCount={enabledPluginCount} turnsCount={session.turns.length}
               trajectoryCount={session.trajectory.length} pluginConversationViews={slotRegistry.getKeyedEntries("conversation.view")} rightDockOpen={rightDockOpen}
               rightDockOverlay={chrome.isRightDockOverlay} rightDockTab={rightDockTab} overviewPopoverOpen={modals.overview}
-              overviewCardSlot={(
-                <Suspense fallback={null}>
-                  {modals.overview && (
-                    <SessionOverviewCard
-                      mobileSheet={isMobile} modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
-                      harnessOverview={session.harnessOverview} sessions={session.sessions} pendingItems={overviewPendingItems} syncConflicts={iceberg.syncConflicts} turns={session.turns} availableSkills={session.skills}
-                      citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openDock} onOpenCapabilities={() => setNavPage("plugins")}
-                      onOpenDecisions={(sc) => openDock("decisions", () => setDockFocus((f) => ({ ...f, decisionsScope: sc ?? "workspace" })))}
-                      onInspectJob={(j) => openDock("jobs", () => setDockFocus((f) => ({ ...f, inspectJob: j })))} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
-                      onSelectDeliverable={session.set.setSelectedDeliverable} onSelectTask={iceberg.setSelectedDrawerTaskId}
-                      onSelectWorker={(wid) => openDock("worker", () => setDockFocus((f) => ({ ...f, workerId: wid })))} onOpenWorkerPane={handleOpenWorkerPane}
-                      onOpenKnowledgeCitation={(citation, all) => openDock("knowledge", () => knowledge.setActiveCitationTarget({ citation, allCitations: all }))}
-                      onOpenInKnowledge={openKnowledgeDoc} onOpenControlPlane={openControlPlane} onClose={() => setModal("overview", false)}
-                    />
-                  )}
-                </Suspense>
-              )}
+              overviewCardSlot={isMobile && modals.overview ? renderOverviewCard("mobile") : undefined}
               daemonReconnect={daemon.daemonReconnect} connectError={daemon.connectError} ambientRunningCount={iceberg.ambientRunningCount}
               ambientPendingCount={overviewPendingItems.length + iceberg.syncConflicts.filter((c) => !overviewPendingItems.some((i) => i.id === c.id)).length} poolAlertCount={poolAlerts.length}
               poolAlertLabel={poolAlerts.length === 1 && poolAlerts[0]?.poolGroup ? t("computePool.headerPoolExhaustedSingle", { pool: poolAlerts[0].poolGroup }) : undefined}
               onOpenComputePool={() => navigateTo("settings", () => setSettingsInitialSection(SETTINGS_MODELS_ID))} onOpenControlPlane={openControlPlane}
               onOpenMobileDrawer={() => chrome.setMobileDrawerOpen(true)} onSelectNavPage={setNavPage} onSelectWorkbenchTab={setWorkbenchTab} onOpenRightDockTab={openDock}
-              onToggleRightDock={() => setRightDockOpen((v) => !v)} onSetOverviewPopoverOpen={(v) => setModal("overview", v)}
+              onToggleRightDock={() => setRightDockOpen((v) => !v)} onSetOverviewPopoverOpen={overviewCtrl.setOverviewOpen}
               onReconnectDaemon={() => void daemon.connectDaemon({ allowRestart: true })} onExportMarkdown={() => void conv.exportConversationMarkdown()}
               onOpenDistillKnowledge={() => setModal("distill", true)} onOpenCommandPalette={() => setModal("palette", true)} onUndo={() => void actions.handleUndo()}
               onSelectDeliverable={session.set.setSelectedDeliverable} onFocusGoal={() => goToChat(() => setGoalUi({ editing: true, draft: session.activeGoal?.title ?? "" }))}
             />
             {daemon.authMismatch && <DaemonAuthMismatchBanner authMismatch={daemon.authMismatch} isLocalTarget={client.getTarget().isLocal} onRecoverTokenHandshake={daemon.recoverTokenHandshake} />}
 
-            <AppSecondaryViews
-              client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
-              knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}
-              paneStore={paneStore} isCompactCenter={isCompactCenter}
-              effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection} capabilitiesInitialTab={capabilitiesInitialTab}
-              onCloseSettings={closeSettingsModal} updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
-              setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab} onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
-              onClearKnowledgeFocus={clearKnowledgeFocus} onRefreshSettings={chrome.handleRefreshSettings} onOpenCommandPalette={() => setModal("palette", true)}
-              onOpenInLivePreview={handleOpenInLivePreview} onOpenFilesPanel={handleOpenFilesPanel}
-              onZoomImage={setLightboxImage} onResolveConflict={handleResolveConflict} showToast={showToast}
-            >
-              {primaryChatNode}
-            </AppSecondaryViews>
+            <div data-overview-stage={overviewDesktopOpen ? (overviewInline ? "inline" : "overlay") : "closed"} style={buildOverviewStageStyle(overviewDesktopOpen && overviewInline)} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              <AppSecondaryViews
+                client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
+                knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}
+                paneStore={paneStore} isCompactCenter={isCompactCenter}
+                effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsOpen={settingsModalOpen} settingsInitialSection={settingsInitialSection} capabilitiesInitialTab={capabilitiesInitialTab}
+                onCloseSettings={closeSettingsModal} updateCheckToken={updateCheckToken} knowledgeFocus={knowledgeFocus} slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps}
+                setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab} onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
+                onClearKnowledgeFocus={clearKnowledgeFocus} onRefreshSettings={chrome.handleRefreshSettings} onOpenCommandPalette={() => setModal("palette", true)}
+                onOpenInLivePreview={handleOpenInLivePreview} onOpenFilesPanel={handleOpenFilesPanel}
+                onZoomImage={setLightboxImage} onResolveConflict={handleResolveConflict} showToast={showToast}
+              >
+                {primaryChatNode}
+              </AppSecondaryViews>
+              {!isMobile && isChatStage && <FloatingOverviewHost open={overviewDesktopOpen} inline={overviewInline} onClose={overviewCtrl.closeOverview}>{(mode) => renderOverviewCard(mode)}</FloatingOverviewHost>}
+            </div>
           </main>
 
           {isChatStage && rightDockOpen && (

@@ -2,7 +2,11 @@ import { expandLocalePairs } from "../pairs"
 
 export const { zh: overviewPanelZh, en: overviewPanelEn } = expandLocalePairs({
   overviewPanel: {
-    title: ["会话总览", "Session Overview"],
+    title: ["会话总览", "Overview"],
+    toggleTooltip: ["展开 / 收起总览面板", "Toggle Overview Panel"],
+    seeAll: ["查看全部", "See all"],
+    showLess: ["收起", "Show less"],
+    moreActions: ["更多操作", "More actions"],
     quickReview: ["变更审查", "Review"],
     quickFiles: ["文件", "Files"],
     quickPreview: ["终端 / 预览", "Terminal / Preview"],

@@ -4,6 +4,18 @@ export const MIN_CENTER_INLINE_WIDTH = 560
 export const COMPACT_CENTER_WIDTH = 640
 export const MIN_WIDE_EXPAND_DELTA = 80
 export const DEFAULT_SIDE_PANEL_HISTORY_DEPTH = 24
+export const OVERVIEW_CARD_WIDTH_PX = 264
+export const OVERVIEW_INLINE_RESERVE_PX = 288
+export const MIN_CENTER_WITH_OVERVIEW_PX = 560
+
+export function canInlineOverviewPanel(
+  centerWidthPx: number,
+  opts?: { isMobile?: boolean; hasRightDock?: boolean; hasSplitPane?: boolean },
+): boolean {
+  if (opts?.isMobile || opts?.hasRightDock || opts?.hasSplitPane) return false
+  if (!Number.isFinite(centerWidthPx)) return false
+  return centerWidthPx >= MIN_CENTER_WITH_OVERVIEW_PX + OVERVIEW_INLINE_RESERVE_PX
+}
 
 export interface SidePanelHistoryEntry {
   target: SidePanelTarget
@@ -285,8 +297,11 @@ export function captureSidePanelTriggerElement(doc?: TriggerDocumentLike | null)
     if (active.closest?.('[data-testid="side-panel-host"]')) {
       return { element: null, fallbackSelector: null }
     }
-    const insidePopover = Boolean(active.closest?.("[data-radix-popper-content-wrapper]"))
-    const fallbackSelector = insidePopover ? '[data-testid="header-overview-btn"]' : null
+    const insideOverview = Boolean(
+      active.closest?.("[data-radix-popper-content-wrapper]") ||
+        active.closest?.('[data-testid="session-overview-card"]'),
+    )
+    const fallbackSelector = insideOverview ? '[data-testid="header-overview-btn"]' : null
     return { element: active, fallbackSelector }
   } catch {
     return { element: active, fallbackSelector: null }
