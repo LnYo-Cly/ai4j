@@ -25,9 +25,15 @@ export interface SkillItem {
 export interface UploadedFileResult { path: string; name: string; mimeType: string; sizeBytes: number; url: string }
 export interface OpenInAppResult { opened: boolean; app: string; path: string; error?: string }
 
+export interface HeatmapModelUsage {
+  totalTokens: number; inputTokens: number; outputTokens: number
+  cacheReadTokens: number; turns: number; estimatedCostUsd: number
+}
+
 export interface HeatmapDayItem {
   date: string; totalTokens: number; inputTokens: number; outputTokens: number
   cacheReadTokens: number; turns: number; estimatedCostUsd: number; topModel?: string
+  byModel?: Record<string, HeatmapModelUsage>
 }
 
 export interface StatsHeatmapResponse {

@@ -246,11 +246,9 @@ export function SettingsView({
               {nav.section === SETTINGS_NETWORK_ID && <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />}
               {nav.section === SETTINGS_ABOUT_ID && <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} client={client} onReconnectDaemon={onReconnectDaemon} onToast={onToast} />}
               {nav.section === SETTINGS_USAGE_ID && usagePanel && (
-                <div className="-mx-6 sm:-mx-10">
-                  <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-                    {usagePanel}
-                  </Suspense>
-                </div>
+                <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                  {usagePanel}
+                </Suspense>
               )}
             </div>
           ) : null}

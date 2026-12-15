@@ -250,7 +250,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
             )}
           />
         )}
-        usagePanel={<StatsView stats={cur.session.stats} model={cur.session.model} sessions={cur.session.sessions} activeSessionId={cur.session.activeSessionId} workspaceName={cur.workspaceName} contextLimit={cur.effectiveContextLimit} fetchHeatmap={(days) => latestRef.current.p.client.getStatsHeatmap(days)} onResumeSession={(sid) => { opts.onClose(); void latestRef.current.p.actions.handleResumeSession(sid) }} onRefreshModelMeta={() => void latestRef.current.p.actions.handleRefreshModelMeta()} />}
+        usagePanel={<StatsView fetchHeatmap={(days) => latestRef.current.p.client.getStatsHeatmap(days)} />}
       />
     )
   }, [goWorkbench, openControlPlane])
