@@ -528,19 +528,13 @@ async function withMinimalDom<T>(
   }
 }
 
+import { listCachedFiles, readCachedText } from "./helpers/sourceScanCache"
+
 // ============================================================================
 // Fixtures
 // ============================================================================
 function listFilesRecursive(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir)) {
-    if (entry === "node_modules" || entry === "dist" || entry === ".da") continue
-    const full = join(dir, entry)
-    const st = statSync(full)
-    if (st.isDirectory()) out.push(...listFilesRecursive(full))
-    else if (/\.(ts|tsx|js|jsx|mjs|md)$/.test(entry)) out.push(full)
-  }
-  return out
+  return listCachedFiles(dir, /\.(ts|tsx|js|jsx|mjs|md)$/)
 }
 
 function makeAgentsFixture(): AgentsSnapshot {
@@ -773,7 +767,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
     const allFiles = listFilesRecursive(DESKTOP_ROOT).filter((f) => !f.endsWith("worker-detail-chat.test.tsx"))
     const refs: string[] = []
     for (const file of allFiles) {
-      const content = readFileSync(file, "utf8")
+      const content = readCachedText(file)
       if (content.includes("RightDockAgentsTab")) refs.push(file)
     }
     expect(refs).toEqual([])

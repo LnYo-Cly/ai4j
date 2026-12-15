@@ -601,14 +601,10 @@ function getReactProps(node: FakeNode): Record<string, unknown> {
     : {}
 }
 
-function walkSourceFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    const st = statSync(full)
-    if (st.isDirectory()) walkSourceFiles(full, out)
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full)
-  }
-  return out
+import { listCachedFiles, readCachedText } from "./helpers/sourceScanCache"
+
+function walkSourceFiles(dir: string): string[] {
+  return listCachedFiles(dir, /\.(ts|tsx)$/)
 }
 
 function collectLeaves(obj: Record<string, unknown>, prefix = ""): Record<string, string> {
@@ -700,7 +696,7 @@ test("PC-1 (GUI-P3-1/P3-2): EN/ZH 1:1 key & placeholder parity, zero unused know
   const allSourceFiles = walkSourceFiles(SRC_ROOT)
   const nonLocaleSrc = allSourceFiles
     .filter((f) => !f.replace(/\\/g, "/").includes("/i18n/locales/"))
-    .map((f) => readFileSync(f, "utf8"))
+    .map((f) => readCachedText(f))
     .join("\n")
 
   for (const [label, enObj, zhObj] of bundles) {

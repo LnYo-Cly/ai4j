@@ -17,6 +17,7 @@
  *   node scripts/check-code-health.mjs --update-baseline # Ratchet baseline downward after refactors
  */
 
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -119,6 +120,58 @@ function walkFiles(dir, out = [], isRoot = true) {
   return out
 }
 
+function shouldSkipRelPath(rel) {
+  if (!rel) return true
+  const parts = rel.split("/")
+  if (parts.length > 1 && ROOT_SKIP_DIRS.has(parts[0])) return true
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (SKIP_DIRS.has(parts[i])) return true
+  }
+  return false
+}
+
+function walkTargetedRoots(rootDir) {
+  const out = []
+  if (!fs.existsSync(rootDir)) return out
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || SKIP_DIRS.has(entry.name) || ROOT_SKIP_DIRS.has(entry.name)) continue
+    const full = path.join(rootDir, entry.name)
+    if (entry.name === "scripts" || entry.name === "e2e") {
+      walkFiles(full, out, false)
+    } else if (entry.name.startsWith("ai4j")) {
+      const srcDir = path.join(full, "src")
+      if (fs.existsSync(srcDir)) walkFiles(srcDir, out, false)
+      if (entry.name === "ai4j-desktop") {
+        const testsDir = path.join(full, "tests")
+        if (fs.existsSync(testsDir)) walkFiles(testsDir, out, false)
+      }
+    }
+  }
+  return out
+}
+
+function collectCandidateFiles(rootDir) {
+  try {
+    const raw = execFileSync("git", ["ls-files", "-z", "-c", "-o", "--exclude-standard"], {
+      cwd: rootDir,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+    const seen = new Set()
+    const out = []
+    for (const rel of raw.split("\0")) {
+      if (!rel || seen.has(rel) || shouldSkipRelPath(rel)) continue
+      seen.add(rel)
+      const full = path.join(rootDir, rel)
+      if (fs.existsSync(full)) out.push(full)
+    }
+    if (out.length > 0) return out
+  } catch {
+    // Fallback to targeted directory walk when git is unavailable
+  }
+  return walkTargetedRoots(rootDir)
+}
 function countMatches(content, regex) {
   if (!content) return 0
   const matches = content.match(regex)
@@ -168,7 +221,7 @@ function main() {
   const currentGetStoreCalls = {}
   let currentDesktopText12Count = 0
 
-  const allFiles = walkFiles(REPO_ROOT)
+  const allFiles = collectCandidateFiles(REPO_ROOT)
   let checkedTs = 0
   let checkedJava = 0
   let checkedFilenames = 0

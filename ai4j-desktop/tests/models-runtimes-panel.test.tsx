@@ -42,16 +42,10 @@ function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): string[] {
   return keys.sort()
 }
 
-function walkTsFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    if (statSync(full).isDirectory()) {
-      walkTsFiles(full, out)
-    } else if (/\.(ts|tsx)$/.test(entry)) {
-      out.push(full)
-    }
-  }
-  return out
+import { listCachedFiles } from "./helpers/sourceScanCache"
+
+function walkTsFiles(dir: string): string[] {
+  return listCachedFiles(dir, /\.(ts|tsx)$/)
 }
 
 function countLines(relPath: string): number {

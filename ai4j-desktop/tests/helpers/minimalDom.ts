@@ -335,7 +335,10 @@ export async function waitForSelector(container: FakeNode, selector: string, max
   for (let i = 0; i < maxTries; i++) {
     const found = container.querySelector(selector)
     if (found) return found
-    await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+    await act(async () => {
+      if (i < 6 && typeof setImmediate === "function") await new Promise<void>((r) => setImmediate(r))
+      else await new Promise((r) => setTimeout(r, 10))
+    })
   }
   return container.querySelector(selector)
 }

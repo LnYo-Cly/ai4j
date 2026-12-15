@@ -38,15 +38,10 @@ function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): string[] {
   return keys.sort()
 }
 
+import { listCachedFiles, readCachedText } from "./helpers/sourceScanCache"
+
 function listFilesRecursive(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    const st = statSync(full)
-    if (st.isDirectory()) out.push(...listFilesRecursive(full))
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full)
-  }
-  return out
+  return listCachedFiles(dir, /\.(ts|tsx)$/)
 }
 
 describe("P1-C Iceberg GUI Invariants & Contracts", () => {
@@ -61,7 +56,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     const forbiddenHaCli: string[] = []
     const forbiddenAgentCeo: string[] = []
     for (const file of files) {
-      const text = readFileSync(file, "utf8")
+      const text = readCachedText(file)
       if (/\bha-cli\b|setHarnessBackend|\/harness\/backend|haLedgerDetected/.test(text)) {
         forbiddenHaCli.push(file)
       }

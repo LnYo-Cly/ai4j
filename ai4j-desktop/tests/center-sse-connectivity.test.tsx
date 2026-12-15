@@ -63,7 +63,7 @@ async function flushEffects(ticks = 6) {
   for (let i = 0; i < ticks; i++) {
     await act(async () => {
       await Promise.resolve()
-      await new Promise((r) => setTimeout(r, 5))
+      await new Promise<void>((r) => (typeof setImmediate === "function" ? setImmediate(r) : setTimeout(r, 0)))
     })
   }
 }

@@ -394,15 +394,10 @@ afterEach(async () => {
   }
 })
 
+import { listCachedFiles, readCachedText } from "./helpers/sourceScanCache"
+
 function listTsFilesRecursive(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry)
-    const st = statSync(full)
-    if (st.isDirectory()) out.push(...listTsFilesRecursive(full))
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full)
-  }
-  return out
+  return listCachedFiles(dir, /\.(ts|tsx)$/)
 }
 
 function build100PlusStepTimeline(options: { runningLastTool?: boolean; includeFinalReply?: boolean } = {}): ChatTimelineItem[] {
@@ -803,7 +798,7 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
 
     // Zero imports/mounts anywhere under src/
     for (const file of listTsFilesRecursive(SRC_ROOT)) {
-      const content = readFileSync(file, "utf8")
+      const content = readCachedText(file)
       expect(content, `${file} must not reference InlineHarnessMicroCards`).not.toContain("InlineHarnessMicroCards")
       expect(content, `${file} must not reference FloatingTaskGoalTray`).not.toContain("FloatingTaskGoalTray")
     }
