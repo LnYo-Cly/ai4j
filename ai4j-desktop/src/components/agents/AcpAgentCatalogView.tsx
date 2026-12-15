@@ -1,9 +1,11 @@
-import { Activity, ChevronRight, Globe, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react"
+import { Activity, Check, ChevronRight, Globe, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { createPoolRuntime, probePoolRuntime, removePoolRuntime, updatePoolRuntime } from "@/api/computePoolClient"
 import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
+import { SETTINGS_MODELS_ID } from "@/components/settings/settingsIds"
+import { useSettingsNavigate } from "@/components/settings/settingsPrimitives"
 import { Button } from "@/components/ui/button"
 import { buildAgentCatalog, getInstanceModels, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
 import { cn } from "@/lib/utils"
@@ -30,6 +32,7 @@ export interface AcpAgentCatalogViewProps {
 
 const CARD_CLS = "overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] divide-y divide-[var(--ai4j-border-subtle)]"
 const ROW_CLS = "flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+const SECTION_TITLE_CLS = "px-1 text-[12px] font-medium text-[var(--ai4j-text-muted)]"
 
 export function AcpAgentCatalogView({
   client,
@@ -47,6 +50,8 @@ export function AcpAgentCatalogView({
   className,
 }: AcpAgentCatalogViewProps) {
   const { t } = useTranslation()
+  const settingsNavigate = useSettingsNavigate()
+  const handleOpenModels = onOpenModels ?? (settingsNavigate ? () => settingsNavigate(SETTINGS_MODELS_ID) : undefined)
   const [localPresets, setLocalPresets] = useState<AcpPresetItem[]>(externalPresets ?? [])
   const [localDetected, setLocalDetected] = useState<DetectedCliInstallation[]>(externalDetected ?? [])
   const [localRuntimes, setLocalRuntimes] = useState<RuntimeInstanceItem[]>(externalRuntimes ?? [])
@@ -113,6 +118,7 @@ export function AcpAgentCatalogView({
 
   const handleSaveInstance = (platform: AgentPlatformGroup | null, values: AcpInstanceFormValues) =>
     runOp("save-instance", async () => {
+      const secretEnv = values.envVars && Object.keys(values.envVars).length > 0 ? values.envVars : undefined
       const payload = {
         name: values.name,
         runtimeType: "acp" as const,
@@ -122,6 +128,7 @@ export function AcpAgentCatalogView({
         authMode: values.authMode,
         ...(values.apiKey ? { apiKey: values.apiKey } : {}),
         ...(values.baseUrl ? { baseUrl: values.baseUrl } : {}),
+        ...(secretEnv ? { secretEnv } : {}),
         model: values.models[0] || undefined,
         models: values.models,
         permissionMode: values.permissionMode,
@@ -144,6 +151,7 @@ export function AcpAgentCatalogView({
         runtimeType: "acp",
         command: platform.defaultCommand,
         args: platform.defaultArgs,
+        clientKind: platform.kind,
         isolationMode: "shared",
         permissionMode: "safe",
         maxConcurrent: 2,
@@ -154,16 +162,12 @@ export function AcpAgentCatalogView({
         onSessionSnapshot?.(snap)
         onToast?.(t("agentsView.chatSwitchedToast", { name: platform.name }))
       } else {
-        onToast?.(t("agentsView.savedToast", { name: platform.name }))
+        onToast?.(t("agentsView.enabledToast", { name: platform.name }))
       }
     })
 
-  const formatSecondary = (p: AgentPlatformGroup): string => {
+  const formatConnectedSecondary = (p: AgentPlatformGroup): string => {
     if (p.builtin) return activeBuiltinModel || t("agentsView.builtinDesc")
-    if (!p.installed && p.instances.length === 0) return t("agentsView.notInstalled")
-    if (p.cliOnly && p.instances.length === 0) {
-      return p.version ? `${p.version} · ${t("agentsView.cliOnly")}` : t("agentsView.cliOnly")
-    }
     const parts: string[] = []
     if (p.version) parts.push(p.version)
     if (p.instances.length > 1) {
@@ -175,59 +179,156 @@ export function AcpAgentCatalogView({
       else if (models.length > 1) parts.push(`${models[0]} +${models.length - 1}`)
       else parts.push(inst.isolationMode === "shared" ? t("agentsView.accountLocal") : t("agentsView.accountIsolated"))
     }
-    return parts.join(" · ") || t("agentsView.localReady")
+    return parts.join(" · ") || p.defaultCommand
   }
 
-  const renderPlatformRow = (p: AgentPlatformGroup) => {
-    const dotCls = p.builtin || p.acpAvailable
-      ? "bg-[var(--ai4j-success-solid)]"
-      : p.cliOnly
-        ? "bg-[var(--ai4j-warning-solid)]"
-        : "bg-[var(--ai4j-border-strong)]"
-    return (
-      <button
-        key={p.id}
-        type="button"
-        data-testid={`agent-platform-row-${p.id}`}
-        onClick={() => setDrawer({ open: true, platformId: p.id, custom: false })}
-        className={ROW_CLS}
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]">
-            <AgentCliIcon
-              icon={p.icon}
-              clientKind={p.kind}
-              id={p.id}
-              command={p.defaultCommand}
-              name={p.name}
-              muted={!p.installed && !p.builtin}
-              className="h-[18px] w-[18px]"
-            />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</span>
-              {p.isActiveInChat && (
-                <span data-testid={`agent-in-use-${p.id}`} className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">
-                  {t("agentsView.inUseBadge")}
-                </span>
-              )}
-              {p.instances.length > 1 && (
-                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">
-                  {t("agentsView.instancesBadge", { count: p.instances.length })}
-                </span>
-              )}
-            </div>
-            <div className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{formatSecondary(p)}</div>
+  const formatDetectedSecondary = (p: AgentPlatformGroup): string => {
+    if (p.version) return p.version
+    return [p.defaultCommand, ...p.defaultArgs].filter(Boolean).join(" ") || t("agentsView.localReady")
+  }
+
+  const formatBridgeSecondary = (p: AgentPlatformGroup): string => {
+    const missing = t("agentsView.missingBridgeShort", { cmd: p.defaultCommand })
+    return p.version ? `${p.version} · ${missing}` : missing
+  }
+
+  const renderIcon = (p: AgentPlatformGroup, muted = false) => (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]">
+      <AgentCliIcon
+        icon={p.icon}
+        clientKind={p.kind}
+        id={p.id}
+        command={p.defaultCommand}
+        name={p.name}
+        muted={muted}
+        className="h-[18px] w-[18px]"
+      />
+    </span>
+  )
+
+  const renderConnectedRow = (p: AgentPlatformGroup) => (
+    <button
+      key={p.id}
+      type="button"
+      data-testid={`agent-platform-row-${p.id}`}
+      onClick={() => setDrawer({ open: true, platformId: p.id, custom: false })}
+      className={ROW_CLS}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        {renderIcon(p)}
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</span>
+            {p.isActiveInChat && (
+              <span
+                data-testid={`agent-in-use-${p.id}`}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--ai4j-success-border)] bg-[var(--ai4j-success-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-success)]"
+              >
+                <Check className="h-3 w-3" />
+                <span>{t("agentsView.inUseBadge")}</span>
+              </span>
+            )}
+            {p.instances.length > 1 && (
+              <span className="rounded-md bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">
+                {t("agentsView.instancesBadge", { count: p.instances.length })}
+              </span>
+            )}
           </div>
+          <div className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{formatConnectedSecondary(p)}</div>
         </div>
-        <div className="flex shrink-0 items-center gap-2.5">
-          {!p.builtin && <span className={cn("h-2 w-2 rounded-full", dotCls)} />}
-          <ChevronRight className="h-4 w-4 text-[var(--ai4j-text-dim)]" />
+      </div>
+      <div className="flex shrink-0 items-center gap-2.5">
+        {!p.isActiveInChat && <span className="h-2 w-2 rounded-full bg-[var(--ai4j-success-solid)]" />}
+        <ChevronRight className="h-4 w-4 text-[var(--ai4j-text-dim)]" />
+      </div>
+    </button>
+  )
+
+  const renderDetectedRow = (p: AgentPlatformGroup) => {
+    const busy = busyKey === `quick-${p.id}`
+    return (
+      <div
+        key={p.id}
+        data-testid={`agent-platform-row-${p.id}`}
+        className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
+      >
+        <button
+          type="button"
+          onClick={() => setDrawer({ open: true, platformId: p.id, custom: false })}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
+        >
+          {renderIcon(p)}
+          <div className="min-w-0">
+            <div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</div>
+            <div className="mt-0.5 truncate font-mono text-xs text-[var(--ai4j-text-muted)]">{formatDetectedSecondary(p)}</div>
+          </div>
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid={`agent-quick-enable-${p.id}`}
+            disabled={busy || !connected}
+            onClick={(e) => {
+              e.stopPropagation()
+              void handleQuickCreate(p, { enableWorker: true })
+            }}
+          >
+            {t("agentsView.enableBtn")}
+          </Button>
+          <button
+            type="button"
+            aria-label={p.name}
+            onClick={() => setDrawer({ open: true, platformId: p.id, custom: false })}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
         </div>
-      </button>
+      </div>
     )
   }
+
+  const renderNeedsBridgeRow = (p: AgentPlatformGroup) => (
+    <button
+      key={p.id}
+      type="button"
+      data-testid={`agent-platform-row-${p.id}`}
+      onClick={() => setDrawer({ open: true, platformId: p.id, custom: false })}
+      className={ROW_CLS}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        {renderIcon(p)}
+        <div className="min-w-0">
+          <div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</div>
+          <div className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{formatBridgeSecondary(p)}</div>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2.5">
+        <span className="h-2 w-2 rounded-full bg-[var(--ai4j-warning-solid)]" />
+        <ChevronRight className="h-4 w-4 text-[var(--ai4j-text-dim)]" />
+      </div>
+    </button>
+  )
+
+  const renderMoreRow = (p: AgentPlatformGroup) => (
+    <button
+      key={p.id}
+      type="button"
+      data-testid={`agent-platform-row-${p.id}`}
+      onClick={() => setDrawer({ open: true, platformId: p.id, custom: false })}
+      className={ROW_CLS}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        {renderIcon(p, true)}
+        <div className="min-w-0">
+          <div className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{p.name}</div>
+          <div className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{t("agentsView.notInstalled")}</div>
+        </div>
+      </div>
+      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />
+    </button>
+  )
 
   return (
     <div data-testid="acp-agent-catalog" className={cn("min-w-0 space-y-5", className)}>
@@ -247,14 +348,35 @@ export function AcpAgentCatalogView({
         </Button>
       </div>
 
-      <section data-testid="agent-group-available" className={CARD_CLS}>
-        {catalog.available.map(renderPlatformRow)}
+      <section className="space-y-2">
+        <h3 className={SECTION_TITLE_CLS}>{t("agentsView.connectedSection")}</h3>
+        <div data-testid="agent-group-connected" className={CARD_CLS}>
+          {catalog.connected.map(renderConnectedRow)}
+        </div>
       </section>
 
-      <section className="space-y-2.5">
-        <h3 className="px-1 text-[13px] font-medium text-[var(--ai4j-text-muted)]">{t("agentsView.moreSection")}</h3>
+      {catalog.detected.length > 0 && (
+        <section className="space-y-2">
+          <h3 className={SECTION_TITLE_CLS}>{t("agentsView.detectedSection")}</h3>
+          <div data-testid="agent-group-detected" className={CARD_CLS}>
+            {catalog.detected.map(renderDetectedRow)}
+          </div>
+        </section>
+      )}
+
+      {catalog.needsBridge.length > 0 && (
+        <section className="space-y-2">
+          <h3 className={SECTION_TITLE_CLS}>{t("agentsView.needsBridgeSection")}</h3>
+          <div data-testid="agent-group-needs-bridge" className={CARD_CLS}>
+            {catalog.needsBridge.map(renderNeedsBridgeRow)}
+          </div>
+        </section>
+      )}
+
+      <section className="space-y-2">
+        <h3 className={SECTION_TITLE_CLS}>{t("agentsView.moreSection")}</h3>
         <div data-testid="agent-group-more" className={CARD_CLS}>
-          {catalog.more.map(renderPlatformRow)}
+          {catalog.more.map(renderMoreRow)}
           <button
             type="button"
             data-testid="agent-custom-row"
@@ -276,8 +398,8 @@ export function AcpAgentCatalogView({
       </section>
 
       {catalog.remoteA2a.length > 0 && (
-        <section className="space-y-2.5">
-          <h3 className="px-1 text-[13px] font-medium text-[var(--ai4j-text-muted)]">{t("agentsView.remoteA2aSection")}</h3>
+        <section className="space-y-2">
+          <h3 className={SECTION_TITLE_CLS}>{t("agentsView.remoteA2aSection")}</h3>
           <div data-testid="agent-group-a2a" className={CARD_CLS}>
             {catalog.remoteA2a.map((rt) => (
               <div key={rt.id} className="flex items-center justify-between gap-3 px-4 py-3">
@@ -312,7 +434,9 @@ export function AcpAgentCatalogView({
         activeRuntimeModel={activeRuntimeModel}
         activeBuiltinModel={activeBuiltinModel}
         busyKey={busyKey}
+        scanning={scanning}
         onClose={() => setDrawer({ open: false, platformId: null, custom: false })}
+        onRescan={() => loadRuntimes(true)}
         onSaveInstance={handleSaveInstance}
         onQuickCreate={handleQuickCreate}
         onActivateChat={handleActivateChat}
@@ -332,7 +456,7 @@ export function AcpAgentCatalogView({
           }
           onToast?.(t("agentsView.removedToast", { name: inst.name }))
         })}
-        onOpenModels={onOpenModels}
+        onOpenModels={handleOpenModels}
       />
     </div>
   )

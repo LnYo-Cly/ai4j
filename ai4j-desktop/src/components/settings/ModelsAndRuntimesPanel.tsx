@@ -9,7 +9,8 @@ import {
 } from "@/api/computePoolClient"
 import { ModelConnectionModal } from "@/components/models/ModelConnectionModal"
 import { formatHost, protocolLabel, ProviderModelGrid, type ProviderGroup } from "@/components/models/ProviderModelGrid"
-import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg, useBusyAction } from "@/components/settings/settingsPrimitives"
+import { EmptyDashedBox, SETTINGS_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg, useBusyAction, useSettingsNavigate } from "@/components/settings/settingsPrimitives"
+import { SETTINGS_AGENTS_ID } from "@/components/settings/settingsIds"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -27,7 +28,7 @@ export interface ModelsAndRuntimesPanelProps {
   activeModel: string; activeProtocol: string; activeEffort: string | null
   onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; apiKey?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
   onFetchModels: (input: { provider?: string; baseUrl: string; apiKey?: string }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
-  ragModelsSection?: React.ReactNode; onToast?: (msg: string) => void; onPoolChanged?: () => void
+  ragModelsSection?: React.ReactNode; onOpenAgents?: () => void; onToast?: (msg: string) => void; onPoolChanged?: () => void
   initialRuntimes?: RuntimeInstanceItem[]; initialPool?: RuntimePoolSummary | null
   initialProbeResult?: ModelProbeResult | null
 }
@@ -59,7 +60,7 @@ const mergeRuntimes = (list: RuntimeInstanceItem[], live?: RuntimeInstanceItem[]
   return Array.from(map.values())
 }
 
-export function ModelsAndRuntimesPanel({ client, connected = true, config, activeModel, activeProtocol, activeEffort, onSelectModel, onFetchModels, ragModelsSection, onToast, onPoolChanged, initialRuntimes, initialPool, initialProbeResult }: ModelsAndRuntimesPanelProps) {
+export function ModelsAndRuntimesPanel({ client, connected = true, config, activeModel, activeProtocol, activeEffort, onSelectModel, onFetchModels, ragModelsSection, onOpenAgents, onToast, onPoolChanged, initialRuntimes, initialPool, initialProbeResult }: ModelsAndRuntimesPanelProps) {
   const { t } = useTranslation()
   const [fetchedModels, setFetchedModels] = useState<Record<string, ModelDescriptor[]>>({})
   const [expandedLists, setExpandedLists] = useState<Record<string, boolean>>({})
@@ -157,7 +158,9 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
   const machineActive = pool?.machineActiveWorkers ?? pool?.totalInFlight ?? 0
   const machineQueued = pool?.machineQueuedWorkers ?? 0
   const allowedProfiles = pool?.projectPolicy?.allowedProfiles ?? []
-  const advancedOpen = advancedUserToggled ?? (activeAlerts.length > 0)
+  const settingsNavigate = useSettingsNavigate()
+  const handleOpenAgents = onOpenAgents ?? (settingsNavigate ? () => settingsNavigate(SETTINGS_AGENTS_ID) : undefined)
+  const advancedOpen = advancedUserToggled ?? (activeAlerts.length > 0 || Boolean(initialRuntimes?.length))
 
   const runModelSave = async (fn: () => Promise<void>) => {
     patchGrid({ saving: true })
@@ -379,43 +382,53 @@ export function ModelsAndRuntimesPanel({ client, connected = true, config, activ
                 </div>
               </SettingsRow>
             )}
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <SettingsSectionHeader title={t("modelsRuntimes.externalRuntimesTitle")} actions={<Button variant="outline" size="sm" data-testid="add-external-runtime-btn" onClick={() => setExt({ ...EMPTY_EXT, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("modelsRuntimes.addExternalBtn")}</span></Button>} />
-        {runtimes.length === 0 ? <EmptyDashedBox className="rounded-2xl">{t("modelsRuntimes.externalEmpty")}</EmptyDashedBox> : (
-          <div className={cn(SETTINGS_DIVIDE_CARD_CLS, "overflow-hidden")}>
-            {runtimes.map((item) => {
-              const state = healthOf(item)
-              const degraded = state !== "HEALTHY"
-              const rowBusy = busyKey === item.id
-              return (
-                <div key={item.id} data-testid={`compute-account-${item.id}`} className={cn("flex flex-wrap items-center justify-between gap-3 px-0 py-3.5", item.enabled === false && "opacity-60")}>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
-                      <Badge variant={item.runtimeType === "acp" ? "violet" : item.runtimeType === "a2a" ? "teal" : "blue"}>{item.runtimeType}</Badge>
-                      <Badge variant={state === "HEALTHY" ? "emerald" : state === "COOLDOWN_429" ? "amber" : "rose"} data-testid={`compute-health-${item.id}`}>{HEALTH_KEYS[state] ? t(HEALTH_KEYS[state]) : state}</Badge>
-                      {item.credentialSource === "provider-profile" ? <Badge variant="outline">{t("modelsRuntimes.credFromProfile")}</Badge> : (Boolean(item.apiKeyConfigured) || Boolean(item.secretEnvKeys?.length)) ? <Badge variant="outline" className="gap-1"><Lock className="h-2.5 w-2.5 text-[var(--ai4j-success)]" /><span>{t("computePool.vaultStored")}</span></Badge> : null}
-                      {item.builtin && <Badge variant="default">{t("computePool.builtinBadge")}</Badge>}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
-                      {(item.profileName || item.model || item.command) && <span className="text-[var(--ai4j-text-secondary)]">{[item.profileName, item.model || item.command].filter(Boolean).join(" / ")}</span>}
-                      <span>{t("computePool.loadLabel", { inFlight: item.inFlight ?? item.activeSessions ?? 0, max: item.maxConcurrent ?? 1 })}</span>
-                      {typeof item.emaLatencyMs === "number" && item.emaLatencyMs > 0 && <span>{t("computePool.latencyLabel", { ms: Math.round(item.emaLatencyMs) })}</span>}
-                    </div>
-                    {degraded && item.lastError && <div className="truncate text-[12px] text-[var(--ai4j-danger)]">{item.lastError}</div>}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button variant="outline" size="sm" data-testid={`compute-probe-${item.id}`} disabled={rowBusy || !connected} onClick={() => runRuntimeOp(item, () => probePoolRuntime(client, item.id), "computePool.toastProbed")}><Activity className="h-3 w-3" /><span>{t("computePool.probe")}</span></Button>
-                    {degraded && <Button variant="outline" size="sm" data-testid={`compute-reset-${item.id}`} disabled={rowBusy || !connected} onClick={() => runRuntimeOp(item, () => resetRuntimeCircuit(client, item.id), "computePool.toastReset")}><RotateCcw className="h-3 w-3 text-[var(--ai4j-warning)]" /><span>{t("computePool.resetCircuit")}</span></Button>}
-                    <Button variant="destructive" size="icon-sm" data-testid={`compute-remove-${item.id}`} title={t("computePool.removeAccount")} aria-label={t("computePool.removeAccount")} disabled={rowBusy || Boolean(item.builtin)} onClick={() => runRuntimeOp(item, () => removePoolRuntime(client, item.id), "computePool.toastRemoved")}><Trash2 className="h-3.5 w-3.5" /></Button>
-                  </div>
+            <div className="space-y-3 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{t("modelsRuntimes.externalRuntimesTitle")}</span>
+                <div className="flex items-center gap-2">
+                  {handleOpenAgents && (
+                    <Button variant="outline" size="sm" data-testid="models-open-agents-btn" onClick={handleOpenAgents}>
+                      <span>{t("modelsRuntimes.manageAgentsBtn")}</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" data-testid="add-external-runtime-btn" onClick={() => setExt({ ...EMPTY_EXT, open: true })}><Plus className="h-3.5 w-3.5" /><span>{t("modelsRuntimes.addExternalBtn")}</span></Button>
                 </div>
-              )
-            })}
+              </div>
+              {runtimes.length === 0 ? <EmptyDashedBox className="rounded-xl">{t("modelsRuntimes.externalEmpty")}</EmptyDashedBox> : (
+                <div className="divide-y divide-[var(--ai4j-border-subtle)] overflow-hidden rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/50 px-3">
+                  {runtimes.map((item) => {
+                    const state = healthOf(item)
+                    const degraded = state !== "HEALTHY"
+                    const rowBusy = busyKey === item.id
+                    return (
+                      <div key={item.id} data-testid={`compute-account-${item.id}`} className={cn("flex flex-wrap items-center justify-between gap-3 py-3", item.enabled === false && "opacity-60")}>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">{item.name}</span>
+                            <Badge variant={item.runtimeType === "acp" ? "violet" : item.runtimeType === "a2a" ? "teal" : "blue"}>{item.runtimeType}</Badge>
+                            <Badge variant={state === "HEALTHY" ? "emerald" : state === "COOLDOWN_429" ? "amber" : "rose"} data-testid={`compute-health-${item.id}`}>{HEALTH_KEYS[state] ? t(HEALTH_KEYS[state]) : state}</Badge>
+                            {item.credentialSource === "provider-profile" ? <Badge variant="outline">{t("modelsRuntimes.credFromProfile")}</Badge> : (Boolean(item.apiKeyConfigured) || Boolean(item.secretEnvKeys?.length)) ? <Badge variant="outline" className="gap-1"><Lock className="h-2.5 w-2.5 text-[var(--ai4j-success)]" /><span>{t("computePool.vaultStored")}</span></Badge> : null}
+                            {item.builtin && <Badge variant="default">{t("computePool.builtinBadge")}</Badge>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
+                            {(item.profileName || item.model || item.command) && <span className="text-[var(--ai4j-text-secondary)]">{[item.profileName, item.model || item.command].filter(Boolean).join(" / ")}</span>}
+                            <span>{t("computePool.loadLabel", { inFlight: item.inFlight ?? item.activeSessions ?? 0, max: item.maxConcurrent ?? 1 })}</span>
+                            {typeof item.emaLatencyMs === "number" && item.emaLatencyMs > 0 && <span>{t("computePool.latencyLabel", { ms: Math.round(item.emaLatencyMs) })}</span>}
+                          </div>
+                          {degraded && item.lastError && <div className="truncate text-[12px] text-[var(--ai4j-danger)]">{item.lastError}</div>}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button variant="outline" size="sm" data-testid={`compute-probe-${item.id}`} disabled={rowBusy || !connected} onClick={() => runRuntimeOp(item, () => probePoolRuntime(client, item.id), "computePool.toastProbed")}><Activity className="h-3 w-3" /><span>{t("computePool.probe")}</span></Button>
+                          {degraded && <Button variant="outline" size="sm" data-testid={`compute-reset-${item.id}`} disabled={rowBusy || !connected} onClick={() => runRuntimeOp(item, () => resetRuntimeCircuit(client, item.id), "computePool.toastReset")}><RotateCcw className="h-3 w-3 text-[var(--ai4j-warning)]" /><span>{t("computePool.resetCircuit")}</span></Button>}
+                          <Button variant="destructive" size="icon-sm" data-testid={`compute-remove-${item.id}`} title={t("computePool.removeAccount")} aria-label={t("computePool.removeAccount")} disabled={rowBusy || Boolean(item.builtin)} onClick={() => runRuntimeOp(item, () => removePoolRuntime(client, item.id), "computePool.toastRemoved")}><Trash2 className="h-3.5 w-3.5" /></Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>

@@ -350,7 +350,7 @@ describe("P2-A Compute Pool & Unified Models/Runtimes UI (CH5 + TP-M1-05)", () =
         </I18nextProvider>,
       )
       expect(healthySidebar).toContain('data-testid="settings-nav-__models__"')
-      expect(healthySidebar).toContain("Models &amp; Runtimes")
+      expect(healthySidebar).toContain("Models &amp; Providers")
       expect(healthySidebar).not.toContain("bg-rose-500")
 
       const alertSidebar = renderToStaticMarkup(
