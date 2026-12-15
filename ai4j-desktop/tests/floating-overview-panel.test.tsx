@@ -184,8 +184,10 @@ describe("Floating inline Session Overview panel", () => {
     const cssSrc = readFileSync(resolve(SRC_ROOT, "styles.css"), "utf8")
     expect(cssSrc).toContain(".ai4j-overview-shift")
     expect(cssSrc).toContain(".ai4j-overview-card-motion")
-    expect(cssSrc).toContain('[data-overview-stage="inline"] .ai4j-overview-minimap-slot')
     expect(cssSrc).toContain("cubic-bezier(0.16, 1, 0.3, 1)")
+    expect(cssSrc).toMatch(/\[data-overview-stage="inline"\]\s+\.ai4j-overview-minimap-slot\s*\{[^}]*opacity:\s*0;[^}]*visibility:\s*hidden;[^}]*pointer-events:\s*none;/s)
+    expect(cssSrc).toMatch(/\[data-overview-stage="inline"\]\s+\.ai4j-overview-minimap-slot\s+\*\s*\{[^}]*pointer-events:\s*none;/s)
+    expect(cssSrc).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\[data-overview-stage="inline"\]\s+\.ai4j-overview-minimap-slot\s*\{\s*transition:\s*none;\s*\}/)
 
     const overviewCardSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/SessionOverviewCard.tsx"), "utf8")
     expect(overviewCardSrc).not.toContain("transition-all")
