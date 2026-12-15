@@ -33,6 +33,9 @@ export interface HarnessViewProps {
   workspaces?: SessionSnapshot[]
   providerConfig?: ProviderConfigSnapshot | null
   activeModel?: string
+  activeRuntimeId?: string | null
+  activeRuntimeModel?: string | null
+  onSessionSnapshot?: (snap: SessionSnapshot) => void
   theme?: "light" | "dark"
   embeddedInPane?: boolean
   onToggleTheme?: () => void
@@ -138,7 +141,9 @@ export function HarnessView(props: HarnessViewProps) {
 
   const subCtx: HarnessSubViewContext = {
     client, overview, activeNodeId: props.activeNodeId, workspaceName: props.workspaceName,
-    providerConfig: props.providerConfig, activeModel: props.activeModel, busyAction, runAction,
+    providerConfig: props.providerConfig, activeModel: props.activeModel,
+    activeRuntimeId: props.activeRuntimeId, activeRuntimeModel: props.activeRuntimeModel,
+    busyAction, runAction, onSessionSnapshot: props.onSessionSnapshot, onRefreshOverview: props.onRefresh,
     onNavigate: (nextNav, opts) => setNav(nextNav, { ...(opts?.workSubTab ? { workSubMode: opts.workSubTab } : {}), ...(opts?.taskId ? { taskId: opts.taskId } : {}), ...(opts?.agentId ? { agentId: opts.agentId } : {}) }),
     onSwitchToHarnessChat: props.onSwitchToHarnessChat, onOpenModels: props.onOpenModels,
     onOpenFile: props.onOpenFile, onSwitchNode: props.onSwitchNode, onToast: props.onToast,

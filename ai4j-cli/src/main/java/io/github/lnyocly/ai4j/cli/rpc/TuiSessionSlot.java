@@ -41,6 +41,9 @@ final class TuiSessionSlot {
 
     ManagedCodingSession activeSession;
     String pendingWorkspaceResumeSessionId;
+    String activeRuntimeId;
+    String activeRuntimeModel;
+    AcpChatSessionBridge acpChatBridge;
     HeadlessCodingSessionRuntime.PromptControl activePromptControl;
     volatile boolean busy;
     int lastContextTokens;
@@ -83,8 +86,19 @@ final class TuiSessionSlot {
         return "idle";
     }
 
+    void closeAcpBridgeQuietly() {
+        if (acpChatBridge != null) {
+            try {
+                acpChatBridge.close();
+            } catch (Exception ignored) {
+            }
+            acpChatBridge = null;
+        }
+    }
+
     void closeManagedSessionQuietly() {
         pendingWorkspaceResumeSessionId = null;
+        closeAcpBridgeQuietly();
         if (activeSession != null) {
             try {
                 activeSession.close();

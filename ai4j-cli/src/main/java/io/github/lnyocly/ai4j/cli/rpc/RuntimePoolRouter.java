@@ -213,7 +213,7 @@ public final class RuntimePoolRouter {
                     if (cid == null || cid.equals(reqId) || addedIds.contains(cid) || (!primaryIsBuiltin && isBuiltin(cand))) continue;
                     if (explicitPool != null && !explicitPool.equalsIgnoreCase(poolGroupOf(cand))) continue;
                     if (explicitType != null && !explicitType.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))) continue;
-                    if (!failoverModel.equalsIgnoreCase(safeTrim(cand.get("model")))) continue;
+                    if (!matchesModel(cand, failoverModel)) continue;
                     if (!isAuthorized(cand, whitelistActive, projectPolicy, activeWorkspaceProfile, true)) continue;
                     if (isEligible(cand, excludedIds, minTier, requiredTags, now, true)) {
                         sameModelBackups.add(cand);
@@ -718,11 +718,7 @@ public final class RuntimePoolRouter {
     }
 
     private static boolean matchesModel(Map<String, Object> cand, String requiredModel) {
-        if (requiredModel == null) {
-            return true;
-        }
-        String candModel = cand == null ? null : safeTrim(cand.get("model"));
-        return candModel != null && requiredModel.equalsIgnoreCase(candModel);
+        return HarnessRuntimePoolRoutes.matchesModel(cand, requiredModel);
     }
 
     private boolean isEligible(Map<String, Object> cand, Set<String> excludedIds, int minTier,

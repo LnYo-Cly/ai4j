@@ -1002,18 +1002,10 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.clear", body), origin);
             return;
         }
-        if ("POST".equals(method) && "/session/queue/remove".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.remove", body), origin);
-            return;
-        }
-        if ("POST".equals(method) && "/session/queue/steer".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.steer", body), origin);
-            return;
-        }
-        if ("POST".equals(method) && "/session/reasoning".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("session.setReasoning", body), origin);
-            return;
-        }
+        if ("POST".equals(method) && "/session/queue/remove".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.remove", body), origin); return; }
+        if ("POST".equals(method) && "/session/queue/steer".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.steer", body), origin); return; }
+        if ("POST".equals(method) && "/session/reasoning".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("session.setReasoning", body), origin); return; }
+        if ("POST".equals(method) && "/session/runtime".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("session.setRuntime", body), origin); return; }
         if ("POST".equals(method) && "/session/approve".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("session.approve", body), origin);
             return;

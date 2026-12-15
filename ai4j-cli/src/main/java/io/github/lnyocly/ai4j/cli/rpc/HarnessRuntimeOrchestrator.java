@@ -2389,17 +2389,14 @@ final class HarnessRuntimeOrchestrator {
         return resolveRuntime(runtimeId);
     }
 
+    Map<String, Object> resolvePublicRuntimeById(String runtimeId) { Map<String, Object> r = HarnessRuntimePoolRoutes.findById(listRuntimeInstances(), runtimeId); return r == null ? null : new LinkedHashMap<String, Object>(r); }
+    Map<String, Object> resolveHydratedRuntimeById(String runtimeId) { Map<String, Object> r = HarnessRuntimePoolRoutes.findById(runtimeInstances, runtimeId); return r == null ? null : profileResolver.hydrateWithProfile(r, secretVault, runtimeInstances); }
+    Path getConfigDir() { return configDir; }
     private Map<String, Object> resolveRuntime(String runtimeId) {
         List<Map<String, Object>> all = listRuntimeInstances();
-        for (Map<String, Object> r : all) {
-            if (runtimeId.equals(r.get("id"))) return r;
-        }
-        if (ProviderProfileRuntimeResolver.hasWorkerWhitelist(runtimeInstances) || projectPolicy.isChannelRestricted()) {
-            Map<String, Object> unauthorized = new LinkedHashMap<String, Object>();
-            unauthorized.put("id", runtimeId);
-            unauthorized.put("runtimeType", RUNTIME_SDK);
-            return unauthorized;
-        }
+        Map<String, Object> found = HarnessRuntimePoolRoutes.findById(all, runtimeId);
+        if (found != null) return found;
+        if (ProviderProfileRuntimeResolver.hasWorkerWhitelist(runtimeInstances) || projectPolicy.isChannelRestricted()) { Map<String, Object> u = new LinkedHashMap<String, Object>(); u.put("id", runtimeId); u.put("runtimeType", RUNTIME_SDK); return u; }
         return all.get(0);
     }
 

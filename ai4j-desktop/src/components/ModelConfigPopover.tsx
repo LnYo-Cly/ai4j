@@ -1,16 +1,22 @@
 import { Check, ChevronUp, Loader2, Search, Settings2 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { formatWindow, protocolLabel } from "@/components/models/ProviderModelGrid"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
+import { getInstanceModels } from "@/lib/acpCatalogModel"
 import { cn } from "@/lib/utils"
+import type { RuntimeInstanceItem } from "@/runtimeTypes"
 import type { ModelDescriptor, ProviderConfigSnapshot } from "@/types"
 
 interface ModelConfigPopoverProps {
   open: boolean; onToggle: () => void; onClose: () => void; model: string; protocol: string; reasoningEffort: string | null
   config: ProviderConfigSnapshot | null; activeModelMeta?: ModelDescriptor | null; catalog?: ModelDescriptor[]
+  activeRuntimeId?: string | null; activeRuntimeName?: string | null; activeRuntimeType?: string | null
+  activeRuntimeIcon?: string | null; activeRuntimeModel?: string | null; acpRuntimes?: RuntimeInstanceItem[]
+  onSelectRuntime?: (runtimeId: string, model?: string | null) => Promise<void>
   onCatalogSynced?: (items: ModelDescriptor[]) => void; teamCollaborationEnabled?: boolean
   onToggleTeamCollaboration?: (next: boolean) => void; onSetReasoning: (effort: string) => void
   onSelectModel: (input: { provider: string; protocol?: string; model: string; baseUrl?: string; profileName?: string }) => Promise<void>
@@ -39,6 +45,8 @@ const groupTitle = (provider: string, protocol?: string) => {
 
 export function ModelConfigPopover({
   open, onToggle, onClose, model, protocol, reasoningEffort, config, activeModelMeta,
+  activeRuntimeId = "sdk-default", activeRuntimeName, activeRuntimeType, activeRuntimeIcon, activeRuntimeModel,
+  acpRuntimes = [], onSelectRuntime,
   catalog: externalCatalog, onCatalogSynced, onSetReasoning, onSelectModel, onFetchModels, onOpenModelsPage,
 }: ModelConfigPopoverProps) {
   const { t } = useTranslation()
@@ -95,7 +103,25 @@ export function ModelConfigPopover({
     return () => window.clearTimeout(timer)
   }, [open, config?.baseUrl, config?.provider, config?.protocol, protocol, effectiveCatalog.length, onFetchModels, onCatalogSynced])
 
-  const isUnconfigured = Boolean(config && config.configured !== true) || isPlaceholderModelId(model)
+  const isExternalAcp = Boolean(activeRuntimeId && activeRuntimeId !== "sdk-default" && activeRuntimeType === "acp")
+  const isUnconfigured = !isExternalAcp && (Boolean(config && config.configured !== true) || isPlaceholderModelId(model))
+
+  const acpSwitchOptions = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const out: Array<{ key: string; runtime: RuntimeInstanceItem; model: string | null; label: string; sub: string }> = []
+    for (const rt of acpRuntimes) {
+      if ((rt.runtimeType || "").toLowerCase() !== "acp") continue
+      const models = getInstanceModels(rt)
+      if (models.length === 0) {
+        out.push({ key: `acp:${rt.id}`, runtime: rt, model: null, label: rt.name, sub: rt.version ? `v${rt.version}` : "ACP" })
+      } else {
+        for (const m of models) {
+          out.push({ key: `acp:${rt.id}:${m}`, runtime: rt, model: m, label: models.length > 1 ? `${rt.name} · ${m}` : rt.name, sub: models.length === 1 ? m : (rt.version ? `v${rt.version}` : "ACP") })
+        }
+      }
+    }
+    return q ? out.filter((i) => `${i.label} ${i.sub} ${i.runtime.name}`.toLowerCase().includes(q)) : out
+  }, [acpRuntimes, search])
 
   const groupedOptions = useMemo(() => {
     const items: ModelOpt[] = []
@@ -127,7 +153,16 @@ export function ModelConfigPopover({
   const handlePickModel = async (opt: ModelOpt) => {
     setSwitchingKey(opt.key)
     try {
+      if (isExternalAcp && onSelectRuntime) await onSelectRuntime("sdk-default")
       await onSelectModel({ provider: opt.provider, protocol: opt.protocol, model: opt.model, baseUrl: opt.baseUrl, profileName: opt.profileName })
+      onClose()
+    } finally { setSwitchingKey(null) }
+  }
+  const handlePickAcp = async (key: string, runtimeId: string, modelId: string | null) => {
+    if (!onSelectRuntime) return
+    setSwitchingKey(key)
+    try {
+      await onSelectRuntime(runtimeId, modelId)
       onClose()
     } finally { setSwitchingKey(null) }
   }
@@ -136,16 +171,28 @@ export function ModelConfigPopover({
     onOpenModelsPage()
   }
 
-  const triggerLabel = isUnconfigured ? t("modelsView.unconfiguredModel") : model
+  const triggerLabel = isExternalAcp
+    ? (activeRuntimeModel ? `${activeRuntimeName || activeRuntimeId} · ${activeRuntimeModel}` : (activeRuntimeName || activeRuntimeId || "ACP"))
+    : (isUnconfigured ? t("modelsView.unconfiguredModel") : model)
 
   return (
     <div className="relative flex min-w-0 items-center">
       <Popover open={open} onOpenChange={(next) => (next && !open ? onToggle() : !next && open ? onClose() : undefined)}>
         <Tip content={t("modelConfig.triggerTooltip")}>
           <PopoverTrigger asChild>
-            <button type="button" data-testid="model-config-trigger" data-configured={isUnconfigured ? "false" : "true"} aria-label={`${t("modelConfig.triggerTooltip")}: ${triggerLabel}`} className={cn("inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
-              <span data-model-selector-label="true" className={cn("max-w-[160px] truncate font-medium sm:max-w-[210px]", isUnconfigured ? "text-[var(--ai4j-text-muted)]" : "text-[var(--ai4j-text-primary)]")}>{triggerLabel}</span>
-              {!isUnconfigured && !reasoningUnsupported && effectiveEffort !== "off" && <span data-model-selector-effort="true" className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
+            <button type="button" data-testid="model-config-trigger" data-configured={isUnconfigured ? "false" : "true"} data-runtime-type={isExternalAcp ? "acp" : "ai4j-sdk"} aria-label={`${t("modelConfig.triggerTooltip")}: ${triggerLabel}`} className={cn("inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+              {isExternalAcp ? (
+                <>
+                  <AgentCliIcon icon={activeRuntimeIcon} id={activeRuntimeId} name={activeRuntimeName} className="h-3.5 w-3.5 shrink-0" />
+                  <span data-model-selector-label="true" className="max-w-[120px] truncate font-medium text-[var(--ai4j-text-primary)] sm:max-w-[160px]">{activeRuntimeName || activeRuntimeId || "ACP"}</span>
+                  {activeRuntimeModel && <span data-model-selector-runtime-model="true" className="max-w-[110px] shrink-0 truncate rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] font-mono text-[11px] font-medium text-[var(--ai4j-text-muted)] sm:max-w-[160px]">{activeRuntimeModel}</span>}
+                </>
+              ) : (
+                <>
+                  <span data-model-selector-label="true" className={cn("max-w-[160px] truncate font-medium sm:max-w-[210px]", isUnconfigured ? "text-[var(--ai4j-text-muted)]" : "text-[var(--ai4j-text-primary)]")}>{triggerLabel}</span>
+                  {!isUnconfigured && !reasoningUnsupported && effectiveEffort !== "off" && <span data-model-selector-effort="true" className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
+                </>
+              )}
               <ChevronUp className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)] transition-transform", !open && "rotate-180")} />
             </button>
           </PopoverTrigger>
@@ -159,6 +206,28 @@ export function ModelConfigPopover({
               <Tip content={t("modelConfig.manageModelsAndKeys")}><button type="button" aria-label={t("modelConfig.manageModelsAndKeys")} onClick={openModelsSettings} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><Settings2 className="h-3.5 w-3.5" /></button></Tip>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+              {acpSwitchOptions.length > 0 && onSelectRuntime && (
+                <div data-testid="model-config-acp-group" className="mb-2 border-b border-[var(--ai4j-border-subtle)] pb-1.5">
+                  <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{t("agentsView.chatSwitcherAgentsGroup")}</div>
+                  <div className="space-y-0.5">
+                    {acpSwitchOptions.map((opt) => {
+                      const isActive = isExternalAcp && activeRuntimeId === opt.runtime.id && (!opt.model || !activeRuntimeModel || activeRuntimeModel.toLowerCase() === opt.model.toLowerCase())
+                      return (
+                        <button key={opt.key} type="button" data-testid={`model-config-acp-${opt.runtime.id}`} disabled={switchingKey !== null} onClick={() => void handlePickAcp(opt.key, opt.runtime.id, opt.model)} className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer", isActive ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <AgentCliIcon icon={opt.runtime.icon} clientKind={opt.runtime.clientKind} id={opt.runtime.id} command={opt.runtime.command} name={opt.runtime.name} className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{opt.label}</span>
+                            {opt.sub && <span className="truncate font-mono text-[11px] font-normal text-[var(--ai4j-text-dim)]">{opt.sub}</span>}
+                          </span>
+                          <span className="flex shrink-0 items-center">
+                            {switchingKey === opt.key ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" /> : isActive ? <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /> : null}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
               {groupedOptions.length === 0 ? (
                 <div className="flex flex-col items-center gap-2.5 px-3 py-5 text-center text-xs text-[var(--ai4j-text-dim)]">
                   <span>{isUnconfigured ? t("modelsView.unconfiguredModel") : t("modelConfig.noMatchingModels")}</span>
@@ -177,7 +246,7 @@ export function ModelConfigPopover({
                   <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{group}</div>
                   <div className="space-y-0.5">
                     {opts.map((opt) => {
-                      const isActive = opt.model === model && opt.protocol === protocol
+                      const isActive = !isExternalAcp && opt.model === model && opt.protocol === protocol
                       const ctxBadge = formatCtx(opt.contextWindow)
                       return (
                         <button key={opt.key} type="button" disabled={switchingKey !== null} onClick={() => void handlePickModel(opt)} className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer", isActive ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
@@ -203,7 +272,7 @@ export function ModelConfigPopover({
                 </div>
               )}
             </div>
-            {!reasoningUnsupported && effortOptions.length > 0 && (
+            {!isExternalAcp && !reasoningUnsupported && effortOptions.length > 0 && (
               <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
                 <div className="mb-1.5 flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("modelConfig.reasoningEffortLabel")}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatEffort(effectiveEffort)}</span></div>
                 <SegmentedControl<string> size="sm" className="w-full" value={effectiveEffort} onValueChange={onSetReasoning} options={effortOptions.slice(0, 5)} />

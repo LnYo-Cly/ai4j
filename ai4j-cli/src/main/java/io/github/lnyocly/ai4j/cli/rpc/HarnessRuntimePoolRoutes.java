@@ -143,7 +143,17 @@ final class HarnessRuntimePoolRoutes {
         entry.put("builtin", Boolean.FALSE);
         entry.put("providerId", optStr(params, "providerId"));
         entry.put("protocol", optStr(params, "protocol"));
-        entry.put("model", optStr(params, "model"));
+        List<String> models = deduplicateList(stringList(params, "models"));
+        String primaryModel = optStr(params, "model");
+        if (primaryModel == null && !models.isEmpty()) {
+            primaryModel = models.get(0);
+        } else if (primaryModel != null && !models.isEmpty() && !containsIgnoreCase(models, primaryModel)) {
+            models.add(0, primaryModel);
+        }
+        entry.put("model", primaryModel);
+        if (!models.isEmpty()) {
+            entry.put("models", models);
+        }
         String profileName = firstNonBlank(optStr(params, "profileName"), optStr(params, "providerProfile"));
         if (profileName != null) {
             entry.put("profileName", profileName);
@@ -216,7 +226,30 @@ final class HarnessRuntimePoolRoutes {
 
         updateIfPresent(entry, params, "name");
         updateIfPresent(entry, params, "description");
-        updateIfPresent(entry, params, "model");
+        if (params != null && params.has("models") && params.get("models").isArray()) {
+            List<String> updatedModels = deduplicateList(stringList(params, "models"));
+            if (updatedModels.isEmpty()) {
+                entry.remove("models");
+            } else {
+                entry.put("models", updatedModels);
+            }
+            if (!params.has("model")) {
+                String currentModel = entry.get("model") == null ? null : String.valueOf(entry.get("model")).trim();
+                if (updatedModels.isEmpty()) {
+                    entry.remove("model");
+                } else if (currentModel == null || currentModel.isEmpty() || !containsIgnoreCase(updatedModels, currentModel)) {
+                    entry.put("model", updatedModels.get(0));
+                }
+            }
+        }
+        if (params != null && params.has("model")) {
+            String nextModel = optStr(params, "model");
+            if (nextModel != null) {
+                entry.put("model", nextModel);
+            } else {
+                entry.remove("model");
+            }
+        }
         updateIfPresent(entry, params, "command");
         updateIfPresent(entry, params, "clientKind");
         updateIfPresent(entry, params, "poolGroup");
@@ -502,6 +535,50 @@ final class HarnessRuntimePoolRoutes {
         }
         int val = params.get(key).asInt(def);
         return Math.max(min, Math.min(max, val));
+    }
+
+    static boolean matchesModel(Map<String, Object> cand, String requiredModel) {
+        if (requiredModel == null) return true;
+        if (cand == null) return false;
+        String candModel = cand.get("model") == null ? null : String.valueOf(cand.get("model")).trim();
+        if (candModel != null && !candModel.isEmpty() && requiredModel.equalsIgnoreCase(candModel)) return true;
+        Object rawModels = cand.get("models");
+        if (rawModels instanceof List) {
+            for (Object item : (List<?>) rawModels) {
+                String m = item == null ? null : String.valueOf(item).trim();
+                if (m != null && !m.isEmpty() && requiredModel.equalsIgnoreCase(m)) return true;
+            }
+        }
+        return false;
+    }
+
+    static Map<String, Object> findById(List<Map<String, Object>> list, String runtimeId) {
+        if (runtimeId == null || runtimeId.trim().isEmpty() || list == null) return null;
+        String target = runtimeId.trim();
+        for (Map<String, Object> r : list) {
+            if (r != null && target.equals(r.get("id"))) return r;
+        }
+        return null;
+    }
+
+    private static List<String> deduplicateList(List<String> items) {
+        List<String> out = new ArrayList<String>();
+        for (String item : items) {
+            if (!containsIgnoreCase(out, item)) {
+                out.add(item);
+            }
+        }
+        return out;
+    }
+
+    private static boolean containsIgnoreCase(List<String> items, String target) {
+        if (target == null) return false;
+        for (String item : items) {
+            if (target.equalsIgnoreCase(item)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<String> stringList(ObjectNode params, String key) {

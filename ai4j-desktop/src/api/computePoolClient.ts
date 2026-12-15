@@ -15,7 +15,7 @@ export function normalizeSdkProtocol(raw?: string | null): string {
 export interface PoolRuntimeUpsertInput {
   id?: string; name?: string; runtimeType?: "ai4j-sdk" | "acp" | "a2a" | string
   profileName?: string; workerWhitelist?: boolean; providerId?: string; protocol?: string
-  baseUrl?: string; model?: string; command?: string; args?: string[]
+  baseUrl?: string; model?: string; models?: string[]; command?: string; args?: string[]
   poolGroup?: string; maxConcurrent?: number; weight?: number; tier?: number; enabled?: boolean
   tags?: string[]; authMode?: string; isolationMode?: "isolated" | "shared" | string
   permissionMode?: "safe" | "auto" | "read-only" | string; mcpPolicy?: "inherit" | "none" | string

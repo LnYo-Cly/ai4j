@@ -1,6 +1,6 @@
 import type { DesktopDaemonClient } from "@/api/client"
 import i18n from "@/i18n"
-import type { HarnessOverview, ProviderConfigSnapshot, RemoteNodeConnection } from "@/types"
+import type { HarnessOverview, ProviderConfigSnapshot, RemoteNodeConnection, SessionSnapshot } from "@/types"
 
 export type HarnessNavId =
   | "overview" | "center" | "work" | "live" | "approvals"
@@ -102,8 +102,12 @@ export interface HarnessSubViewContext {
   workspaceName?: string
   providerConfig?: ProviderConfigSnapshot | null
   activeModel?: string
+  activeRuntimeId?: string | null
+  activeRuntimeModel?: string | null
   busyAction: string | null
   runAction: (key: string, fn: () => Promise<void>, successMsg?: string) => Promise<void>
+  onSessionSnapshot?: (snap: SessionSnapshot) => void
+  onRefreshOverview?: () => Promise<void> | void
   onNavigate: (nav: HarnessNavId, opts?: { taskId?: string; agentId?: string; workSubTab?: "board" | "list" | "works" | "todos" | "progress" }) => void
   onSwitchToHarnessChat: (taskPrompt?: string) => void
   onOpenModels?: () => void

@@ -260,6 +260,14 @@ export function FloatingComposerCard(p: FloatingComposerCardProps) {
           <ModelConfigPopover
             open={p.effortMenuOpen} onToggle={() => p.onEffortMenuOpenChange(!p.effortMenuOpen)} onClose={() => p.onEffortMenuOpenChange(false)}
             model={session.model} protocol={session.protocol} reasoningEffort={session.reasoningEffort} config={session.config} activeModelMeta={session.activeModelMeta}
+            activeRuntimeId={session.activeRuntimeId} activeRuntimeName={session.activeRuntimeName} activeRuntimeType={session.activeRuntimeType}
+            activeRuntimeIcon={session.activeRuntimeIcon} activeRuntimeModel={session.activeRuntimeModel}
+            acpRuntimes={(session.harnessOverview?.runtimes ?? []).filter((r) => (r.runtimeType || "").toLowerCase() === "acp")}
+            onSelectRuntime={async (runtimeId, modelId) => {
+              const snap = await client.setSessionRuntime(runtimeId, modelId)
+              session.applySnapshot(snap, { syncBusy: false })
+              showToast(t("agentsView.chatSwitchedToast", { name: snap.activeRuntimeName || runtimeId }))
+            }}
             catalog={session.modelCatalog} onSetReasoning={(lvl) => void actions.handleSetReasoning(lvl)} onFetchModels={(inp) => client.fetchModels(inp)} onOpenModelsPage={p.onOpenModelsPage}
             onCatalogSynced={(items) => {
               session.set.setModelCatalog(items)

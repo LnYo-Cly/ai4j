@@ -38,6 +38,9 @@ const createInitialFields = (workspace: string | null) => ({
   turnRetry: null as TurnRetryState | null, model: readStorage("ai4j-studio-last-model") || "claude-sonnet-5-5",
   protocol: "chat", reasoningEffort: (normalizeEffort(readStorage("ai4j-studio-last-effort")) ?? "medium") as string | null,
   modelCatalog: [] as ModelDescriptor[], activeModelMeta: null as ModelDescriptor | null,
+  activeRuntimeId: "sdk-default" as string, activeRuntimeName: "AI4J Agent" as string,
+  activeRuntimeType: "ai4j-sdk" as string, activeRuntimeIcon: "ai4j" as string,
+  activeRuntimeModel: null as string | null, activeRuntimeModels: [] as string[],
   autoCompactEnabled: undefined as boolean | undefined, autoCompactThresholdPercent: undefined as number | undefined,
   teamCollaborationEnabled: false, teamBoard: null as TeamBoardSnapshot | null,
   interruptedTurn: null as InterruptedTurnInfo | null, canRedo: false,
@@ -147,6 +150,14 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
     if (snap.autoCompactThresholdPercent !== undefined) patch.autoCompactThresholdPercent = snap.autoCompactThresholdPercent
     if (rawEffort) patch.reasoningEffort = rawEffort
     if (snap.activeGoal !== undefined) patch.activeGoal = snap.activeGoal ?? null
+    if (snap.activeRuntimeId !== undefined) {
+      patch.activeRuntimeId = snap.activeRuntimeId || "sdk-default"
+      patch.activeRuntimeName = snap.activeRuntimeName || "AI4J Agent"
+      patch.activeRuntimeType = snap.activeRuntimeType || "ai4j-sdk"
+      patch.activeRuntimeIcon = snap.activeRuntimeIcon || "ai4j"
+      patch.activeRuntimeModel = snap.activeRuntimeModel ?? null
+      patch.activeRuntimeModels = Array.isArray(snap.activeRuntimeModels) ? snap.activeRuntimeModels : []
+    }
     if (snap.interruptedTurn !== undefined) patch.interruptedTurn = snap.interruptedTurn ?? null
     if (Array.isArray(snap.todos)) {
       patch.todos = snap.todos

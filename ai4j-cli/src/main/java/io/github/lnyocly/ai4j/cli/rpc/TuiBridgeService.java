@@ -232,6 +232,7 @@ public class TuiBridgeService implements Closeable {
     private Integer activeMaxOutputTokens;
     private boolean autoCompactEnabled = true;
     private int autoCompactThresholdPercent = 85;
+    private String defaultChatRuntimeId, defaultChatRuntimeModel;
 
     private TuiSessionSlot currentSlot() { TuiSessionSlot bound = turnSlotContext.get(); return bound != null ? bound : activeSlot; }
 
@@ -748,96 +749,37 @@ public class TuiBridgeService implements Closeable {
         if ("settings.update".equals(normalized)) {
             return handleUpdateSettings(params);
         }
-        if ("session.get".equals(normalized)) {
-            return buildSessionSnapshot();
-        }
-        if ("session.list".equals(normalized)) {
-            return handleListSessions();
-        }
-        if ("session.resume".equals(normalized)) {
-            return handleResumeSession(params);
-        }
-        if ("session.delete".equals(normalized)) {
-            return handleDeleteSession(params);
-        }
-        if ("session.rename".equals(normalized)) {
-            return handleRenameSession(params);
-        }
-        if ("session.pin".equals(normalized)) {
-            return handlePinSession(params);
-        }
-        if ("session.archive".equals(normalized)) {
-            return handleArchiveSession(params);
-        }
-        if ("session.autoTitle".equals(normalized)) {
-            return handleAutoTitleSession(params);
-        }
-        if ("session.compact".equals(normalized)) {
-            return handleCompactSession(params);
-        }
-        if ("session.clear".equals(normalized)) {
-            return handleClearSession();
-        }
-        if ("session.setMode".equals(normalized)) {
-            return handleSetMode(params);
-        }
-        if ("session.setPlanMode".equals(normalized)) {
-            return handleSetPlanMode(params);
-        }
-        if ("session.setApprovalMode".equals(normalized)) {
-            return handleSetApprovalMode(params);
-        }
-        if ("session.sideQuestion".equals(normalized)) {
-            return handleSideQuestion(params);
-        }
-        if ("session.queue.clear".equals(normalized)) {
-            return handleQueueClear(params);
-        }
-        if ("session.queue.remove".equals(normalized)) {
-            return handleQueueRemove(params);
-        }
-        if ("session.queue.steer".equals(normalized)) {
-            return handleQueueSteer(params);
-        }
-        if ("session.setReasoning".equals(normalized)) {
-            return handleSetReasoning(params);
-        }
-        if ("session.prompt".equals(normalized)) {
-            return handlePrompt(params);
-        }
-        if ("session.abort".equals(normalized)) {
-            return handleAbort();
-        }
-        if ("session.approve".equals(normalized)) {
-            return handleApprove(params);
-        }
-        if ("session.answer".equals(normalized)) {
-            return handleAnswer(params);
-        }
-        if ("session.undo".equals(normalized)) {
-            return handleUndo();
-        }
-        if ("session.checkpoints".equals(normalized)) {
-            return handleSessionCheckpoints(params);
-        }
-        if ("session.rewind".equals(normalized)) {
-            return handleSessionRewind(params);
-        }
-        if ("session.redo".equals(normalized)) {
-            return handleSessionRedo(params);
-        }
-        if ("session.fork".equals(normalized)) {
-            return handleSessionFork(params);
-        }
-        if ("session.dismissInterrupted".equals(normalized)) {
-            return handleDismissInterrupted(params);
-        }
-        if ("session.export".equals(normalized)) {
-            return handleSessionExport(params);
-        }
-        if ("session.trajectory".equals(normalized)) {
-            return handleGetTrajectory();
-        }
+        if ("session.get".equals(normalized)) return buildSessionSnapshot();
+        if ("session.list".equals(normalized)) return handleListSessions();
+        if ("session.resume".equals(normalized)) return handleResumeSession(params);
+        if ("session.delete".equals(normalized)) return handleDeleteSession(params);
+        if ("session.rename".equals(normalized)) return handleRenameSession(params);
+        if ("session.pin".equals(normalized)) return handlePinSession(params);
+        if ("session.archive".equals(normalized)) return handleArchiveSession(params);
+        if ("session.autoTitle".equals(normalized)) return handleAutoTitleSession(params);
+        if ("session.compact".equals(normalized)) return handleCompactSession(params);
+        if ("session.clear".equals(normalized)) return handleClearSession();
+        if ("session.setMode".equals(normalized)) return handleSetMode(params);
+        if ("session.setPlanMode".equals(normalized)) return handleSetPlanMode(params);
+        if ("session.setApprovalMode".equals(normalized)) return handleSetApprovalMode(params);
+        if ("session.sideQuestion".equals(normalized)) return handleSideQuestion(params);
+        if ("session.queue.clear".equals(normalized)) return handleQueueClear(params);
+        if ("session.queue.remove".equals(normalized)) return handleQueueRemove(params);
+        if ("session.queue.steer".equals(normalized)) return handleQueueSteer(params);
+        if ("session.setReasoning".equals(normalized)) return handleSetReasoning(params);
+        if ("session.setRuntime".equals(normalized)) return handleSetRuntime(params);
+        if ("session.prompt".equals(normalized)) return handlePrompt(params);
+        if ("session.abort".equals(normalized)) return handleAbort();
+        if ("session.approve".equals(normalized)) return handleApprove(params);
+        if ("session.answer".equals(normalized)) return handleAnswer(params);
+        if ("session.undo".equals(normalized)) return handleUndo();
+        if ("session.checkpoints".equals(normalized)) return handleSessionCheckpoints(params);
+        if ("session.rewind".equals(normalized)) return handleSessionRewind(params);
+        if ("session.redo".equals(normalized)) return handleSessionRedo(params);
+        if ("session.fork".equals(normalized)) return handleSessionFork(params);
+        if ("session.dismissInterrupted".equals(normalized)) return handleDismissInterrupted(params);
+        if ("session.export".equals(normalized)) return handleSessionExport(params);
+        if ("session.trajectory".equals(normalized)) return handleGetTrajectory();
         if ("memory.list".equals(normalized)) {
             return handleMemoryList(params);
         }
@@ -1856,8 +1798,9 @@ public class TuiBridgeService implements Closeable {
             map.put("outputStyle", activeOutputStyle);
             map.put("teamBoard", teamTaskBoard.buildSnapshot());
             map.put("reasoningEffort", activeReasoningEffort);
+            boolean usingExternalAcp = AcpChatTurnCoordinator.populateRuntimeSnapshot(map, target, defaultChatRuntimeId, defaultChatRuntimeModel, harnessOrchestrator);
             map.put("busy", Boolean.valueOf(target.busy));
-            map.put("configured", Boolean.valueOf(isOptionsConfigured(opts)));
+            map.put("configured", Boolean.valueOf(isOptionsConfigured(opts) || usingExternalAcp));
             map.put("provider", opts == null || opts.getProvider() == null ? "openai" : opts.getProvider().getPlatform());
             map.put("protocol", opts == null || opts.getProtocol() == null ? "chat" : opts.getProtocol().getValue());
             map.put("model", opts == null ? null : opts.getModel());
@@ -3364,6 +3307,8 @@ public class TuiBridgeService implements Closeable {
             prevSessionId = activeSlot.sessionId();
             parkOrCloseActiveSlotLocked();
             activeSlot = new TuiSessionSlot();
+            activeSlot.activeRuntimeId = defaultChatRuntimeId;
+            activeSlot.activeRuntimeModel = defaultChatRuntimeModel;
             alwaysAllowedTools.clear();
         }
         knowledgeBaseService.resetSessionObservations(prevSessionId); knowledgeSessionBinder.clearSessionState(prevSessionId);
@@ -3467,6 +3412,15 @@ public class TuiBridgeService implements Closeable {
         return snapshot;
     }
 
+    private Map<String, Object> handleSetRuntime(ObjectNode params) {
+        String[] next = AcpChatTurnCoordinator.applySetRuntime(params, activeSlot, stateLock, harnessOrchestrator);
+        synchronized (stateLock) { defaultChatRuntimeId = next[0]; defaultChatRuntimeModel = next[1]; }
+        Map<String, Object> snapshot = buildSessionSnapshot();
+        emitEvent("session.status", snapshot);
+        emitHarnessUpdated();
+        return snapshot;
+    }
+    private boolean isExternalAcpSlotLocked(TuiSessionSlot slot) { return AcpChatTurnCoordinator.isExternalAcpSlot(slot, defaultChatRuntimeId, harnessOrchestrator); }
     private Map<String, Object> handlePrompt(ObjectNode params) throws Exception {
         final String rawInput = params == null ? null : trimToNull(CliJson.getString(params, "input"));
         if (isBlank(rawInput)) {
@@ -3505,10 +3459,10 @@ public class TuiBridgeService implements Closeable {
         final HeadlessCodingSessionRuntime.PromptControl control;
         final CodeCommandOptions optsForTurn;
         synchronized (stateLock) {
-            if (!isOptionsConfigured(currentOptions)) {
+            slot = this.activeSlot;
+            if (!isOptionsConfigured(currentOptions) && !isExternalAcpSlotLocked(slot)) {
                 throw new IllegalStateException("Model provider is not configured yet. Please configure a provider first.");
             }
-            slot = this.activeSlot;
             if (slot.busy) {
                 if ("steer".equals(behavior)) {
                     slot.pendingSteerNotes.add(effectiveUserInput);
@@ -3713,7 +3667,7 @@ public class TuiBridgeService implements Closeable {
             return ok;
         }
         String nm = null; HeadlessCodingSessionRuntime.PromptControl nc = null; CodeCommandOptions no = null;
-        synchronized (stateLock) { if (!slot.busy && isOptionsConfigured(currentOptions)) { slot.busy = true; slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl(); nc = slot.activePromptControl; nm = activeMode; no = currentOptions; } }
+        synchronized (stateLock) { if (!slot.busy && (isOptionsConfigured(currentOptions) || isExternalAcpSlotLocked(slot))) { slot.busy = true; slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl(); nc = slot.activePromptControl; nm = activeMode; no = currentOptions; } }
         if (nc != null) { launchPromptTurn(slot, nextInput, nextAtts, nm, nc, no); return true; }
         return false;
     }
@@ -3771,6 +3725,17 @@ public class TuiBridgeService implements Closeable {
                     slot.trajectoryLedger.recordLoadedSkillTokens(estimateTextTokens(xml));
                 }
             }
+        }
+
+        String externalAcpRuntimeId, externalAcpModel;
+        synchronized (stateLock) {
+            externalAcpRuntimeId = isExternalAcpSlotLocked(slot) ? firstNonBlank(slot.activeRuntimeId, defaultChatRuntimeId) : null;
+            externalAcpModel = firstNonBlank(slot.activeRuntimeModel, defaultChatRuntimeModel);
+        }
+        if (externalAcpRuntimeId != null) {
+            AcpChatTurnCoordinator.executeAcpChatTurn(acpChatHost(), slot, externalAcpRuntimeId, externalAcpModel, rawInput, attachmentContext,
+                    skillInjection.hasInjections() ? skillInjection.injectedXml : null, expandedInput, turnNumber, promptSubmittedAtMs);
+            return;
         }
 
         // Seed workspace skills already baked into the static System Prompt so Turn 1 Skill-delta never duplicates them.
@@ -3909,6 +3874,21 @@ public class TuiBridgeService implements Closeable {
         executeTurn(slot, sessionForTurn, managerForTurn, optsForTurn, rawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
     }
 
+    private AcpChatTurnCoordinator.Host acpChatHost() {
+        return new AcpChatTurnCoordinator.Host() {
+            @Override public Object stateLock() { return stateLock; }
+            @Override public Path workspacePath() { return workspacePath; }
+            @Override public HarnessRuntimeOrchestrator harnessOrchestrator() { return harnessOrchestrator; }
+            @Override public boolean isClosed() { return closed.get(); }
+            @Override public String formatEpochHHMM(long ms) { return TuiBridgeService.formatEpochHHMM(ms); }
+            @Override public String safeMessage(Throwable ex) { return TuiBridgeService.safeMessage(ex); }
+            @Override public Map<String, Object> buildSessionSnapshotForSlot(TuiSessionSlot s) { return TuiBridgeService.this.buildSessionSnapshotForSlot(s); }
+            @Override public void emitSlotEvent(TuiSessionSlot s, String t, Map<String, Object> p) { TuiBridgeService.this.emitSlotEvent(s, t, p); }
+            @Override public void emitSessionsUpdated() { TuiBridgeService.this.emitSessionsUpdated(); }
+            @Override public void emitHarnessUpdated() { TuiBridgeService.this.emitHarnessUpdated(); }
+            @Override public boolean drainNextQueuedOnSlot(TuiSessionSlot s) { return TuiBridgeService.this.drainNextQueuedOnSlot(s); }
+        };
+    }
     private void executeTurn(final TuiSessionSlot slot,
                              ManagedCodingSession session,
                              CodingSessionManager manager,
@@ -4646,13 +4626,19 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> handleAbort() {
         TuiSessionSlot slot;
         HeadlessCodingSessionRuntime.PromptControl control;
+        AcpChatSessionBridge acpBridge;
         synchronized (stateLock) {
             slot = this.activeSlot;
             control = slot.activePromptControl;
+            acpBridge = slot.acpChatBridge;
         }
         boolean cancelled = false;
         if (control != null) {
             control.cancel();
+            cancelled = true;
+        }
+        if (acpBridge != null && acpBridge.isAlive()) {
+            acpBridge.abortCurrentTurn();
             cancelled = true;
         }
         cancelPendingApprovals(slot, "aborted");

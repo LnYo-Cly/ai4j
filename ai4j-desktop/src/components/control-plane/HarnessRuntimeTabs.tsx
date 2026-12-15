@@ -1,9 +1,10 @@
 import {
-  Activity, Bot, CheckCircle2, ChevronRight, Cpu, FileDiff, KeyRound, LayoutGrid, List,
-  Loader2, Network, Play, Plus, ShieldCheck, Trash2, Users,
+  Activity, Bot, CheckCircle2, ChevronRight, FileDiff, KeyRound, LayoutGrid, List,
+  Loader2, Network, Play, Plus, Users,
 } from "lucide-react"
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { AcpAgentCatalogView } from "@/components/agents/AcpAgentCatalogView"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,13 +14,10 @@ const OrchestrationCanvas = lazy(() => import("@/components/ai/OrchestrationCanv
 import { cn, formatDuration } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
 import { A2aInboundServerCard } from "./A2aInboundServerCard"
-import { AcpClientDetectionBar } from "./AcpClientDetectionBar"
-import { RuntimeCliIcon } from "./AgentCliIcon"
 import { CopyButton, EmptyState, SearchField, SectionCard } from "./controlPlanePrimitives"
 import { LiveFloorPatrolGrid } from "./LiveFloorPatrolGrid"
 import {
-  activityStatusLabel, formatCapabilityLabel, formatShortId, formatShortVersion,
-  healthDot, healthLabel, type HarnessSubViewContext,
+  activityStatusLabel, formatShortId, type HarnessSubViewContext,
 } from "./harnessShared"
 
 const RAIL_ITEM = (active: boolean) =>
@@ -37,15 +35,6 @@ function RailGroup({ label, count, children }: { label: string; count: number; c
         <span>{label}</span><span className="font-mono tabular-nums">{count}</span>
       </div>
       <div className="space-y-0.5">{children}</div>
-    </div>
-  )
-}
-
-function MetaCell({ label, span2, children }: { label: string; span2?: boolean; children: ReactNode }) {
-  return (
-    <div className={cn("min-w-0", span2 && "sm:col-span-2")}>
-      <div className="text-[12px] text-[var(--ai4j-text-dim)]">{label}</div>
-      <div className="mt-1">{children}</div>
     </div>
   )
 }
@@ -324,36 +313,15 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
 /** Runtimes & Local Clients */
 export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const { t } = useTranslation()
-  const { overview, providerConfig, activeModel, client, busyAction, runAction, onNavigate, onOpenModels, onOpenRuntimeModal, onSwitchToHarnessChat } = ctx
-  const runtimes = overview?.runtimes ?? []
-  const blueprints = overview?.agentBlueprints ?? []
-  const [selectedId, setSelectedId] = useState<string | null>(runtimes[0]?.id ?? null)
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
-  const selectedRuntime = useMemo(() => runtimes.find((r) => r.id === selectedId) ?? runtimes[0] ?? null, [runtimes, selectedId])
-
-  useEffect(() => { setConfirmRemoveId(null) }, [selectedRuntime?.id])
-
-  const compatibleAgents = useMemo(() => {
-    if (!selectedRuntime) return []
-    const rtKind = selectedRuntime.runtimeType.toLowerCase()
-    return blueprints.filter((bp) => {
-      const caps = (bp.capabilities ?? []).filter((c) => c.toLowerCase().startsWith("runtime:")).map((c) => c.toLowerCase().replace("runtime:", ""))
-      return caps.length === 0 || rtKind === "ai4j-sdk" || caps.some((rc) => rc.includes(rtKind) || rtKind.includes(rc))
-    })
-  }, [selectedRuntime, blueprints])
-
-  const isProbing = Boolean(selectedRuntime && busyAction === `probe-${selectedRuntime.id}`)
-  const endpointText = selectedRuntime ? (selectedRuntime.command ? `${selectedRuntime.command} ${(selectedRuntime.args ?? []).join(" ")}`.trim() : selectedRuntime.baseUrl || "") : ""
-  const handleRemoveRuntime = (id: string, name: string) =>
-    void runAction(`rm-${id}`, async () => {
-      await client.removeRuntimeInstance(id)
-      setConfirmRemoveId(null)
-    }, t("harness.runtime.removedInstance", { name }))
+  const {
+    overview, providerConfig, activeModel, activeRuntimeId, activeRuntimeModel,
+    client, busyAction, runAction, onOpenModels, onSessionSnapshot, onRefreshOverview, onSwitchToHarnessChat, onToast,
+  } = ctx
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-6 py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="mx-auto max-w-3xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-4 py-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
             <KeyRound className="h-4 w-4 text-[var(--ai4j-text-dim)]" />
             <span className="font-semibold text-[var(--ai4j-text-primary)]">{t("harness.runtime.mainChatModel", { provider: providerConfig?.provider || t("harness.runtime.unconfigured") })}</span>
@@ -365,111 +333,27 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
             <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.configureRuntimeInChat"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.runtime.configInChat")}</span></Button>
           </div>
         </div>
-        <AcpClientDetectionBar presets={overview?.acpPresets ?? []} detectedInstallations={overview?.detectedInstallations ?? []} isScanning={busyAction === "detect-acp"} onRescan={() => void runAction("detect-acp", async () => { await client.listRuntimeInstances(true) }, t("harness.refreshedState"))} onSelectPreset={onOpenRuntimeModal} />
-        <A2aInboundServerCard status={overview?.a2aServer ?? null} busyAction={busyAction} onStart={(input) => runAction("a2a-server-start", async () => { await client.startInboundA2aServer(input) }, t("a2aInbound.startedToast"))} onStop={() => runAction("a2a-server-stop", async () => { await client.stopInboundA2aServer() }, t("a2aInbound.stoppedToast"))} />
-      </div>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex w-[248px] shrink-0 flex-col border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]">
-          <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
-            <RailGroup label={t("harness.runtime.ai4jLocal")} count={runtimes.length}>
-              {runtimes.map((rt) => (
-                <button key={rt.id} type="button" onClick={() => setSelectedId(rt.id)} className={RAIL_ITEM(selectedRuntime?.id === rt.id)}>
-                  <div className="flex min-w-0 items-center gap-2"><RuntimeCliIcon runtime={rt} /><span className="truncate">{rt.name}</span></div>
-                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[12px] text-[var(--ai4j-text-dim)]">
-                    {formatShortVersion(rt.version) ? `v${formatShortVersion(rt.version)}` : rt.runtimeType}
-                    <span className={cn("h-1.5 w-1.5 rounded-full", healthDot(rt.health))} />
-                  </span>
-                </button>
-              ))}
-            </RailGroup>
-          </div>
-          <div className="border-t border-[var(--ai4j-border-subtle)] p-2.5">
-            <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => onOpenRuntimeModal()}><Plus className="h-3.5 w-3.5" /><span>{t("harness.runtime.addLocalInstance")}</span></Button>
-          </div>
-        </div>
+        <AcpAgentCatalogView
+          client={client}
+          presets={overview?.acpPresets}
+          detectedInstallations={overview?.detectedInstallations}
+          runtimes={overview?.runtimes}
+          activeRuntimeId={activeRuntimeId}
+          activeRuntimeModel={activeRuntimeModel}
+          activeBuiltinModel={activeModel || providerConfig?.model || null}
+          onSessionSnapshot={onSessionSnapshot}
+          onChanged={onRefreshOverview}
+          onOpenModels={onOpenModels}
+          onToast={onToast}
+        />
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
-          {selectedRuntime ? (
-            <div className="mx-auto max-w-3xl space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <RuntimeCliIcon runtime={selectedRuntime} className="h-5 w-5 shrink-0" />
-                    <h2 className="truncate text-[16px] font-semibold text-[var(--ai4j-text-primary)]">{selectedRuntime.name}</h2>
-                    {formatShortVersion(selectedRuntime.version) && <Badge variant="outline" className="font-mono">v{formatShortVersion(selectedRuntime.version)}</Badge>}
-                    <Badge variant="outline">{selectedRuntime.runtimeType}</Badge>
-                    {selectedRuntime.protocol && <Badge variant="outline" className="font-mono">{selectedRuntime.protocol}</Badge>}
-                  </div>
-                  <div className="mt-1 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{selectedRuntime.id}{selectedRuntime.executablePath ? ` ${selectedRuntime.executablePath}` : ""}</div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button size="sm" variant="outline" disabled={isProbing} onClick={() => void runAction(`probe-${selectedRuntime.id}`, async () => { await client.probeRuntimeInstance(selectedRuntime.id) }, t("harness.runtime.probeDone", { name: selectedRuntime.name }))}>
-                    {isProbing ? <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" /> : <ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
-                    <span>{t(isProbing ? "harness.runtime.probing" : "harness.runtime.probeConnectivity")}</span>
-                  </Button>
-                  {!selectedRuntime.builtin && (confirmRemoveId === selectedRuntime.id ? (
-                    <div className="inline-flex items-center gap-1">
-                      <Button size="sm" variant="primary" onClick={() => handleRemoveRuntime(selectedRuntime.id, selectedRuntime.name)}>{t("common.confirmRemove")}</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setConfirmRemoveId(null)}>{t("common.cancel")}</Button>
-                    </div>
-                  ) : (
-                    <Button size="sm" variant="ghost" onClick={() => setConfirmRemoveId(selectedRuntime.id)}><Trash2 className="h-3.5 w-3.5 text-rose-500" /><span>{t("common.remove")}</span></Button>
-                  ))}
-                </div>
-              </div>
-
-              <SectionCard padded bodyClassName="grid grid-cols-1 gap-3.5 text-[12px] sm:grid-cols-2">
-                <MetaCell label={t("harness.runtime.defaultModel")}><div className="break-all font-mono text-[var(--ai4j-text-primary)]">{selectedRuntime.model || t("harness.runtime.followMainModel")}</div></MetaCell>
-                <MetaCell label={t("harness.runtime.authAndStatus")}>
-                  <div className="flex items-center gap-1.5 font-mono text-[var(--ai4j-text-primary)]">
-                    <span>{selectedRuntime.authMode || (selectedRuntime.apiKeyConfigured ? "api-key" : "local")}</span>
-                    <Badge variant={selectedRuntime.health === "ready" || selectedRuntime.health === "online" ? "emerald" : "amber"}>{healthLabel(selectedRuntime.health)}</Badge>
-                  </div>
-                </MetaCell>
-                {selectedRuntime.providerId && <MetaCell label="Provider ID"><div className="font-mono text-[var(--ai4j-text-primary)]">{selectedRuntime.providerId}</div></MetaCell>}
-                {endpointText && (
-                  <MetaCell label={t(selectedRuntime.command ? "harness.runtime.launchCommand" : "harness.runtime.serviceEndpoint")}>
-                    <div className="flex items-center gap-1.5"><span title={endpointText} className="min-w-0 truncate font-mono text-[12px] text-[var(--ai4j-text-primary)]">{endpointText}</span><CopyButton text={endpointText} title={t("common.copy")} /></div>
-                  </MetaCell>
-                )}
-                {selectedRuntime.permissionMode && (
-                  <MetaCell label={t("harness.runtime.permissionIsolation")}>
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[12px]"><Badge variant="outline">{selectedRuntime.permissionMode}</Badge>{selectedRuntime.isolationState && <span className="text-[var(--ai4j-text-muted)]">{selectedRuntime.isolationState}</span>}</div>
-                  </MetaCell>
-                )}
-                {selectedRuntime.models && selectedRuntime.models.length > 0 && (
-                  <MetaCell span2 label={t("harness.runtime.availableModels", { count: selectedRuntime.models.length })}>
-                    <div className="flex flex-wrap gap-1.5">{selectedRuntime.models.map((m) => <span key={m} className="rounded-lg bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{m}</span>)}</div>
-                  </MetaCell>
-                )}
-                {selectedRuntime.capabilities && selectedRuntime.capabilities.length > 0 && (
-                  <MetaCell span2 label={t("harness.runtime.capabilities", { count: selectedRuntime.capabilities.length })}>
-                    <div className="flex flex-wrap gap-1.5">{selectedRuntime.capabilities.map((cap) => <span key={cap} title={cap} className="rounded-md border border-emerald-200/80 bg-emerald-500/10 px-2 py-0.5 text-[12px] text-emerald-700 dark:border-emerald-900/60 dark:text-emerald-300">{formatCapabilityLabel(cap)}</span>)}</div>
-                  </MetaCell>
-                )}
-                {selectedRuntime.skills && selectedRuntime.skills.length > 0 && (
-                  <MetaCell span2 label={t("a2aInbound.skillsTitle", { count: selectedRuntime.skills.length })}>
-                    <div className="flex flex-wrap gap-1.5">{selectedRuntime.skills.map((sk, idx) => <span key={sk.id || sk.name || idx} title={sk.description || sk.name} className="rounded-md border border-blue-200/80 bg-blue-500/10 px-2 py-0.5 text-[12px] text-blue-700 dark:border-blue-900/60 dark:text-blue-300">{sk.name || sk.id}</span>)}</div>
-                  </MetaCell>
-                )}
-                {selectedRuntime.probeMessage && <MetaCell span2 label={t("harness.runtime.probeResult")}><div className="font-mono text-[12px] text-[var(--ai4j-text-secondary)]">{selectedRuntime.probeMessage}</div></MetaCell>}
-              </SectionCard>
-
-              <SectionCard padded title={t("harness.runtime.compatibleAgents", { count: compatibleAgents.length })} subtitle={t("harness.runtime.compatibleHint")}>
-                {compatibleAgents.length === 0 ? <div className="text-[12px] text-[var(--ai4j-text-dim)]">{t("harness.runtime.noCompatibleAgents")}</div> : (
-                  <div className="flex flex-wrap gap-2">
-                    {compatibleAgents.map((bp) => (
-                      <button key={bp.name} type="button" onClick={() => onNavigate("agentSquad", { agentId: bp.name })} className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-primary)] hover:border-blue-400 hover:text-[var(--ai4j-accent)]">
-                        <Bot className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{bp.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </SectionCard>
-            </div>
-          ) : <EmptyState className="h-full" icon={<Cpu className="h-5 w-5" />} title={t("harness.runtime.noInstances")} />}
-        </div>
+        <A2aInboundServerCard
+          status={overview?.a2aServer ?? null}
+          busyAction={busyAction}
+          onStart={(input) => runAction("a2a-server-start", async () => { await client.startInboundA2aServer(input) }, t("a2aInbound.startedToast"))}
+          onStop={() => runAction("a2a-server-stop", async () => { await client.stopInboundA2aServer() }, t("a2aInbound.stoppedToast"))}
+        />
       </div>
     </div>
   )

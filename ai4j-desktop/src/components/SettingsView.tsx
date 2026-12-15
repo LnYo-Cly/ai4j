@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
+import { AcpAgentCatalogView } from "@/components/agents/AcpAgentCatalogView"
 import { MemoryView } from "@/components/MemoryView"
 import { RemoteAccessPanel } from "@/components/RemoteAccessPanel"
 import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
@@ -16,6 +17,7 @@ import {
   isSystemSettingsSection,
   resolveSettingsSection,
   SETTINGS_ABOUT_ID,
+  SETTINGS_AGENTS_ID,
   SETTINGS_APPEARANCE_ID,
   SETTINGS_CENTER_ID,
   SETTINGS_DOCTOR_ID,
@@ -47,7 +49,7 @@ export interface SettingsViewProps {
   workspaceName?: string; activeSessionId?: string | null; desktopNotificationsEnabled?: boolean
   onToggleDesktopNotifications?: (next: boolean) => void; teamCollaborationEnabled?: boolean
   onToggleTeamCollaboration?: (next: boolean) => void; onUpdateSection: (namespace: string, patch: Record<string, unknown>) => Promise<void>
-  onOpenControlPlane?: () => void; initialSection?: string | null; modelsPanel?: React.ReactNode; usagePanel?: React.ReactNode
+  onOpenControlPlane?: () => void; initialSection?: string | null; modelsPanel?: React.ReactNode; agentsPanel?: React.ReactNode; usagePanel?: React.ReactNode
   onToast?: (message: string) => void; poolAlertCount?: number; autoCheckUpdateToken?: number; onConsumeUpdateCheckToken?: () => void
   modal?: boolean; embeddedInPane?: boolean; isMac?: boolean; onClose?: () => void
 }
@@ -67,7 +69,7 @@ export function SettingsView({
   client, connected = true, authMismatch = false, onRecoverTokenHandshake, onReconnectDaemon, settings, webConfig, workspaceName = "Workspace", activeSessionId = null,
   desktopNotificationsEnabled = true, onToggleDesktopNotifications, teamCollaborationEnabled = false,
   onToggleTeamCollaboration, onUpdateSection, onOpenControlPlane, initialSection = null,
-  modelsPanel, usagePanel, onToast, poolAlertCount = 0, autoCheckUpdateToken = 0, onConsumeUpdateCheckToken, modal = false, embeddedInPane = false, isMac, onClose,
+  modelsPanel, agentsPanel, usagePanel, onToast, poolAlertCount = 0, autoCheckUpdateToken = 0, onConsumeUpdateCheckToken, modal = false, embeddedInPane = false, isMac, onClose,
 }: SettingsViewProps) {
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
@@ -222,6 +224,12 @@ export function SettingsView({
             <div className="mx-auto max-w-4xl">
               <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
                 {modelsPanel}
+              </Suspense>
+            </div>
+          ) : nav.section === SETTINGS_AGENTS_ID ? (
+            <div data-testid="settings-agents-panel" className="mx-auto max-w-3xl">
+              <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                {agentsPanel ?? <AcpAgentCatalogView client={client} connected={connected} onToast={onToast} onOpenModels={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))} />}
               </Suspense>
             </div>
           ) : nav.section === SETTINGS_MEMORY_ID ? (

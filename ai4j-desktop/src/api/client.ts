@@ -312,6 +312,9 @@ export class DesktopDaemonClient {
     return `${this.baseUrl}/files/raw${buildQuery({ path: filePath, workspace: this.workspace || undefined, token: tok || undefined, download: download ? "1" : undefined })}`
   }
   setReasoning(effort: string | null): Promise<T.SessionSnapshot> { return this.post("/session/reasoning", { effort: effort ?? "off" }) }
+  setSessionRuntime(runtimeId: string | null, model?: string | null): Promise<T.SessionSnapshot> {
+    return this.post("/session/runtime", { runtimeId: runtimeId || "sdk-default", ...(model ? { model } : {}) })
+  }
   approve(approvalId: string, decision: "allow" | "always" | "reject"): Promise<void> { return this.post("/session/approve", { approvalId, decision }) }
   answerQuestion(questionId: string, answer: string): Promise<void> { return this.post("/session/answer", { questionId, answer }) }
   undoSession(): Promise<{ undone: boolean; restoredFiles: string[]; message?: string; session?: T.SessionSnapshot }> { return this.post("/session/undo") }

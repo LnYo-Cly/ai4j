@@ -287,6 +287,8 @@ export interface SessionSnapshot {
   teamBoard?: TeamBoardSnapshot; reasoningEffort?: string | null
   busy: boolean; configured: boolean; provider: string; protocol: string
   model?: string | null; baseUrl?: string | null; activeModelMeta?: ModelDescriptor | null
+  activeRuntimeId?: string | null; activeRuntimeName?: string | null; activeRuntimeType?: string | null
+  activeRuntimeIcon?: string | null; activeRuntimeModel?: string | null; activeRuntimeModels?: string[]
   autoCompactEnabled?: boolean; autoCompactThresholdPercent?: number
   contextTokens: number; contextLimit: number; modifiedFiles: ModifiedFileItem[]
   todos?: TodoItem[]; mcpServers: Array<{ name: string; connected: boolean; toolCount?: number }>

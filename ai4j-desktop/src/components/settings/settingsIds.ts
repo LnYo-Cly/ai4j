@@ -1,6 +1,7 @@
 export const SETTINGS_GENERAL_ID = "general"
 export const SETTINGS_APPEARANCE_ID = "appearance"
 export const SETTINGS_MODELS_ID = "__models__"
+export const SETTINGS_AGENTS_ID = "__agents__"
 export const SETTINGS_COMPUTE_POOL_ID = "__compute_pool__"
 export const SETTINGS_MEMORY_ID = "__memory__"
 export const SETTINGS_CENTER_ID = "__center__"
@@ -16,6 +17,7 @@ export type SettingsSectionId =
   | typeof SETTINGS_GENERAL_ID
   | typeof SETTINGS_APPEARANCE_ID
   | typeof SETTINGS_MODELS_ID
+  | typeof SETTINGS_AGENTS_ID
   | typeof SETTINGS_MEMORY_ID
   | typeof SETTINGS_CENTER_ID
   | typeof SETTINGS_REMOTE_ID
@@ -31,6 +33,8 @@ const SECTION_MAP: Record<string, SettingsSectionId> = {
   [SETTINGS_GENERAL_ID]: SETTINGS_GENERAL_ID,
   [SETTINGS_APPEARANCE_ID]: SETTINGS_APPEARANCE_ID,
   [SETTINGS_MODELS_ID]: SETTINGS_MODELS_ID,
+  [SETTINGS_AGENTS_ID]: SETTINGS_AGENTS_ID,
+  agents: SETTINGS_AGENTS_ID,
   [SETTINGS_COMPUTE_POOL_ID]: SETTINGS_MODELS_ID,
   [SETTINGS_MEMORY_ID]: SETTINGS_MEMORY_ID,
   [SETTINGS_CENTER_ID]: SETTINGS_CENTER_ID,
@@ -72,6 +76,7 @@ const SECTION_LABELS: Record<SettingsSectionId, readonly [zh: string, en: string
   [SETTINGS_GENERAL_ID]: ["常规", "General"],
   [SETTINGS_APPEARANCE_ID]: ["外观", "Appearance"],
   [SETTINGS_MODELS_ID]: ["模型与运行实例", "Models & Runtimes"],
+  [SETTINGS_AGENTS_ID]: ["Agent", "Agent"],
   [SETTINGS_MEMORY_ID]: ["记忆", "Memory"],
   [SETTINGS_CENTER_ID]: ["中心与同步", "Center & Sync"],
   [SETTINGS_REMOTE_ID]: ["手机与渠道", "Mobile & Channels"],

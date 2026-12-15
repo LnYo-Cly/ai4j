@@ -107,13 +107,26 @@ final class AcpClientCatalog {
                 false, true, "DeepSeek Harness CLI (dsh acp)"
         ));
 
-        // Additional well-known Agent CLIs (surfaced automatically when installed locally)
         list.add(new PresetSpec(
-                "agy-acp", "Antigravity CLI", "agy", "agy",
+                "agy-acp", "Antigravity", "agy", "agy",
                 "agy", Collections.singletonList("acp"),
                 "agy", Collections.singletonList("--version"),
-                false, false, "Google Antigravity Agent CLI"
+                false, true, "Google Antigravity Agent CLI"
         ));
+        list.add(new PresetSpec(
+                "qwen-acp", "Qwen Code", "qwen", "qwen",
+                "qwen", Collections.singletonList("--experimental-acp"),
+                "qwen", Collections.singletonList("--version"),
+                false, true, "Qwen Code CLI ACP 模式"
+        ));
+        list.add(new PresetSpec(
+                "pi-acp", "Pi", "pi", "pi",
+                "pi", Collections.singletonList("acp"),
+                "pi", Collections.singletonList("--version"),
+                false, true, "Pi Coding Agent ACP"
+        ));
+
+        // Additional well-known Agent CLIs (surfaced automatically when installed locally)
         list.add(new PresetSpec(
                 "devin-acp", "Devin CLI", "devin", "devin",
                 "devin", Collections.<String>emptyList(),
@@ -125,12 +138,6 @@ final class AcpClientCatalog {
                 "kimi", Collections.singletonList("acp"),
                 "kimi", Collections.singletonList("--version"),
                 false, false, "Moonshot Kimi CLI (kimi acp)"
-        ));
-        list.add(new PresetSpec(
-                "qwen-acp", "Qwen Code", "qwen", "qwen",
-                "qwen", Collections.singletonList("--experimental-acp"),
-                "qwen", Collections.singletonList("--version"),
-                false, false, "Qwen Code CLI ACP 模式"
         ));
         list.add(new PresetSpec(
                 "copilot-acp", "GitHub Copilot", "copilot", "copilot",
@@ -336,6 +343,7 @@ final class AcpClientCatalog {
         if (lower.contains("devin")) return "devin";
         if (lower.contains("kimi")) return "kimi";
         if (lower.contains("qwen")) return "qwen";
+        if ("pi".equals(lower) || lower.startsWith("pi-") || lower.startsWith("pi_")) return "pi";
         if (lower.contains("copilot")) return "copilot";
         if (lower.contains("cursor")) return "cursor";
         if (lower.contains("goose")) return "goose";

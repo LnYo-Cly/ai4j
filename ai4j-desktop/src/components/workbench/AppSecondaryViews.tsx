@@ -26,6 +26,7 @@ import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { NavPage, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
 
+const AcpAgentCatalogView = lazy(() => import("@/components/agents/AcpAgentCatalogView").then((m) => ({ default: m.AcpAgentCatalogView })))
 const AsyncDecisionList = lazy(() => import("@/components/workbench/AsyncDecisionList").then((m) => ({ default: m.AsyncDecisionList })))
 const DeliverablePackPane = lazy(() => import("@/panes/DeliverablePackPane").then((m) => ({ default: m.DeliverablePackPane })))
 const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").then((m) => ({ default: m.DocSyncConflictPane })))
@@ -251,6 +252,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
           />
         )}
         usagePanel={<StatsView fetchHeatmap={(days) => latestRef.current.p.client.getStatsHeatmap(days)} />}
+        agentsPanel={<AcpAgentCatalogView client={cur.client} connected={cur.daemon.connected} presets={cur.session.harnessOverview?.acpPresets} detectedInstallations={cur.session.harnessOverview?.detectedInstallations} runtimes={cur.session.harnessOverview?.runtimes} activeRuntimeId={cur.session.activeRuntimeId} activeRuntimeModel={cur.session.activeRuntimeModel} activeBuiltinModel={cur.session.model} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} onChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onOpenModels={() => cur.setNavPage("models")} onToast={cur.showToast} />}
       />
     )
   }, [goWorkbench, openControlPlane])
@@ -299,7 +301,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     const cur = snap.p
     const { client, session, actions, chrome, daemon, fileTabs, workspaceName, setNavPage, showToast } = cur
     return (
-      <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} theme={chrome.theme} embeddedInPane={opts?.embeddedInPane} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
+      <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} activeRuntimeId={session.activeRuntimeId} activeRuntimeModel={session.activeRuntimeModel} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} theme={chrome.theme} embeddedInPane={opts?.embeddedInPane} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
     )
   }, [dispatchPrompt, goWorkbench])
 

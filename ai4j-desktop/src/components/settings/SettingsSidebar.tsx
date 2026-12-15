@@ -1,4 +1,4 @@
-import { ArrowLeft, BarChart3, Brain, Cpu, Globe, Info, Network, Palette, Search, Server, ShieldCheck, Sliders, Smartphone, X, type LucideIcon } from "lucide-react"
+import { ArrowLeft, BarChart3, Bot, Brain, Cpu, Globe, Info, Network, Palette, Search, Server, ShieldCheck, Sliders, Smartphone, X, type LucideIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import {
   getSettingsRailGroupLabel,
@@ -6,6 +6,7 @@ import {
   resolveSettingsGroup,
   resolveSettingsSection,
   SETTINGS_ABOUT_ID,
+  SETTINGS_AGENTS_ID,
   SETTINGS_APPEARANCE_ID,
   SETTINGS_CENTER_ID,
   SETTINGS_COMPUTE_POOL_ID,
@@ -30,6 +31,7 @@ export {
   resolveSettingsGroup,
   resolveSettingsSection,
   SETTINGS_ABOUT_ID,
+  SETTINGS_AGENTS_ID,
   SETTINGS_APPEARANCE_ID,
   SETTINGS_CENTER_ID,
   SETTINGS_COMPUTE_POOL_ID,
@@ -67,6 +69,7 @@ const RAIL_GROUPS: ReadonlyArray<{ key: SettingsRailGroupKey; items: ReadonlyArr
       { id: SETTINGS_GENERAL_ID, icon: Sliders },
       { id: SETTINGS_APPEARANCE_ID, icon: Palette },
       { id: SETTINGS_MODELS_ID, icon: Cpu },
+      { id: SETTINGS_AGENTS_ID, icon: Bot },
     ],
   },
   {
