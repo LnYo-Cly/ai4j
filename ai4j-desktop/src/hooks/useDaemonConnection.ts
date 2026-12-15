@@ -12,8 +12,9 @@ import {
   type QuitImpactSummary,
 } from "@/api/hostLifecycleClient"
 import { splitContextInjections } from "@/lib/contextInjections"
-import { applyHarnessOverview, clearTimerRef, fetchAndSyncModelCatalog, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
-import type { AppSessionState } from "@/hooks/useAppSessionState"
+import { applyHarnessOverview, clearTimerRef, fetchAndSyncModelCatalog, readStorage, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
+import { RELOAD_SESSION_STORAGE_KEY, type AppSessionState } from "@/hooks/useAppSessionState"
+import { normalizeTreeWorkspaceKey } from "@/hooks/useWorkspaceTreeSessions"
 import { EMPTY_STATS } from "@/lib/demoData"
 import { extractSessionPromptHistory, resetPromptHistory } from "@/lib/promptHistory"
 import { mapResumeTurns } from "@/lib/sessionEventGuard"
@@ -33,6 +34,19 @@ export interface UseDaemonConnectionParams {
 }
 
 const cleanInjectedText = (raw: string) => splitContextInjections(raw).cleanText
+
+function readReloadSessionMarker(): { workspace: string; sessionId: string } | null {
+  const raw = readStorage(RELOAD_SESSION_STORAGE_KEY, true)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as { workspace?: unknown; sessionId?: unknown }
+    const sessionId = typeof parsed?.sessionId === "string" ? parsed.sessionId.trim() : ""
+    const workspace = typeof parsed?.workspace === "string" ? parsed.workspace.trim() : ""
+    return sessionId ? { workspace, sessionId } : null
+  } catch {
+    return null
+  }
+}
 
 async function redeemPairingTokenIfPresent(client: DesktopDaemonClient, onPaired: (device: string) => void, onFail: (message: string) => void) {
   if (typeof window === "undefined" || !window.location?.href) return
@@ -184,7 +198,15 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       setConnected(true)
       setDaemonReconnect(null)
       const hasLiveRun = Boolean(init.session?.busy || init.interruptedTurn)
-      const startCleanWorkspace = !opts?.skipAutoHydrate && !hasLiveRun && Boolean(isColdBoot || opts?.freshSession || refs.explicitNewSessionRef.current)
+      const reloadMarker = isColdBoot ? readReloadSessionMarker() : null
+      const resolvedWsKey = normalizeTreeWorkspaceKey(init.session?.workspace ?? client.getWorkspace())
+      const isSameWindowReload = Boolean(
+        reloadMarker
+        && (!reloadMarker.workspace || !resolvedWsKey || reloadMarker.workspace === resolvedWsKey),
+      )
+      const startCleanWorkspace = !opts?.skipAutoHydrate && !hasLiveRun && Boolean(
+        (isColdBoot && !isSameWindowReload) || opts?.freshSession || refs.explicitNewSessionRef.current,
+      )
       const initialSnap = startCleanWorkspace || opts?.skipAutoHydrate ? { ...init.session, sessionId: null } : init.session
       patchState({ config: init.config, sessions: sessList, sessionsLoading: false, ...(init.interruptedTurn !== undefined ? { interruptedTurn: init.interruptedTurn ?? null } : {}) })
       applySnapshot(initialSnap)

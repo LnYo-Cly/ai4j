@@ -107,7 +107,7 @@ final class PosixPathSupport {
             String shellPath = probeLoginShellPath();
             String homeStr = AcpClientCatalog.safeTrim(System.getProperty("user.home"));
             if (homeStr == null) {
-                homeStr = AcpClientCatalog.safeTrim(System.getenv("HOME"));
+                homeStr = AcpClientCatalog.safeTrim(System.getenv().get("HOME"));
             }
             Path homeDir = homeStr != null ? Paths.get(homeStr) : null;
             List<Path> sysDirs = new ArrayList<Path>(STANDARD_SYSTEM_DIRS.size());
@@ -132,8 +132,9 @@ final class PosixPathSupport {
         String existing = env.get("PATH");
         String effective = resolveEffectivePath();
         List<String> sources = new ArrayList<String>(3);
-        if (executableHint != null && executableHint.getParent() != null) {
-            sources.add(executableHint.getParent().toAbsolutePath().normalize().toString());
+        Path parentDir = executableHint != null ? executableHint.getParent() : null;
+        if (parentDir != null) {
+            sources.add(parentDir.toAbsolutePath().normalize().toString());
         }
         if (existing != null && !existing.trim().isEmpty()) {
             sources.add(existing);
@@ -254,8 +255,9 @@ final class PosixPathSupport {
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(versionsDir)) {
             for (Path entry : stream) {
                 Path bin = entry.resolve("bin");
-                if (!existingOnly || Files.isDirectory(bin)) {
-                    versionDirs.add(new VersionDir(entry.getFileName().toString(), bin));
+                Path fileName = entry.getFileName();
+                if (fileName != null && (!existingOnly || Files.isDirectory(bin))) {
+                    versionDirs.add(new VersionDir(fileName.toString(), bin));
                 }
             }
         } catch (IOException ignored) {
@@ -300,8 +302,9 @@ final class PosixPathSupport {
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(versionsDir)) {
             for (Path entry : stream) {
                 Path bin = entry.resolve("installation").resolve("bin");
-                if (!existingOnly || Files.isDirectory(bin)) {
-                    versionDirs.add(new VersionDir(entry.getFileName().toString(), bin));
+                Path fileName = entry.getFileName();
+                if (fileName != null && (!existingOnly || Files.isDirectory(bin))) {
+                    versionDirs.add(new VersionDir(fileName.toString(), bin));
                 }
             }
         } catch (IOException ignored) {

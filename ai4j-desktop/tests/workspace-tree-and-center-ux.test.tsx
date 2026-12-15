@@ -8,7 +8,7 @@ import { LeftSidebar, type LeftSidebarProps } from "@/components/LeftSidebar"
 import { SettingsView } from "@/components/SettingsView"
 import { SETTINGS_CENTER_ID } from "@/components/settings/settingsIds"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { useAppSessionState } from "@/hooks/useAppSessionState"
+import { RELOAD_SESSION_STORAGE_KEY, useAppSessionState } from "@/hooks/useAppSessionState"
 import { useDaemonConnection } from "@/hooks/useDaemonConnection"
 import i18n from "@/i18n"
 import { NO_PROJECT_WORKSPACE_ID } from "@/lib/sessionTitle"
@@ -306,6 +306,79 @@ describe("Workspace tree, General Chats, Cold-start landing & Center Settings UX
       expect(latestState?.turnsCount).toBe(0)
       expect(resumeCalls).toBe(0)
       expect(clearCalls).toBe(1)
+    })
+  })
+
+  test("Same-window Page.reload() rehydrates open session when sessionStorage marker is present", async () => {
+    let trajectoryCalls = 0
+    let clearCalls = 0
+    const mockClient = {
+      getWorkspace: () => "/ws/ai4j-sdk",
+      getTarget: () => ({ baseUrl: "http://127.0.0.1:18080", isLocal: true }),
+      hasPairedDeviceToken: () => false,
+      ensureTauriDaemonReady: async () => {},
+      initialize: async () => ({
+        config: { configured: true, provider: "openai", protocol: "chat", model: "gpt-5", baseUrl: "" },
+        session: {
+          ...makeWorkspace("/ws/ai4j-sdk", "ai4j-sdk"),
+          sessionId: "sess-reloaded",
+          busy: false,
+        },
+      }),
+      listSessions: async () => [
+        { sessionId: "sess-reloaded", summary: "Active Thread", updatedAt: 1700000000000 },
+      ],
+      listWorkspaces: async () => [makeWorkspace("/ws/ai4j-sdk", "ai4j-sdk")],
+      getTrajectory: async () => {
+        trajectoryCalls += 1
+        return {
+          entries: [
+            { id: "e1", kind: "user_message", text: "Hello before reload" },
+            { id: "e2", kind: "assistant_message", text: "Hi after reload" },
+          ],
+        }
+      },
+      getSettings: async () => ({ revision: 1, sections: [], values: {} }),
+      clearSession: async () => {
+        clearCalls += 1
+        return makeWorkspace("/ws/ai4j-sdk", "ai4j-sdk")
+      },
+      listPlugins: async () => null,
+      listPluginRegistries: async () => null,
+      getHarnessOverview: async () => null,
+      getMcpGateway: async () => null,
+      getSkills: async () => [],
+      listCheckpoints: async () => null,
+      subscribeEvents: () => () => {},
+    } as unknown as DesktopDaemonClient
+
+    const slotRegistry = new UiSlotRegistry()
+    const noopT = ((k: string) => k) as Parameters<typeof useDaemonConnection>[0]["t"]
+    let latestState: { activeSessionId: string | null; turnsCount: number } | null = null
+
+    function ReloadProbe() {
+      const session = useAppSessionState(mockClient, slotRegistry)
+      const handleSseEventRef = useRef(() => {})
+      const hydrateA2uiFromResumeTurns = useCallback(() => {}, [])
+      const onResetAuxState = useCallback(() => {}, [])
+      const setRightDockOpen = useCallback(() => {}, [])
+      const showToast = useCallback(() => {}, [])
+      useDaemonConnection({
+        client: mockClient, t: noopT, slotRegistry, session, handleSseEventRef,
+        hydrateA2uiFromResumeTurns, onResetAuxState, setRightDockOpen, showToast,
+      })
+      latestState = { activeSessionId: session.activeSessionId, turnsCount: session.turns.length }
+      return null
+    }
+
+    await withMockDom(async ({ mount }) => {
+      window.sessionStorage.setItem(RELOAD_SESSION_STORAGE_KEY, JSON.stringify({ workspace: "/ws/ai4j-sdk", sessionId: "sess-reloaded" }))
+      await mount(<ReloadProbe />)
+      await flushMicrotasks(4)
+      expect(latestState?.activeSessionId).toBe("sess-reloaded")
+      expect(latestState?.turnsCount).toBeGreaterThan(0)
+      expect(trajectoryCalls).toBe(1)
+      expect(clearCalls).toBe(0)
     })
   })
 

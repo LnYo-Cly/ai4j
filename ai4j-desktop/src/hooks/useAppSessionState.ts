@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, type Dispatch, typ
 import type { DesktopDaemonClient } from "@/api/client"
 import type { SlashCmdItem } from "@/components/ai/ComposerParts"
 import { readStorage, useLatestRef, writeStorage } from "@/hooks/hookUtils"
+import { normalizeTreeWorkspaceKey } from "@/hooks/useWorkspaceTreeSessions"
 import { EMPTY_STATS } from "@/lib/demoData"
 import { filterDeliverablesForSession } from "@/lib/deliverableScope"
 import { createPromptHistoryState } from "@/lib/promptHistory"
@@ -17,6 +18,8 @@ import type {
   ProviderConfigSnapshot, QueuedPromptItem, SessionListItem, SessionSnapshot, SessionStats, SettingsSnapshot,
   SkillItem, TeamBoardSnapshot, TodoItem, TrajectoryEntry, WebConfigSnapshot, WorkspaceFolderItem,
 } from "@/types"
+
+export const RELOAD_SESSION_STORAGE_KEY = "ai4j:studio:reload-session:v1"
 
 export interface TurnRetryState { turnId: string, attempt: number, maxRetries: number, delayMs: number, reason: string, resetPartial: boolean }
 export interface TurnStartStats { totalTokens: number, inputTokens: number, uncachedInputTokens: number, cacheReadTokens: number, outputTokens: number, startedAtMs: number }
@@ -104,6 +107,19 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
     }
     return out as SessionSetters
   }, [])
+
+  const hadActiveSessionRef = useRef(false)
+  useEffect(() => {
+    if (state.activeSessionId) {
+      hadActiveSessionRef.current = true
+      writeStorage(RELOAD_SESSION_STORAGE_KEY, JSON.stringify({
+        workspace: normalizeTreeWorkspaceKey(state.activeWorkspacePath),
+        sessionId: state.activeSessionId,
+      }), true)
+    } else if (hadActiveSessionRef.current) {
+      writeStorage(RELOAD_SESSION_STORAGE_KEY, "", true)
+    }
+  }, [state.activeWorkspacePath, state.activeSessionId])
 
   useEffect(() => {
     if (!state.model || !state.modelCatalog.length) return
