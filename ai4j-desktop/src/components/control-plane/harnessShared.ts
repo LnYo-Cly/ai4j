@@ -111,6 +111,7 @@ export interface HarnessSubViewContext {
   onNavigate: (nav: HarnessNavId, opts?: { taskId?: string; agentId?: string; workSubTab?: "board" | "list" | "works" | "todos" | "progress" }) => void
   onSwitchToHarnessChat: (taskPrompt?: string) => void
   onOpenModels?: () => void
+  onOpenAgents?: () => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDiff?: boolean }) => void
   onSwitchNode: (node: RemoteNodeConnection) => Promise<void> | void
   onOpenRuntimeModal: (prefill?: { runtimeType?: "ai4j-sdk" | "acp" | "a2a"; name?: string; command?: string; args?: string }) => void

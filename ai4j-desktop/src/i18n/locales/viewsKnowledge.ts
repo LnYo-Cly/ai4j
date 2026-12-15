@@ -210,8 +210,6 @@ export const { zh: viewsKnowledgeZh, en: viewsKnowledgeEn } = expandDotNamespace
   ragModels: {
     sectionTitle: ["知识库向量与重排模型（可选）", "Knowledge Embedding & Reranker (Optional)"],
     sectionSubtitle: ["为本地知识库启用语义混合检索与精排；未配置时零门槛自动降级运行", "Enable semantic hybrid search and reranking for local knowledge bases; works zero-config without them"],
-    bm25NoticeTitle: ["未配置 Embedding 时本地知识库自动以 BM25 词法模式运行，零配置可用", "Local knowledge bases automatically run in zero-config BM25 lexical mode when Embedding is unconfigured"],
-    bm25NoticeDesc: ["无需额外 API Key 即可创建知识库、切分文档并精确检索关键词与型号；随时配置 Embedding 后即可一键影子重建升级为 Hybrid 混合检索。", "You can create datasets, inspect chunks, and search exact terms immediately without an API key. Configure an Embedding model anytime to upgrade to Hybrid search via safe shadow rebuild."],
     statusBm25: ["当前模式：零配置 BM25 词法", "Active Mode: Zero-Config BM25 Lexical"],
     statusHybrid: ["当前模式：Hybrid 混合检索就绪", "Active Mode: Hybrid Search Ready"],
     discoverBtn: ["探测可用提供方与 Ollama", "Detect Providers & Ollama"],

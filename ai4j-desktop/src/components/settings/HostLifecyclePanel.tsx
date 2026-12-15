@@ -1,4 +1,4 @@
-import { ArrowRightLeft, FileCode2, Pause, Play, RefreshCw, Server, ShieldCheck, Square } from "lucide-react"
+import { ArrowRightLeft, Check, Copy, FileCode2, Pause, Play, RefreshCw, Server, Square } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import {
@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+import { Tip } from "@/components/ui/tooltip"
 import { QuitImpactDialog } from "@/components/workbench/QuitImpactDialog"
 import { getHostLifecycleCopy, type HostLifecycleLocale } from "@/i18n/hostLifecycleLocales"
 import { cn } from "@/lib/utils"
@@ -92,6 +93,7 @@ export function HostLifecyclePanel({
   const [migrateHostId, setMigrateHostId] = useState<string>("")
   const [quitDialogOpen, setQuitDialogOpen] = useState(false)
   const [quitSummary, setQuitSummary] = useState<QuitImpactSummary | null>(null)
+  const [copiedCmd, setCopiedCmd] = useState(false)
 
   const runBusy = async (key: string, fn: () => Promise<void>) => {
     setBusyKey(key)
@@ -213,11 +215,22 @@ export function HostLifecyclePanel({
     if (hasTauriIpc()) await invokeConfirmFullQuit().catch((err) => setErrorMsg(toErrMsg(err)))
   }
 
+  const handleCopyCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard?.writeText(cmd)
+      setCopiedCmd(true)
+      window.setTimeout(() => setCopiedCmd(false), 1600)
+    } catch {
+      // ignore clipboard errors in headless environments
+    }
+  }
+
+  const hasSchedules = Boolean(overview?.schedules?.length)
   const watchBadge = useMemo(() => {
     const state = overview?.watchState ?? "NOT_WATCHING"
     if (state === "WATCHING") return { text: copy.watchWatching, cls: TONE_GREEN }
     if (state === "DEGRADED") return { text: copy.watchDegraded, cls: TONE_AMBER }
-    return { text: copy.watchNotWatching, cls: TONE_RED }
+    return { text: copy.watchNotWatching, cls: TONE_NEUTRAL }
   }, [copy, overview])
 
   const scheduleStatusText = (s: ScheduleEnabledStatus) => (s === "ENABLED" ? copy.statusEnabled : copy.statusPaused)
@@ -244,9 +257,11 @@ export function HostLifecyclePanel({
         title={copy.sectionTitle}
         actions={
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" data-testid="host-check-quit-impact" disabled={busyKey === "quit-impact"} onClick={() => void handleCheckQuitImpact()}>
-              {copy.quitImpactBtn}
-            </Button>
+            {hasSchedules && (
+              <Button type="button" variant="outline" size="sm" data-testid="host-check-quit-impact" disabled={busyKey === "quit-impact"} onClick={() => void handleCheckQuitImpact()}>
+                {copy.quitImpactBtn}
+              </Button>
+            )}
             <Button type="button" variant="outline" size="sm" data-testid="host-refresh-btn" disabled={loading} onClick={() => void loadAll()}>
               <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
               <span>{copy.refreshBtn}</span>
@@ -264,17 +279,6 @@ export function HostLifecyclePanel({
 
       <div className={SETTINGS_DIVIDE_CARD_CLS}>
         <SettingsRow
-          testId="host-watch-state-row"
-          title={copy.watchStateLabel}
-          badge={<span data-testid="host-watch-state-badge" className={cn(BADGE_BASE, watchBadge.cls)}>{watchBadge.text}</span>}
-          control={
-            <span className={cn(BADGE_BASE, TONE_ACCENT)}>
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>{copy.tokenSecurityBadge}</span>
-            </span>
-          }
-        />
-        <SettingsRow
           testId="host-mode-selector-row"
           title={copy.modeLabel}
           control={
@@ -290,7 +294,14 @@ export function HostLifecyclePanel({
             />
           }
         />
-        {descriptor && (
+        {(hasSchedules || overview?.watchState === "WATCHING" || overview?.watchState === "DEGRADED") && (
+          <SettingsRow
+            testId="host-watch-state-row"
+            title={copy.watchStateLabel}
+            control={<span data-testid="host-watch-state-badge" className={cn(BADGE_BASE, watchBadge.cls)}>{watchBadge.text}</span>}
+          />
+        )}
+        {mode === "standalone_local_service" && descriptor && (
           <SettingsRow
             testId="host-descriptor-row"
             icon={<FileCode2 className="h-4 w-4 text-[var(--ai4j-text-muted)]" />}
@@ -305,7 +316,14 @@ export function HostLifecyclePanel({
             }
           >
             <div className="mt-3 flex flex-col gap-2">
-              <div className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">{copy.descriptorInstallCmdLabel}</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-[var(--ai4j-text-muted)]">{copy.descriptorInstallCmdLabel}</span>
+                <Tip content={copiedCmd ? (activeLocale === "en" ? "Copied" : "已复制") : (activeLocale === "en" ? "Copy command" : "复制命令")}>
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label={activeLocale === "en" ? "Copy command" : "复制命令"} onClick={() => void handleCopyCommand(descriptor.installCommand)}>
+                    {copiedCmd ? <Check className="h-3.5 w-3.5 text-[var(--ai4j-success)]" /> : <Copy className="h-3.5 w-3.5" />}
+                  </Button>
+                </Tip>
+              </div>
               <pre className="overflow-x-auto rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-3 py-2 font-mono text-[12px] text-[var(--ai4j-text-primary)]">
                 {descriptor.installCommand}
               </pre>

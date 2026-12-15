@@ -23,7 +23,7 @@ export function SettingsDoctorPanel({
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <SettingsSectionHeader
-        title={L("Environment Diagnostics (ai4j doctor)", "环境自检与脱敏诊断 (ai4j doctor)")}
+        title={L("Environment Diagnostics", "环境自检")}
         actions={
           <>
             <button type="button" disabled={doctorLoading} onClick={onRunChecks} className={SETTINGS_BTN_CLS}><RefreshCw className={cn("h-3.5 w-3.5", doctorLoading && "animate-spin")} /><span>{L("Run Checks", "重新检测")}</span></button>

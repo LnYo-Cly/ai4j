@@ -1,13 +1,21 @@
-import { Check, ChevronDown, ChevronRight, Pencil, RefreshCw, Search } from "lucide-react"
+import { Activity, Check, ChevronDown, ChevronRight, Loader2, Pencil, RefreshCw, Search } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { DataGridTags, type DataGridTagItem } from "@/components/ui/data-grid"
 import { HighlightText } from "@/components/ui/marker"
+import { Tip } from "@/components/ui/tooltip"
 import type { ModelConnectionState } from "@/lib/modelConnectionState"
 import { cn } from "@/lib/utils"
 import type { ModelDescriptor } from "@/types"
 
 export interface ProviderGroup {
   id: string; title: string; provider: string; protocol: string; baseUrl: string; active: boolean; models: ModelDescriptor[]
+}
+
+export interface ProviderProbeFeedback {
+  status: "ok" | "error"
+  testedModel?: string
+  latencyMs?: number
+  error?: string
 }
 
 const PROTO_LABELS: Record<string, string> = { responses: "Responses", messages: "Anthropic", gemini: "Gemini" }
@@ -27,20 +35,21 @@ export const formatWindow = (n?: number) =>
 
 export interface ProviderModelGridProps {
   group: ProviderGroup; activeModel: string; currentEffort: string; modelQuery: string
-  capabilityFilter: "all" | "reasoning" | "multimodal" | "large"; expanded: boolean; fetching: boolean; saving: boolean
+  capabilityFilter: "all" | "reasoning" | "multimodal" | "large"; expanded: boolean; fetching: boolean; testing?: boolean; saving: boolean
   connectionState?: ModelConnectionState
+  probeFeedback?: ProviderProbeFeedback | null
   onChangeModelQuery: (q: string) => void; onChangeCapabilityFilter: (filter: "all" | "reasoning" | "multimodal" | "large") => void
-  onToggleExpand: () => void; onRefresh: () => void; onEdit: () => void
-  workerWhitelistKeys?: Set<string>; modelFailoverCounts?: Record<string, number>; busyWhitelistKey?: string | null
-  onToggleWorkerWhitelist?: (profileName: string, modelId: string, nextEnabled: boolean) => Promise<void> | void
-  onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
+  onToggleExpand: () => void; onRefresh: () => void; onTest?: () => void; onEdit: () => void
+  onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; profileName?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
 }
 
 const TOOLBAR_BTN_CLS =
   "inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"
 const hasReasoning = (m: ModelDescriptor) => Boolean(m.reasoning) || (m.reasoningLevels?.length ?? 0) > 0
 
-function groupDotClass(active: boolean, connectionState?: ModelConnectionState): string {
+function groupDotClass(active: boolean, connectionState?: ModelConnectionState, feedback?: ProviderProbeFeedback | null): string {
+  if (feedback?.status === "ok") return "bg-[var(--ai4j-success-solid)]"
+  if (feedback?.status === "error") return "bg-[var(--ai4j-danger-solid)]"
   if (!active) return "bg-[var(--ai4j-border-strong)]"
   if (connectionState === "verified") return "bg-[var(--ai4j-success-solid)]"
   if (connectionState === "failed") return "bg-[var(--ai4j-danger-solid)]"
@@ -49,9 +58,8 @@ function groupDotClass(active: boolean, connectionState?: ModelConnectionState):
 }
 
 export function ProviderModelGrid({
-  group, activeModel, currentEffort, modelQuery, capabilityFilter, expanded, fetching, saving, connectionState,
-  onChangeModelQuery, onChangeCapabilityFilter, onToggleExpand, onRefresh, onEdit,
-  workerWhitelistKeys, modelFailoverCounts, busyWhitelistKey, onToggleWorkerWhitelist, onSelectModel,
+  group, activeModel, currentEffort, modelQuery, capabilityFilter, expanded, fetching, testing = false, saving, connectionState, probeFeedback,
+  onChangeModelQuery, onChangeCapabilityFilter, onToggleExpand, onRefresh, onTest, onEdit, onSelectModel,
 }: ProviderModelGridProps) {
   const { t } = useTranslation()
   const q = modelQuery.trim().toLowerCase()
@@ -64,23 +72,26 @@ export function ProviderModelGrid({
 
   const visibleModels = expanded || q.length > 0 || capabilityFilter !== "all" ? filteredModels : filteredModels.slice(0, 6)
   const hiddenCount = Math.max(0, filteredModels.length - visibleModels.length)
-  const reasoningCount = filteredModels.filter(hasReasoning).length
-  const maxCtx = filteredModels.reduce((acc, m) => Math.max(acc, m.contextWindow ?? 0), 0)
 
   return (
     <div data-testid={`provider-model-group-${group.id}`} className="space-y-2">
       <div className="overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-[var(--ai4j-shadow-sm)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <span className={cn("h-2 w-2 shrink-0 rounded-full", groupDotClass(group.active, connectionState))} />
+            <span className={cn("h-2 w-2 shrink-0 rounded-full", groupDotClass(group.active, connectionState, probeFeedback))} />
             <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{group.title}</span>
-            <span className="shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{protocolLabel(group.protocol)}</span>
+            <span className="shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">{protocolLabel(group.protocol)}</span>
             {group.baseUrl && <span className="hidden truncate font-mono text-[12px] text-[var(--ai4j-text-muted)] sm:inline">{formatHost(group.baseUrl)}</span>}
+            {probeFeedback?.status === "ok" && typeof probeFeedback.latencyMs === "number" && (
+              <span data-testid={`provider-probe-ok-${group.id}`} className="shrink-0 rounded-full bg-[var(--ai4j-success-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ai4j-success)]">
+                {t("modelsView.testPassedInline", { ms: probeFeedback.latencyMs })}
+              </span>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {group.models.length > 2 && (
+          <div className="flex flex-wrap items-center gap-1">
+            {group.models.length > 3 && (
               <>
-                <div className="flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px]">
+                <div className="mr-1 flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px]">
                   <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-muted)]" />
                   <input
                     type="text"
@@ -91,7 +102,7 @@ export function ProviderModelGrid({
                     className="w-24 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-muted)] focus:outline-none"
                   />
                 </div>
-                <div className="inline-flex items-center rounded-lg bg-[var(--ai4j-surface-2)] p-0.5">
+                <div className="mr-1 inline-flex items-center rounded-lg bg-[var(--ai4j-surface-2)] p-0.5">
                   {([["all", "common.all"], ["reasoning", "modelsView.filterReasoning"], ["multimodal", "modelsView.filterMultimodal"], ["large", "modelsView.filterLarge"]] as const).map(([id, key]) => (
                     <button
                       key={id}
@@ -110,14 +121,38 @@ export function ProviderModelGrid({
                 </div>
               </>
             )}
-            <button type="button" disabled={fetching || !group.baseUrl} onClick={onRefresh} title={t("modelsView.fetchModelsTooltip")} className={TOOLBAR_BTN_CLS}><RefreshCw className={cn("h-3.5 w-3.5", fetching && "animate-spin")} /><span>{t("modelsView.fetchModels")}</span></button>
-            <button type="button" onClick={onEdit} title={t("modelsView.editConnectionTooltip")} className={TOOLBAR_BTN_CLS}><Pencil className="h-3.5 w-3.5" /><span>{t("modelsView.edit")}</span></button>
+            <Tip content={t("modelsView.fetchModelsTooltip")}>
+              <button type="button" data-testid={`provider-fetch-${group.id}`} disabled={fetching || !group.baseUrl} onClick={onRefresh} aria-label={t("modelsView.fetchModels")} className={TOOLBAR_BTN_CLS}>
+                <RefreshCw className={cn("h-3.5 w-3.5", fetching && "animate-spin")} />
+                <span>{t("modelsView.fetchModels")}</span>
+              </button>
+            </Tip>
+            {onTest && (
+              <Tip content={t("modelsView.testConnectionTooltip")}>
+                <button type="button" data-testid={`provider-test-${group.id}`} disabled={testing || group.models.length === 0} onClick={onTest} aria-label={t("modelsView.verifyConnection")} className={TOOLBAR_BTN_CLS}>
+                  {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
+                  <span>{t(testing ? "modelsView.verifyingConnection" : "modelsView.verifyConnection")}</span>
+                </button>
+              </Tip>
+            )}
+            <Tip content={t("modelsView.editConnectionTooltip")}>
+              <button type="button" data-testid={`provider-edit-${group.id}`} onClick={onEdit} aria-label={t("modelsView.edit")} className={TOOLBAR_BTN_CLS}>
+                <Pencil className="h-3.5 w-3.5" />
+                <span>{t("modelsView.edit")}</span>
+              </button>
+            </Tip>
           </div>
         </div>
 
+        {probeFeedback?.status === "error" && probeFeedback.error && (
+          <div data-testid={`provider-probe-err-${group.id}`} className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-danger-soft)] px-4 py-1.5 font-mono text-[11px] text-[var(--ai4j-danger)]">
+            {probeFeedback.error}
+          </div>
+        )}
+
         <div className="divide-y divide-[var(--ai4j-border-subtle)]">
           {visibleModels.length === 0 ? (
-            <div className="px-4 py-8 text-center text-[12px] text-[var(--ai4j-text-muted)]">{t("modelsView.noMatchingModels")}</div>
+            <div className="px-4 py-6 text-center text-[12px] text-[var(--ai4j-text-muted)]">{t("modelsView.noMatchingModels")}</div>
           ) : (
             visibleModels.map((m) => {
               const isRowActive = group.active && activeModel === m.id
@@ -125,65 +160,36 @@ export function ProviderModelGrid({
               if (hasReasoning(m)) tags.push({ label: (m.reasoningLevels?.length ?? 0) > 0 ? t("modelsView.tagReasoningLevels", { count: m.reasoningLevels!.length }) : t("modelsView.tagReasoning"), tone: "violet" })
               if ((m.inputModalities || []).includes("image")) tags.push({ label: t("modelsView.tagVision"), tone: "blue" })
               if ((m.inputModalities || []).includes("pdf")) tags.push({ label: "PDF", tone: "amber" })
-              if (m.toolCall) tags.push({ label: "Tools", tone: "emerald" })
-
-              const wlKey = `${group.title.toLowerCase()}::${m.id.toLowerCase()}`
-              const checked = Boolean(workerWhitelistKeys?.has(wlKey))
-              const failoverCount = modelFailoverCounts?.[m.id.toLowerCase()] ?? 0
 
               return (
                 <div
                   key={m.id}
                   data-active={isRowActive ? "true" : undefined}
                   className={cn(
-                    "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 transition-colors",
-                    isRowActive ? "bg-[var(--ai4j-accent-soft)]" : "bg-[var(--ai4j-surface-elevated)] hover:bg-[var(--ai4j-alpha-subtle)]",
+                    "flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-2.5 transition-colors",
+                    isRowActive ? "bg-[var(--ai4j-alpha-subtle)]" : "bg-[var(--ai4j-surface-elevated)] hover:bg-[var(--ai4j-alpha-subtle)]",
                   )}
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isRowActive ? groupDotClass(true, connectionState) : "bg-[var(--ai4j-border-strong)]")} />
-                      <span className="truncate font-mono text-[13px] font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={m.id} query={modelQuery} /></span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
-                      {tags.length > 0 && <DataGridTags items={tags} maxVisible={2} />}
-                      {(m.contextWindow ?? 0) > 0 && (
-                        <span className="font-mono tabular-nums text-[var(--ai4j-text-muted)]">
-                          {formatWindow(m.contextWindow)}
-                          {(m.maxOutputTokens ?? 0) > 0 ? ` / ${formatWindow(m.maxOutputTokens)} out` : ""}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-3">
-                    {onToggleWorkerWhitelist && (
-                      <div className="flex items-center gap-2">
-                        <label title={t("modelsRuntimes.workerAllowTip")} className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--ai4j-text-secondary)]">
-                          <input
-                            type="checkbox"
-                            data-testid={`worker-whitelist-${group.title}-${m.id}`}
-                            checked={checked}
-                            disabled={busyWhitelistKey === wlKey}
-                            onChange={(e) => void onToggleWorkerWhitelist(group.title, m.id, e.target.checked)}
-                            className="h-3.5 w-3.5 cursor-pointer rounded accent-[var(--ai4j-accent)]"
-                          />
-                          <span>{checked ? t("modelsRuntimes.workerAllowed") : "Worker"}</span>
-                        </label>
-                        {checked && failoverCount >= 2 && (
-                          <span data-testid={`failover-pool-${m.id}`} className="rounded-full bg-[var(--ai4j-success-soft)] px-2 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-success)]">
-                            {t("modelsRuntimes.failoverPoolBadge", { count: failoverCount })}
-                          </span>
-                        )}
-                      </div>
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isRowActive ? groupDotClass(true, connectionState, probeFeedback) : "bg-[var(--ai4j-border-strong)]")} />
+                    <span className="truncate font-mono text-[13px] font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={m.id} query={modelQuery} /></span>
+                    {tags.length > 0 && <DataGridTags items={tags} maxVisible={2} />}
+                    {(m.contextWindow ?? 0) > 0 && (
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-muted)]">
+                        {formatWindow(m.contextWindow)}
+                        {(m.maxOutputTokens ?? 0) > 0 ? ` / ${formatWindow(m.maxOutputTokens)} out` : ""}
+                      </span>
                     )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
                     {isRowActive ? (
                       <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-success)]"><Check className="h-3.5 w-3.5" />{t("modelsView.inUse")}</span>
                     ) : (
                       <button
                         type="button"
                         disabled={saving}
-                        onClick={() => void onSelectModel({ provider: group.provider, protocol: group.protocol, model: m.id, baseUrl: group.baseUrl, reasoningEffort: currentEffort, contextWindow: m.contextWindow || undefined, maxOutputTokens: m.maxOutputTokens || undefined })}
-                        className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                        onClick={() => void onSelectModel({ provider: group.provider, protocol: group.protocol, model: m.id, baseUrl: group.baseUrl, profileName: group.title, reasoningEffort: currentEffort, contextWindow: m.contextWindow || undefined, maxOutputTokens: m.maxOutputTokens || undefined })}
+                        className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                       >
                         {t("modelsView.switchModel")}
                       </button>
@@ -194,17 +200,6 @@ export function ProviderModelGrid({
             })
           )}
         </div>
-
-        {visibleModels.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-4 py-2 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">
-            <div className="flex flex-wrap items-center gap-3">
-              <span>{t("modelsView.modelsCount", { count: filteredModels.length })}</span>
-              <span>{t("modelsView.reasoningCountFooter", { count: reasoningCount })}</span>
-              {maxCtx > 0 && <span>{t("modelsView.maxContextFooter", { value: formatWindow(maxCtx) })}</span>}
-            </div>
-            <span>{protocolLabel(group.protocol)}</span>
-          </div>
-        )}
       </div>
 
       {(hiddenCount > 0 || (expanded && filteredModels.length > 6)) && (

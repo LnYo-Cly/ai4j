@@ -72,6 +72,10 @@ export interface RuntimeInstanceItem {
   apiKeyConfigured?: boolean
   model?: string | null
   models?: string[]
+  availableModels?: string[]
+  currentModelId?: string | null
+  testedModel?: string | null
+  probeLatencyMs?: number | null
   capabilities?: string[]
   command?: string | null
   args?: string[]

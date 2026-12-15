@@ -47,7 +47,7 @@ function cmdBase(command?: string | null): string {
   return (s.split(/[\\/]/).pop() || "").replace(/\.(exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
 }
 
-export function getInstanceModels(rt: Pick<RuntimeInstanceItem, "model" | "models">): string[] {
+export function getInstanceModels(rt: Pick<RuntimeInstanceItem, "model" | "models" | "availableModels" | "currentModelId">): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   const push = (raw?: string | null) => {
@@ -58,11 +58,30 @@ export function getInstanceModels(rt: Pick<RuntimeInstanceItem, "model" | "model
     seen.add(key)
     out.push(clean)
   }
+  push(rt.model)
+  push(rt.currentModelId)
   if (Array.isArray(rt.models)) {
     for (const m of rt.models) push(m)
   }
-  push(rt.model)
+  if (Array.isArray(rt.availableModels)) {
+    for (const m of rt.availableModels) push(m)
+  }
   return out
+}
+
+export function isIsolatedAccount(rt: Pick<RuntimeInstanceItem, "isolationMode">): boolean {
+  return (rt.isolationMode || "").trim().toLowerCase() === "isolated"
+}
+
+export function formatInstanceDisplayName(rt: Pick<RuntimeInstanceItem, "name">, platformName?: string | null): string {
+  const raw = (rt.name || "").trim()
+  if (!raw) return (platformName || "Agent").trim()
+  const cleaned = raw
+    .replace(/\s*\(External CLI\)\s*$/i, "")
+    .replace(/\s+ACP\s*$/i, "")
+    .trim()
+  if (!cleaned) return (platformName || raw).trim()
+  return cleaned
 }
 
 function matchesPreset(rt: RuntimeInstanceItem, preset: AcpPresetItem): boolean {

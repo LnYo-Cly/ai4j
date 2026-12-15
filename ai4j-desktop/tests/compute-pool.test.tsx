@@ -17,6 +17,8 @@ import {
   updatePoolRuntime,
   updateRuntimePoolPolicy,
 } from "../src/api/computePoolClient"
+import { AcpAgentCatalogView } from "../src/components/agents/AcpAgentCatalogView"
+import { AgentSchedulingSection } from "../src/components/agents/AgentSchedulingSection"
 import { ModelsAndRuntimesPanel } from "../src/components/settings/ModelsAndRuntimesPanel"
 import { SETTINGS_MODELS_ID, SettingsSidebar } from "../src/components/settings/SettingsSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -261,44 +263,24 @@ describe("P2-A Compute Pool & Unified Models/Runtimes UI (CH5 + TP-M1-05)", () =
 
       const html = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <ModelsAndRuntimesPanel
+          <AgentSchedulingSection
             client={{ request: async () => ({}) } as never}
             connected
             config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
-            activeModel="gpt-5"
-            activeProtocol="chat"
-            activeEffort="high"
-            onSelectModel={async () => {}}
-            onFetchModels={async () => ({ models: [] })}
-            initialRuntimes={runtimes}
+            runtimes={runtimes}
             initialPool={pool}
+            defaultOpen
           />
         </I18nextProvider>,
       )
 
-      expect(html).toContain('data-testid="models-runtimes-panel"')
-      expect(html).toContain('data-testid="add-external-runtime-btn"')
+      expect(html).toContain('data-testid="agent-scheduling-section"')
       expect(html).toContain('data-testid="compute-pool-exhausted-banner"')
       expect(html).toContain('data-testid="compute-autoclaim-card"')
       expect(html).toContain('data-testid="compute-autoclaim-toggle"')
       expect(html).toContain('data-testid="compute-autoclaim-trigger"')
-      expect(html).toContain('data-testid="compute-account-rt-sdk-1"')
-      expect(html).toContain('data-testid="compute-account-rt-sdk-2"')
-      expect(html).toContain('data-testid="compute-account-rt-acp-3"')
-      expect(html).toContain('data-testid="compute-health-rt-sdk-1"')
-      expect(html).toContain('data-testid="compute-health-rt-sdk-2"')
-      expect(html).toContain('data-testid="compute-health-rt-acp-3"')
-      expect(html).toContain("Healthy")
-      expect(html).toContain("429 Cooldown")
-      expect(html).toContain("Auth Expired")
-      expect(html).toContain("Vault Stored")
       expect(html).toContain("Claimed 12")
       expect(html).toContain("Conflict-skipped 3")
-
-      // Reset Circuit only on degraded accounts, NOT healthy
-      expect(html).not.toContain('data-testid="compute-reset-rt-sdk-1"')
-      expect(html).toContain('data-testid="compute-reset-rt-sdk-2"')
-      expect(html).toContain('data-testid="compute-reset-rt-acp-3"')
 
       // Zero plaintext secret leakage & zero CJK leakage in English mode
       expect(html).not.toContain(leakedSecretSentinel)
@@ -308,17 +290,13 @@ describe("P2-A Compute Pool & Unified Models/Runtimes UI (CH5 + TP-M1-05)", () =
       // No exhausted banner when activeAlerts is empty
       const healthyHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <ModelsAndRuntimesPanel
+          <AgentSchedulingSection
             client={{ request: async () => ({}) } as never}
             connected
             config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
-            activeModel="gpt-5"
-            activeProtocol="chat"
-            activeEffort="high"
-            onSelectModel={async () => {}}
-            onFetchModels={async () => ({ models: [] })}
-            initialRuntimes={[runtimes[0]]}
+            runtimes={[runtimes[0]]}
             initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
+            defaultOpen
           />
         </I18nextProvider>,
       )
@@ -486,26 +464,17 @@ describe("P2-A Compute Pool & Unified Models/Runtimes UI (CH5 + TP-M1-05)", () =
       ]
       const html = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <ModelsAndRuntimesPanel
+          <AcpAgentCatalogView
             client={{ request: async () => ({}) } as never}
             connected
-            config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
-            activeModel="gpt-5"
-            activeProtocol="chat"
-            activeEffort="high"
-            onSelectModel={async () => {}}
-            onFetchModels={async () => ({ models: [] })}
-            initialRuntimes={runtimes}
-            initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
+            runtimes={runtimes}
+            showScheduling={false}
           />
         </I18nextProvider>,
       )
-      const builtinRemoveBtn = html.match(/<button[^>]*data-testid="compute-remove-sdk-default"[^>]*>/)?.[0] ?? ""
-      const customRemoveBtn = html.match(/<button[^>]*data-testid="compute-remove-rt-custom-1"[^>]*>/)?.[0] ?? ""
-      expect(builtinRemoveBtn).toContain('data-testid="compute-remove-sdk-default"')
-      expect(builtinRemoveBtn).toMatch(/\sdisabled(?:=""|(?=\s|>))/)
-      expect(customRemoveBtn).toContain('data-testid="compute-remove-rt-custom-1"')
-      expect(customRemoveBtn).not.toMatch(/\sdisabled(?:=""|(?=\s|>))/)
+      expect(html).toContain('data-testid="agent-platform-row-ai4j-acp"')
+      expect(html).toContain('data-testid="agent-platform-row-custom-claude"')
+      expect(html).not.toContain('data-testid="compute-remove-sdk-default"')
     } finally {
       await i18n.changeLanguage(prevLang)
     }

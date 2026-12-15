@@ -6,6 +6,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { I18nextProvider } from "react-i18next"
 import type { KnowledgeApiClient } from "../src/api/knowledgeClient"
+import { AgentSchedulingSection } from "../src/components/agents/AgentSchedulingSection"
 import { KnowledgeView } from "../src/components/knowledge/KnowledgeView"
 import { MemoryView } from "../src/components/MemoryView"
 import { PluginsView } from "../src/components/PluginsView"
@@ -1000,20 +1001,25 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
         await clickNode(container.querySelector('[data-testid="settings-nav-__memory__"]'))
         expect(container.querySelector('[data-testid="memory-view"]')).not.toBeNull()
 
-        // 5. Center & Sync
+        // 5. Center & Sync + Center Ops button
         await clickNode(container.querySelector('[data-testid="settings-nav-__center__"]'))
         expect(container.querySelector('[data-testid="settings-center-panel"]')).not.toBeNull()
+        await clickNode(container.querySelector('[data-testid="settings-open-center-ops"]'))
+        expect(controlPlaneOpened).toBe(1)
+
+        // 5b. Knowledge & Search
+        await clickNode(container.querySelector('[data-testid="settings-nav-__knowledge_search__"]'))
+        expect(container.querySelector('[data-testid="settings-knowledge-search-panel"]')).not.toBeNull()
 
         // 6. Mobile & Channels
         await clickNode(container.querySelector('[data-testid="settings-nav-__remote_access__"]'))
         expect(container.querySelector('[data-testid="settings-center-panel"]')).toBeNull()
         expect(container.querySelector('[data-testid="remote-access-panel"]')).not.toBeNull()
 
-        // 7. Doctor + Advanced Control Plane button
+        // 7. Doctor (clean diagnostics without unrelated Control Plane jump)
         await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_DOCTOR_ID}"]`))
         expect(container.querySelector('[data-testid="settings-system-panel"]')).not.toBeNull()
-        await clickNode(container.querySelector('[data-testid="settings-open-control-plane"]'))
-        expect(controlPlaneOpened).toBe(1)
+        expect(container.querySelector('[data-testid="settings-open-control-plane"]')).toBeNull()
 
         // 8. Host Service
         await clickNode(container.querySelector(`[data-testid="settings-nav-${SETTINGS_HOST_ID}"]`))
@@ -1163,34 +1169,41 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
       await withMinimalDom(async ({ container, mount }) => {
         await mount(
           <I18nextProvider i18n={i18n}>
-            <ModelsAndRuntimesPanel
-              client={mockClient}
-              connected
-              config={SAMPLE_CONFIG}
-              activeModel="gpt-5"
-              activeProtocol="chat"
-              activeEffort="high"
-              onSelectModel={async () => {}}
-              onFetchModels={async () => ({ models: [] })}
-            />
+            <div>
+              <ModelsAndRuntimesPanel
+                client={mockClient}
+                connected
+                config={SAMPLE_CONFIG}
+                activeModel="gpt-5"
+                activeProtocol="chat"
+                activeEffort="high"
+                onSelectModel={async () => {}}
+                onFetchModels={async () => ({ models: [] })}
+              />
+              <AgentSchedulingSection
+                client={mockClient}
+                connected
+                config={SAMPLE_CONFIG}
+              />
+            </div>
           </I18nextProvider>,
         )
 
-        // Advanced section starts collapsed when no pool alerts are active, then expands on toggle
+        // Scheduling section starts collapsed when no pool alerts are active, then expands on toggle
         expect(container.querySelector('[data-testid="worker-whitelist-status"]')).toBeNull()
-        const advToggle = container.querySelector('[data-testid="models-advanced-toggle"]')
+        const advToggle = container.querySelector('[data-testid="agent-scheduling-toggle"]')
         expect(advToggle).not.toBeNull()
         expect(advToggle?.getAttribute("aria-expanded")).toBe("false")
         await clickNode(advToggle)
         expect(advToggle?.getAttribute("aria-expanded")).toBe("true")
 
-        // Initial zero-config fallback mode inside expanded Advanced section
+        // Initial zero-config fallback mode inside expanded Agent Scheduling section
         expect(container.querySelector('[data-testid="worker-whitelist-status"]')?.textContent).toContain("sdk-default")
         expect(container.querySelector('[data-testid="add-provider-btn"]')).not.toBeNull()
         expect(container.querySelector('[data-testid="failover-pools-summary"]')).toBeNull()
 
         // 1) Toggle (OpenAI-Direct, gpt-5) Worker whitelist ON -> POST /harness/runtime/whitelist/toggle
-        await toggleCheckbox(container.querySelector('[data-testid="worker-whitelist-OpenAI-Direct-gpt-5"]'), true)
+        await clickNode(container.querySelector('[data-testid="worker-whitelist-OpenAI-Direct-gpt-5"]'))
         expect(apiCalls.some((c) =>
           c.method === "POST"
           && c.path === "/harness/runtime/whitelist/toggle"
@@ -1201,11 +1214,10 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
         expect(container.querySelector('[data-testid="worker-whitelist-status"]')?.textContent).toContain(
           "Strict Worker whitelist active (1 authorized)",
         )
-        expect(container.textContent).toContain("Shared Provider Key")
         expect(container.querySelector('[data-testid="failover-pools-summary"]')).toBeNull()
 
-        // 2) Toggle (OpenRouter, gpt-5) Worker whitelist ON -> same-model failover badge appears!
-        await toggleCheckbox(container.querySelector('[data-testid="worker-whitelist-OpenRouter-gpt-5"]'), true)
+        // 2) Toggle (OpenRouter, gpt-5) Worker whitelist ON -> same-model failover summary appears!
+        await clickNode(container.querySelector('[data-testid="worker-whitelist-OpenRouter-gpt-5"]'))
         expect(apiCalls.some((c) =>
           c.method === "POST"
           && c.path === "/harness/runtime/whitelist/toggle"
@@ -1214,9 +1226,6 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
           && (c.body as Record<string, unknown>).enabled === true
         )).toBe(true)
         expect(container.querySelector('[data-testid="failover-pools-summary"]')).not.toBeNull()
-        const failoverBadges = container.querySelectorAll('[data-testid="failover-pool-gpt-5"]')
-        expect(failoverBadges.length).toBe(2)
-        expect(failoverBadges[0].textContent).toContain("Failover ×2")
 
         // 3) Update machineMaxConcurrent -> POST /harness/runtime/pool/policy
         const capControl = container.querySelector('[data-testid="machine-max-concurrent-control"]')

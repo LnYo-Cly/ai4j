@@ -2,27 +2,31 @@ import { Activity, Check, ChevronRight, Globe, RefreshCw, SlidersHorizontal, Tra
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
-import { createPoolRuntime, probePoolRuntime, removePoolRuntime, updatePoolRuntime } from "@/api/computePoolClient"
+import { createPoolRuntime, discoverPoolRuntimeModels, removePoolRuntime, testPoolRuntimeConnectivity, updatePoolRuntime } from "@/api/computePoolClient"
 import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { SETTINGS_MODELS_ID } from "@/components/settings/settingsIds"
 import { useSettingsNavigate } from "@/components/settings/settingsPrimitives"
 import { Button } from "@/components/ui/button"
-import { buildAgentCatalog, getInstanceModels, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { Tip } from "@/components/ui/tooltip"
+import { buildAgentCatalog, getInstanceModels, isIsolatedAccount, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
 import { cn } from "@/lib/utils"
 import type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem } from "@/runtimeTypes"
-import type { SessionSnapshot } from "@/types"
+import type { ProviderConfigSnapshot, SessionSnapshot } from "@/types"
 import { AcpAgentDetailDrawer } from "./AcpAgentDetailDrawer"
 import type { AcpInstanceFormValues } from "./AcpInstanceEditorForm"
+import { AgentSchedulingSection } from "./AgentSchedulingSection"
 
 export interface AcpAgentCatalogViewProps {
   client: DesktopDaemonClient
   connected?: boolean
+  config?: ProviderConfigSnapshot | null
   presets?: AcpPresetItem[]
   detectedInstallations?: DetectedCliInstallation[]
   runtimes?: RuntimeInstanceItem[]
   activeRuntimeId?: string | null
   activeRuntimeModel?: string | null
   activeBuiltinModel?: string | null
+  showScheduling?: boolean
   onSessionSnapshot?: (snap: SessionSnapshot) => void
   onChanged?: () => Promise<void> | void
   onOpenModels?: () => void
@@ -37,12 +41,14 @@ const SECTION_TITLE_CLS = "px-1 text-[12px] font-medium text-[var(--ai4j-text-mu
 export function AcpAgentCatalogView({
   client,
   connected = true,
+  config = null,
   presets: externalPresets,
   detectedInstallations: externalDetected,
   runtimes: externalRuntimes,
   activeRuntimeId = "sdk-default",
   activeRuntimeModel = null,
   activeBuiltinModel = null,
+  showScheduling = true,
   onSessionSnapshot,
   onChanged,
   onOpenModels,
@@ -177,7 +183,7 @@ export function AcpAgentCatalogView({
       const models = getInstanceModels(inst)
       if (models.length === 1) parts.push(models[0])
       else if (models.length > 1) parts.push(`${models[0]} +${models.length - 1}`)
-      else parts.push(inst.isolationMode === "shared" ? t("agentsView.accountLocal") : t("agentsView.accountIsolated"))
+      else parts.push(isIsolatedAccount(inst) ? t("agentsView.accountIsolated") : t("agentsView.accountLocal"))
     }
     return parts.join(" · ") || p.defaultCommand
   }
@@ -413,17 +419,32 @@ export function AcpAgentCatalogView({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button size="icon-sm" variant="ghost" disabled={busyKey === rt.id} onClick={() => void runOp(rt.id, async () => { await probePoolRuntime(client, rt.id); onToast?.(t("agentsView.probeDoneToast", { name: rt.name })) })}>
-                    <Activity className="h-3.5 w-3.5" />
-                  </Button>
-                  <Button size="icon-sm" variant="ghost" disabled={busyKey === rt.id} onClick={() => void runOp(rt.id, async () => { await removePoolRuntime(client, rt.id); onToast?.(t("agentsView.removedToast", { name: rt.name })) })}>
-                    <Trash2 className="h-3.5 w-3.5 text-[var(--ai4j-danger)]" />
-                  </Button>
+                  <Tip content={t("agentsView.testConnectionTip")}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t("agentsView.testConnection")} disabled={busyKey === rt.id} onClick={() => void runOp(rt.id, async () => { await testPoolRuntimeConnectivity(client, rt.id); onToast?.(t("agentsView.probeDoneToast", { name: rt.name })) })}>
+                      <Activity className="h-3.5 w-3.5" />
+                    </Button>
+                  </Tip>
+                  <Tip content={t("computePool.removeAccount")}>
+                    <Button size="icon-sm" variant="ghost" aria-label={t("computePool.removeAccount")} disabled={busyKey === rt.id} onClick={() => void runOp(rt.id, async () => { await removePoolRuntime(client, rt.id); onToast?.(t("agentsView.removedToast", { name: rt.name })) })}>
+                      <Trash2 className="h-3.5 w-3.5 text-[var(--ai4j-danger)]" />
+                    </Button>
+                  </Tip>
                 </div>
               </div>
             ))}
           </div>
         </section>
+      )}
+
+      {showScheduling && (
+        <AgentSchedulingSection
+          client={client}
+          connected={connected}
+          config={config}
+          runtimes={localRuntimes}
+          onChanged={onChanged}
+          onToast={onToast}
+        />
       )}
 
       <AcpAgentDetailDrawer
@@ -444,9 +465,24 @@ export function AcpAgentCatalogView({
           await updatePoolRuntime(client, { id: inst.id, enabled })
           onToast?.(t("agentsView.savedToast", { name: inst.name }))
         })}
-        onProbeInstance={(inst) => runOp(inst.id, async () => {
-          await probePoolRuntime(client, inst.id)
-          onToast?.(t("agentsView.probeDoneToast", { name: inst.name }))
+        onDiscoverModels={(inst) => runOp(`discover-${inst.id}`, async () => {
+          const res = await discoverPoolRuntimeModels(client, inst.id)
+          const count = res.availableModels?.length ?? 0
+          onToast?.(count > 0
+            ? t("agentsView.fetchModelsToast", { name: inst.name, count })
+            : t("agentsView.fetchModelsEmptyToast", { name: inst.name }))
+        })}
+        onSelectInstanceModel={(inst, model) => runOp(inst.id, async () => {
+          await updatePoolRuntime(client, { id: inst.id, model })
+          onToast?.(t("agentsView.savedToast", { name: inst.name }))
+        })}
+        onProbeInstance={(inst, model) => runOp(`probe-${inst.id}`, async () => {
+          const res = await testPoolRuntimeConnectivity(client, inst.id, model)
+          if (res.ok === false || res.error) {
+            onToast?.(t("agentsView.testFailedToast", { name: inst.name, msg: res.error || res.runtime?.probeMessage || t("modelsView.stateFailed") }))
+          } else {
+            onToast?.(t("agentsView.testPassedToast", { name: inst.name, model: res.testedModel || model || t("agentsView.defaultModelChip"), ms: res.latencyMs ?? 0 }))
+          }
         })}
         onRemoveInstance={(inst) => runOp(inst.id, async () => {
           await removePoolRuntime(client, inst.id)

@@ -1,14 +1,15 @@
 import {
   Activity, Bot, CheckCircle2, ChevronRight, FileDiff, KeyRound, LayoutGrid, List,
-  Loader2, Network, Play, Plus, Users,
+  Loader2, Network, Play, Plus, Settings2, Users,
 } from "lucide-react"
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { AcpAgentCatalogView } from "@/components/agents/AcpAgentCatalogView"
+import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+import { formatInstanceDisplayName, getInstanceModels } from "@/lib/acpCatalogModel"
 
 const OrchestrationCanvas = lazy(() => import("@/components/ai/OrchestrationCanvas").then((m) => ({ default: m.OrchestrationCanvas })))
 import { cn, formatDuration } from "@/lib/utils"
@@ -310,13 +311,14 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
   )
 }
 
-/** Runtimes & Local Clients */
+/** Runtimes & Local Clients (Read-only overview; managed exclusively in Settings -> Agent) */
 export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const { t } = useTranslation()
   const {
-    overview, providerConfig, activeModel, activeRuntimeId, activeRuntimeModel,
-    client, busyAction, runAction, onOpenModels, onSessionSnapshot, onRefreshOverview, onSwitchToHarnessChat, onToast,
+    overview, providerConfig, activeModel,
+    client, busyAction, runAction, onOpenModels, onOpenAgents,
   } = ctx
+  const runtimes = overview?.runtimes ?? []
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
@@ -330,23 +332,45 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
           </div>
           <div className="flex items-center gap-2">
             {onOpenModels && <Button size="sm" variant="outline" onClick={onOpenModels}><KeyRound className="h-3.5 w-3.5" /><span>{t("harness.runtime.configModelsKey")}</span></Button>}
-            <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.configureRuntimeInChat"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.runtime.configInChat")}</span></Button>
+            {onOpenAgents && <Button size="sm" variant="primary" data-testid="harness-manage-agents-btn" onClick={onOpenAgents}><Settings2 className="h-3.5 w-3.5" /><span>{t("agentsView.manageInSettingsBtn")}</span></Button>}
           </div>
         </div>
 
-        <AcpAgentCatalogView
-          client={client}
-          presets={overview?.acpPresets}
-          detectedInstallations={overview?.detectedInstallations}
-          runtimes={overview?.runtimes}
-          activeRuntimeId={activeRuntimeId}
-          activeRuntimeModel={activeRuntimeModel}
-          activeBuiltinModel={activeModel || providerConfig?.model || null}
-          onSessionSnapshot={onSessionSnapshot}
-          onChanged={onRefreshOverview}
-          onOpenModels={onOpenModels}
-          onToast={onToast}
-        />
+        <SectionCard
+          padded
+          title={t("agentsView.connectedSection")}
+          actions={onOpenAgents ? <Button size="sm" variant="ghost" onClick={onOpenAgents}><span>{t("agentsView.manageAgents")}</span><ChevronRight className="h-3.5 w-3.5" /></Button> : undefined}
+          bodyClassName="divide-y divide-[var(--ai4j-border-subtle)]"
+        >
+          {runtimes.length === 0 ? (
+            <EmptyState compact title={t("agentsView.noInstancesYet")} />
+          ) : runtimes.map((rt) => {
+            const healthy = rt.health === "ready" || rt.health === "online"
+            const models = getInstanceModels(rt)
+            return (
+              <div key={rt.id} data-testid={`harness-runtime-readonly-${rt.id}`} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]">
+                    <AgentCliIcon icon={rt.icon || rt.runtimeType} clientKind={rt.clientKind} id={rt.id} command={rt.command} name={rt.name} className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[13px] font-medium text-[var(--ai4j-text-primary)]">{formatInstanceDisplayName(rt)}</span>
+                      <Badge variant="outline" className="font-mono text-[10px]">{rt.runtimeType}</Badge>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+                      {models[0] || rt.command || rt.baseUrl || rt.id}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant={rt.enabled === false ? "default" : "emerald"}>{t(rt.enabled === false ? "agentsView.dispatchPausedBadge" : "agentsView.dispatchableBadge")}</Badge>
+                  <span className={cn("h-2 w-2 rounded-full", healthy ? "bg-[var(--ai4j-success-solid)]" : "bg-[var(--ai4j-warning-solid)]")} />
+                </div>
+              </div>
+            )
+          })}
+        </SectionCard>
 
         <A2aInboundServerCard
           status={overview?.a2aServer ?? null}

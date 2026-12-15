@@ -1,8 +1,16 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip"
-import type * as React from "react"
+import * as React from "react"
 import { cn } from "@/lib/utils"
 
-export const TooltipProvider = TooltipPrimitive.Provider
+const TooltipProviderPresence = React.createContext(false)
+
+export function TooltipProvider({ children, ...props }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+  return (
+    <TooltipProviderPresence.Provider value={true}>
+      <TooltipPrimitive.Provider {...props}>{children}</TooltipPrimitive.Provider>
+    </TooltipProviderPresence.Provider>
+  )
+}
 export const Tooltip = TooltipPrimitive.Root
 export const TooltipTrigger = TooltipPrimitive.Trigger
 
@@ -42,8 +50,9 @@ export function Tip({
   disabled?: boolean
   children: React.ReactElement
 }) {
+  const hasProvider = React.useContext(TooltipProviderPresence)
   if (disabled || !content) return children
-  return (
+  const node = (
     <Tooltip>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side={side} align={align}>
@@ -58,4 +67,5 @@ export function Tip({
       </TooltipContent>
     </Tooltip>
   )
+  return hasProvider ? node : <TooltipPrimitive.Provider delayDuration={300}>{node}</TooltipPrimitive.Provider>
 }

@@ -1,4 +1,4 @@
-import { ArrowLeft, BarChart3, Bot, Brain, Cpu, Globe, Info, Network, Palette, Search, Server, ShieldCheck, Sliders, Smartphone, X, type LucideIcon } from "lucide-react"
+import { ArrowLeft, BarChart3, BookOpen, Bot, Brain, Cpu, Globe, Info, Network, Palette, Search, Server, ShieldCheck, Sliders, Smartphone, X, type LucideIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import {
   getSettingsRailGroupLabel,
@@ -13,6 +13,7 @@ import {
   SETTINGS_DOCTOR_ID,
   SETTINGS_GENERAL_ID,
   SETTINGS_HOST_ID,
+  SETTINGS_KNOWLEDGE_SEARCH_ID,
   SETTINGS_MEMORY_ID,
   SETTINGS_MODELS_ID,
   SETTINGS_NETWORK_ID,
@@ -38,6 +39,7 @@ export {
   SETTINGS_DOCTOR_ID,
   SETTINGS_GENERAL_ID,
   SETTINGS_HOST_ID,
+  SETTINGS_KNOWLEDGE_SEARCH_ID,
   SETTINGS_MEMORY_ID,
   SETTINGS_MODELS_ID,
   SETTINGS_NETWORK_ID,
@@ -76,6 +78,7 @@ const RAIL_GROUPS: ReadonlyArray<{ key: SettingsRailGroupKey; items: ReadonlyArr
     key: "data",
     items: [
       { id: SETTINGS_MEMORY_ID, icon: Brain },
+      { id: SETTINGS_KNOWLEDGE_SEARCH_ID, icon: BookOpen },
       { id: SETTINGS_CENTER_ID, icon: Globe },
       { id: SETTINGS_REMOTE_ID, icon: Smartphone },
     ],

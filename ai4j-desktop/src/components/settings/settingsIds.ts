@@ -4,6 +4,7 @@ export const SETTINGS_MODELS_ID = "__models__"
 export const SETTINGS_AGENTS_ID = "__agents__"
 export const SETTINGS_COMPUTE_POOL_ID = "__compute_pool__"
 export const SETTINGS_MEMORY_ID = "__memory__"
+export const SETTINGS_KNOWLEDGE_SEARCH_ID = "__knowledge_search__"
 export const SETTINGS_CENTER_ID = "__center__"
 export const SETTINGS_REMOTE_ID = "__remote_access__"
 export const SETTINGS_SYSTEM_ID = "__system__"
@@ -19,6 +20,7 @@ export type SettingsSectionId =
   | typeof SETTINGS_MODELS_ID
   | typeof SETTINGS_AGENTS_ID
   | typeof SETTINGS_MEMORY_ID
+  | typeof SETTINGS_KNOWLEDGE_SEARCH_ID
   | typeof SETTINGS_CENTER_ID
   | typeof SETTINGS_REMOTE_ID
   | typeof SETTINGS_DOCTOR_ID
@@ -37,6 +39,10 @@ const SECTION_MAP: Record<string, SettingsSectionId> = {
   agents: SETTINGS_AGENTS_ID,
   [SETTINGS_COMPUTE_POOL_ID]: SETTINGS_MODELS_ID,
   [SETTINGS_MEMORY_ID]: SETTINGS_MEMORY_ID,
+  [SETTINGS_KNOWLEDGE_SEARCH_ID]: SETTINGS_KNOWLEDGE_SEARCH_ID,
+  knowledge: SETTINGS_KNOWLEDGE_SEARCH_ID,
+  webSearch: SETTINGS_KNOWLEDGE_SEARCH_ID,
+  docParser: SETTINGS_KNOWLEDGE_SEARCH_ID,
   [SETTINGS_CENTER_ID]: SETTINGS_CENTER_ID,
   [SETTINGS_REMOTE_ID]: SETTINGS_REMOTE_ID,
   [SETTINGS_SYSTEM_ID]: SETTINGS_DOCTOR_ID,
@@ -78,10 +84,11 @@ const SECTION_LABELS: Record<SettingsSectionId, readonly [zh: string, en: string
   [SETTINGS_MODELS_ID]: ["模型与供应商", "Models & Providers"],
   [SETTINGS_AGENTS_ID]: ["Agent", "Agent"],
   [SETTINGS_MEMORY_ID]: ["记忆", "Memory"],
+  [SETTINGS_KNOWLEDGE_SEARCH_ID]: ["知识与搜索", "Knowledge & Search"],
   [SETTINGS_CENTER_ID]: ["中心与同步", "Center & Sync"],
   [SETTINGS_REMOTE_ID]: ["手机与渠道", "Mobile & Channels"],
   [SETTINGS_DOCTOR_ID]: ["环境自检", "Doctor"],
-  [SETTINGS_HOST_ID]: ["主机托管", "Host Service"],
+  [SETTINGS_HOST_ID]: ["后台运行", "Background Service"],
   [SETTINGS_NETWORK_ID]: ["网络与代理", "Network & Proxy"],
   [SETTINGS_USAGE_ID]: ["用量与统计", "Usage & Cost"],
   [SETTINGS_ABOUT_ID]: ["更新与关于", "Updates & About"],

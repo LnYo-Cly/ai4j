@@ -224,7 +224,7 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
                 icon: "sliders",
                 order: 10,
                 source: "builtin",
-                fields: [],
+                fields: [{ key: "chatProcessMode", label: "过程折叠模式", description: "", type: "select", options: ["concise", "standard"] }],
               },
               {
                 id: "agent",
@@ -234,7 +234,7 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
                 icon: "bot",
                 order: 20,
                 source: "builtin",
-                fields: [],
+                fields: [{ key: "autoRetry", label: "自动重试", description: "", type: "boolean" }],
               },
             ],
           } as never}
@@ -244,7 +244,7 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
       </I18nextProvider>,
     )
     expect(settingsGeneralHtml).toContain("通用与界面")
-    expect(settingsGeneralHtml).toContain("Agent 与上下文")
+    expect(settingsGeneralHtml).not.toContain("Agent 与上下文")
     expect(settingsGeneralHtml).not.toContain("外观、过程折叠密度与工作区布局")
     expect(settingsGeneralHtml).not.toContain("大输出自动截断、上下文压缩与自动重试重连")
 
@@ -328,7 +328,8 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
       expect(zhSystemHtml).toContain("数据与协作")
       expect(zhSystemHtml).toContain("系统")
       expect(zhSystemHtml).toContain("环境自检")
-      expect(zhSystemHtml).toContain("主机托管")
+      expect(zhSystemHtml).toContain("后台运行")
+      expect(zhSystemHtml).toContain("知识与搜索")
       expect(zhSystemHtml).toContain("网络与代理")
       expect(zhSystemHtml).toContain("更新与关于")
       expect(zhSystemHtml).toContain("用量与统计")
@@ -354,7 +355,8 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
       expect(enSystemHtml).toContain("Data &amp; Sync")
       expect(enSystemHtml).toContain("System")
       expect(enSystemHtml).toContain("Doctor")
-      expect(enSystemHtml).toContain("Host Service")
+      expect(enSystemHtml).toContain("Background Service")
+      expect(enSystemHtml).toContain("Knowledge &amp; Search")
       expect(enSystemHtml).toContain("Network &amp; Proxy")
       expect(enSystemHtml).toContain("Updates &amp; About")
       expect(enSystemHtml).toContain("Usage &amp; Cost")

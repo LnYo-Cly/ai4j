@@ -7,6 +7,7 @@ import { SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHe
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
+import { Tip } from "@/components/ui/tooltip"
 import { BUILTIN_GUI_PRESETS, BUILTIN_TUI_PREVIEWS, DEFAULT_GUI_ZOOM, MAX_GUI_ZOOM, MIN_GUI_ZOOM, buildGuiModeChangePatch, normalizeAppearanceSettings, resolveColorMode, resolveGuiThemeSpec, resolveTuiEffectivePreset, stepZoomPercent, type DensityMode, type GuiColorMode } from "@/lib/themeEngine"
 import { cn } from "@/lib/utils"
 import type { SettingsSnapshot } from "@/types"
@@ -66,9 +67,9 @@ export function AppearanceSettingsPanel({ settings, activeLocale, onUpdateSectio
             <SettingsRow title={t("appearance.density")} control={<SegmentedControl<DensityMode> size="sm" disabled={busy} value={appearance.gui.density} onValueChange={(density) => updateGui({ density })} options={[{ value: "compact", label: t("appearance.densityCompact") }, { value: "comfortable", label: t("appearance.densityComfortable") }]} />} />
             <SettingsRow title={t("appearance.zoom")} control={
               <>
-                <Button variant="outline" size="sm" disabled={busy || appearance.gui.zoom <= MIN_GUI_ZOOM} onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, -1) })} title={t("appearance.zoomOut")}><Minus className="h-3.5 w-3.5" /></Button>
+                <Tip content={t("appearance.zoomOut")}><Button variant="outline" size="sm" disabled={busy || appearance.gui.zoom <= MIN_GUI_ZOOM} onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, -1) })} aria-label={t("appearance.zoomOut")}><Minus className="h-3.5 w-3.5" /></Button></Tip>
                 <span className="w-12 text-center font-mono text-xs font-medium text-[var(--ai4j-text-primary)]">{appearance.gui.zoom}%</span>
-                <Button variant="outline" size="sm" disabled={busy || appearance.gui.zoom >= MAX_GUI_ZOOM} onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, 1) })} title={t("appearance.zoomIn")}><Plus className="h-3.5 w-3.5" /></Button>
+                <Tip content={t("appearance.zoomIn")}><Button variant="outline" size="sm" disabled={busy || appearance.gui.zoom >= MAX_GUI_ZOOM} onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, 1) })} aria-label={t("appearance.zoomIn")}><Plus className="h-3.5 w-3.5" /></Button></Tip>
                 <Button variant="ghost" size="sm" disabled={busy || appearance.gui.zoom === DEFAULT_GUI_ZOOM} onClick={() => updateGui({ zoom: DEFAULT_GUI_ZOOM })}><RotateCcw className="h-3 w-3" /><span>{t("appearance.zoomReset")}</span></Button>
               </>
             } />

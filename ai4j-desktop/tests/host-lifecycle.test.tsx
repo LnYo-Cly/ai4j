@@ -256,11 +256,23 @@ describe("W15 host lifecycle, token handshake, and 3-status governance UI", () =
 
     expect(html).toContain("data-testid=\"host-lifecycle-panel\"")
     expect(html).toContain("data-testid=\"host-watch-state-badge\"")
-    expect(html).toContain("未在值守")
-    expect(html).toContain("强制随机令牌")
-    expect(html).toContain("桌面托盘托管")
-    expect(html).toContain("本机独立服务")
+    expect(html).toContain("空闲")
+    expect(html).not.toContain("强制随机令牌")
+    expect(html).toContain("随桌面托盘运行")
+    expect(html).toContain("安装为系统服务")
+    // Standalone service mode displays OS service descriptor; desktop tray mode hides it
     expect(html).toContain("ai4j-studio-daemon-task.xml")
+
+    const trayHtml = renderToStaticMarkup(
+      <HostLifecyclePanel
+        client={stubClient}
+        connected
+        activeLocale="zh-CN"
+        initialOverview={SAMPLE_OVERVIEW}
+        initialLifecycleConfig={{ ...SAMPLE_CONFIG, mode: "desktop_managed" }}
+      />,
+    )
+    expect(trayHtml).not.toContain("ai4j-studio-daemon-task.xml")
 
     // Three separate status badges per schedule
     expect(html).toContain("data-testid=\"badge-enabled-sched-ro\"")

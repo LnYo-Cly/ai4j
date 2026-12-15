@@ -410,8 +410,8 @@ describe("W03 Session Reliability & Honest Status Invariants (D01, D02, D03, D04
       expect(unconfHtml).not.toContain("--ai4j-success-solid")
       expect(unconfHtml).not.toContain("bg-emerald-500")
       expect(unconfHtml).not.toContain('data-testid="provider-model-group-primary-active"')
-      expect(unconfHtml).toContain('data-testid="models-advanced-toggle"')
-      expect(unconfHtml).toContain('aria-expanded="false"')
+      expect(unconfHtml).toContain('data-testid="unconfigured-add-connection-btn"')
+      expect(unconfHtml).not.toContain('data-testid="models-advanced-toggle"')
 
       // ModelConfigPopover also refuses to show cached model name when unconfigured
       const popoverHtml = renderToStaticMarkup(

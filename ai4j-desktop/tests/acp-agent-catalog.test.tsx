@@ -113,7 +113,7 @@ describe("ACP Agent Catalog model and UI", () => {
     expect(html).toContain('data-testid="acp-instance-command-input"')
     expect(html).toContain('data-testid="acp-instance-args-input"')
     expect(html).toContain("权限与并发")
-    expect(html).toContain("后台协作")
+    expect(html).toContain("允许任务派发")
     expect(html).toContain("请填写名称与启动命令")
     expect(html).not.toContain("Codex 号 1")
     expect(html).not.toContain(">Worker<")
@@ -140,7 +140,7 @@ describe("ACP Agent Catalog model and UI", () => {
     expect(html).toContain('data-testid="acp-agent-catalog"')
   })
 
-  test("ModelConfigPopover displays external ACP chip and hides built-in effort pill when driven by ACP", () => {
+  test("ModelConfigPopover focuses main chat switcher on AI4J SDK models without external ACP takeover", () => {
     void i18n.changeLanguage("zh-CN")
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -169,11 +169,9 @@ describe("ACP Agent Catalog model and UI", () => {
       </I18nextProvider>,
     )
 
-    expect(html).toContain('data-runtime-type="acp"')
-    expect(html).toContain('data-configured="true"')
-    expect(html).toContain("Codex Account 2")
-    expect(html).toContain('data-model-selector-runtime-model="true"')
-    expect(html).toContain("gpt-5.4")
-    expect(html).not.toContain('data-model-selector-effort="true"')
+    expect(html).toContain('data-runtime-type="ai4j-sdk"')
+    expect(html).toContain('data-configured="false"')
+    expect(html).not.toContain('data-testid="model-config-acp-group"')
+    expect(html).not.toContain('data-model-selector-runtime-model="true"')
   })
 })

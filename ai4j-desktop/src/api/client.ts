@@ -342,9 +342,8 @@ export class DesktopDaemonClient {
   exportSessionMarkdown(includeTools = false): Promise<T.SessionExportMarkdownResponse> { return this.get("/session/export", { includeTools }) }
 
   // ---- Providers, Plugins, MCP & Remote Access ----
-  fetchModels(input: { provider?: string; baseUrl: string; apiKey?: string }): Promise<{ url: string; count: number; models: string[]; items?: T.ModelDescriptor[] }> {
-    return this.post("/config/models", input)
-  }
+  fetchModels(input: { profileName?: string; provider?: string; baseUrl: string; apiKey?: string }): Promise<{ url: string; count: number; models: string[]; items?: T.ModelDescriptor[] }> { return this.post("/config/models", input) }
+  probeModel(input: { profileName?: string; provider?: string; protocol?: string; baseUrl?: string; apiKey?: string; model?: string }): Promise<{ ok: boolean; model?: string; testedModel?: string; latencyMs?: number; reply?: string; error?: string }> { return this.post("/config/probe", input) }
   saveProvider(input: {
     provider: string; protocol?: string; model: string; baseUrl?: string; apiKey?: string
     profileName?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number

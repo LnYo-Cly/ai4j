@@ -100,7 +100,8 @@ test("CenterMeshCard renders graceful UNAVAILABLE hint and CONNECTED peer topolo
     </I18nextProvider>,
   )
   expect(unavailableHtml).toContain('data-testid="center-mesh-card"')
-  expect(unavailableHtml).toContain('data-testid="center-mesh-toggle"')
+  expect(unavailableHtml).not.toContain('data-testid="center-mesh-toggle"')
+  expect(unavailableHtml).not.toContain('data-testid="center-mesh-peers"')
   expect(unavailableHtml).toContain('data-testid="center-mesh-unavailable-hint"')
   expect(unavailableHtml).toContain("Install easytier-core externally.")
 

@@ -442,27 +442,23 @@ describe("10+1 User Feedback Regressions", () => {
           />
         </I18nextProvider>,
       )
-      expect(zhHtml).toContain("浅色")
-      expect(zhHtml).toContain("深色")
-      expect(zhHtml).toContain("跟随系统")
+      // Duplicate theme selector is excluded from General (owned by Appearance), while chatProcessMode localizes cleanly
+      expect(zhHtml).not.toContain("跟随系统")
       expect(zhHtml).toContain("精简")
       expect(zhHtml).toContain("标准")
       expect(zhHtml).toContain("详细")
       expect(zhHtml).toContain("展开")
-      expect(zhHtml).not.toContain(">light<")
-      expect(zhHtml).not.toContain(">dark<")
-      expect(zhHtml).not.toContain(">system<")
       expect(zhHtml).not.toContain(">concise<")
       expect(zhHtml).not.toContain(">expanded<")
 
-      // SelectMenu (>4 options) also displays localized label in zh-CN
+      // SelectMenu (>4 options) also displays localized label in zh-CN under Agent section
       const zhAgentHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
           <SettingsView
             client={mockClient}
             settings={sampleSettings}
             onUpdateSection={async () => {}}
-            initialSection="agent"
+            initialSection="__agents__"
           />
         </I18nextProvider>,
       )
@@ -480,9 +476,7 @@ describe("10+1 User Feedback Regressions", () => {
           />
         </I18nextProvider>,
       )
-      expect(enHtml).toContain(">Light<")
-      expect(enHtml).toContain(">Dark<")
-      expect(enHtml).toContain(">System<")
+      expect(enHtml).not.toContain(">Dark<")
       expect(enHtml).toContain(">Concise<")
       expect(enHtml).toContain(">Expanded<")
     } finally {

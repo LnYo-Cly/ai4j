@@ -44,6 +44,7 @@ export interface HarnessViewProps {
   onOpenCommandPalette?: () => void
   onBackToChat?: () => void
   onOpenModels?: () => void
+  onOpenAgents?: () => void
   onOpenSettings?: () => void
   onSwitchWorkspace?: (workspacePath: string) => Promise<void> | void
   onRefresh: () => Promise<void> | void
@@ -150,7 +151,7 @@ export function HarnessView(props: HarnessViewProps) {
     activeRuntimeId: props.activeRuntimeId, activeRuntimeModel: props.activeRuntimeModel,
     busyAction, runAction, onSessionSnapshot: props.onSessionSnapshot, onRefreshOverview: props.onRefresh,
     onNavigate: (nextNav, opts) => setNav(nextNav, { ...(opts?.workSubTab ? { workSubMode: opts.workSubTab } : {}), ...(opts?.taskId ? { taskId: opts.taskId } : {}), ...(opts?.agentId ? { agentId: opts.agentId } : {}) }),
-    onSwitchToHarnessChat: props.onSwitchToHarnessChat, onOpenModels: props.onOpenModels,
+    onSwitchToHarnessChat: props.onSwitchToHarnessChat, onOpenModels: props.onOpenModels, onOpenAgents: props.onOpenAgents ?? props.onOpenSettings,
     onOpenFile: props.onOpenFile, onSwitchNode: props.onSwitchNode, onToast: props.onToast,
     onOpenRuntimeModal: (prefill) => {
       if (prefill) patchRt({ ...(prefill.runtimeType ? { type: prefill.runtimeType } : {}), ...(prefill.name !== undefined ? { name: prefill.name } : {}), ...(prefill.command !== undefined ? { command: prefill.command } : {}), ...(prefill.args !== undefined ? { args: prefill.args } : {}) })

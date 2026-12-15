@@ -1,12 +1,14 @@
-import { Activity, AlertTriangle, Check, Copy, Pencil, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react"
+import { Activity, AlertTriangle, Check, Copy, Loader2, Pencil, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
-import { getInstanceModels, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { Tip } from "@/components/ui/tooltip"
+import { formatInstanceDisplayName, getInstanceModels, isIsolatedAccount, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
 import { cn } from "@/lib/utils"
 import type { RuntimeInstanceItem } from "@/runtimeTypes"
 import { AcpInstanceEditorForm, type AcpInstanceFormValues } from "./AcpInstanceEditorForm"
@@ -26,7 +28,9 @@ interface AcpAgentDetailDrawerProps {
   onQuickCreate: (platform: AgentPlatformGroup, opts: { activateChat?: boolean; enableWorker?: boolean }) => Promise<void>
   onActivateChat: (runtimeId: string, model?: string | null) => Promise<void>
   onToggleWorker: (instance: RuntimeInstanceItem, enabled: boolean) => Promise<void>
-  onProbeInstance: (instance: RuntimeInstanceItem) => Promise<void>
+  onDiscoverModels?: (instance: RuntimeInstanceItem) => Promise<void>
+  onSelectInstanceModel?: (instance: RuntimeInstanceItem, model: string) => Promise<void>
+  onProbeInstance: (instance: RuntimeInstanceItem, model?: string | null) => Promise<void>
   onRemoveInstance: (instance: RuntimeInstanceItem) => Promise<void>
   onOpenModels?: () => void
 }
@@ -35,8 +39,6 @@ export function AcpAgentDetailDrawer({
   open,
   platform,
   customMode,
-  activeRuntimeId,
-  activeRuntimeModel,
   activeBuiltinModel,
   busyKey,
   scanning = false,
@@ -44,8 +46,9 @@ export function AcpAgentDetailDrawer({
   onRescan,
   onSaveInstance,
   onQuickCreate,
-  onActivateChat,
   onToggleWorker,
+  onDiscoverModels,
+  onSelectInstanceModel,
   onProbeInstance,
   onRemoveInstance,
   onOpenModels,
@@ -110,7 +113,9 @@ export function AcpAgentDetailDrawer({
                 </DialogTitle>
                 <DialogDescription className="sr-only">{platform?.name || t("agentsView.customAgentTitle")}</DialogDescription>
                 {platform?.executablePath && (
-                  <div title={platform.executablePath} className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{platform.executablePath}</div>
+                  <Tip content={platform.executablePath}>
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ai4j-text-dim)]">{platform.executablePath}</div>
+                  </Tip>
                 )}
               </div>
             </div>
@@ -157,22 +162,10 @@ export function AcpAgentDetailDrawer({
                         <span>{t("harness.runtime.configModelsKey")}</span>
                       </Button>
                     )}
-                    {platform.isActiveInChat ? (
-                      <Badge variant="emerald" data-testid="acp-active-chat-badge" className="gap-1 px-2.5 py-1">
-                        <Check className="h-3 w-3" />
-                        <span>{t("agentsView.usingForChat")}</span>
-                      </Badge>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        data-testid="acp-use-builtin-chat-btn"
-                        disabled={busyKey === "chat-sdk-default"}
-                        onClick={() => void onActivateChat("sdk-default")}
-                      >
-                        {t("agentsView.useForChat")}
-                      </Button>
-                    )}
+                    <Badge variant="emerald" data-testid="acp-active-chat-badge" className="gap-1 px-2.5 py-1">
+                      <Check className="h-3 w-3" />
+                      <span>{t("agentsView.usingForChat")}</span>
+                    </Badge>
                   </div>
                 </div>
               ) : platform ? (
@@ -233,21 +226,12 @@ export function AcpAgentDetailDrawer({
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <Button
                             size="sm"
-                            variant="outline"
+                            variant="primary"
                             data-testid="acp-quick-worker-btn"
                             disabled={busyKey === `quick-${platform.id}`}
                             onClick={() => void onQuickCreate(platform, { enableWorker: true })}
                           >
-                            {t("agentsView.quickConnect")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            data-testid="acp-quick-chat-btn"
-                            disabled={busyKey === `quick-${platform.id}`}
-                            onClick={() => void onQuickCreate(platform, { activateChat: true, enableWorker: true })}
-                          >
-                            {t("agentsView.enableAndUseChat")}
+                            {t("agentsView.enableBtn")}
                           </Button>
                         </div>
                       </div>
@@ -290,9 +274,13 @@ export function AcpAgentDetailDrawer({
                   <div className="space-y-2.5">
                     {instances.map((inst) => {
                       const models = getInstanceModels(inst)
-                      const isChatActive = activeRuntimeId === inst.id
+                      const selectedModel = (inst.model || inst.currentModelId || models[0] || "").trim()
+                      const displayName = formatInstanceDisplayName(inst, platform.name)
+                      const isolated = isIsolatedAccount(inst)
                       const workerOn = inst.enabled !== false
-                      const rowBusy = busyKey === inst.id || busyKey === `chat-${inst.id}`
+                      const discovering = busyKey === `discover-${inst.id}`
+                      const probing = busyKey === `probe-${inst.id}`
+                      const rowBusy = busyKey === inst.id || discovering || probing
                       const healthy = inst.health === "ready" || inst.health === "online"
                       return (
                         <div
@@ -303,82 +291,117 @@ export function AcpAgentDetailDrawer({
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 flex-1 items-center gap-1.5">
                               <span className={cn("h-2 w-2 shrink-0 rounded-full", healthy ? "bg-[var(--ai4j-success-solid)]" : "bg-[var(--ai4j-warning-solid)]")} />
-                              <span title={inst.name} className="min-w-0 truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{inst.name}</span>
+                              <Tip content={inst.name}>
+                                <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{displayName}</span>
+                              </Tip>
                               <Badge variant="outline" className="shrink-0 text-[11px]">
-                                {inst.isolationMode === "shared" ? t("agentsView.accountLocal") : t("agentsView.accountIsolated")}
+                                {isolated ? t("agentsView.accountIsolated") : t("agentsView.accountLocal")}
                               </Badge>
                               {inst.permissionMode && <Badge variant="outline" className="hidden shrink-0 font-mono text-[11px] sm:inline-flex">{inst.permissionMode}</Badge>}
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              {isChatActive ? (
-                                <Badge variant="emerald" data-testid={`acp-chat-active-${inst.id}`} className="gap-1">
-                                  <Check className="h-3 w-3" />
-                                  <span>{t("agentsView.usingForChat")}</span>
-                                </Badge>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  data-testid={`acp-set-chat-${inst.id}`}
-                                  disabled={rowBusy}
-                                  onClick={() => void onActivateChat(inst.id, models[0] ?? null)}
-                                >
-                                  {t("agentsView.useForChat")}
-                                </Button>
-                              )}
-                              <label className="ml-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
-                                <span>{t("agentsView.workerRole")}</span>
-                                <Switch
-                                  data-testid={`acp-worker-switch-${inst.id}`}
-                                  checked={workerOn}
-                                  disabled={rowBusy}
-                                  onCheckedChange={(checked) => void onToggleWorker(inst, checked)}
-                                />
-                              </label>
+                              <Tip content={t("agentsView.workerRoleTip")}>
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
+                                  <span>{t("agentsView.workerRole")}</span>
+                                  <Switch
+                                    data-testid={`acp-worker-switch-${inst.id}`}
+                                    checked={workerOn}
+                                    disabled={rowBusy}
+                                    onCheckedChange={(checked) => void onToggleWorker(inst, checked)}
+                                  />
+                                </label>
+                              </Tip>
                             </div>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                               {models.length === 0 ? (
                                 <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
                                   {t("agentsView.defaultModelChip")}
                                 </span>
-                              ) : models.map((m) => {
-                                const modelSelected = isChatActive && activeRuntimeModel?.toLowerCase() === m.toLowerCase()
-                                return (
-                                  <button
-                                    key={m}
-                                    type="button"
+                              ) : models.length > 4 && onSelectInstanceModel ? (
+                                <SelectMenu
+                                  size="sm"
+                                  className="max-w-[260px]"
+                                  disabled={rowBusy}
+                                  value={selectedModel || models[0]}
+                                  options={models.map((m) => ({ value: m, label: m }))}
+                                  onValueChange={(nextModel) => void onSelectInstanceModel(inst, nextModel)}
+                                />
+                              ) : (
+                                models.map((m) => {
+                                  const isSelected = selectedModel.toLowerCase() === m.toLowerCase()
+                                  return (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      disabled={rowBusy || !onSelectInstanceModel}
+                                      onClick={() => onSelectInstanceModel && void onSelectInstanceModel(inst, m)}
+                                      className={cn(
+                                        "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-xs transition-colors",
+                                        isSelected
+                                          ? "border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]"
+                                          : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]",
+                                      )}
+                                    >
+                                      {m}
+                                    </button>
+                                  )
+                                })
+                              )}
+                              {onDiscoverModels && (
+                                <Tip content={t("agentsView.fetchModelsTip")}>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    data-testid={`acp-discover-models-${inst.id}`}
                                     disabled={rowBusy}
-                                    onClick={() => void onActivateChat(inst.id, m)}
-                                    className={cn(
-                                      "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-xs transition-colors",
-                                      modelSelected
-                                        ? "border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]"
-                                        : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]",
-                                    )}
+                                    onClick={() => void onDiscoverModels(inst)}
+                                    className="h-6 px-2 text-xs text-[var(--ai4j-text-muted)]"
                                   >
-                                    {m}
-                                  </button>
-                                )
-                              })}
+                                    <RefreshCw className={cn("h-3 w-3", discovering && "animate-spin")} />
+                                    <span>{t("agentsView.fetchModels")}</span>
+                                  </Button>
+                                </Tip>
+                              )}
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
-                              <Button size="icon-sm" variant="ghost" title={t("agentsView.probe")} aria-label={t("agentsView.probe")} disabled={rowBusy} onClick={() => void onProbeInstance(inst)}>
-                                <Activity className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button size="icon-sm" variant="ghost" title={t("agentsView.editInstance")} aria-label={t("agentsView.editInstance")} disabled={rowBusy} onClick={() => setEditorState({ open: true, editing: inst })}>
-                                <Pencil className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button size="icon-sm" variant="ghost" title={t("computePool.removeAccount")} aria-label={t("computePool.removeAccount")} disabled={rowBusy} onClick={() => setConfirmRemove(inst)}>
-                                <Trash2 className="h-3.5 w-3.5 text-[var(--ai4j-danger)]" />
-                              </Button>
+                              <Tip content={t("agentsView.testConnectionTip")}>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  data-testid={`acp-probe-btn-${inst.id}`}
+                                  aria-label={t("agentsView.testConnection")}
+                                  disabled={rowBusy}
+                                  onClick={() => void onProbeInstance(inst, selectedModel || null)}
+                                >
+                                  {probing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
+                                </Button>
+                              </Tip>
+                              <Tip content={t("agentsView.editInstance")}>
+                                <Button size="icon-sm" variant="ghost" aria-label={t("agentsView.editInstance")} disabled={rowBusy} onClick={() => setEditorState({ open: true, editing: inst })}>
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                              </Tip>
+                              <Tip content={t("computePool.removeAccount")}>
+                                <Button size="icon-sm" variant="ghost" aria-label={t("computePool.removeAccount")} disabled={rowBusy} onClick={() => setConfirmRemove(inst)}>
+                                  <Trash2 className="h-3.5 w-3.5 text-[var(--ai4j-danger)]" />
+                                </Button>
+                              </Tip>
                             </div>
                           </div>
 
-                          {inst.probeMessage && !healthy && (
-                            <div className="truncate font-mono text-[11px] text-[var(--ai4j-warning)]">{inst.probeMessage}</div>
+                          {inst.probeMessage && (
+                            <div
+                              data-testid={`acp-probe-msg-${inst.id}`}
+                              className={cn(
+                                "truncate font-mono text-[11px]",
+                                healthy ? "text-[var(--ai4j-success)]" : "text-[var(--ai4j-warning)]",
+                              )}
+                            >
+                              {inst.probeMessage}
+                            </div>
                           )}
                         </div>
                       )

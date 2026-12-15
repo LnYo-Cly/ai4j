@@ -1,4 +1,4 @@
-import { Check, Database, Info, Save, Sparkles, X } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Database, Save, Sparkles, X } from "lucide-react"
 import type React from "react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -9,6 +9,7 @@ import { LabeledField, SETTINGS_CARD_CLS, SettingsAlert, toErrMsg } from "@/comp
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import { Tip } from "@/components/ui/tooltip"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { resolveEmbeddingReuseProfile } from "@/lib/knowledgeV3Utils"
 import { BASE_EMBEDDING_PROVIDERS, BASE_RERANKER_PROVIDERS, mergeRagProviderOptions, resolveSelectedProviderValue } from "@/lib/ragProviders"
@@ -35,6 +36,7 @@ export function RagModelsSection({ value, onSave, kbV3Client, initialDiscovery =
   const ime = useImeGuard()
   const [draft, setDraft] = useState(() => toDraft(value))
   const [discovery, setDiscovery] = useState<ModelDiscoveryResponse | null>(initialDiscovery)
+  const [expanded, setExpanded] = useState<boolean>(() => Boolean(value.embedding.model.trim() || value.reranker.enabled || value.wikiCompilerModel?.trim() || initialDiscovery))
   const [ui, setUi] = useState({ discovering: false, applyingId: null as string | null, saving: false, savedFlash: false, errorMsg: null as string | null })
 
   const patchUi = useCallback((p: Partial<typeof ui>) => setUi((prev) => ({ ...prev, ...p })), [])
@@ -126,51 +128,64 @@ export function RagModelsSection({ value, onSave, kbV3Client, initialDiscovery =
   )
 
   return (
-    <section data-testid="rag-models-section" className={cn(SETTINGS_CARD_CLS, "pt-5")}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2" title={t("ragModels.sectionSubtitle")}>
-          <Database className="h-4 w-4 text-[var(--ai4j-accent)]" />
-          <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("ragModels.sectionTitle")}</h3>
-        </div>
-        <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium", embConfigured ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] text-[var(--ai4j-success)]")}>
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: embConfigured ? "var(--ai4j-accent)" : "var(--ai4j-success)" }} />{t(embConfigured ? "ragModels.statusHybrid" : "ragModels.statusBm25")}
+    <section data-testid="rag-models-section" className={cn(SETTINGS_CARD_CLS, "overflow-hidden")}>
+      <button
+        type="button"
+        data-testid="rag-models-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 py-3.5 text-left transition-colors hover:text-[var(--ai4j-text-primary)]"
+      >
+        <Tip content={t("ragModels.sectionSubtitle")}>
+          <span className="flex min-w-0 items-center gap-2">
+            <Database className="h-4 w-4 text-[var(--ai4j-text-muted)]" />
+            <span className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("ragModels.sectionTitle")}</span>
+          </span>
+        </Tip>
+        <span className="flex shrink-0 items-center gap-2">
+          <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium", embConfigured ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] text-[var(--ai4j-success)]")}>
+            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: embConfigured ? "var(--ai4j-accent)" : "var(--ai4j-success)" }} />{t(embConfigured ? "ragModels.statusHybrid" : "ragModels.statusBm25")}
+          </span>
+          {expanded ? <ChevronDown className="h-4 w-4 text-[var(--ai4j-text-muted)]" /> : <ChevronRight className="h-4 w-4 text-[var(--ai4j-text-muted)]" />}
         </span>
-      </div>
-      <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-3">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-        <div className="min-w-0"><div className="text-xs font-medium text-[var(--ai4j-text-primary)]">{t("ragModels.bm25NoticeTitle")}</div><p className="mt-0.5 text-xs leading-relaxed text-[var(--ai4j-text-muted)]">{t("ragModels.bm25NoticeDesc")}</p></div>
-      </div>
-      {(Boolean(kbV3Client) || allProviders.length > 0 || Boolean(discovery?.ollama?.reachable && discovery.ollama.installedModels?.length)) && (
-        <RagModelsDiscoveryBar canRefresh={Boolean(kbV3Client)} discovering={ui.discovering} applyingId={ui.applyingId} providers={allProviders} discovery={discovery} onRefresh={() => void loadDiscovery()} onApplyOption={(id, req) => void handleApplyDiscovered(id, req)} />
+      </button>
+      {expanded && (
+        <div className="border-t border-[var(--ai4j-border-subtle)] pb-4 pt-3.5">
+          {(Boolean(kbV3Client) || allProviders.length > 0 || Boolean(discovery?.ollama?.reachable && discovery.ollama.installedModels?.length)) && (
+            <RagModelsDiscoveryBar canRefresh={Boolean(kbV3Client)} discovering={ui.discovering} applyingId={ui.applyingId} providers={allProviders} discovery={discovery} onRefresh={() => void loadDiscovery()} onApplyOption={(id, req) => void handleApplyDiscovered(id, req)} />
+          )}
+          <div className="mt-3 grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className={SUBCARD_CLS}>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--ai4j-text-primary)]">
+                <span className="inline-flex items-center gap-2"><Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t("ragModels.embeddingTitle")}</span></span>
+                {effectiveReuseProfile && (
+                  <span data-testid="rag-reuse-profile-pill" className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--ai4j-accent)]">
+                    <span>{t("knowledgeV3.upgrade.reuseProfileBadge", { profile: effectiveReuseProfile })}</span>
+                    <Tip content={t("knowledgeV3.upgrade.detachReuseProfileBtn")}>
+                      <button type="button" data-testid="rag-reuse-profile-detach-btn" onClick={() => patchEmb({ reuseProviderProfile: "" })} className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-xs hover:bg-[var(--ai4j-surface-0)] cursor-pointer"><X className="h-2.5 w-2.5" /><span>{t("knowledgeV3.upgrade.detachReuseProfileBtn")}</span></button>
+                    </Tip>
+                  </span>
+                )}
+              </div>
+              {renderEndpoint("rag-embedding-provider-select", selectedEmb, embOpts, draft.embedding, t("ragModels.embeddingModelPlaceholder"), patchEmb, <LabeledField label={t("ragModels.dimensionsLabel")}>{textInput(draft.dimText, (dimText) => patchEmb({ dimText }), t("ragModels.dimensionsPlaceholder"))}</LabeledField>)}
+            </div>
+            <div className={SUBCARD_CLS}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--ai4j-text-primary)]">{t("ragModels.rerankerTitle")}</span>
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--ai4j-text-muted)] cursor-pointer"><span>{t("ragModels.enableReranker")}</span><Switch checked={draft.reranker.enabled} onCheckedChange={(enabled) => patchRr({ enabled })} /></label>
+              </div>
+              <div className={cn("space-y-3 transition-opacity", !draft.reranker.enabled && "opacity-55")}>{renderEndpoint("rag-reranker-provider-select", selectedRr, rrOpts, draft.reranker, t("ragModels.rerankerModelPlaceholder"), patchRr)}</div>
+            </div>
+          </div>
+          <div className="mt-4 space-y-2 border-t border-[var(--ai4j-border-subtle)] pt-4">
+            <label className="block text-xs font-semibold text-[var(--ai4j-text-primary)]">{t("knowledgeV3.upgrade.wikiCompilerModelLabel")}</label>
+            {textInput(draft.wikiCompilerModel, (wikiCompilerModel) => setDraft((p) => ({ ...p, wikiCompilerModel })), t("knowledgeV3.upgrade.wikiCompilerModelPlaceholder"), { testId: "rag-wiki-compiler-model-input" })}
+            <p className="text-xs text-[var(--ai4j-text-muted)]">{t("knowledgeV3.upgrade.wikiCompilerModelHint")}</p>
+          </div>
+          {ui.errorMsg && <SettingsAlert role="alert" testId="rag-models-error" icon={null} className="mt-4 border-[var(--ai4j-danger)]">{ui.errorMsg}</SettingsAlert>}
+          <div className="mt-4 flex items-center justify-end gap-2"><Button variant="primary" size="sm" disabled={ui.saving} onClick={() => void handleSave()}>{ui.savedFlash ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}<span>{ui.savedFlash ? t("ragModels.savedButton") : t("ragModels.saveButton")}</span></Button></div>
+        </div>
       )}
-      <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className={SUBCARD_CLS}>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--ai4j-text-primary)]">
-            <span className="inline-flex items-center gap-2"><Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t("ragModels.embeddingTitle")}</span></span>
-            {effectiveReuseProfile && (
-              <span data-testid="rag-reuse-profile-pill" className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--ai4j-accent)]">
-                <span>{t("knowledgeV3.upgrade.reuseProfileBadge", { profile: effectiveReuseProfile })}</span>
-                <button type="button" data-testid="rag-reuse-profile-detach-btn" onClick={() => patchEmb({ reuseProviderProfile: "" })} title={t("knowledgeV3.upgrade.detachReuseProfileBtn")} className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-xs hover:bg-[var(--ai4j-surface-0)] cursor-pointer"><X className="h-2.5 w-2.5" /><span>{t("knowledgeV3.upgrade.detachReuseProfileBtn")}</span></button>
-              </span>
-            )}
-          </div>
-          {renderEndpoint("rag-embedding-provider-select", selectedEmb, embOpts, draft.embedding, t("ragModels.embeddingModelPlaceholder"), patchEmb, <LabeledField label={t("ragModels.dimensionsLabel")}>{textInput(draft.dimText, (dimText) => patchEmb({ dimText }), t("ragModels.dimensionsPlaceholder"))}</LabeledField>)}
-        </div>
-        <div className={SUBCARD_CLS}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[var(--ai4j-text-primary)]">{t("ragModels.rerankerTitle")}</span>
-            <label className="inline-flex items-center gap-2 text-xs text-[var(--ai4j-text-muted)] cursor-pointer"><span>{t("ragModels.enableReranker")}</span><Switch checked={draft.reranker.enabled} onCheckedChange={(enabled) => patchRr({ enabled })} /></label>
-          </div>
-          <div className={cn("space-y-3 transition-opacity", !draft.reranker.enabled && "opacity-55")}>{renderEndpoint("rag-reranker-provider-select", selectedRr, rrOpts, draft.reranker, t("ragModels.rerankerModelPlaceholder"), patchRr)}</div>
-        </div>
-      </div>
-      <div className="mt-4 space-y-2 border-t border-[var(--ai4j-border-subtle)] pt-4">
-        <label className="block text-xs font-semibold text-[var(--ai4j-text-primary)]">{t("knowledgeV3.upgrade.wikiCompilerModelLabel")}</label>
-        {textInput(draft.wikiCompilerModel, (wikiCompilerModel) => setDraft((p) => ({ ...p, wikiCompilerModel })), t("knowledgeV3.upgrade.wikiCompilerModelPlaceholder"), { testId: "rag-wiki-compiler-model-input" })}
-        <p className="text-xs text-[var(--ai4j-text-muted)]">{t("knowledgeV3.upgrade.wikiCompilerModelHint")}</p>
-      </div>
-      {ui.errorMsg && <SettingsAlert role="alert" testId="rag-models-error" icon={null} className="mt-4 border-[var(--ai4j-danger)]">{ui.errorMsg}</SettingsAlert>}
-      <div className="mt-4 flex items-center justify-end gap-2"><Button variant="primary" size="sm" disabled={ui.saving} onClick={() => void handleSave()}>{ui.savedFlash ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}<span>{ui.savedFlash ? t("ragModels.savedButton") : t("ragModels.saveButton")}</span></Button></div>
     </section>
   )
 }

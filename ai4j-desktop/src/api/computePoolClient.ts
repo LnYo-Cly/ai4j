@@ -54,11 +54,24 @@ export interface MemoryPolicyResponse {
   forbidGlobalMemory: boolean; workspacePath?: string; allowedProfiles?: string[]; allowedChannels?: ProjectChannelRef[]
 }
 
+export interface RuntimeProbeResponse {
+  runtime: RuntimeInstanceItem
+  ok?: boolean
+  testedModel?: string | null
+  currentModelId?: string | null
+  availableModels?: string[]
+  latencyMs?: number
+  reply?: string
+  error?: string
+}
+
 export const getRuntimePoolStatus = (client: ComputePoolTransport): Promise<RuntimePoolSummary> => client.request("GET", "/harness/runtime/pool")
 export const createPoolRuntime = (client: ComputePoolTransport, input: CreatePoolRuntimeInput): Promise<{ runtime: RuntimeInstanceItem }> => client.request("POST", "/harness/runtime/create", input)
 export const updatePoolRuntime = (client: ComputePoolTransport, input: UpdatePoolRuntimeInput): Promise<{ runtime: RuntimeInstanceItem }> => client.request("POST", "/harness/runtime/update", input)
 export const removePoolRuntime = (client: ComputePoolTransport, id: string): Promise<{ id: string; removed: boolean }> => client.request("POST", "/harness/runtime/remove", { id })
-export const probePoolRuntime = (client: ComputePoolTransport, id: string): Promise<{ runtime: RuntimeInstanceItem }> => client.request("POST", "/harness/runtime/probe", { id })
+export const probePoolRuntime = (client: ComputePoolTransport, id: string, opts?: { mode?: "discover" | "test"; model?: string | null }): Promise<RuntimeProbeResponse> => client.request("POST", "/harness/runtime/probe", { id, ...(opts?.mode ? { mode: opts.mode } : {}), ...(opts?.model ? { model: opts.model } : {}) })
+export const discoverPoolRuntimeModels = (client: ComputePoolTransport, id: string): Promise<RuntimeProbeResponse> => probePoolRuntime(client, id, { mode: "discover" })
+export const testPoolRuntimeConnectivity = (client: ComputePoolTransport, id: string, model?: string | null): Promise<RuntimeProbeResponse> => probePoolRuntime(client, id, { mode: "test", model })
 export const resetRuntimeCircuit = (client: ComputePoolTransport, id: string): Promise<{ runtime?: RuntimeInstanceItem; reset?: boolean }> => client.request("POST", "/harness/runtime/circuit/reset", { id })
 export const configureAutoClaim = (client: ComputePoolTransport, input: AutoClaimConfigureInput): Promise<AutoClaimConfigureResponse> => client.request("POST", "/harness/autoclaim/configure", input)
 export const triggerAutoClaim = (client: ComputePoolTransport): Promise<AutoClaimTriggerResult> => client.request("POST", "/harness/autoclaim/trigger", {})
