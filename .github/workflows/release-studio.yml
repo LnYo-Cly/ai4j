@@ -329,7 +329,7 @@ jobs:
               $resolvedArchive = (Resolve-Path -LiteralPath $seamlessArchive).Path
               Push-Location ai4j-desktop
               try {
-                bunx tauri signer sign $resolvedArchive
+                bunx @tauri-apps/cli signer sign --app-version $studioVer $resolvedArchive
                 if ($LASTEXITCODE -ne 0) {
                   throw "Failed to sign Windows seamless update archive (exit $LASTEXITCODE)."
                 }
