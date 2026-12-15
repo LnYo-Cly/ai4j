@@ -715,9 +715,8 @@ public class TuiBridgeService implements Closeable {
         if ("config.saveProvider".equals(normalized)) {
             return handleSaveProvider(params);
         }
-        if ("config.fetchModels".equals(normalized)) {
-            return handleFetchModels(params);
-        }
+        if ("config.fetchModels".equals(normalized)) return handleFetchModels(params);
+        if ("config.probeModel".equals(normalized)) return handleProbeModel(params);
         if ("files.search".equals(normalized)) {
             return handleSearchFiles(params);
         }
@@ -1163,41 +1162,29 @@ public class TuiBridgeService implements Closeable {
     }
 
     private Map<String, Object> handleFetchModels(ObjectNode params) throws Exception {
-        String providerRaw = params == null ? null : trimToNull(CliJson.getString(params, "provider"));
-        String rawBaseUrl = params == null ? null : trimToNull(CliJson.getString(params, "baseUrl"));
-        String apiKey = params == null ? null : trimToNull(CliJson.getString(params, "apiKey"));
-        synchronized (stateLock) {
-            if (isBlank(rawBaseUrl) && currentOptions != null) {
-                rawBaseUrl = currentOptions.getBaseUrl();
-            }
-            if (isBlank(apiKey) && currentOptions != null) {
-                apiKey = currentOptions.getApiKey();
-            }
-            if (isBlank(providerRaw) && currentOptions != null && currentOptions.getProvider() != null) {
-                providerRaw = currentOptions.getProvider().getPlatform();
-            }
-        }
-        if (isBlank(rawBaseUrl)) {
-            throw new IllegalArgumentException("baseUrl is required to fetch models");
-        }
+        CodeCommandOptions snapOpts;
+        synchronized (stateLock) { snapOpts = currentOptions; }
+        String[] resolved = RuntimeConnectivityProbeSupport.resolveProviderCredentialsForFetch(params, harnessOrchestrator, snapOpts);
+        String providerRaw = resolved[0], rawBaseUrl = resolved[1], apiKey = resolved[2];
+        if (isBlank(rawBaseUrl)) throw new IllegalArgumentException("baseUrl is required to fetch models");
         String modelsUrl = resolveModelsEndpoint(providerRaw, rawBaseUrl);
         List<Map<String, Object>> items = fetchModelDescriptorsFromUrl(modelsUrl, apiKey);
         List<String> models = populateModelCatalog(rawBaseUrl, items);
-
         boolean statusChanged;
-        synchronized (stateLock) {
-            statusChanged = applyDiscoveredModelMetadataLocked();
-        }
-        if (statusChanged) {
-            emitEvent("session.status", buildSessionSnapshot());
-        }
-
+        synchronized (stateLock) { statusChanged = applyDiscoveredModelMetadataLocked(); }
+        if (statusChanged) emitEvent("session.status", buildSessionSnapshot());
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("url", modelsUrl);
         result.put("count", Integer.valueOf(models.size()));
         result.put("models", models);
         result.put("items", items);
         return result;
+    }
+
+    private Map<String, Object> handleProbeModel(ObjectNode params) {
+        CodeCommandOptions snapOpts;
+        synchronized (stateLock) { snapOpts = currentOptions; }
+        return RuntimeConnectivityProbeSupport.probeConfiguredProviderModel(params, harnessOrchestrator, snapOpts);
     }
 
     void triggerBackgroundModelCatalogWarmup() {

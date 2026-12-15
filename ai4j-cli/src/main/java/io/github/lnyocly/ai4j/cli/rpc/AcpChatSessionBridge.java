@@ -63,7 +63,21 @@ final class AcpChatSessionBridge implements AutoCloseable {
     private String runtimeFingerprint;
     private String appliedModel;
     private String permissionMode = "safe";
+    private String lastAgentVersion;
+    private String lastCurrentModelId;
+    private String lastModelConfigOptionId;
+    private List<String> lastAvailableModels = Collections.emptyList();
     private final StringBuilder stderrTail = new StringBuilder();
+
+    synchronized void initializeSessionOnly(Map<String, Object> hydratedRuntime,
+                                            Path workspaceDir,
+                                            Path configDir) throws IOException {
+        ensureStarted(hydratedRuntime, workspaceDir, configDir, null);
+    }
+
+    String getLastAgentVersion() { return lastAgentVersion; }
+    String getLastCurrentModelId() { return lastCurrentModelId; }
+    List<String> getLastAvailableModels() { return lastAvailableModels; }
 
     synchronized PromptTurnResult executePrompt(Map<String, Object> hydratedRuntime,
                                                 Path workspaceDir,
@@ -261,7 +275,11 @@ final class AcpChatSessionBridge implements AutoCloseable {
             initParams.put("protocolVersion", Integer.valueOf(1));
             initParams.put("clientInfo", clientInfo);
             sendJsonRpc(initId, "initialize", initParams);
-            readUntilResponse(initId, null, null, null, null);
+            ObjectNode initResp = readUntilResponse(initId, null, null, null, null);
+            JsonNode agentInfo = initResp.path("result").path("agentInfo");
+            if (agentInfo.isObject()) {
+                this.lastAgentVersion = trimToNull(agentInfo.path("version").asText(null));
+            }
 
             int sessReqId = rpcIdGen.getAndIncrement();
             Map<String, Object> sessParams = new LinkedHashMap<String, Object>();
@@ -271,7 +289,13 @@ final class AcpChatSessionBridge implements AutoCloseable {
             sessParams.put("mcpServers", Collections.emptyList());
             sendJsonRpc(sessReqId, "session/new", sessParams);
             ObjectNode sessResp = readUntilResponse(sessReqId, null, null, null, null);
-            String sid = trimToNull(sessResp.path("result").path("sessionId").asText(null));
+            JsonNode sessResult = sessResp.path("result");
+            String sid = trimToNull(sessResult.path("sessionId").asText(null));
+            RuntimeConnectivityProbeSupport.SessionModelMetadata meta =
+                    RuntimeConnectivityProbeSupport.extractSessionModelsMetadata(sessResult);
+            this.lastCurrentModelId = meta.currentModelId;
+            this.lastModelConfigOptionId = meta.modelConfigOptionId;
+            this.lastAvailableModels = meta.availableModels;
             synchronized (lifecycleLock) {
                 this.acpSessionId = sid != null ? sid : ("acp-chat-" + UUID.randomUUID().toString().substring(0, 8));
             }
@@ -279,8 +303,10 @@ final class AcpChatSessionBridge implements AutoCloseable {
             if (initialModel == null) {
                 initialModel = trimToNull(str(hydratedRuntime.get("model")));
             }
-            if (initialModel != null) {
+            if (initialModel != null && !initialModel.equals(this.lastCurrentModelId)) {
                 trySetModel(initialModel);
+            } else if (initialModel != null) {
+                this.appliedModel = initialModel;
             }
         } catch (IOException ex) {
             close();
@@ -301,8 +327,21 @@ final class AcpChatSessionBridge implements AutoCloseable {
             sendJsonRpc(reqId, "session/set_model", params);
             readUntilResponse(reqId, null, null, null, null);
             appliedModel = modelId;
+            return;
         } catch (IOException ignored) {
-            // Many ACP CLIs select their model via args/config and do not implement session/set_model.
+            // Fall through to session/set_config_option for newer ACP bridges
+        }
+        String cfgId = this.lastModelConfigOptionId != null ? this.lastModelConfigOptionId : "model";
+        try {
+            int reqId = rpcIdGen.getAndIncrement();
+            Map<String, Object> params = new LinkedHashMap<String, Object>();
+            params.put("sessionId", acpSessionId);
+            params.put("configId", cfgId);
+            params.put("value", modelId);
+            sendJsonRpc(reqId, "session/set_config_option", params);
+            readUntilResponse(reqId, null, null, null, null);
+            appliedModel = modelId;
+        } catch (IOException ignored) {
             appliedModel = modelId;
         }
     }

@@ -2182,15 +2182,16 @@ final class HarnessRuntimeOrchestrator {
 
     Map<String, Object> probeRuntimeInstance(ObjectNode params) {
         String id = requiredStr(params, "id");
-        if ("sdk-default".equals(id)) {
-            return Collections.<String, Object>singletonMap("runtime", listRuntimeInstances().get(0));
-        }
+        if ("sdk-default".equals(id)) return Collections.<String, Object>singletonMap("runtime", listRuntimeInstances().get(0));
         for (Map<String, Object> r : runtimeInstances) {
             if (id.equals(r.get("id"))) {
-                probeRuntimeEntry(r);
+                Map<String, Object> out = RuntimeConnectivityProbeSupport.executeRuntimeProbeAction(
+                        r, optStr(params, "mode"), optStr(params, "model"), sdkClientFactory, acpClientDetector,
+                        secretVault, profileResolver, runtimeInstances, workspacePath, configDir, poolRouter);
                 saveRuntimeInstances();
                 notifyUpdated();
-                return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(r));
+                out.put("runtime", sanitizeRuntimeEntryForClient(r));
+                return out;
             }
         }
         throw new IllegalArgumentException("Runtime instance not found: " + id);

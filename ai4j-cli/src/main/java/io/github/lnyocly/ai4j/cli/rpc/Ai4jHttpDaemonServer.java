@@ -843,6 +843,10 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("config.fetchModels", body), origin);
             return;
         }
+        if ("POST".equals(method) && "/config/probe".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("config.probeModel", body), origin);
+            return;
+        }
         if ("GET".equals(method) && "/files/search".equals(path)) {
             ObjectNode params = CliJson.newObject();
             String q = req.query.get("q");

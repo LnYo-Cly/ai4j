@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
 import io.github.lnyocly.ai4j.agent.model.AgentModelClient;
+import io.github.lnyocly.ai4j.agent.model.AgentModelResult;
+import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
 import io.github.lnyocly.ai4j.cli.CliProtocol;
 import io.github.lnyocly.ai4j.cli.CliUiMode;
 import io.github.lnyocly.ai4j.cli.command.CodeCommandOptions;
@@ -14,6 +16,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -226,6 +229,101 @@ public final class RuntimeSdkClientFactory {
         out.put("health", "ready");
         out.put("probeMessage", "ai4j-sdk runtime ready (inherits active session client)");
         return out;
+    }
+
+    public Map<String, Object> testModelConnectivity(Map<String, Object> hydratedRuntime, String requestedModel) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        long startMs = System.currentTimeMillis();
+        String apiKey = hydratedRuntime == null ? null
+                : firstNonBlank(safeTrim(hydratedRuntime.get("apiKey")), safeTrim(hydratedRuntime.get("token")));
+        String baseUrl = hydratedRuntime == null ? null : safeTrim(hydratedRuntime.get("baseUrl"));
+        String providerId = hydratedRuntime == null ? null : safeTrim(hydratedRuntime.get("providerId"));
+        String protocolStr = hydratedRuntime == null ? null : safeTrim(hydratedRuntime.get("protocol"));
+        String model = firstNonBlank(safeTrim(requestedModel), hydratedRuntime == null ? null : safeTrim(hydratedRuntime.get("model")));
+
+        if (model == null) {
+            out.put("ok", Boolean.FALSE);
+            out.put("health", "blocked");
+            out.put("latencyMs", Long.valueOf(0L));
+            out.put("error", "Model ID is required for connectivity test");
+            out.put("probeMessage", "Model ID is required for connectivity test");
+            return out;
+        }
+        PlatformType provider = resolveProvider(providerId);
+        CliProtocol protocol = resolveProtocol(protocolStr, provider, baseUrl);
+        if (apiKey == null && provider != PlatformType.OLLAMA) {
+            out.put("ok", Boolean.FALSE);
+            out.put("health", "partial");
+            out.put("testedModel", model);
+            out.put("latencyMs", Long.valueOf(0L));
+            out.put("error", "API key is not configured for " + provider.getPlatform());
+            out.put("probeMessage", "API key is not configured for " + provider.getPlatform());
+            return out;
+        }
+
+        try {
+            CodeCommandOptions options = new CodeCommandOptions(
+                    false,
+                    CliUiMode.CLI,
+                    provider,
+                    protocol,
+                    model,
+                    apiKey,
+                    baseUrl,
+                    ".",
+                    null,
+                    null,
+                    null,
+                    null,
+                    1,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false,
+                    false
+            );
+            AgentModelClient client = innerFactory.buildClient(options, protocol);
+            Map<String, Object> userMsg = new LinkedHashMap<String, Object>();
+            userMsg.put("type", "message");
+            userMsg.put("role", "user");
+            userMsg.put("content", "Reply with OK only.");
+            AgentPrompt prompt = AgentPrompt.builder()
+                    .model(model)
+                    .items(Collections.<Object>singletonList(userMsg))
+                    .tools(Collections.emptyList())
+                    .maxOutputTokens(Integer.valueOf(16))
+                    .stream(Boolean.FALSE)
+                    .build();
+            AgentModelResult res = client.create(prompt);
+            long latencyMs = Math.max(0L, System.currentTimeMillis() - startMs);
+            String reply = res == null || res.getOutputText() == null ? "" : res.getOutputText().trim();
+            if (reply.length() > 80) {
+                reply = reply.substring(0, 80);
+            }
+            out.put("ok", Boolean.TRUE);
+            out.put("health", "ready");
+            out.put("testedModel", model);
+            out.put("model", model);
+            out.put("latencyMs", Long.valueOf(latencyMs));
+            out.put("reply", reply);
+            out.put("probeMessage", "Verified " + model + " (" + latencyMs + "ms)");
+            return out;
+        } catch (Exception ex) {
+            long latencyMs = Math.max(0L, System.currentTimeMillis() - startMs);
+            String rawMsg = ex.getMessage() == null || ex.getMessage().trim().isEmpty()
+                    ? ex.getClass().getSimpleName()
+                    : ex.getMessage().trim();
+            String safeErr = redactSecrets(rawMsg, apiKey);
+            out.put("ok", Boolean.FALSE);
+            out.put("health", "blocked");
+            out.put("testedModel", model);
+            out.put("model", model);
+            out.put("latencyMs", Long.valueOf(latencyMs));
+            out.put("error", safeErr);
+            out.put("probeMessage", safeErr);
+            return out;
+        }
     }
 
     private static PlatformType resolveProvider(String providerId) {
