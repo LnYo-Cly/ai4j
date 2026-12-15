@@ -36,8 +36,23 @@ export interface HeatmapDayItem {
   byModel?: Record<string, HeatmapModelUsage>
 }
 
+export interface HeatmapHourItem {
+  hour: string; totalTokens: number; inputTokens: number; outputTokens: number
+  cacheReadTokens: number; turns: number; estimatedCostUsd: number; topModel?: string
+  byModel?: Record<string, HeatmapModelUsage>
+}
+
+export interface Rolling24hUsage {
+  totalTokens: number; inputTokens: number; outputTokens: number
+  cacheReadTokens: number; turns: number; estimatedCostUsd: number
+  byModel?: Record<string, HeatmapModelUsage>
+  hours?: HeatmapHourItem[]
+  hasHourlyData?: boolean
+}
+
 export interface StatsHeatmapResponse {
-  days: HeatmapDayItem[]; streakDays: number; peakDate?: string
+  days: HeatmapDayItem[]; allDays?: HeatmapDayItem[]; rolling24h?: Rolling24hUsage
+  streakDays: number; peakDate?: string
   peakTokens: number; totalTokens30d: number; totalCost30dUsd: number
 }
 

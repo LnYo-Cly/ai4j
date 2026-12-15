@@ -284,14 +284,12 @@ export class DesktopDaemonClient {
       opened: false, app, path, error: err instanceof Error ? err.message : String(err),
     }))
   }
-  getStatsHeatmap(days = 182): Promise<T.StatsHeatmapResponse> {
+  getStatsHeatmap(days = 371): Promise<T.StatsHeatmapResponse> {
     return this.get<Partial<T.StatsHeatmapResponse>>("/stats/heatmap", { days }).then((r) => ({
-      days: Array.isArray(r.days) ? r.days : [],
-      streakDays: typeof r.streakDays === "number" ? r.streakDays : 0,
-      peakDate: typeof r.peakDate === "string" ? r.peakDate : undefined,
-      peakTokens: typeof r.peakTokens === "number" ? r.peakTokens : 0,
-      totalTokens30d: typeof r.totalTokens30d === "number" ? r.totalTokens30d : 0,
-      totalCost30dUsd: typeof r.totalCost30dUsd === "number" ? r.totalCost30dUsd : 0,
+      days: Array.isArray(r.days) ? r.days : [], allDays: Array.isArray(r.allDays) ? r.allDays : undefined,
+      rolling24h: r.rolling24h && typeof r.rolling24h === "object" ? r.rolling24h : undefined,
+      streakDays: typeof r.streakDays === "number" ? r.streakDays : 0, peakDate: typeof r.peakDate === "string" ? r.peakDate : undefined,
+      peakTokens: typeof r.peakTokens === "number" ? r.peakTokens : 0, totalTokens30d: typeof r.totalTokens30d === "number" ? r.totalTokens30d : 0, totalCost30dUsd: typeof r.totalCost30dUsd === "number" ? r.totalCost30dUsd : 0,
     })).catch(() => EMPTY_HEATMAP)
   }
   getDoctorReport(): Promise<T.DoctorReportResponse> { return this.get("/doctor") }

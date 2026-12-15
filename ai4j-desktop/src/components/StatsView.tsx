@@ -1,26 +1,26 @@
-import { CalendarDays, ChevronDown, Cpu, RefreshCw } from "lucide-react"
+import { ChevronDown, Cpu, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { StatusPill } from "@/components/control-plane/controlPlanePrimitives"
 import {
   SETTINGS_BTN_CLS,
   SETTINGS_CARD_CLS,
   SETTINGS_DIVIDE_CARD_CLS,
+  SETTINGS_INPUT_CLS,
   SettingsSectionHeader,
 } from "@/components/settings/settingsPrimitives"
+import { HEATMAP_FETCH_DAYS, UsageHeatmapSection } from "@/components/stats/UsageHeatmapSection"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import {
   buildUsageOverview,
-  computeCacheHitPercent,
+  defaultCustomRange,
   formatUsd,
-  resolveTopModel,
   toLocalIsoDate,
+  type CustomDateRange,
   type UsageRange,
 } from "@/lib/usageStats"
 import { cn, formatTokens } from "@/lib/utils"
-import type { HeatmapDayItem, StatsHeatmapResponse } from "@/types"
+import type { StatsHeatmapResponse } from "@/types"
 
-type HeatmapMetric = "tokens" | "cache" | "turns" | "cost"
 type ModelSortBy = "tokens" | "cost"
 
 const EMPTY_HEATMAP: StatsHeatmapResponse = {
@@ -31,219 +31,36 @@ const EMPTY_HEATMAP: StatsHeatmapResponse = {
   totalCost30dUsd: 0,
 }
 
-const SWATCHES: Record<0 | 1 | 2 | 3 | 4, string> = {
-  0: "bg-[var(--ai4j-surface-2)]",
-  1: "bg-[color-mix(in_srgb,var(--ai4j-accent)_22%,var(--ai4j-surface-2))]",
-  2: "bg-[color-mix(in_srgb,var(--ai4j-accent)_45%,var(--ai4j-surface-2))]",
-  3: "bg-[color-mix(in_srgb,var(--ai4j-accent)_72%,var(--ai4j-surface-2))]",
-  4: "bg-[var(--ai4j-accent)]",
-}
-
-const metricVal = (d: HeatmapDayItem | null, m: HeatmapMetric) =>
-  !d
-    ? 0
-    : m === "cache"
-      ? d.cacheReadTokens || 0
-      : m === "turns"
-        ? d.turns || 0
-        : m === "cost"
-          ? d.estimatedCostUsd || 0
-          : d.totalTokens || 0
-
-const formatMetricVal = (val: number, m: HeatmapMetric) =>
-  m === "turns" ? String(Math.round(val)) : m === "cost" ? formatUsd(val) : formatTokens(val)
-
-const levelOf = (v: number, max: number): 0 | 1 | 2 | 3 | 4 =>
-  !v || v <= 0 || max <= 0 ? 0 : v / max <= 0.2 ? 1 : v / max <= 0.45 ? 2 : v / max <= 0.75 ? 3 : 4
-
-function TokenCalendarHeatmapSection({
-  data,
-  hasCost,
-  referenceDate,
-}: {
-  data: StatsHeatmapResponse
-  hasCost: boolean
-  referenceDate?: Date
-}) {
-  const { t, i18n } = useTranslation()
-  const isEn = i18n.language?.startsWith("en")
-  const [metric, setMetric] = useState<HeatmapMetric>("tokens")
-  const [hovered, setHovered] = useState<{ date: string; item: HeatmapDayItem | null } | null>(null)
-  const effectiveMetric: HeatmapMetric = !hasCost && metric === "cost" ? "tokens" : metric
-
-  const { weeks, monthLabels, maxVal, peakVal, totalTokensWindow, activeDaysWindow } = useMemo(() => {
-    const byDate = new Map((data.days ?? []).filter((d) => d?.date).map((d) => [d.date, d]))
-    const now = referenceDate ?? new Date()
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const startOffset = 26 * 7 - 1 - (6 - today.getDay())
-    const months: Array<{ weekIdx: number; label: string }> = []
-    let lastMonth = -1
-    let maxM = 0
-    let sumTok = 0
-    let activeDays = 0
-    const grid = Array.from({ length: 26 }, (_, w) =>
-      Array.from({ length: 7 }, (_, d) => {
-        const cur = new Date(today.getFullYear(), today.getMonth(), today.getDate() - startOffset + w * 7 + d)
-        const iso = toLocalIsoDate(cur)
-        const inFuture = cur.getTime() > today.getTime()
-        const item = inFuture ? null : (byDate.get(iso) ?? null)
-        maxM = Math.max(maxM, metricVal(item, effectiveMetric))
-        if (item && ((item.totalTokens || 0) > 0 || (item.turns || 0) > 0)) {
-          sumTok += item.totalTokens || 0
-          activeDays += 1
-        }
-        if (d === 0 && cur.getMonth() !== lastMonth && !inFuture) {
-          lastMonth = cur.getMonth()
-          months.push({ weekIdx: w, label: isEn ? cur.toLocaleString("en-US", { month: "short" }) : `${lastMonth + 1}月` })
-        }
-        return { date: iso, inFuture, item }
-      }),
-    )
-    const peak = maxM || (effectiveMetric === "tokens" ? data.peakTokens || 0 : 0)
-    return {
-      weeks: grid,
-      monthLabels: months,
-      maxVal: maxM,
-      peakVal: peak,
-      totalTokensWindow: sumTok,
-      activeDaysWindow: activeDays,
-    }
-  }, [data, isEn, effectiveMetric, referenceDate])
-
-  const hi = hovered?.item ?? null
-  const hasHi = Boolean(hi && (hi.totalTokens > 0 || hi.turns > 0))
-  const cacheHitPct = hi ? computeCacheHitPercent(hi.inputTokens || 0, hi.cacheReadTokens || 0) : 0
-  const topModel = resolveTopModel(hi)
-  const metricOptions = useMemo(
-    () => [
-      { value: "tokens" as const, label: t("statsView.heatmap.metricTokens") },
-      { value: "cache" as const, label: t("statsView.heatmap.metricCache") },
-      { value: "turns" as const, label: t("statsView.heatmap.metricTurns") },
-      ...(hasCost ? [{ value: "cost" as const, label: t("statsView.heatmap.metricCost") }] : []),
-    ],
-    [hasCost, t],
-  )
-
-  return (
-    <section data-testid="usage-heatmap-section" className="space-y-3 pt-1">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <CalendarDays className="h-4 w-4 text-[var(--ai4j-text-muted)]" />
-          <h3 className="text-sm font-medium text-[var(--ai4j-text-primary)]">{t("statsView.heatmap.title")}</h3>
-          <StatusPill mono variant="blue">{t("statsView.heatmap.streakPill", { days: data.streakDays || 0 })}</StatusPill>
-          <StatusPill mono>{t("statsView.heatmap.peakPill", { value: formatMetricVal(peakVal, effectiveMetric) })}</StatusPill>
-        </div>
-        <SegmentedControl<HeatmapMetric>
-          size="xs"
-          value={effectiveMetric}
-          onValueChange={setMetric}
-          testIdPrefix="usage-heatmap-metric"
-          options={metricOptions}
-        />
-      </div>
-
-      <div className="overflow-x-auto pb-1">
-        <div className="inline-flex min-w-full flex-col gap-1.5">
-          <div className="grid grid-cols-[24px_1fr] items-center gap-2">
-            <div />
-            <div className="relative h-4 text-xs text-[var(--ai4j-text-dim)]">
-              {monthLabels.map((m) => (
-                <span key={`${m.weekIdx}-${m.label}`} style={{ left: `${(m.weekIdx / 26) * 100}%` }} className="absolute top-0 whitespace-nowrap">
-                  {m.label}
-                </span>
-              ))}
-            </div>
-          </div>
-          <div className="grid grid-cols-[24px_1fr] items-start gap-2">
-            <div className="grid grid-rows-7 gap-[3px] text-xs leading-[12px] text-[var(--ai4j-text-dim)] select-none">
-              {["", isEn ? "Mon" : "一", "", isEn ? "Wed" : "三", "", isEn ? "Fri" : "五", ""].map((d, i) => (
-                <span key={i}>{d}</span>
-              ))}
-            </div>
-            <div className="grid gap-[3px]" style={{ gridTemplateColumns: "repeat(26, minmax(10px, 1fr))" }}>
-              {weeks.map((col, wIdx) => (
-                <div key={`w-${wIdx}`} className="grid grid-rows-7 gap-[3px]">
-                  {col.map((cell) => (
-                    <button
-                      key={cell.date}
-                      type="button"
-                      disabled={cell.inFuture}
-                      onMouseEnter={() => !cell.inFuture && setHovered({ date: cell.date, item: cell.item })}
-                      onMouseLeave={() => setHovered((cur) => (cur?.date === cell.date ? null : cur))}
-                      aria-label={cell.date}
-                      className={cn(
-                        "aspect-square w-full min-w-[10px] max-w-[14px] rounded-[3px] transition-transform",
-                        cell.inFuture
-                          ? "bg-[var(--ai4j-surface-1)] opacity-25"
-                          : cn(SWATCHES[levelOf(metricVal(cell.item, effectiveMetric), maxVal)], "cursor-pointer hover:scale-125 hover:ring-2 hover:ring-[var(--ai4j-accent)]/60"),
-                      )}
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--ai4j-border-subtle)] pt-2.5 text-xs">
-        <div className="flex min-h-[20px] flex-wrap items-center gap-x-3 gap-y-1 text-[var(--ai4j-text-muted)]">
-          {hovered ? (
-            hasHi && hi ? (
-              <>
-                <span className="font-mono font-semibold text-[var(--ai4j-text-primary)]">{hovered.date}</span>
-                <span>{t("statsView.heatmap.tooltipTokens")}: <strong className="font-mono text-[var(--ai4j-text-primary)]">{formatTokens(hi.totalTokens)}</strong></span>
-                <span>{t("statsView.heatmap.tooltipCacheHit")}: <strong className="font-mono text-emerald-600 dark:text-emerald-400">{cacheHitPct}%</strong></span>
-                <span>{t("statsView.heatmap.tooltipTurns")}: <strong className="font-mono text-[var(--ai4j-text-primary)]">{hi.turns}</strong></span>
-                {(hi.estimatedCostUsd || 0) > 0 && (
-                  <span>{t("statsView.heatmap.tooltipCost")}: <strong className="font-mono text-[var(--ai4j-text-primary)]">{formatUsd(hi.estimatedCostUsd)}</strong></span>
-                )}
-                {topModel && (
-                  <span>{t("statsView.heatmap.tooltipTopModel")}: <strong className="font-mono text-[var(--ai4j-accent)]">{topModel}</strong></span>
-                )}
-              </>
-            ) : (
-              <span><strong className="font-mono font-medium text-[var(--ai4j-text-primary)]">{hovered.date}</strong> {t("statsView.heatmap.noActivity")}</span>
-            )
-          ) : (
-            <span className="font-mono text-[var(--ai4j-text-dim)]">
-              {totalTokensWindow > 0
-                ? t("statsView.heatmap.windowSummary", { tokens: formatTokens(totalTokensWindow), days: activeDaysWindow })
-                : t("statsView.heatmap.noActivity")}
-            </span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 text-[var(--ai4j-text-dim)]">
-          <span>{t("statsView.heatmap.less")}</span>
-          {([0, 1, 2, 3, 4] as const).map((lvl) => (
-            <span key={lvl} className={cn("h-2.5 w-2.5 rounded-[2.5px]", SWATCHES[lvl])} />
-          ))}
-          <span>{t("statsView.heatmap.more")}</span>
-        </div>
-      </div>
-    </section>
-  )
-}
-
 export interface StatsViewProps {
   fetchHeatmap?: (days?: number) => Promise<StatsHeatmapResponse>
   initialData?: StatsHeatmapResponse
+  initialRange?: UsageRange
+  initialCustomRange?: CustomDateRange
   referenceDate?: Date
 }
 
-export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsViewProps) {
+export function StatsView({
+  fetchHeatmap,
+  initialData,
+  initialRange = "today",
+  initialCustomRange,
+  referenceDate,
+}: StatsViewProps) {
   const { t } = useTranslation()
   const [data, setData] = useState<StatsHeatmapResponse>(initialData ?? EMPTY_HEATMAP)
   const [loading, setLoading] = useState(false)
-  const [range, setRange] = useState<UsageRange>("30d")
+  const [range, setRange] = useState<UsageRange>(initialRange)
+  const [customRange, setCustomRange] = useState<CustomDateRange>(() => initialCustomRange ?? defaultCustomRange(referenceDate))
   const [modelSort, setModelSort] = useState<ModelSortBy>("tokens")
-  const [showAllDays, setShowAllDays] = useState(false)
+  const [showAllRows, setShowAllRows] = useState(false)
+
+  const todayIso = useMemo(() => toLocalIsoDate(referenceDate ?? new Date()), [referenceDate])
 
   const loadData = useCallback(async () => {
     if (!fetchHeatmap) return
     setLoading(true)
     try {
-      const res = await fetchHeatmap(182)
+      const res = await fetchHeatmap(HEATMAP_FETCH_DAYS)
       setData(res)
     } catch {
       setData((prev) => (prev.days.length > 0 ? prev : EMPTY_HEATMAP))
@@ -256,7 +73,7 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
     if (!fetchHeatmap) return
     let cancelled = false
     setLoading(true)
-    void fetchHeatmap(182)
+    void fetchHeatmap(HEATMAP_FETCH_DAYS)
       .then((res) => { if (!cancelled) setData(res) })
       .catch(() => { if (!cancelled) setData((prev) => (prev.days.length > 0 ? prev : EMPTY_HEATMAP)) })
       .finally(() => { if (!cancelled) setLoading(false) })
@@ -264,15 +81,17 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
   }, [fetchHeatmap])
 
   const overview = useMemo(
-    () => buildUsageOverview(data, range, referenceDate),
-    [data, range, referenceDate],
+    () => buildUsageOverview(data, range, { referenceDate, customRange }),
+    [data, range, referenceDate, customRange],
   )
 
-  const { summary } = overview
-  const dailyAvgCost = summary.activeDays > 0 ? summary.estimatedCostUsd / summary.activeDays : 0
+  const { summary, breakdownKind, breakdownRows } = overview
   const hasRangeCost = summary.estimatedCostUsd > 0
   const hasAnyCost = useMemo(
-    () => (data.totalCost30dUsd || 0) > 0 || (data.days ?? []).some((d) => (d?.estimatedCostUsd || 0) > 0),
+    () =>
+      (data.totalCost30dUsd || 0) > 0
+      || (data.days ?? []).some((d) => (d?.estimatedCostUsd || 0) > 0)
+      || (data.allDays ?? []).some((d) => (d?.estimatedCostUsd || 0) > 0),
     [data],
   )
   const effectiveModelSort: ModelSortBy = hasRangeCost ? modelSort : "tokens"
@@ -288,7 +107,32 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
     return overview.models
   }, [overview.models, effectiveModelSort])
 
-  const visibleDays = showAllDays ? overview.activeDays : overview.activeDays.slice(0, 7)
+  const visibleRows = showAllRows ? breakdownRows : breakdownRows.slice(0, 7)
+  const isSingleDayWindow = range === "today" || range === "24h"
+  const dailyAvgCost = summary.activeDays > 0 ? summary.estimatedCostUsd / summary.activeDays : 0
+  const perTurnCost = summary.turns > 0 ? summary.estimatedCostUsd / summary.turns : 0
+
+  const turnsMeta = range === "today"
+    ? t("statsView.summary.streakOnly", { streak: summary.streakDays })
+    : breakdownKind === "hourly"
+      ? t("statsView.summary.activeHoursStreak", { hours: summary.activeHours, streak: summary.streakDays })
+      : t("statsView.summary.activeStreak", { active: summary.activeDays, streak: summary.streakDays })
+
+  const fourthColLabel = hasRangeCost
+    ? t("statsView.summary.estCost")
+    : breakdownKind === "hourly"
+      ? t("statsView.summary.peakHourLabel")
+      : t("statsView.summary.peakDayLabel")
+
+  const fourthColValue = hasRangeCost
+    ? formatUsd(summary.estimatedCostUsd)
+    : formatTokens(summary.peakTokens)
+
+  const fourthColMeta = hasRangeCost
+    ? isSingleDayWindow
+      ? t("statsView.summary.avgPerTurn", { cost: formatUsd(perTurnCost) })
+      : t("statsView.summary.avgPerActiveDay", { cost: formatUsd(dailyAvgCost) })
+    : (summary.peakLabel || "—")
 
   return (
     <div data-testid="global-usage-view" className="mx-auto max-w-3xl space-y-6">
@@ -297,14 +141,17 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
         actions={
           <>
             <SegmentedControl<UsageRange>
-              size="sm"
+              size="xs"
               value={range}
-              onValueChange={(next) => { setRange(next); setShowAllDays(false) }}
+              onValueChange={(next) => { setRange(next); setShowAllRows(false) }}
               testIdPrefix="usage-range"
               options={[
+                { value: "today", label: t("statsView.range.today") },
+                { value: "24h", label: t("statsView.range.24h") },
                 { value: "7d", label: t("statsView.range.7d") },
                 { value: "30d", label: t("statsView.range.30d") },
-                { value: "182d", label: t("statsView.range.182d") },
+                { value: "all", label: t("statsView.range.all") },
+                { value: "custom", label: t("statsView.range.custom") },
               ]}
             />
             {fetchHeatmap && (
@@ -322,6 +169,44 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
           </>
         }
       />
+
+      {range === "custom" && (
+        <div
+          data-testid="usage-custom-range-bar"
+          className="flex flex-wrap items-center justify-end gap-2 text-xs text-[var(--ai4j-text-muted)]"
+        >
+          <input
+            type="date"
+            aria-label={t("statsView.custom.start")}
+            data-testid="usage-custom-start"
+            max={customRange.end || todayIso}
+            value={customRange.start}
+            onChange={(e) => {
+              const v = e.target.value
+              if (!v) return
+              setCustomRange((prev) => ({ start: v, end: prev.end && prev.end < v ? v : prev.end }))
+              setShowAllRows(false)
+            }}
+            className={cn(SETTINGS_INPUT_CLS, "h-7 font-mono")}
+          />
+          <span className="text-[var(--ai4j-text-dim)]">—</span>
+          <input
+            type="date"
+            aria-label={t("statsView.custom.end")}
+            data-testid="usage-custom-end"
+            min={customRange.start}
+            max={todayIso}
+            value={customRange.end}
+            onChange={(e) => {
+              const v = e.target.value
+              if (!v) return
+              setCustomRange((prev) => ({ start: prev.start && prev.start > v ? v : prev.start, end: v }))
+              setShowAllRows(false)
+            }}
+            className={cn(SETTINGS_INPUT_CLS, "h-7 font-mono")}
+          />
+        </div>
+      )}
 
       <div
         data-testid="usage-summary-strip"
@@ -355,27 +240,19 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--ai4j-text-primary)]">
             {summary.turns.toLocaleString()}
           </div>
-          <div className="mt-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
-            {t("statsView.summary.activeStreak", { active: summary.activeDays, streak: summary.streakDays })}
-          </div>
+          <div className="mt-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">{turnsMeta}</div>
         </div>
 
         <div className="py-3 pl-3 sm:py-3.5 sm:pl-4">
-          <div className="text-xs text-[var(--ai4j-text-muted)]">
-            {hasRangeCost ? t("statsView.summary.estCost") : t("statsView.summary.peakDayLabel")}
-          </div>
+          <div className="text-xs text-[var(--ai4j-text-muted)]">{fourthColLabel}</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--ai4j-text-primary)]">
-            {hasRangeCost ? formatUsd(summary.estimatedCostUsd) : formatTokens(summary.peakTokens)}
+            {fourthColValue}
           </div>
-          <div className="mt-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
-            {hasRangeCost
-              ? t("statsView.summary.avgPerActiveDay", { cost: formatUsd(dailyAvgCost) })
-              : (summary.peakDate || "—")}
-          </div>
+          <div className="mt-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">{fourthColMeta}</div>
         </div>
       </div>
 
-      <TokenCalendarHeatmapSection data={data} hasCost={hasAnyCost} referenceDate={referenceDate} />
+      <UsageHeatmapSection data={data} hasCost={hasAnyCost} referenceDate={referenceDate} />
 
       <section data-testid="usage-model-breakdown" className={cn(SETTINGS_CARD_CLS, "pt-5 space-y-3")}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -445,49 +322,51 @@ export function StatsView({ fetchHeatmap, initialData, referenceDate }: StatsVie
       <section data-testid="usage-daily-breakdown" className={cn(SETTINGS_CARD_CLS, "pt-5 space-y-3")}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-medium text-[var(--ai4j-text-primary)]">{t("statsView.daily.title")}</h3>
-            {overview.activeDays.length > 0 && (
-              <span className="font-mono text-xs text-[var(--ai4j-text-dim)]">{overview.activeDays.length}</span>
+            <h3 className="text-sm font-medium text-[var(--ai4j-text-primary)]">
+              {breakdownKind === "hourly" ? t("statsView.hourly.title") : t("statsView.daily.title")}
+            </h3>
+            {breakdownRows.length > 0 && (
+              <span className="font-mono text-xs text-[var(--ai4j-text-dim)]">{breakdownRows.length}</span>
             )}
           </div>
-          {overview.activeDays.length > 7 && (
+          {breakdownRows.length > 7 && (
             <button
               type="button"
-              onClick={() => setShowAllDays((v) => !v)}
+              onClick={() => setShowAllRows((v) => !v)}
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
             >
               <span>
-                {showAllDays
+                {showAllRows
                   ? t("statsView.daily.collapse")
-                  : t("statsView.daily.expandAll", { count: overview.activeDays.length })}
+                  : t("statsView.daily.expandAll", { count: breakdownRows.length })}
               </span>
-              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", showAllDays && "rotate-180")} />
+              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", showAllRows && "rotate-180")} />
             </button>
           )}
         </div>
 
-        {visibleDays.length === 0 ? (
+        {visibleRows.length === 0 ? (
           <div className="border-t border-[var(--ai4j-border-subtle)] py-6 text-center text-xs text-[var(--ai4j-text-dim)]">
             {t("statsView.daily.empty")}
           </div>
         ) : (
           <div className={SETTINGS_DIVIDE_CARD_CLS}>
-            {visibleDays.map((day) => (
-              <div key={day.date} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5 text-xs">
+            {visibleRows.map((row) => (
+              <div key={row.key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5 text-xs">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="shrink-0 font-mono font-medium text-[var(--ai4j-text-primary)]">{day.date}</span>
-                  {day.topModel && (
-                    <span className="max-w-[240px] truncate font-mono text-[var(--ai4j-text-muted)]">{day.topModel}</span>
+                  <span className="shrink-0 font-mono font-medium text-[var(--ai4j-text-primary)]">{row.label}</span>
+                  {row.topModel && (
+                    <span className="max-w-[240px] truncate font-mono text-[var(--ai4j-text-muted)]">{row.topModel}</span>
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
-                  <span className="text-[var(--ai4j-text-muted)]">{t("statsView.daily.turnsCount", { count: day.turns })}</span>
-                  {day.cacheHitPercent > 0 && (
-                    <span className="text-emerald-600 dark:text-emerald-400">{t("statsView.daily.cachePct", { pct: day.cacheHitPercent })}</span>
+                  <span className="text-[var(--ai4j-text-muted)]">{t("statsView.daily.turnsCount", { count: row.turns })}</span>
+                  {row.cacheHitPercent > 0 && (
+                    <span className="text-emerald-600 dark:text-emerald-400">{t("statsView.daily.cachePct", { pct: row.cacheHitPercent })}</span>
                   )}
-                  <span className="font-medium text-[var(--ai4j-text-primary)]">{formatTokens(day.totalTokens)}</span>
-                  {day.estimatedCostUsd > 0 && (
-                    <span className="text-[var(--ai4j-text-secondary)]">{formatUsd(day.estimatedCostUsd)}</span>
+                  <span className="font-medium text-[var(--ai4j-text-primary)]">{formatTokens(row.totalTokens)}</span>
+                  {row.estimatedCostUsd > 0 && (
+                    <span className="text-[var(--ai4j-text-secondary)]">{formatUsd(row.estimatedCostUsd)}</span>
                   )}
                 </div>
               </div>

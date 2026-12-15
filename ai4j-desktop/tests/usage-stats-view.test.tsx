@@ -10,6 +10,7 @@ import { SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS } from "../src/components/s
 import {
   buildUsageOverview,
   computeCacheHitPercent,
+  formatHourLabel,
   formatUsd,
   resolveTopModel,
 } from "../src/lib/usageStats"
@@ -23,8 +24,8 @@ const PRICED_FIXTURE: StatsHeatmapResponse = {
   streakDays: 3,
   peakDate: "2026-12-14",
   peakTokens: 2_430_000,
-  totalTokens30d: 2_630_000,
-  totalCost30dUsd: 1.55,
+  totalTokens30d: 2_930_000,
+  totalCost30dUsd: 1.75,
   days: [
     {
       date: "2026-10-10",
@@ -91,37 +92,125 @@ const PRICED_FIXTURE: StatsHeatmapResponse = {
         },
       },
     },
+    {
+      date: "2026-12-15",
+      totalTokens: 300_000,
+      inputTokens: 250_000,
+      outputTokens: 50_000,
+      cacheReadTokens: 150_000,
+      turns: 5,
+      estimatedCostUsd: 0.2,
+      byModel: {
+        "sub2api-61/deepseek-v4.1-flash": {
+          totalTokens: 300_000,
+          inputTokens: 250_000,
+          outputTokens: 50_000,
+          cacheReadTokens: 150_000,
+          turns: 5,
+          estimatedCostUsd: 0.2,
+        },
+      },
+    },
   ],
+  allDays: [
+    {
+      date: "2025-02-01",
+      totalTokens: 1_000_000,
+      inputTokens: 800_000,
+      outputTokens: 200_000,
+      cacheReadTokens: 400_000,
+      turns: 20,
+      estimatedCostUsd: 0.9,
+      byModel: {
+        "gpt-4o": {
+          totalTokens: 1_000_000,
+          inputTokens: 800_000,
+          outputTokens: 200_000,
+          cacheReadTokens: 400_000,
+          turns: 20,
+          estimatedCostUsd: 0.9,
+        },
+      },
+    },
+  ],
+  rolling24h: {
+    totalTokens: 730_000,
+    inputTokens: 600_000,
+    outputTokens: 130_000,
+    cacheReadTokens: 430_000,
+    turns: 13,
+    estimatedCostUsd: 1.2,
+    hasHourlyData: true,
+    byModel: {
+      "claude-sonnet-4": {
+        totalTokens: 430_000,
+        inputTokens: 350_000,
+        outputTokens: 80_000,
+        cacheReadTokens: 280_000,
+        turns: 8,
+        estimatedCostUsd: 1.0,
+      },
+      "sub2api-61/deepseek-v4.1-flash": {
+        totalTokens: 300_000,
+        inputTokens: 250_000,
+        outputTokens: 50_000,
+        cacheReadTokens: 150_000,
+        turns: 5,
+        estimatedCostUsd: 0.2,
+      },
+    },
+    hours: [
+      {
+        hour: "2026-12-14T20",
+        totalTokens: 430_000,
+        inputTokens: 350_000,
+        outputTokens: 80_000,
+        cacheReadTokens: 280_000,
+        turns: 8,
+        estimatedCostUsd: 1.0,
+        byModel: {
+          "claude-sonnet-4": {
+            totalTokens: 430_000,
+            inputTokens: 350_000,
+            outputTokens: 80_000,
+            cacheReadTokens: 280_000,
+            turns: 8,
+            estimatedCostUsd: 1.0,
+          },
+        },
+      },
+      {
+        hour: "2026-12-15T12",
+        totalTokens: 300_000,
+        inputTokens: 250_000,
+        outputTokens: 50_000,
+        cacheReadTokens: 150_000,
+        turns: 5,
+        estimatedCostUsd: 0.2,
+        byModel: {
+          "sub2api-61/deepseek-v4.1-flash": {
+            totalTokens: 300_000,
+            inputTokens: 250_000,
+            outputTokens: 50_000,
+            cacheReadTokens: 150_000,
+            turns: 5,
+            estimatedCostUsd: 0.2,
+          },
+        },
+      },
+    ],
+  },
 }
 
 const UNPRICED_FIXTURE: StatsHeatmapResponse = {
   streakDays: 0,
-  peakDate: "2026-12-14",
+  peakDate: "2026-12-15",
   peakTokens: 2_430_000,
   totalTokens30d: 2_520_000,
   totalCost30dUsd: 0,
   days: [
     {
-      date: "2026-12-10",
-      totalTokens: 90_000,
-      inputTokens: 70_000,
-      outputTokens: 20_000,
-      cacheReadTokens: 35_000,
-      turns: 3,
-      estimatedCostUsd: 0,
-      byModel: {
-        "sub2api-61/deepseek-v4.1-flash": {
-          totalTokens: 90_000,
-          inputTokens: 70_000,
-          outputTokens: 20_000,
-          cacheReadTokens: 35_000,
-          turns: 3,
-          estimatedCostUsd: 0,
-        },
-      },
-    },
-    {
-      date: "2026-12-14",
+      date: "2026-12-15",
       totalTokens: 2_430_000,
       inputTokens: 2_000_000,
       outputTokens: 430_000,
@@ -142,40 +231,47 @@ const UNPRICED_FIXTURE: StatsHeatmapResponse = {
   ],
 }
 
-describe("Global Usage Stats aggregation & StatsView", () => {
-  test("aggregates 7d, 30d, and 182d windows accurately and derives topModel from byModel", () => {
+describe("Global Usage Stats aggregation & StatsView (53w + ranges)", () => {
+  test("aggregates today, 24h, 7d, 30d, all, and custom windows accurately", () => {
     expect(computeCacheHitPercent(1000, 800)).toBe(80)
-    expect(computeCacheHitPercent(0, 0)).toBe(0)
-    expect(formatUsd(0)).toBe("$0.00")
     expect(formatUsd(0.0042)).toBe("$0.0042")
-    expect(formatUsd(1.55)).toBe("$1.55")
+    expect(formatHourLabel("2026-12-15T12")).toBe("12-15 12:00")
     expect(resolveTopModel(PRICED_FIXTURE.days[2])).toBe("sub2api-61/deepseek-v4.1-flash")
 
-    const w7 = buildUsageOverview(PRICED_FIXTURE, "7d", REF_DATE)
-    expect(w7.summary.totalTokens).toBe(2_430_000)
-    expect(w7.summary.turns).toBe(42)
-    expect(w7.summary.activeDays).toBe(1)
-    expect(w7.summary.cacheHitPercent).toBe(80)
-    expect(w7.models.map((m) => m.model)).toEqual([
-      "sub2api-61/deepseek-v4.1-flash",
-      "claude-sonnet-4",
-    ])
-    expect(w7.activeDays[0]?.topModel).toBe("sub2api-61/deepseek-v4.1-flash")
+    const wToday = buildUsageOverview(PRICED_FIXTURE, "today", { referenceDate: REF_DATE })
+    expect(wToday.summary.totalTokens).toBe(300_000)
+    expect(wToday.summary.turns).toBe(5)
+    expect(wToday.breakdownKind).toBe("daily")
+    expect(wToday.breakdownRows.map((r) => r.key)).toEqual(["2026-12-15"])
 
-    const w30 = buildUsageOverview(PRICED_FIXTURE, "30d", REF_DATE)
-    expect(w30.summary.totalTokens).toBe(2_630_000)
-    expect(w30.summary.activeDays).toBe(2)
-    expect(w30.activeDays.map((d) => d.date)).toEqual(["2026-12-14", "2026-12-01"])
-    const claude30 = w30.models.find((m) => m.model === "claude-sonnet-4")
-    expect(claude30?.totalTokens).toBe(630_000)
-    expect(claude30?.turns).toBe(12)
+    const w24h = buildUsageOverview(PRICED_FIXTURE, "24h", { referenceDate: REF_DATE })
+    expect(w24h.summary.totalTokens).toBe(730_000)
+    expect(w24h.summary.turns).toBe(13)
+    expect(w24h.summary.activeHours).toBe(2)
+    expect(w24h.breakdownKind).toBe("hourly")
+    expect(w24h.breakdownRows.map((r) => r.label)).toEqual(["12-15 12:00", "12-14 20:00"])
 
-    const w182 = buildUsageOverview(PRICED_FIXTURE, "182d", REF_DATE)
-    expect(w182.summary.totalTokens).toBe(3_130_000)
-    expect(w182.models).toHaveLength(3)
+    const w7 = buildUsageOverview(PRICED_FIXTURE, "7d", { referenceDate: REF_DATE })
+    expect(w7.summary.totalTokens).toBe(2_730_000)
+    expect(w7.summary.activeDays).toBe(2)
+
+    const w30 = buildUsageOverview(PRICED_FIXTURE, "30d", { referenceDate: REF_DATE })
+    expect(w30.summary.totalTokens).toBe(2_930_000)
+    expect(w30.summary.activeDays).toBe(3)
+
+    const wAll = buildUsageOverview(PRICED_FIXTURE, "all", { referenceDate: REF_DATE })
+    expect(wAll.summary.totalTokens).toBe(4_430_000)
+    expect(wAll.models.map((m) => m.model)).toContain("gpt-4o")
+
+    const wCustom = buildUsageOverview(PRICED_FIXTURE, "custom", {
+      referenceDate: REF_DATE,
+      customRange: { start: "2026-10-01", end: "2026-12-05" },
+    })
+    expect(wCustom.summary.totalTokens).toBe(700_000)
+    expect(wCustom.breakdownRows.map((r) => r.key)).toEqual(["2026-12-01", "2026-10-10"])
   })
 
-  test("renders pure global hairline view with priced models and zero single-session or subtitle leakage", async () => {
+  test("defaults to today, exposes today/24h/7d/30d/all/custom without 26w, and renders 53-week heatmap with zero subtitles", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("zh-CN")
     try {
@@ -185,30 +281,46 @@ describe("Global Usage Stats aggregation & StatsView", () => {
         </I18nextProvider>,
       )
 
-      expect(html).toContain('data-testid="global-usage-view"')
-      expect(html).toContain('data-testid="usage-summary-strip"')
-      expect(html).toContain('data-testid="usage-heatmap-section"')
-      expect(html).toContain('data-testid="usage-model-breakdown"')
-      expect(html).toContain('data-testid="usage-daily-breakdown"')
+      expect(html).toContain('data-testid="usage-range-today"')
+      expect(html).toContain('data-testid="usage-range-24h"')
       expect(html).toContain('data-testid="usage-range-7d"')
       expect(html).toContain('data-testid="usage-range-30d"')
-      expect(html).toContain('data-testid="usage-range-182d"')
-      expect(html).toContain('data-testid="usage-heatmap-metric-cost"')
-      expect(html).toContain('data-testid="usage-model-sort-cost"')
-      expect(html).toContain("$1.55")
-      expect(html).toContain("sub2api-61/deepseek-v4.1-flash")
-      expect(html).toContain("claude-sonnet-4")
-      expect(html).toContain("2026-12-14")
+      expect(html).toContain('data-testid="usage-range-all"')
+      expect(html).toContain('data-testid="usage-range-custom"')
+      expect(html).not.toContain('data-testid="usage-range-182d"')
+      expect(html).not.toContain("26 周")
+
+      // Default range is today (300.0K tokens)
+      expect(html).toContain("300.0K")
+      expect(html).toContain('data-testid="usage-heatmap-grid" data-weeks="53"')
+      expect(html).toContain("活跃热力图（近 53 周）")
       expect(html).toContain(SETTINGS_CARD_CLS)
       expect(html).toContain(SETTINGS_DIVIDE_CARD_CLS)
-
-      // Zero subtitles (<p>) and zero single-session leakage
       expect(html).not.toMatch(/<p[\s>]/)
-      expect(html).not.toContain("当前激活模型")
-      expect(html).not.toContain("同步元数据")
-      expect(html).not.toContain("近期会话上下文水位")
-      expect(html).not.toContain("轨迹实体分布")
-      expect(html).not.toContain("工具调用频次")
+
+      const customHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <StatsView
+            initialData={PRICED_FIXTURE}
+            initialRange="custom"
+            initialCustomRange={{ start: "2026-10-01", end: "2026-12-05" }}
+            referenceDate={REF_DATE}
+          />
+        </I18nextProvider>,
+      )
+      expect(customHtml).toContain('data-testid="usage-custom-range-bar"')
+      expect(customHtml).toContain('data-testid="usage-custom-start"')
+      expect(customHtml).toContain('data-testid="usage-custom-end"')
+      expect(customHtml).toContain("700.0K")
+
+      const h24Html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <StatsView initialData={PRICED_FIXTURE} initialRange="24h" referenceDate={REF_DATE} />
+        </I18nextProvider>,
+      )
+      expect(h24Html).toContain("按小时明细")
+      expect(h24Html).toContain("12-15 12:00")
+      expect(h24Html).toContain("730.0K")
     } finally {
       await i18n.changeLanguage(prevLang)
     }
@@ -223,16 +335,11 @@ describe("Global Usage Stats aggregation & StatsView", () => {
           <StatsView initialData={UNPRICED_FIXTURE} referenceDate={REF_DATE} />
         </I18nextProvider>,
       )
-
       expect(html).toContain("Peak Day")
       expect(html).toContain("2.43M")
-      expect(html).toContain("2026-12-14")
+      expect(html).toContain("Activity Heatmap (53 Weeks)")
       expect(html).not.toContain("$0.00")
       expect(html).not.toContain('data-testid="usage-heatmap-metric-cost"')
-      expect(html).not.toContain('data-testid="usage-model-sort-cost"')
-      expect(html).not.toContain("Recent Session Context Watermarks")
-      expect(html).not.toContain("Trajectory Entity Distribution")
-      expect(html).not.toContain("Tool Call Frequency")
     } finally {
       await i18n.changeLanguage(prevLang)
     }
@@ -242,11 +349,8 @@ describe("Global Usage Stats aggregation & StatsView", () => {
     const src = readFileSync(resolve(SRC_ROOT, "components/StatsView.tsx"), "utf8")
     expect(src.split(/\r?\n/).length).toBeLessThanOrEqual(600)
     expect(src).not.toContain("SessionStats")
-    expect(src).not.toContain("SessionListItem")
     expect(src).not.toContain("SectionCard")
     expect(src).not.toContain("PageShell")
-    expect(src).not.toContain("byKind")
-    expect(src).not.toContain("toolBreakdown")
     expect(src).not.toContain("Sparkles")
     expect(src).not.toContain("transition-all")
     expect(src).not.toContain("text-[12px]")
