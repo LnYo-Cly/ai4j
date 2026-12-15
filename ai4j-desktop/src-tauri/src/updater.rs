@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/LnYo-Cly/ai4j/releases?per_page=30";
 const GITHUB_RELEASES_WEB: &str = "https://github.com/LnYo-Cly/ai4j/releases";
+const DEFAULT_UPDATER_MANIFEST_URL: &str =
+    "https://github.com/LnYo-Cly/ai4j/releases/latest/download/latest.json";
 const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/LnYo-Cly/ai4j/releases/download/";
 const UPDATE_PROGRESS_EVENT: &str = "studio://update-progress";
 const UPDATE_CONNECT_TIMEOUT_SECS: u64 = 15;
@@ -233,6 +236,36 @@ struct GithubRelease {
     assets: Vec<GithubAsset>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct UpdaterManifestPlatform {
+    url: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    signature: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct UpdaterManifest {
+    version: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    pub_date: Option<String>,
+    #[serde(default)]
+    platforms: HashMap<String, UpdaterManifestPlatform>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedGithubReleases {
+    etag: String,
+    releases: Vec<GithubRelease>,
+}
+
+fn github_releases_cache() -> &'static Mutex<Option<CachedGithubReleases>> {
+    static CACHE: OnceLock<Mutex<Option<CachedGithubReleases>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
 #[tauri::command]
 pub fn get_app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
@@ -303,33 +336,231 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         .build()
         .map_err(|err| format!("Failed to initialize HTTP client: {}", format_reqwest_error(&err)))?;
 
-    let response = client
-        .get(GITHUB_RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|err| format!("Failed to reach GitHub Releases: {}", format_reqwest_error(&err)))?;
+    let cached_etag = github_releases_cache()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|entry| entry.etag.clone()));
 
-    if !response.status().is_success() {
-        return Err(format!(
-            "GitHub Releases API returned HTTP {}",
-            response.status().as_u16()
-        ));
+    let mut api_req = client
+        .get(GITHUB_RELEASES_API)
+        .header("Accept", "application/vnd.github+json");
+    if let Some(etag) = cached_etag.as_deref() {
+        api_req = api_req.header("If-None-Match", etag);
     }
 
-    let releases: Vec<GithubRelease> = response
-        .json()
-        .await
-        .map_err(|err| {
-            format!(
-                "Failed to parse GitHub Releases payload: {}",
-                format_reqwest_error(&err)
-            )
-        })?;
+    let api_error: String = match api_req.send().await {
+        Ok(response) if response.status() == reqwest::StatusCode::NOT_MODIFIED => {
+            if let Some(cached) = github_releases_cache()
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|entry| entry.releases.clone()))
+            {
+                let mut result = build_update_check_result(&current_version, cached);
+                result.seamless_updater_ready = is_native_updater_configured(&app);
+                return Ok(result);
+            }
+            "GitHub Releases API returned HTTP 304 without cached payload".to_string()
+        }
+        Ok(response) if response.status().is_success() => {
+            let etag = response
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            match response.json::<Vec<GithubRelease>>().await {
+                Ok(releases) => {
+                    if let Some(etag_val) = etag {
+                        if let Ok(mut guard) = github_releases_cache().lock() {
+                            *guard = Some(CachedGithubReleases {
+                                etag: etag_val,
+                                releases: releases.clone(),
+                            });
+                        }
+                    }
+                    let mut result = build_update_check_result(&current_version, releases);
+                    result.seamless_updater_ready = is_native_updater_configured(&app);
+                    return Ok(result);
+                }
+                Err(err) => format!(
+                    "Failed to parse GitHub Releases payload: {}",
+                    format_reqwest_error(&err)
+                ),
+            }
+        }
+        Ok(response) => {
+            let status = response.status().as_u16();
+            let rate_limited = status == 403
+                && response
+                    .headers()
+                    .get("x-ratelimit-remaining")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    == Some("0");
+            if rate_limited {
+                "GitHub Releases API rate limit exceeded (HTTP 403)".to_string()
+            } else {
+                format!("GitHub Releases API returned HTTP {}", status)
+            }
+        }
+        Err(err) => format!(
+            "Failed to reach GitHub Releases: {}",
+            format_reqwest_error(&err)
+        ),
+    };
 
-    let mut result = build_update_check_result(&current_version, releases);
-    result.seamless_updater_ready = is_native_updater_configured(&app);
-    Ok(result)
+    // GitHub's unauthenticated REST API allows only 60 req/hr per IP (often exhausted behind
+    // shared proxies/VPNs). Fall back to the CDN-backed `latest.json` release manifest, which
+    // does not consume GitHub API quota.
+    match fetch_update_from_manifest(&app, &client, &current_version).await {
+        Ok(mut result) => {
+            result.seamless_updater_ready = is_native_updater_configured(&app);
+            Ok(result)
+        }
+        Err(manifest_err) => Err(format!("{} (manifest fallback: {})", api_error, manifest_err)),
+    }
+}
+
+fn configured_manifest_endpoints(app: &AppHandle) -> Vec<String> {
+    let mut endpoints: Vec<String> = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|cfg| cfg.get("endpoints"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if endpoints.is_empty() {
+        endpoints.push(DEFAULT_UPDATER_MANIFEST_URL.to_string());
+    }
+    endpoints
+}
+
+async fn fetch_update_from_manifest(
+    app: &AppHandle,
+    client: &reqwest::Client,
+    current_version: &str,
+) -> Result<UpdateCheckResult, String> {
+    let endpoints = configured_manifest_endpoints(app);
+    let mut last_err = "no updater manifest endpoint configured".to_string();
+    for endpoint in endpoints {
+        match client.get(&endpoint).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.json::<UpdaterManifest>().await {
+                Ok(manifest) => {
+                    return Ok(build_update_check_result_from_manifest(
+                        current_version,
+                        manifest,
+                    ));
+                }
+                Err(err) => {
+                    last_err = format!("invalid latest.json payload: {}", format_reqwest_error(&err));
+                }
+            },
+            Ok(resp) => {
+                last_err = format!("latest.json returned HTTP {}", resp.status().as_u16());
+            }
+            Err(err) => {
+                last_err = format!("failed to reach latest.json: {}", format_reqwest_error(&err));
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn manifest_platform_candidates() -> &'static [&'static str] {
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        &["windows-aarch64", "windows-aarch64-seamless"]
+    }
+    #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
+    {
+        &["windows-x86_64", "windows-x86_64-seamless"]
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        &["darwin-aarch64"]
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        &["darwin-x86_64"]
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), target_arch = "aarch64"))]
+    {
+        &["linux-aarch64"]
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_arch = "aarch64")))]
+    {
+        &["linux-x86_64"]
+    }
+}
+
+fn pick_manifest_platform_url(platforms: &HashMap<String, UpdaterManifestPlatform>) -> Option<String> {
+    for key in manifest_platform_candidates() {
+        if let Some(entry) = platforms.get(*key) {
+            let trimmed = entry.url.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn build_update_check_result_from_manifest(
+    current_version: &str,
+    manifest: UpdaterManifest,
+) -> UpdateCheckResult {
+    let latest_version = normalize_version(&manifest.version);
+    let has_update = is_newer_version(&latest_version, current_version);
+    let tag_name = format!("studio-v{}", latest_version);
+    let release_name = format!("AI4J Studio {}", tag_name);
+    let release_url = format!("{}/tag/{}", GITHUB_RELEASES_WEB, tag_name);
+    let picked_asset = pick_manifest_platform_url(&manifest.platforms);
+    let can_auto_install = picked_asset
+        .as_deref()
+        .is_some_and(is_allowed_release_download_url);
+    let download_url = if can_auto_install {
+        picked_asset.clone().unwrap_or_else(|| release_url.clone())
+    } else {
+        release_url.clone()
+    };
+    let sha256_sums_url = Some(format!("{}{}/SHA256SUMS.txt", ALLOWED_DOWNLOAD_PREFIX, tag_name));
+    let releases = if has_update {
+        vec![ReleaseEntry {
+            version: latest_version.clone(),
+            tag_name,
+            name: release_name.clone(),
+            body: manifest.notes.clone(),
+            html_url: release_url.clone(),
+            download_url: if can_auto_install { picked_asset } else { None },
+            published_at: manifest.pub_date.clone(),
+        }]
+    } else {
+        Vec::new()
+    };
+
+    UpdateCheckResult {
+        current_version: current_version.to_string(),
+        latest_version,
+        has_update,
+        release_name,
+        release_notes: manifest.notes,
+        release_url,
+        download_url,
+        published_at: manifest.pub_date,
+        source: "updater-manifest".to_string(),
+        releases,
+        sha256_sums_url,
+        can_auto_install,
+        seamless_updater_ready: false,
+    }
 }
 
 pub(crate) fn is_native_updater_configured(app: &AppHandle) -> bool {
@@ -1601,6 +1832,64 @@ mod tests {
             formatted.contains("(cause:") && formatted.len() > raw.len(),
             "expected formatted reqwest error to append root cause chain: {}",
             formatted
+        );
+    }
+
+    #[test]
+    fn build_update_check_result_from_manifest_handles_update_uptodate_and_foreign_url() {
+        let mut platforms = HashMap::new();
+        for key in manifest_platform_candidates() {
+            platforms.insert(
+                (*key).to_string(),
+                UpdaterManifestPlatform {
+                    url: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.8.94/AI4J.Studio_0.8.94_x64-setup.exe".to_string(),
+                    signature: "SIG".to_string(),
+                },
+            );
+        }
+        let manifest = UpdaterManifest {
+            version: "0.8.94".to_string(),
+            notes: "### New Features\n- Seamless Windows updater".to_string(),
+            pub_date: Some("2026-12-15T03:00:00Z".to_string()),
+            platforms,
+        };
+
+        let newer = build_update_check_result_from_manifest("0.8.93", manifest.clone());
+        assert!(newer.has_update);
+        assert_eq!(newer.latest_version, "0.8.94");
+        assert_eq!(newer.source, "updater-manifest");
+        assert!(newer.can_auto_install);
+        assert_eq!(newer.releases.len(), 1);
+        assert_eq!(newer.releases[0].tag_name, "studio-v0.8.94");
+
+        let same = build_update_check_result_from_manifest("0.8.94", manifest);
+        assert!(!same.has_update);
+        assert!(same.releases.is_empty());
+
+        let mut evil_platforms = HashMap::new();
+        for key in manifest_platform_candidates() {
+            evil_platforms.insert(
+                (*key).to_string(),
+                UpdaterManifestPlatform {
+                    url: "https://evil.example.com/studio.exe".to_string(),
+                    signature: "SIG".to_string(),
+                },
+            );
+        }
+        let rejected = build_update_check_result_from_manifest(
+            "0.8.93",
+            UpdaterManifest {
+                version: "0.8.94".to_string(),
+                notes: String::new(),
+                pub_date: None,
+                platforms: evil_platforms,
+            },
+        );
+        assert!(rejected.has_update);
+        assert!(!rejected.can_auto_install);
+        assert_eq!(
+            rejected.download_url,
+            "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.8.94"
         );
     }
 }
