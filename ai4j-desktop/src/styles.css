@@ -298,6 +298,31 @@
 .ai4j-reveal-up { /* intentionally static to keep UI calm */ }
 .ai4j-collapse-in { /* intentionally static to keep UI calm */ }
 
+/* Floating Session Overview dual-layer choreography: smooth re-center + asymmetric micro-slide fade */
+.ai4j-overview-shift {
+  padding-right: var(--ai4j-overview-inset, 0px);
+  transition: padding-right 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ai4j-overview-center-shift {
+  left: calc(50% - var(--ai4j-overview-inset, 0px) / 2);
+  transition: left 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ai4j-overview-card-motion {
+  opacity: 0;
+  transform: translateX(14px);
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+    transform 180ms cubic-bezier(0.4, 0, 1, 1);
+  will-change: opacity, transform;
+}
+.ai4j-overview-card-motion[data-state="open"] {
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .ai4j-interactive {
   transition: background-color var(--ai4j-dur-base, 250ms) var(--ai4j-ease-standard, ease-out),
     border-color var(--ai4j-dur-base, 250ms) var(--ai4j-ease-standard, ease-out),
@@ -355,6 +380,9 @@
 :root[data-reduce-motion="true"] .ai4j-reveal-up,
 :root[data-reduce-motion="true"] .ai4j-collapse-in,
 :root[data-reduce-motion="true"] .ai4j-progress-indeterminate { animation: none; }
+:root[data-reduce-motion="true"] .ai4j-overview-shift,
+:root[data-reduce-motion="true"] .ai4j-overview-center-shift,
+:root[data-reduce-motion="true"] .ai4j-overview-card-motion { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ai4j-shimmer, .ai4j-shimmer-blue {
@@ -367,4 +395,5 @@
   .ai4j-popover-anim, .ai4j-dialog-anim, .ai4j-dialog-top-anim,
   .ai4j-fade-anim, .ai4j-mobile-drawer-in, .ai4j-mobile-sheet-in,
   .ai4j-reveal-up, .ai4j-collapse-in, .ai4j-progress-indeterminate { animation: none; }
+  .ai4j-overview-shift, .ai4j-overview-center-shift, .ai4j-overview-card-motion { transition: none; }
 }

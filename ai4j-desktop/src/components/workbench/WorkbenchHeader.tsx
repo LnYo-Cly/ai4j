@@ -1,8 +1,9 @@
 import { AlertTriangle, ArrowLeft, BookOpen, Download, FileText, GitCommitHorizontal, Loader2, Menu, MoreVertical, PanelRight, Puzzle, RefreshCw, ShieldCheck, Undo2 } from "lucide-react"
-import React, { useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { MobileOverviewSheet } from "@/components/workbench/MobileWorkbenchOverlays"
 import { UpdateCapsule } from "@/components/workbench/UpdateCapsule"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
@@ -40,6 +41,12 @@ const iconBtn = (active?: boolean) => cn("relative flex h-7 w-7 shrink-0 cursor-
 export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchHeaderProps) {
   const { t } = useTranslation()
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
+  const [overviewTipOpen, setOverviewTipOpen] = useState(false)
+  const suppressOverviewTipUntilRef = useRef(0)
+  useEffect(() => {
+    suppressOverviewTipUntilRef.current = Date.now() + 250
+    setOverviewTipOpen(false)
+  }, [p.overviewPopoverOpen, p.rightDockOpen])
   const { navPage, workbenchTab, isEmptyLanding, isMobileViewport, workspaceName, turnsCount, onOpenDistillKnowledge, onOpenControlPlane } = p
   const primaryPane = p.activePrimaryPane ?? null
   const hideForOwnHeader = primaryPane?.kind === "knowledge" || primaryPane?.kind === "fleet"
@@ -130,7 +137,14 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
     else p.onOpenRightDockTab("changes")
   }
   const overviewBtn = (
-    <button type="button" data-testid="header-overview-btn" onClick={!isMobileViewport && p.overviewCardSlot ? undefined : openOverview} title={t("chat.overviewCardTip")} aria-label={t("chat.overviewCardTip")} className={iconBtn(Boolean(p.overviewPopoverOpen) || (p.rightDockOpen && (p.rightDockTab === "changes" || p.rightDockTab === "overview")))}>
+    <button
+      type="button"
+      data-testid="header-overview-btn"
+      aria-pressed={Boolean(p.overviewPopoverOpen)}
+      onClick={openOverview}
+      aria-label={t("overviewPanel.toggleTooltip")}
+      className={iconBtn(Boolean(p.overviewPopoverOpen))}
+    >
       <FileText className="h-4 w-4" />{pendingCount > 0 && <span data-testid="header-overview-pending-dot" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500" />}
     </button>
   )
@@ -204,8 +218,26 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
               </PopoverContent>
             </Popover>
           )}
-          {navPage === "workbench" && (!isMobileViewport && p.overviewCardSlot ? (
-            <Popover open={p.overviewPopoverOpen} onOpenChange={p.onSetOverviewPopoverOpen}><PopoverTrigger asChild>{overviewBtn}</PopoverTrigger><PopoverContent align="end" sideOffset={8} className="w-auto border-0 bg-transparent p-0 shadow-none">{p.overviewCardSlot}</PopoverContent></Popover>
+          {navPage === "workbench" && (!isMobileViewport ? (
+            <TooltipProvider delayDuration={240} skipDelayDuration={80}>
+              <Tooltip open={overviewTipOpen} onOpenChange={(next) => setOverviewTipOpen(next && Date.now() >= suppressOverviewTipUntilRef.current)}>
+                <TooltipTrigger asChild>{overviewBtn}</TooltipTrigger>
+                <TooltipContent
+                  side="bottom"
+                  align="end"
+                  onEscapeKeyDown={() => {
+                    if (p.overviewPopoverOpen) p.onSetOverviewPopoverOpen?.(false)
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{t("overviewPanel.toggleTooltip")}</span>
+                    <kbd className="rounded bg-white/15 px-1 py-0.5 font-mono text-xs opacity-85 dark:bg-white/10">
+                      {p.isMac ? "⌘⌥O" : "Ctrl+Alt+O"}
+                    </kbd>
+                  </span>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           ) : overviewBtn)}
           {navPage === "workbench" && (!isMobileViewport || p.rightDockOpen) && (
             <button type="button" data-testid="header-side-panel-btn" onClick={p.onToggleRightDock} title={t(p.rightDockOpen ? "chat.collapseRightDockTip" : "chat.expandRightDockTip")} aria-label={t(p.rightDockOpen ? "chat.collapseRightDockTip" : "chat.expandRightDockTip")} className={iconBtn(p.rightDockOpen)}><PanelRight className="h-4 w-4" /></button>

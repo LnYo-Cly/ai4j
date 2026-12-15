@@ -40,8 +40,9 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
   const hints: ReadonlyArray<readonly [string, string]> = [[p.isMac ? "⌘K" : "Ctrl K", "chat.hintCommandPalette"], ["/", "chat.hintSlashCommands"], [p.isMac ? "⌘/" : "Ctrl /", "chat.hintShortcuts"]]
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-3 pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:px-6">
-      <div className="ai4j-reveal-up flex w-full max-w-[740px] flex-col items-center">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:px-6">
+      <div className="ai4j-overview-shift flex min-h-full w-full flex-col items-center justify-center">
+        <div className="ai4j-reveal-up flex w-full max-w-[740px] flex-col items-center">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-[var(--ai4j-shadow-sm)]"><BrandMark className="h-6 w-6 shrink-0" /></div>
           <h2 className="text-[20px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("chat.heroTitle")}</h2>
@@ -101,6 +102,7 @@ export function EmptyLandingHero(p: EmptyLandingHeroProps) {
         )}
         <div data-testid="landing-shortcut-hints" className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[13px] text-[var(--ai4j-text-muted)]">
           {hints.map(([kbd, key]) => <span key={key} className="inline-flex items-center gap-1.5"><Kbd size="xs">{kbd}</Kbd><span>{t(key)}</span></span>)}
+        </div>
         </div>
       </div>
     </div>

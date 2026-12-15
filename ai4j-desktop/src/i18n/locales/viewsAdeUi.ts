@@ -110,6 +110,7 @@ const wave3Base = expandLocalePairs({
     groupTrace: ["轨迹检查器", "Trace Inspector"],
     openPalette: ["打开全局命令面板", "Open Command Palette"],
     openShortcuts: ["打开快捷键速查", "Open Keyboard Shortcuts"],
+    toggleOverview: ["展开 / 收起总览面板", "Toggle Overview Panel"],
     toggleDock: ["展开 / 收起右侧 Dock", "Toggle Right Dock"],
     newChat: ["新建对话", "New Chat"],
     zoomIn: ["放大界面缩放", "Zoom In"],

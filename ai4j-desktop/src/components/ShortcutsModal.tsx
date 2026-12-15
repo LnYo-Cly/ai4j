@@ -7,7 +7,7 @@ export interface ShortcutsModalProps { open: boolean; isMac: boolean; onClose: (
 
 const GROUPS: ReadonlyArray<[string, ReadonlyArray<[string, string[]]>]> = [
   ["groupNav", [
-    ["openPalette", ["MOD", "K"]], ["openShortcuts", ["MOD", "/"]], ["toggleDock", ["MOD", "B"]],
+    ["openPalette", ["MOD", "K"]], ["openShortcuts", ["MOD", "/"]], ["toggleOverview", ["MOD", "Alt", "O"]], ["toggleDock", ["MOD", "B"]],
     ["newChat", ["MOD", "Shift", "N"]], ["zoomIn", ["MOD", "+"]], ["zoomOut", ["MOD", "-"]], ["resetZoom", ["MOD", "0"]],
   ]],
   ["groupComposer", [
