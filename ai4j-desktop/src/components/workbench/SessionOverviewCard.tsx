@@ -53,7 +53,7 @@ function SectionBlock({ testId, title, count, extra, open, onToggle, children }:
         <button type="button" aria-expanded={open} onClick={onToggle} className="group flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-xs font-medium text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)]">
           <span className="truncate">{title}</span>
           <span className="shrink-0 rounded bg-[var(--ai4j-surface-1)] px-1.5 py-0.5 font-mono text-xs leading-none font-normal tabular-nums text-[var(--ai4j-text-muted)]">{count}</span>
-          <ChevronRight className={cn("h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] opacity-0 transition-all duration-150 group-hover:opacity-100", open ? "rotate-90" : "opacity-60")} />
+          <ChevronRight className={cn("h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] opacity-0 transition-[transform,opacity] duration-150 group-hover:opacity-100", open ? "rotate-90" : "opacity-60")} />
         </button>
         {extra}
       </div>

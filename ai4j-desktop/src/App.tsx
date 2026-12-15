@@ -423,10 +423,10 @@ export default function App() {
     />
   ), [a2ui, a2uiTurnCallbacks, actions, activeApproval, activeQuestion, activeWsObj?.branch, chatProcessMode, client, composer, composerCardElement, conv, daemon, fileTabs, gitChangedFilesCount, handleContinueErrorTurn, handleOpenHarnessBrief, handleOpenKnowledgeCitation, handlePreviewDeliverable, handleRegenerateTurn, handleReviewChanges, iceberg, isEmptyLanding, isMac, isMobile, knowledge, landingBranchSlot, openCreateWorkspaceModal, openDock, pendingHighRiskApproval, persistence, questionDraft, readingMaxWidthPx, resolveKnowledgeMediaUrl, session, sharedSlotProps, skillsByName, slotRegistry, workspaceName])
 
-  const overviewCardElement = (
+  const renderOverviewCard = (surfaceMode: "inline" | "overlay" | "mobile") => (
     <Suspense fallback={null}>
       <SessionOverviewCard
-        mobileSheet={isMobile} surfaceMode={isMobile ? "mobile" : overviewInline ? "inline" : "overlay"} modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
+        mobileSheet={surfaceMode === "mobile"} surfaceMode={surfaceMode} modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
         harnessOverview={session.harnessOverview} sessions={session.sessions} pendingItems={overviewPendingItems} syncConflicts={iceberg.syncConflicts} turns={session.turns} availableSkills={session.skills}
         citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openDock} onOpenCapabilities={() => setNavPage("plugins")} onOpenInKnowledge={openKnowledgeDoc} onOpenControlPlane={openControlPlane} onClose={overviewCtrl.closeOverview}
         onOpenDecisions={(sc) => openDock("decisions", () => setDockFocus((f) => ({ ...f, decisionsScope: sc ?? "workspace" })))} onInspectJob={(j) => openDock("jobs", () => setDockFocus((f) => ({ ...f, inspectJob: j })))} onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
@@ -509,7 +509,7 @@ export default function App() {
               deliverables={session.deliverables} activeGoal={session.activeGoal} enabledPluginCount={enabledPluginCount} turnsCount={session.turns.length}
               trajectoryCount={session.trajectory.length} pluginConversationViews={slotRegistry.getKeyedEntries("conversation.view")} rightDockOpen={rightDockOpen}
               rightDockOverlay={chrome.isRightDockOverlay} rightDockTab={rightDockTab} overviewPopoverOpen={modals.overview}
-              overviewCardSlot={isMobile && modals.overview ? overviewCardElement : undefined}
+              overviewCardSlot={isMobile && modals.overview ? renderOverviewCard("mobile") : undefined}
               daemonReconnect={daemon.daemonReconnect} connectError={daemon.connectError} ambientRunningCount={iceberg.ambientRunningCount}
               ambientPendingCount={overviewPendingItems.length + iceberg.syncConflicts.filter((c) => !overviewPendingItems.some((i) => i.id === c.id)).length} poolAlertCount={poolAlerts.length}
               poolAlertLabel={poolAlerts.length === 1 && poolAlerts[0]?.poolGroup ? t("computePool.headerPoolExhaustedSingle", { pool: poolAlerts[0].poolGroup }) : undefined}
@@ -536,7 +536,7 @@ export default function App() {
               >
                 {primaryChatNode}
               </AppSecondaryViews>
-              {!isMobile && isChatStage && <FloatingOverviewHost open={overviewDesktopOpen} inline={overviewInline} onClose={overviewCtrl.closeOverview}>{overviewCardElement}</FloatingOverviewHost>}
+              {!isMobile && isChatStage && <FloatingOverviewHost open={overviewDesktopOpen} inline={overviewInline} onClose={overviewCtrl.closeOverview}>{(mode) => renderOverviewCard(mode)}</FloatingOverviewHost>}
             </div>
           </main>
 

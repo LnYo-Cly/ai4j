@@ -234,7 +234,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="hidden md:block"><ConversationMinimap turnPairs={p.minimapTurnPairs} activeTurnId={p.activeMinimapTurnId} compactBoundaries={p.minimapCompactBoundaries} onJumpToTurn={handleMinimapJump} /></div>
+      <div className="ai4j-overview-minimap-slot hidden md:block"><ConversationMinimap turnPairs={p.minimapTurnPairs} activeTurnId={p.activeMinimapTurnId} compactBoundaries={p.minimapCompactBoundaries} onJumpToTurn={handleMinimapJump} /></div>
       <SelectionQuoteToolbar containerRef={p.chatScrollRef} onQuote={p.onQuoteSelection} onSideQuestion={p.onOpenSideQuestion} />
       <div ref={p.chatScrollRef} data-testid="chat-message-scroll" data-virtualized={virtualWindow.virtualized ? "true" : "false"} data-mounted-turns={renderedTurns.length} data-total-turns={turns.length} data-virtual-total-height={virtualWindow.totalEstimatedHeightPx} onWheel={scrollHandlers.onWheel} onTouchStart={scrollHandlers.onTouchStart} onTouchMove={scrollHandlers.onTouchMove} onTouchEnd={scrollHandlers.onTouchEnd} onScroll={onScroll} className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6", scrollEdge.top && scrollEdge.bottom ? "ai4j-scroll-fade-y" : scrollEdge.top ? "ai4j-scroll-fade-t" : scrollEdge.bottom ? "ai4j-scroll-fade-b" : undefined)}>
         <div className="ai4j-overview-shift min-w-0">

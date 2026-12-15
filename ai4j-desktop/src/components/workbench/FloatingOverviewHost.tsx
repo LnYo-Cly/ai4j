@@ -8,7 +8,7 @@ export interface FloatingOverviewHostProps {
   open: boolean
   inline: boolean
   onClose: () => void
-  children: React.ReactNode
+  children: React.ReactNode | ((mode: "inline" | "overlay") => React.ReactNode)
 }
 
 const EXIT_UNMOUNT_MS = 220
@@ -79,6 +79,10 @@ export function useOverviewPanelControls<T extends { overview: boolean }>(params
 export function FloatingOverviewHost({ open, inline, onClose, children }: FloatingOverviewHostProps) {
   const [mounted, setMounted] = useState(open)
   const [shown, setShown] = useState(open)
+  const latchedInlineRef = useRef(inline)
+  if (open) latchedInlineRef.current = inline
+  const effectiveInline = open ? inline : latchedInlineRef.current
+  const effectiveMode: "inline" | "overlay" = effectiveInline ? "inline" : "overlay"
   const panelRef = useRef<HTMLDivElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -128,14 +132,14 @@ export function FloatingOverviewHost({ open, inline, onClose, children }: Floati
   return (
     <div
       data-testid="floating-overview-host"
-      data-layout-mode={inline ? "inline" : "overlay"}
+      data-layout-mode={effectiveMode}
       className="pointer-events-none absolute inset-y-0 right-0 z-20 flex items-start justify-end pt-3 pr-4 pb-3"
     >
       <div
         ref={panelRef}
         data-testid="floating-overview-panel"
         data-state={shown ? "open" : "closed"}
-        data-layout-mode={inline ? "inline" : "overlay"}
+        data-layout-mode={effectiveMode}
         aria-hidden={!open || undefined}
         inert={!open || undefined}
         className={cn(
@@ -143,7 +147,7 @@ export function FloatingOverviewHost({ open, inline, onClose, children }: Floati
           open ? "pointer-events-auto" : "pointer-events-none",
         )}
       >
-        {children}
+        {typeof children === "function" ? children(effectiveMode) : children}
       </div>
     </div>
   )

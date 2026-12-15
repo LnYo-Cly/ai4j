@@ -108,17 +108,26 @@ describe("Floating inline Session Overview panel", () => {
     await act(async () => { doc.dispatchEvent({ type: "pointerdown", target: outside }) })
     expect(closeCount).toBe(1)
 
-    // 3) Closing retains DOM in data-state="closed" during fast exit fade before unmounting
+    // 3) Closing retains DOM in data-state="closed" and latches prior layout mode during exit fade
     await act(async () => {
       root.render(
-        <FloatingOverviewHost open={false} inline={true} onClose={() => {}}>
-          <div data-testid="inside-card">Overview</div>
+        <FloatingOverviewHost open={true} inline={true} onClose={() => {}}>
+          {(mode) => <div data-testid="inside-card" data-mode={mode}>Overview</div>}
+        </FloatingOverviewHost>,
+      )
+    })
+    await act(async () => {
+      root.render(
+        <FloatingOverviewHost open={false} inline={false} onClose={() => {}}>
+          {(mode) => <div data-testid="inside-card" data-mode={mode}>Overview</div>}
         </FloatingOverviewHost>,
       )
     })
     const exiting = container.querySelector('[data-testid="floating-overview-panel"]')
     expect(exiting).not.toBeNull()
     expect(exiting?.getAttribute("data-state")).toBe("closed")
+    expect(exiting?.getAttribute("data-layout-mode")).toBe("inline")
+    expect(container.querySelector('[data-testid="inside-card"]')?.getAttribute("data-mode")).toBe("inline")
     expect(exiting?.getAttribute("aria-hidden")).toBe("true")
     await act(async () => { await new Promise((r) => setTimeout(r, 260)) })
     expect(container.querySelector('[data-testid="floating-overview-panel"]')).toBeNull()
@@ -175,7 +184,11 @@ describe("Floating inline Session Overview panel", () => {
     const cssSrc = readFileSync(resolve(SRC_ROOT, "styles.css"), "utf8")
     expect(cssSrc).toContain(".ai4j-overview-shift")
     expect(cssSrc).toContain(".ai4j-overview-card-motion")
+    expect(cssSrc).toContain('[data-overview-stage="inline"] .ai4j-overview-minimap-slot')
     expect(cssSrc).toContain("cubic-bezier(0.16, 1, 0.3, 1)")
+
+    const overviewCardSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/SessionOverviewCard.tsx"), "utf8")
+    expect(overviewCardSrc).not.toContain("transition-all")
 
     const fakeBtn = {
       focus: () => {},
