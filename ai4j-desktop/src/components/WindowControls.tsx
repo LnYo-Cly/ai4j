@@ -61,7 +61,7 @@ export function WindowControls({ placement = "shell", className }: { placement?:
 
   return (
     <div data-no-drag="true" data-window-chrome="true" data-window-controls="true" data-window-controls-placement={placement}
-      className={cn("flex h-12 shrink-0 select-none items-stretch", placement === "shell" ? "fixed top-0 right-0 z-[var(--ai4j-z-window-controls,140)] bg-[var(--ai4j-surface-0)]" : "ml-1 border-l border-[var(--ai4j-border-default)]", className)}>
+      className={cn("flex h-12 shrink-0 select-none items-stretch", placement === "shell" ? "fixed top-0 right-0 z-[var(--ai4j-z-window-controls,140)] bg-[var(--ai4j-surface-0)] [[data-scroll-locked]_&]:bg-transparent" : "ml-1 border-l border-[var(--ai4j-border-default)]", className)}>
       <span aria-hidden="true" className="my-auto h-4 w-px shrink-0 bg-[var(--ai4j-border-default)]" />
       {buttons.map(([key, label, onClick, hover, icon]) => (
         <button key={key} type="button" onClick={onClick} aria-label={label} className={cn(WIN_BTN_CLS, hover)}>{icon}</button>

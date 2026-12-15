@@ -380,8 +380,9 @@ describe("TP-M1-01 Shell v4 Contract (D13/D15/D16/D20/D21/D26/D27/D28)", () => {
     expect(appSrc).not.toContain("ProjectLedgerView")
     expect(appSrc).not.toContain('workbenchTab === "ledger"')
 
-    // D27 auto-resume latest non-archived session guarded by explicitNewSessionRef
-    expect(daemonConnSrc).toContain("pickMostRecentSession")
+    // Cold start & workspace switch land cleanly in workspace instead of auto-resuming old sessions
+    expect(daemonConnSrc).not.toContain("pickMostRecentSession")
+    expect(daemonConnSrc).toContain("startCleanWorkspace")
     expect(daemonConnSrc).toContain("!refs.explicitNewSessionRef.current")
     expect(sessionActionsSrc).toContain("refs.explicitNewSessionRef.current = true")
 

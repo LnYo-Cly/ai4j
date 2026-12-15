@@ -1,10 +1,14 @@
 import {
   AlertTriangle, Archive, ArchiveRestore, BellDot, BookOpen, Check, ChevronDown, ChevronRight, Cloud, Copy, Edit3,
   Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
-  PenLine, Pin, PinOff, Puzzle, RefreshCw, Search, Server, Settings, SquarePen, Trash2, Upload,
+  PenLine, Pin, PinOff, Plus, Puzzle, RefreshCw, Search, Server, Settings, SquarePen, Trash2, Upload,
 } from "lucide-react"
 import React, { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import {
+  archiveWorkspaceSession, autoTitleWorkspaceSession, deleteWorkspaceSession,
+  pinWorkspaceSession, renameWorkspaceSession,
+} from "@/api/workspaceSessions"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -16,13 +20,14 @@ import { MobileQuickPairPopover } from "@/components/workbench/MobileQuickPairPo
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useCenterBindings } from "@/hooks/useCenterBindings"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
+import { normalizeTreeWorkspaceKey, useWorkspaceTreeSessions } from "@/hooks/useWorkspaceTreeSessions"
 import type { HttpTransport } from "@/api/http"
 import { formatSearchShortcut } from "@/lib/commandPaletteSearch"
 import {
   buildProjectScopeKey, isRemoteBoundWorkspace, resolveWorkspaceBinding, workspaceBasename,
   type CenterConnectivityStatus, type ProjectBindingEntry,
 } from "@/lib/centerIsolation"
-import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
+import { isNoProjectWorkspace, NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import { matchesWorkspacePath } from "@/lib/workbenchOverview"
 import { computeSessionRoutingMap } from "@/lib/workerRouting"
@@ -48,14 +53,14 @@ export interface LeftSidebarProps {
   projectBindings?: ProjectBindingEntry[]; centerConnectivity?: Record<string, CenterConnectivityStatus>
   connected: boolean; authMismatch?: boolean; onRecoverAuthMismatch?: () => void; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
   showMobileQuickPair?: boolean; onOpenRemoteSettings?: () => void; onToast?: (message: string) => void
-  onNewSession: () => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void; onOpenCreateWorkspace: () => void
+  onNewSession: () => void; onNewSessionInWorkspace?: (path: string) => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void; onOpenCreateWorkspace: () => void
   onEditWorkspace?: (workspace: SessionSnapshot) => void; onRemoveWorkspace: (path: string) => Promise<void>
-  onResumeSession: (sessionId: string) => void; onRenameSession: (sessionId: string, title: string) => Promise<void>
+  onResumeSession: (sessionId: string) => void; onResumeWorkspaceSession?: (workspacePath: string, sessionId: string) => void; onRenameSession: (sessionId: string, title: string) => Promise<void>
   onPinSession: (sessionId: string, pinned: boolean) => Promise<void>; onArchiveSession: (sessionId: string, archived: boolean) => Promise<void>
   onAutoTitleSession: (sessionId: string) => Promise<void>; onDeleteSession: (sessionId: string) => Promise<void>; onCopySessionId: (sessionId: string) => void
 }
 
-type ConfirmModal = { kind: "deleteSession"; sessionId: string; title: string } | { kind: "removeWorkspace"; path: string; name: string }
+type ConfirmModal = { kind: "deleteSession"; sessionId: string; title: string; workspacePath?: string } | { kind: "removeWorkspace"; path: string; name: string }
 type ArchiveFilter = "active" | "all" | "archived"
 
 const NAV_ACTIVE = "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
@@ -103,8 +108,8 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [],
   daemonClient = null, projectBindings: propProjectBindings, centerConnectivity: propCenterConnectivity, connected,
   authMismatch = false, onRecoverAuthMismatch,
-  onOpenCommandPalette, showMobileQuickPair = true, onOpenRemoteSettings, onToast, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
-  onRemoveWorkspace, onResumeSession, onRenameSession, onPinSession, onArchiveSession,
+  onOpenCommandPalette, showMobileQuickPair = true, onOpenRemoteSettings, onToast, onNewSession, onNewSessionInWorkspace, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
+  onRemoveWorkspace, onResumeSession, onResumeWorkspaceSession, onRenameSession, onPinSession, onArchiveSession,
   onAutoTitleSession, onDeleteSession, onCopySessionId,
 }: LeftSidebarProps) {
   const { t } = useTranslation()
@@ -114,29 +119,35 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     overrideBindings: propProjectBindings,
     overrideConnectivity: propCenterConnectivity,
   })
-  const [ui, setUi] = useState({ archiveFilter: "active" as ArchiveFilter, wsExpanded: true, visibleLimit: 6, spinning: false, rename: null as { id: string; draft: string } | null, confirm: null as ConfirmModal | null, confirmBusy: false })
+  const [ui, setUi] = useState({ archiveFilter: "active" as ArchiveFilter, spinning: false, rename: null as { id: string; draft: string; workspacePath?: string } | null, confirm: null as ConfirmModal | null, confirmBusy: false })
   const patchUi = (p: Partial<typeof ui>) => setUi((prev) => ({ ...prev, ...p }))
   const renameIme = useImeGuard()
   const attention = useSessionAttention({ sessions, activeSessionId, activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount })
   const routingMap = useMemo(() => computeSessionRoutingMap({ workspacePath, harnessOverview, agents: agentsSnapshot, pendingDecisions, workspaceSummaries: workspaceInboxSummaries }), [workspacePath, harnessOverview, agentsSnapshot, pendingDecisions, workspaceInboxSummaries])
 
-  useEffect(() => { setUi((p) => ({ ...p, visibleLimit: 6, rename: null, confirm: null })) }, [workspacePath])
+  useEffect(() => { setUi((p) => ({ ...p, rename: null, confirm: null })) }, [workspacePath])
 
   const unnamedTitle = t("sidebar.unnamedSession")
-  const filteredSessions = useMemo(() => sessions.filter((s) => {
-    const archived = Boolean(s.archived)
-    return !((ui.archiveFilter === "active" && archived) || (ui.archiveFilter === "archived" && !archived))
-  }), [sessions, ui.archiveFilter])
-
-  const pinned = useMemo(() => buildThreaded(filteredSessions.filter((s) => s.pinned && !s.archived)), [filteredSessions])
-  const regular = useMemo(() => buildThreaded(filteredSessions.filter((s) => !s.pinned || s.archived)), [filteredSessions])
-  const visibleRegular = regular.slice(0, ui.visibleLimit)
-  const hiddenCount = Math.max(0, regular.length - visibleRegular.length)
-
   const orderedWorkspaces = useMemo(() => {
-    const base: SessionSnapshot[] = workspaces.length > 0 ? [...workspaces] : [{ workspace: workspacePath || "", workspaceName, mode: "standard", busy: false, configured: true, provider: "", protocol: "", model: "", contextTokens: 0, contextLimit: 128000, modifiedFiles: [], mcpServers: [], pendingApprovals: [] }]
+    const filtered = workspaces.filter((w) => !isNoProjectWorkspace(w.workspace))
+    const base: SessionSnapshot[] = filtered.length > 0
+      ? [...filtered]
+      : (!isNoProjectWorkspace(workspacePath) && (workspacePath || workspaceName)
+          ? [{ workspace: workspacePath || "", workspaceName, mode: "standard", busy: false, configured: true, provider: "", protocol: "", model: "", contextTokens: 0, contextLimit: 128000, modifiedFiles: [], mcpServers: [], pendingApprovals: [] }]
+          : [])
     return base.sort((a, b) => (a.sourceType === "ssh" ? 1 : 0) - (b.sourceType === "ssh" ? 1 : 0) || (a.workspaceName || a.workspace || "").localeCompare(b.workspaceName || b.workspace || "", "zh-Hans-CN", { sensitivity: "base" }))
   }, [workspaces, workspacePath, workspaceName])
+
+  const workspacePaths = useMemo(() => orderedWorkspaces.map((w) => w.workspace).filter(Boolean), [orderedWorkspaces])
+  const tree = useWorkspaceTreeSessions({
+    daemonClient, connected, activeWorkspacePath: workspacePath, activeSessions: sessions, activeSessionsLoading: sessionsLoading, workspacePaths,
+  })
+  const isNoProjectActive = isNoProjectWorkspace(workspacePath)
+
+  const filterSessionsList = (list: SessionListItem[]) => list.filter((s) => {
+    const archived = Boolean(s.archived)
+    return !((ui.archiveFilter === "active" && archived) || (ui.archiveFilter === "archived" && !archived))
+  })
 
   const basenameCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -147,21 +158,56 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     return counts
   }, [orderedWorkspaces])
 
+  const isTargetWorkspaceActive = (targetWs?: string) => {
+    if (!targetWs) return true
+    return normalizeTreeWorkspaceKey(targetWs) === tree.activeKey
+  }
   const triggerRefresh = () => {
     patchUi({ spinning: true })
     onRefresh()
+    tree.refreshAllVisible()
     window.setTimeout(() => patchUi({ spinning: false }), 600)
+  }
+  const runScopedSessionOp = async (
+    targetWs: string | undefined,
+    activeFn: () => Promise<void>,
+    remoteFn: (ws: string) => Promise<void>,
+  ) => {
+    if (!targetWs || isTargetWorkspaceActive(targetWs) || !daemonClient) return activeFn()
+    try { await remoteFn(targetWs) } catch (err) { onToast?.(err instanceof Error ? err.message : String(err)) }
   }
   const submitRename = async () => {
     const cur = ui.rename
     patchUi({ rename: null })
-    if (cur?.draft.trim()) await onRenameSession(cur.id, cur.draft.trim())
+    if (!cur?.draft.trim()) return
+    const nextTitle = cur.draft.trim()
+    await runScopedSessionOp(
+      cur.workspacePath,
+      () => onRenameSession(cur.id, nextTitle),
+      async (ws) => {
+        tree.setCachedSessions(ws, await renameWorkspaceSession(daemonClient!, ws, cur.id, nextTitle))
+        onToast?.(t("appWave3.sessionRenamed"))
+      },
+    )
   }
   const handleConfirm = async () => {
     if (!ui.confirm || ui.confirmBusy) return
     patchUi({ confirmBusy: true })
     try {
-      await (ui.confirm.kind === "deleteSession" ? onDeleteSession(ui.confirm.sessionId) : onRemoveWorkspace(ui.confirm.path))
+      if (ui.confirm.kind === "removeWorkspace") {
+        await onRemoveWorkspace(ui.confirm.path)
+      } else {
+        const { sessionId, workspacePath: targetWs } = ui.confirm
+        await runScopedSessionOp(
+          targetWs,
+          () => onDeleteSession(sessionId),
+          async (ws) => {
+            await deleteWorkspaceSession(daemonClient!, ws, sessionId)
+            tree.setCachedSessions(ws, (prev) => prev.filter((item) => item.sessionId !== sessionId))
+            onToast?.(t("appWave3.sessionDeleted"))
+          },
+        )
+      }
       patchUi({ confirm: null })
     } finally { patchUi({ confirmBusy: false }) }
   }
@@ -170,21 +216,27 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     ? Boolean(activePrimaryPane)
     : isPrimaryNavPane(activePaneKind ? { kind: activePaneKind } : null)
 
-  const renderSessionRow = (s: SessionListItem, depth = 0) => {
-    const isActiveNav = activeSessionId === s.sessionId && navPage === "workbench" && !isPrimaryNavPaneActive
+  const handleOpenNewInWorkspace = (targetWs: string) => {
+    if (isTargetWorkspaceActive(targetWs)) onNewSession()
+    else if (onNewSessionInWorkspace) onNewSessionInWorkspace(targetWs)
+    else onSwitchWorkspace(targetWs)
+  }
+
+  const renderSessionRow = (s: SessionListItem, targetWs: string, isRowWsActive: boolean, depth = 0) => {
+    const isActiveNav = isRowWsActive && activeSessionId === s.sessionId && navPage === "workbench" && !isPrimaryNavPaneActive
     const title = sanitizeSessionTitle(s.summary, s.sessionId, unnamedTitle)
-    const isRenaming = ui.rename?.id === s.sessionId
-    const level = attention.getLevel(s)
-    const route = routingMap[s.sessionId]
-    const startRename = () => patchUi({ rename: { id: s.sessionId, draft: title === unnamedTitle ? "" : title } })
+    const isRenaming = ui.rename?.id === s.sessionId && normalizeTreeWorkspaceKey(ui.rename.workspacePath) === normalizeTreeWorkspaceKey(targetWs)
+    const level = isRowWsActive ? attention.getLevel(s) : (s.running || s.status === "running" ? "running" : "idle")
+    const route = isRowWsActive ? routingMap[s.sessionId] : undefined
+    const startRename = () => patchUi({ rename: { id: s.sessionId, draft: title === unnamedTitle ? "" : title, workspacePath: targetWs } })
     const item = (Icon: typeof Pin, key: string, onSelect: () => void, cls = "text-[var(--ai4j-text-dim)]", variant?: "destructive") => (
       <DropdownMenuItem variant={variant} onSelect={onSelect}><Icon className={cn("h-3.5 w-3.5", cls)} /><span>{t(key)}</span></DropdownMenuItem>
     )
     return (
-      <div key={s.sessionId} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
+      <div key={`${normalizeTreeWorkspaceKey(targetWs)}:${s.sessionId}`} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
         <SessionStructureIcon isForked={depth > 0 || Boolean(s.parentSessionId)} pinned={s.pinned} archived={s.archived} />
         {isRenaming ? (
-          <input type="text" autoFocus value={ui.rename!.draft} onChange={(e) => patchUi({ rename: { id: s.sessionId, draft: e.target.value } })} {...renameIme.compositionProps} onBlur={() => void submitRename()} onKeyDown={(e) => {
+          <input type="text" autoFocus value={ui.rename!.draft} onChange={(e) => patchUi({ rename: { id: s.sessionId, draft: e.target.value, workspacePath: targetWs } })} {...renameIme.compositionProps} onBlur={() => void submitRename()} onKeyDown={(e) => {
             if (renameIme.shouldIgnoreKeyDown(e)) return
             if (e.key === "Enter") void submitRename()
             if (e.key === "Escape") patchUi({ rename: null })
@@ -192,8 +244,15 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         ) : (
           <>
             <button type="button" title={`${title}${s.model ? ` ${s.model}` : ""}`} onClick={() => {
-              attention.markRead(s.sessionId, s.updatedAt)
-              onResumeSession(s.sessionId)
+              if (isRowWsActive) {
+                attention.markRead(s.sessionId, s.updatedAt)
+                onResumeSession(s.sessionId)
+              } else if (onResumeWorkspaceSession) {
+                onResumeWorkspaceSession(targetWs, s.sessionId)
+              } else {
+                onSwitchWorkspace(targetWs)
+                onResumeSession(s.sessionId)
+              }
             }} onDoubleClick={(e) => {
               e.stopPropagation()
               startRename()
@@ -204,19 +263,52 @@ export const LeftSidebar = React.memo(function LeftSidebar({
             <DropdownMenu>
               <DropdownMenuTrigger asChild><button type="button" aria-label={t("sidebar.sessionActions")} onClick={(e) => e.stopPropagation()} className="hidden shrink-0 rounded-md p-0.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex group-focus-within:inline-flex focus-visible:inline-flex data-[state=open]:inline-flex data-[state=open]:bg-[var(--ai4j-alpha-soft)] cursor-pointer"><MoreHorizontal className="h-3.5 w-3.5" /></button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
-                {!s.archived && item(s.pinned ? PinOff : Pin, s.pinned ? "sidebar.unpinSession" : "sidebar.pinSession", () => void onPinSession(s.sessionId, !s.pinned))}
+                {!s.archived && item(s.pinned ? PinOff : Pin, s.pinned ? "sidebar.unpinSession" : "sidebar.pinSession", () => void runScopedSessionOp(targetWs, () => onPinSession(s.sessionId, !s.pinned), async (ws) => {
+                  tree.setCachedSessions(ws, await pinWorkspaceSession(daemonClient!, ws, s.sessionId, !s.pinned))
+                  onToast?.(t(!s.pinned ? "appWave3.sessionPinned" : "appWave3.sessionUnpinned"))
+                }))}
                 {item(Edit3, "sidebar.rename", startRename)}
-                {item(PenLine, "sidebar.aiTitle", () => void onAutoTitleSession(s.sessionId), "text-[var(--ai4j-accent)]")}
+                {item(PenLine, "sidebar.aiTitle", () => void runScopedSessionOp(targetWs, () => onAutoTitleSession(s.sessionId), async (ws) => {
+                  await autoTitleWorkspaceSession(daemonClient!, ws, s.sessionId)
+                  onToast?.(t("appWave3.generatingTitle"))
+                }), "text-[var(--ai4j-accent)]")}
                 <DropdownMenuSeparator />
                 {item(Copy, "sidebar.copySessionId", () => onCopySessionId(s.sessionId))}
-                {item(s.archived ? ArchiveRestore : Archive, s.archived ? "sidebar.unarchiveSession" : "sidebar.archiveSession", () => void onArchiveSession(s.sessionId, !s.archived))}
+                {item(s.archived ? ArchiveRestore : Archive, s.archived ? "sidebar.unarchiveSession" : "sidebar.archiveSession", () => void runScopedSessionOp(targetWs, () => onArchiveSession(s.sessionId, !s.archived), async (ws) => {
+                  tree.setCachedSessions(ws, await archiveWorkspaceSession(daemonClient!, ws, s.sessionId, !s.archived))
+                  onToast?.(t(!s.archived ? "appWave3.sessionArchived" : "appWave3.sessionUnarchived"))
+                }))}
                 <DropdownMenuSeparator />
-                {item(Trash2, "sidebar.deleteSession", () => patchUi({ confirm: { kind: "deleteSession", sessionId: s.sessionId, title } }), "", "destructive")}
+                {item(Trash2, "sidebar.deleteSession", () => patchUi({ confirm: { kind: "deleteSession", sessionId: s.sessionId, title, workspacePath: targetWs } }), "", "destructive")}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
         )}
       </div>
+    )
+  }
+
+  const renderSessionListBlock = (targetWs: string, isRowWsActive: boolean, emptyKey: string, hideEmptyWhenIdle = false) => {
+    const rawList = tree.getSessions(targetWs)
+    const filtered = filterSessionsList(rawList)
+    const loading = tree.isLoading(targetWs)
+    if (filtered.length === 0) {
+      if (hideEmptyWhenIdle && !loading && !isRowWsActive) return null
+      return <div className="px-2.5 py-2.5 text-center text-[13px] text-[var(--ai4j-text-dim)]">{loading ? t("sidebar.loadingSessions") : ui.archiveFilter === "archived" ? t("sidebar.noArchivedSessions") : t(emptyKey)}</div>
+    }
+    const pinnedList = buildThreaded(filtered.filter((s) => s.pinned && !s.archived))
+    const regularList = buildThreaded(filtered.filter((s) => !s.pinned || s.archived))
+    const limit = tree.getVisibleLimit(targetWs)
+    const visibleReg = regularList.slice(0, limit)
+    const hidden = Math.max(0, regularList.length - visibleReg.length)
+    return (
+      <>
+        {pinnedList.map((row) => renderSessionRow(row.session, targetWs, isRowWsActive, row.depth))}
+        {pinnedList.length > 0 && visibleReg.length > 0 && <div className="mx-2 my-1 h-px bg-[var(--ai4j-border-subtle)]" />}
+        {visibleReg.map((row) => renderSessionRow(row.session, targetWs, isRowWsActive, row.depth))}
+        {hidden > 0 && <button type="button" onClick={() => tree.setVisibleLimit(targetWs, limit + 10)} className={LINK_BTN}>{t("sidebar.showMoreSessions", { count: hidden })}</button>}
+        {limit > 6 && regularList.length > 6 && hidden === 0 && <button type="button" onClick={() => tree.setVisibleLimit(targetWs, 6)} className={LINK_BTN}>{t("sidebar.collapseHistory")}</button>}
+      </>
     )
   }
 
@@ -354,12 +446,14 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           </div>
           <div className="ai4j-scroll-fade-b min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-5 [scrollbar-color:transparent_transparent] hover:[scrollbar-color:rgba(161,161,170,0.35)_transparent] [scrollbar-width:thin]">
             {orderedWorkspaces.map((w) => {
-              const active = workspacePath && w.workspace ? w.workspace.toLowerCase() === workspacePath.toLowerCase() : Boolean(w.workspaceName && w.workspaceName === workspaceName)
-              const expanded = active && ui.wsExpanded
-              const displayName = isNoProjectWorkspace(w.workspace) ? t("workspacePicker.noProject") : resolveDisplayWorkspaceName(w.workspaceName || workspaceName, t("appWave3.defaultWorkspace"))
-              const switching = Boolean(switchingWorkspacePath && w.workspace && switchingWorkspacePath.toLowerCase() === w.workspace.toLowerCase())
+              const targetWs = w.workspace || workspacePath || w.workspaceName || workspaceName
+              const active = !isNoProjectActive && (workspacePath && w.workspace ? normalizeTreeWorkspaceKey(w.workspace) === tree.activeKey : Boolean(w.workspaceName && w.workspaceName === workspaceName))
+              const expanded = tree.isExpanded(targetWs)
+              const displayName = resolveDisplayWorkspaceName(w.workspaceName || workspaceName, t("appWave3.defaultWorkspace"))
+              const switching = Boolean(switchingWorkspacePath && w.workspace && normalizeTreeWorkspaceKey(switchingWorkspacePath) === normalizeTreeWorkspaceKey(w.workspace))
               const wsSummary = workspaceInboxSummaries.find((sm) => sm.workspacePath && w.workspace && matchesWorkspacePath(sm.workspacePath, w.workspace))
-              const wsRunning = Boolean(w.busy) || Boolean(wsSummary?.runningTaskCount) || (active && (activeSessionBusy || sessions.some((s) => Boolean(s.running) || s.status === "running")))
+              const wsSessions = tree.getSessions(targetWs)
+              const wsRunning = Boolean(w.busy) || Boolean(wsSummary?.runningTaskCount) || (active && activeSessionBusy) || wsSessions.some((s) => Boolean(s.running) || s.status === "running")
               const binding = resolveWorkspaceBinding(w.workspace, projectBindings)
               const remoteBound = isRemoteBoundWorkspace(w, projectBindings)
               const centerDisconnected = Boolean(remoteBound && binding?.centerId && centerConnectivity[binding.centerId] === "disconnected")
@@ -370,15 +464,9 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               const WsIcon = remoteBound ? Cloud : (meta?.Icon ?? (expanded ? FolderOpen : Folder))
               const rowTitle = [binding?.centerName || binding?.centerId, w.sourceUrl || w.workspace || displayName].filter(Boolean).join(" · ")
               return (
-                <div key={scopeKey} data-project-scope-key={scopeKey} data-workspace-remote={remoteBound ? "true" : "false"}>
+                <div key={scopeKey} data-project-scope-key={scopeKey} data-workspace-remote={remoteBound ? "true" : "false"} data-workspace-expanded={expanded ? "true" : "false"}>
                   <div className={cn("group flex min-h-8 items-center gap-1 rounded-lg px-1.5 py-1 text-[13px] transition-colors", active ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
-                    <button type="button" disabled={Boolean(switchingWorkspacePath)} title={rowTitle} onClick={() => {
-                      if (active) setUi((p) => ({ ...p, wsExpanded: !p.wsExpanded }))
-                      else if (w.workspace) {
-                        patchUi({ wsExpanded: true })
-                        onSwitchWorkspace(w.workspace)
-                      }
-                    }} className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:opacity-65 cursor-pointer">
+                    <button type="button" data-testid="sidebar-workspace-toggle" aria-expanded={expanded} title={rowTitle} onClick={() => tree.toggleWorkspace(targetWs)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer">
                       {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
                       <WsIcon className={cn("h-3.5 w-3.5 shrink-0", remoteBound || meta ? "text-[var(--ai4j-text-muted)]" : expanded ? "text-[var(--ai4j-text-secondary)]" : "text-[var(--ai4j-text-dim)]")} />
                       <span className="truncate">{displayName}</span>
@@ -388,24 +476,47 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                       {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>
-                    <WorkspaceRowActions workspace={w} displayName={displayName} active={active} onNewSession={onNewSession} onEditWorkspace={onEditWorkspace} onRequestRemove={(target) => patchUi({ confirm: { kind: "removeWorkspace", ...target } })} />
+                    <WorkspaceRowActions workspace={w} displayName={displayName} onNewSession={() => handleOpenNewInWorkspace(targetWs)} onEditWorkspace={onEditWorkspace} onRequestRemove={(target) => patchUi({ confirm: { kind: "removeWorkspace", ...target } })} />
                   </div>
                   {expanded && (
                     <div className="mt-0.5 mb-1 space-y-0.5 pl-2.5">
-                      {filteredSessions.length === 0 ? <div className="px-2.5 py-3 text-center text-[13px] text-[var(--ai4j-text-dim)]">{sessionsLoading ? t("sidebar.loadingSessions") : ui.archiveFilter === "archived" ? t("sidebar.noArchivedSessions") : t("sidebar.noHistorySessions")}</div> : (
-                        <>
-                          {pinned.map((row) => renderSessionRow(row.session, row.depth))}
-                          {pinned.length > 0 && visibleRegular.length > 0 && <div className="mx-2 my-1 h-px bg-[var(--ai4j-border-subtle)]" />}
-                          {visibleRegular.map((row) => renderSessionRow(row.session, row.depth))}
-                          {hiddenCount > 0 && <button type="button" onClick={() => setUi((p) => ({ ...p, visibleLimit: p.visibleLimit + 10 }))} className={LINK_BTN}>{t("sidebar.showMoreSessions", { count: hiddenCount })}</button>}
-                          {ui.visibleLimit > 6 && regular.length > 6 && hiddenCount === 0 && <button type="button" onClick={() => patchUi({ visibleLimit: 6 })} className={LINK_BTN}>{t("sidebar.collapseHistory")}</button>}
-                        </>
-                      )}
+                      {renderSessionListBlock(targetWs, active, "sidebar.noHistorySessions")}
                     </div>
                   )}
                 </div>
               )
             })}
+
+            <div data-testid="sidebar-general-chats" className="mt-3 border-t border-[var(--ai4j-border-subtle)] pt-2.5">
+              <div className="group flex items-center justify-between gap-1 px-1.5 pb-1">
+                <button
+                  type="button"
+                  data-testid="sidebar-general-chats-toggle"
+                  aria-expanded={tree.generalExpanded}
+                  onClick={() => tree.setGeneralExpanded((v) => !v)}
+                  className={cn("flex min-w-0 flex-1 items-center gap-1 text-left text-[13px] font-medium transition-colors cursor-pointer", isNoProjectActive ? "text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}
+                >
+                  {tree.generalExpanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
+                  <span className="truncate">{t("sidebar.generalChats")}</span>
+                </button>
+                <Tip content={t("sidebar.newGeneralChat")}>
+                  <button
+                    type="button"
+                    data-testid="sidebar-new-general-chat"
+                    aria-label={t("sidebar.newGeneralChat")}
+                    onClick={() => handleOpenNewInWorkspace(NO_PROJECT_WORKSPACE_ID)}
+                    className={TB_BTN}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </Tip>
+              </div>
+              {tree.generalExpanded && (
+                <div className="space-y-0.5">
+                  {renderSessionListBlock(NO_PROJECT_WORKSPACE_ID, isNoProjectActive, "sidebar.noGeneralChats", true)}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

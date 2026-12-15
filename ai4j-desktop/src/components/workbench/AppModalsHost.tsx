@@ -14,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { QuitImpactDialog, useTrayRequestQuitListener } from "@/components/workbench/QuitImpactDialog"
+import { useTrayRequestQuitListener } from "@/hooks/useTrayRequestQuitListener"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { useAppUpdate } from "@/hooks/useAppUpdate"
 import type { useComposerController } from "@/hooks/useComposerController"
@@ -33,6 +33,7 @@ const EditWorkspaceModal = lazy(() => import("@/components/modals/EditWorkspaceM
 const ImageLightboxModal = lazy(() => import("@/components/ai/DeliverableCard").then((m) => ({ default: m.ImageLightboxModal })))
 const KnowledgeComposerDropDialog = lazy(() => import("@/components/workbench/KnowledgeComposerDropDialog").then((m) => ({ default: m.KnowledgeComposerDropDialog })))
 const KnowledgeDistillModal = lazy(() => import("@/components/knowledge/KnowledgeDistillModal").then((m) => ({ default: m.KnowledgeDistillModal })))
+const QuitImpactDialog = lazy(() => import("@/components/workbench/QuitImpactDialog").then((m) => ({ default: m.QuitImpactDialog })))
 const SessionActionModals = lazy(() => import("@/components/modals/SessionActionModals").then((m) => ({ default: m.SessionActionModals })))
 const ShortcutsModal = lazy(() => import("@/components/ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })))
 const UpdateAvailableModal = lazy(() => import("@/components/modals/UpdateAvailableModal").then((m) => ({ default: m.UpdateAvailableModal })))
@@ -243,20 +244,22 @@ export function AppModalsHost(p: AppModalsHostProps) {
         </Dialog>
       )}
       {trayQuitOpen && (
-        <QuitImpactDialog
-          open={trayQuitOpen}
-          onOpenChange={setTrayQuitOpen}
-          summary={trayQuitSummary}
-          activeLocale={activeLocale}
-          onHideToTray={() => {
-            setTrayQuitOpen(false)
-            if (hasTauriIpc()) void invokeHideMainWindowToTray().catch((err) => showToast(err instanceof Error ? err.message : String(err)))
-          }}
-          onConfirmQuit={() => {
-            setTrayQuitOpen(false)
-            if (hasTauriIpc()) void invokeConfirmFullQuit().catch((err) => showToast(err instanceof Error ? err.message : String(err)))
-          }}
-        />
+        <Suspense fallback={null}>
+          <QuitImpactDialog
+            open={trayQuitOpen}
+            onOpenChange={setTrayQuitOpen}
+            summary={trayQuitSummary}
+            activeLocale={activeLocale}
+            onHideToTray={() => {
+              setTrayQuitOpen(false)
+              if (hasTauriIpc()) void invokeHideMainWindowToTray().catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+            }}
+            onConfirmQuit={() => {
+              setTrayQuitOpen(false)
+              if (hasTauriIpc()) void invokeConfirmFullQuit().catch((err) => showToast(err instanceof Error ? err.message : String(err)))
+            }}
+          />
+        </Suspense>
       )}
       <Toaster position="bottom-right" theme={chrome.theme} richColors toastOptions={{ className: "text-[12px] font-sans" }} />
     </>

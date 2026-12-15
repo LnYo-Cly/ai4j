@@ -5,10 +5,11 @@ import { splitContextInjections } from "@/lib/contextInjections"
 import { normalizeModeKey } from "@/components/ai/ComposerParts"
 import { fetchAndSyncModelCatalog, hydrateResumedSession, runWithToast, toErrMsg, useLatestRef, writeStorage } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
+import type { ConnectDaemonOptions } from "@/hooks/useDaemonConnection"
+import { normalizeTreeWorkspaceKey } from "@/hooks/useWorkspaceTreeSessions"
 import { resetPromptHistory } from "@/lib/promptHistory"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
 import { getActiveModelMeta } from "@/lib/studioGuards"
-import { matchesWorkspacePath } from "@/lib/workbenchOverview"
 import { appendCompactTurnIfMissing, buildCompactTurn, extractCompactInfoFromRecord, formatModelWindowShort, hhmm, hydrateTurnsFromTrajectory } from "@/lib/trajectoryHydrator"
 import { formatTokens } from "@/lib/utils"
 import type { AgentMode, ApprovalMode, ChatTurn, NavPage, PastedTextChip, QuotedSnippet, RemoteNodeConnection, RewindMode, SessionSnapshot, SideQuestionTurn, TypedBlock, WorkbenchTab } from "@/types"
@@ -20,7 +21,7 @@ export interface UseSessionActionsParams {
   isNearBottomRef: MutableRefObject<boolean>, chatBottomRef: MutableRefObject<HTMLDivElement | null>
   handleSendRef: MutableRefObject<(overrideText?: string) => Promise<void>>
   resetWorkspaceScopedState: (nextWorkspacePath?: string | null, nextWorkspaceName?: string) => void
-  connectDaemon: () => Promise<void>, hydrateA2uiFromResumeTurns: (turns: unknown) => void
+  connectDaemon: (opts?: ConnectDaemonOptions) => Promise<void>, hydrateA2uiFromResumeTurns: (turns: unknown) => void
   setComposerText: (nextText: string, caretPos?: "start" | "end") => void, showToast: (msg: string) => void
   setNavPage: SetState<NavPage>, setWorkbenchTab: SetState<WorkbenchTab>, setRightDockOpen: SetState<boolean>
   setShowScrollDown: SetState<boolean>, setQuotedSnippets: SetState<QuotedSnippet[]>, setMentionedFiles: SetState<string[]>
@@ -231,10 +232,11 @@ export function useSessionActions(p: UseSessionActionsParams) {
     await cur.connectDaemon()
     cur.showToast(cur.t("appWave3.targetSwitched", { name: node.name }))
   }, [latest])
-  const handleSwitchWorkspace = useCallback(async (workspacePath: string) => {
+  const handleSwitchWorkspace = useCallback(async (workspacePath: string, opts?: { freshSession?: boolean; skipAutoHydrate?: boolean }) => {
     if (switchingWsRef.current) return
     const cur = latest.current
-    cur.session.refs.explicitNewSessionRef.current = false
+    const freshSession = opts?.freshSession ?? !opts?.skipAutoHydrate
+    cur.session.refs.explicitNewSessionRef.current = freshSession
     const isGeneral = isNoProjectWorkspace(workspacePath)
     const matched = cur.session.workspaces.find((w) => w.workspace?.toLowerCase() === workspacePath.toLowerCase())
     const fallbackName = isGeneral ? cur.t("workspacePicker.noProject") : workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
@@ -244,7 +246,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
     try {
       cur.client.setWorkspace(workspacePath)
       cur.resetWorkspaceScopedState(workspacePath, isGeneral ? fallbackName : matched?.workspaceName || fallbackName)
-      await cur.connectDaemon()
+      await cur.connectDaemon({ freshSession, skipAutoHydrate: opts?.skipAutoHydrate })
     } finally {
       setSwitchingWorkspacePath(null)
       cur.session.set.setHarnessLoading(false)
@@ -286,7 +288,11 @@ export function useSessionActions(p: UseSessionActionsParams) {
     const cleanSid = (sessionId || "").trim()
     if (!cleanSid) return
     const cur = latest.current
-    if (workspacePath && cur.session.activeWorkspacePath && !matchesWorkspacePath(workspacePath, cur.session.activeWorkspacePath)) await handleSwitchWorkspace(workspacePath)
+    const targetKey = normalizeTreeWorkspaceKey(workspacePath)
+    const currentKey = normalizeTreeWorkspaceKey(cur.session.activeWorkspacePath)
+    if (workspacePath && targetKey && targetKey !== currentKey) {
+      await handleSwitchWorkspace(workspacePath, { skipAutoHydrate: true })
+    }
     await handleResumeSession(cleanSid)
   }, [handleResumeSession, handleSwitchWorkspace, latest])
   const handleModeChange = async (nextMode: AgentMode) => {

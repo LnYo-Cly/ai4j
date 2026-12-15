@@ -361,7 +361,16 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
         expect(byId(container, "harness-root")?.getAttribute(attr)).toBe(expected)
       }
       await pickAndExpect(() => findBtn(byId(container, "mobile-sidebar-drawer")!, "Fix worker steer routing"), "data-active-session", "sess-2")
-      await pickAndExpect(() => findBtn(byId(container, "mobile-sidebar-drawer")!, "remote-hub"), "data-active-ws", "/ws/remote-hub")
+      // Clicking another workspace folder expands it in tree mode without switching workspace or closing drawer
+      await clickNode(byId(container, "mobile-sidebar-trigger"))
+      await clickNode(findBtn(byId(container, "mobile-sidebar-drawer")!, "remote-hub"))
+      expect(byId(container, "mobile-sidebar-drawer")).not.toBeNull()
+      expect(byId(container, "harness-root")?.getAttribute("data-active-ws")).toBe("/ws/ai4j-sdk")
+      // Starting a new session in remote-hub via its '+' button switches workspace and auto-closes mobile drawer
+      const remoteNewBtn = byId(container, "mobile-sidebar-drawer")!.querySelectorAll('[data-testid="workspace-row-new-session"]')[1] as MockNode | undefined
+      await clickNode(remoteNewBtn ?? null)
+      expect(byId(container, "mobile-sidebar-drawer")).toBeNull()
+      expect(byId(container, "harness-root")?.getAttribute("data-active-ws")).toBe("/ws/remote-hub")
       await pickAndExpect(() => byId(container, "nav-utility-knowledge"), "data-nav-page", "knowledge")
     })
   })

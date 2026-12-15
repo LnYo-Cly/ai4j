@@ -12,7 +12,7 @@ import {
   type QuitImpactSummary,
 } from "@/api/hostLifecycleClient"
 import { splitContextInjections } from "@/lib/contextInjections"
-import { applyHarnessOverview, clearTimerRef, fetchAndSyncModelCatalog, hydrateResumedSession, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
+import { applyHarnessOverview, clearTimerRef, fetchAndSyncModelCatalog, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { EMPTY_STATS } from "@/lib/demoData"
 import { extractSessionPromptHistory, resetPromptHistory } from "@/lib/promptHistory"
@@ -20,10 +20,11 @@ import { mapResumeTurns } from "@/lib/sessionEventGuard"
 import { detectClientDeviceName } from "@/lib/studioGuards"
 import { extractCompactInfoFromRecord, hydrateTurnsFromTrajectory } from "@/lib/trajectoryHydrator"
 import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
-import type { SessionListItem, SessionStats, TrajectoryEntry } from "@/types"
+import type { SessionStats, TrajectoryEntry } from "@/types"
 
 export interface DaemonReconnectInfo { attempt: number, delayMs: number, reason: string }
 export interface DaemonAuthMismatchInfo { status: 401, message: string, tokenPath?: string, lockPath?: string }
+export interface ConnectDaemonOptions { allowRestart?: boolean; freshSession?: boolean; skipAutoHydrate?: boolean }
 export interface UseDaemonConnectionParams {
   client: DesktopDaemonClient, t: TFunction, slotRegistry: UiSlotRegistry, session: AppSessionState
   handleSseEventRef: MutableRefObject<(event: string, data: Record<string, unknown>) => void>
@@ -32,8 +33,6 @@ export interface UseDaemonConnectionParams {
 }
 
 const cleanInjectedText = (raw: string) => splitContextInjections(raw).cleanText
-const pickMostRecentSession = (sessions: SessionListItem[]): SessionListItem | null =>
-  sessions.filter((s) => !s.archived && Boolean(s.sessionId)).sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))[0] ?? null
 
 async function redeemPairingTokenIfPresent(client: DesktopDaemonClient, onPaired: (device: string) => void, onFail: (message: string) => void) {
   if (typeof window === "undefined" || !window.location?.href) return
@@ -75,7 +74,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
   const manualTokenOverrideRef = useRef<string | null>(null)
   const hasConnectedOnceRef = useRef(false)
   const sseRecoveryInFlightRef = useRef(false)
-  const connectDaemonRef = useRef<(opts?: { allowRestart?: boolean }) => Promise<void>>(async () => {})
+  const connectDaemonRef = useRef<(opts?: ConnectDaemonOptions) => Promise<void>>(async () => {})
   const bootReconnectTimerRef = useRef<number | null>(null)
   const bootReconnectAttemptRef = useRef(0)
   const unsubSseRef = useRef<(() => void) | null>(null)
@@ -154,9 +153,10 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     return { changed: false, restarted: false }
   }, [applyTauriAuth, client])
 
-  const connectDaemon = useCallback(async (opts?: { allowRestart?: boolean }) => {
+  const connectDaemon = useCallback(async (opts?: ConnectDaemonOptions) => {
     const epoch = ++refs.connectEpochRef.current
     const isStale = () => refs.connectEpochRef.current !== epoch
+    const isColdBoot = !hasConnectedOnceRef.current
     clearTimerRef(bootReconnectTimerRef)
     unsubSseRef.current?.()
     unsubSseRef.current = null
@@ -183,38 +183,43 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       setAuthMismatch(null)
       setConnected(true)
       setDaemonReconnect(null)
+      const hasLiveRun = Boolean(init.session?.busy || init.interruptedTurn)
+      const startCleanWorkspace = !opts?.skipAutoHydrate && !hasLiveRun && Boolean(isColdBoot || opts?.freshSession || refs.explicitNewSessionRef.current)
+      const initialSnap = startCleanWorkspace || opts?.skipAutoHydrate ? { ...init.session, sessionId: null } : init.session
       patchState({ config: init.config, sessions: sessList, sessionsLoading: false, ...(init.interruptedTurn !== undefined ? { interruptedTurn: init.interruptedTurn ?? null } : {}) })
-      applySnapshot(init.session)
+      applySnapshot(initialSnap)
       if (init.config?.baseUrl?.trim()) {
         void fetchAndSyncModelCatalog(client, init.config.provider, init.config.baseUrl.trim(), init.session?.model || init.config?.model, stableSession, isStale)
           .then((m) => { if (m?.contextWindow && m.contextWindow > 0) set.setStats((prev) => ({ ...prev, contextLimit: m.contextWindow! })) }).catch(() => {})
       }
       const [wsList, trajPayload, settingsPayload] = await Promise.all([
-        client.listWorkspaces().catch(() => []), client.getTrajectory().catch(() => null), client.getSettings().catch(() => null),
+        client.listWorkspaces().catch(() => []),
+        startCleanWorkspace || opts?.skipAutoHydrate ? Promise.resolve(null) : client.getTrajectory().catch(() => null),
+        client.getSettings().catch(() => null),
       ])
       if (isStale()) return
       patchState({ workspaces: wsList, ...(settingsPayload ? { settings: settingsPayload } : {}) })
       if (settingsPayload?.values?.general?.autoOpenRightbar) setRightDockOpen(true)
-      const hydrated = applyTrajectoryPayload(trajPayload, stableSession)
-      resetPromptHistory(refs.promptHistoryStateRef.current, trajPayload ? extractSessionPromptHistory(hydrated, cleanInjectedText) : undefined)
-      if (!refs.explicitNewSessionRef.current && !hydrated.length) {
+      if (startCleanWorkspace) {
+        refs.activeSessionIdRef.current = null
+        patchState({ activeSessionId: null, turns: [], trajectory: [], deliverables: [], selectedDeliverable: null })
+        resetPromptHistory(refs.promptHistoryStateRef.current)
+        if ((init.session?.sessionId || "").trim() && typeof client.clearSession === "function") {
+          void client.clearSession().catch(() => {})
+        }
+      } else if (!opts?.skipAutoHydrate) {
+        const hydrated = applyTrajectoryPayload(trajPayload, stableSession)
+        resetPromptHistory(refs.promptHistoryStateRef.current, trajPayload ? extractSessionPromptHistory(hydrated, cleanInjectedText) : undefined)
         const activeSid = (init.session?.sessionId || "").trim()
-        const resumeSid = activeSid && sessList.some((s) => s.sessionId === activeSid)
-          ? activeSid
-          : (!activeSid ? pickMostRecentSession(sessList)?.sessionId ?? null : null)
-        if (resumeSid) {
+        if (!refs.explicitNewSessionRef.current && !hydrated.length && activeSid && sessList.some((s) => s.sessionId === activeSid)) {
           try {
-            if (activeSid && resumeSid === activeSid) {
-              const resumed = await client.resumeSession(resumeSid)
-              if (isStale()) return
-              const mapped = mapResumeTurns(resumed.turns, extractCompactInfoFromRecord)
-              if (mapped.length > 0) {
-                hydrateA2uiFromResumeTurns(resumed.turns)
-                patchState({ turns: mapped })
-                resetPromptHistory(refs.promptHistoryStateRef.current, extractSessionPromptHistory(mapped, cleanInjectedText))
-              }
-            } else {
-              await hydrateResumedSession({ client, session: stableSession, sessionId: resumeSid, isStale, hydrateA2ui: hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText })
+            const resumed = await client.resumeSession(activeSid)
+            if (isStale()) return
+            const mapped = mapResumeTurns(resumed.turns, extractCompactInfoFromRecord)
+            if (mapped.length > 0) {
+              hydrateA2uiFromResumeTurns(resumed.turns)
+              patchState({ turns: mapped })
+              resetPromptHistory(refs.promptHistoryStateRef.current, extractSessionPromptHistory(mapped, cleanInjectedText))
             }
           } catch { /* fallback */ }
         }

@@ -130,16 +130,15 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
 
   const canSplitNow = () => !latestRef.current.p.isCompactCenter && latestRef.current.p.session.turns.length > 0
 
-  const openControlPlane = useCallback(() => {
+  const openControlPlane = useCallback((initialNav?: "overview" | "center") => {
     const { p: cur, t: curT } = latestRef.current
     cur.onCloseSettings?.()
     void cur.daemon.refreshHarnessOverview()
     if (cur.paneStore) {
       cur.setNavPage("workbench")
-      cur.paneStore.openPane(
-        { id: "fleet", kind: "fleet", title: curT("iceberg.openControlPlane"), workspacePath: cur.session.activeWorkspacePath },
-        { split: false },
-      )
+      const meta = initialNav ? { initialNav, initialNavNonce: Date.now() } : undefined
+      cur.paneStore.openPane({ id: "fleet", kind: "fleet", title: curT("iceberg.openControlPlane"), workspacePath: cur.session.activeWorkspacePath, meta }, { split: false })
+      if (meta) cur.paneStore.updatePane("fleet", { meta })
       return
     }
     cur.setNavPage("harness")
@@ -211,7 +210,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
         settings={cur.session.settings} webConfig={cur.session.webConfig} workspaceName={cur.workspaceName}
         activeSessionId={cur.session.activeSessionId} desktopNotificationsEnabled={cur.conv.desktopNotificationsEnabled} onToggleDesktopNotifications={cur.conv.handleToggleDesktopNotifications}
         teamCollaborationEnabled={cur.session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void latestRef.current.p.actions.handleToggleTeamCollaboration(next)}
-        onUpdateSection={cur.chrome.handleUpdateSettingsSection} onOpenControlPlane={openControlPlane} poolAlertCount={cur.poolAlertCount} onToast={cur.showToast}
+        onUpdateSection={cur.chrome.handleUpdateSettingsSection} onOpenControlPlane={() => openControlPlane()} onOpenCenterControlPlane={() => openControlPlane("center")} poolAlertCount={cur.poolAlertCount} onToast={cur.showToast}
         autoCheckUpdateToken={cur.updateCheckToken} onConsumeUpdateCheckToken={cur.onConsumeUpdateCheckToken}
         initialSection={opts.initialSection ?? cur.settingsInitialSection ?? (cur.navPage === "models" ? SETTINGS_MODELS_ID : cur.workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
         modelsPanel={(
@@ -252,7 +251,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
           />
         )}
         usagePanel={<StatsView fetchHeatmap={(days) => latestRef.current.p.client.getStatsHeatmap(days)} />}
-        agentsPanel={<AcpAgentCatalogView client={cur.client} connected={cur.daemon.connected} presets={cur.session.harnessOverview?.acpPresets} detectedInstallations={cur.session.harnessOverview?.detectedInstallations} runtimes={cur.session.harnessOverview?.runtimes} activeRuntimeId={cur.session.activeRuntimeId} activeRuntimeModel={cur.session.activeRuntimeModel} activeBuiltinModel={cur.session.model} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} onChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onOpenModels={() => cur.setNavPage("models")} onToast={cur.showToast} />}
+        agentsPanel={<AcpAgentCatalogView client={cur.client} connected={cur.daemon.connected} presets={cur.session.harnessOverview?.acpPresets} detectedInstallations={cur.session.harnessOverview?.detectedInstallations} runtimes={cur.session.harnessOverview?.runtimes} activeRuntimeId={cur.session.activeRuntimeId} activeRuntimeModel={cur.session.activeRuntimeModel} activeBuiltinModel={cur.session.model} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} onChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onToast={cur.showToast} />}
       />
     )
   }, [goWorkbench, openControlPlane])
@@ -297,11 +296,11 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     )
   }, [openControlPlane, openWorkspaceFromInbox])
 
-  const renderFleetView = useCallback((snap = latestRef.current, opts?: { embeddedInPane?: boolean }) => {
+  const renderFleetView = useCallback((snap = latestRef.current, opts?: { embeddedInPane?: boolean; initialNav?: "overview" | "center"; initialNavNonce?: number }) => {
     const cur = snap.p
     const { client, session, actions, chrome, daemon, fileTabs, workspaceName, setNavPage, showToast } = cur
     return (
-      <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} activeRuntimeId={session.activeRuntimeId} activeRuntimeModel={session.activeRuntimeModel} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} theme={chrome.theme} embeddedInPane={opts?.embeddedInPane} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
+      <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} activeRuntimeId={session.activeRuntimeId} activeRuntimeModel={session.activeRuntimeModel} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} theme={chrome.theme} embeddedInPane={opts?.embeddedInPane} initialNav={opts?.initialNav} initialNavNonce={opts?.initialNavNonce} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={cur.onOpenCommandPalette} onBackToChat={() => goWorkbench("chat")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
     )
   }, [dispatchPrompt, goWorkbench])
 
@@ -346,7 +345,9 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
     const fallback = <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{curT("common.loading")}</div>
     if (pane.kind === "needs-you") return <Suspense fallback={fallback}>{renderNeedsYouView(snap)}</Suspense>
     if (pane.kind === "knowledge") return <Suspense fallback={fallback}>{renderKnowledgeView(snap, { embeddedInPane: isSplit })}</Suspense>
-    if (pane.kind === "fleet") return <Suspense fallback={fallback}>{renderFleetView(snap, { embeddedInPane: isSplit })}</Suspense>
+    if (pane.kind === "fleet") {
+      return <Suspense fallback={fallback}>{pane.meta?.initialNav === "center" ? renderFleetView(snap, { embeddedInPane: isSplit, initialNav: "center", initialNavNonce: typeof pane.meta?.initialNavNonce === "number" ? pane.meta.initialNavNonce : undefined }) : renderFleetView(snap, { embeddedInPane: isSplit })}</Suspense>
+    }
     if (pane.kind === "settings") {
       const section = typeof pane.meta?.initialSection === "string" ? pane.meta.initialSection : null
       return (

@@ -1,38 +1,14 @@
 import { AlertTriangle } from "lucide-react"
-import { useEffect } from "react"
 import { hasTauriIpc, type QuitImpactSummary } from "@/api/hostLifecycleClient"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { getHostLifecycleCopy, type HostLifecycleLocale } from "@/i18n/hostLifecycleLocales"
-import { getTauriEventListen } from "@/lib/tauriDragDrop"
 import { cn } from "@/lib/utils"
+
+export { useTrayRequestQuitListener } from "@/hooks/useTrayRequestQuitListener"
 
 const BADGE_BASE = "inline-flex items-center gap-1 rounded-[var(--ai4j-radius-sm)] border px-2 py-0.5 text-xs font-medium whitespace-nowrap"
 const TONE_AMBER = "border-[var(--radix-amber-6)] bg-[var(--radix-amber-3)] text-[var(--radix-amber-11)]"
-
-export function useTrayRequestQuitListener(onRequestQuit: (payload?: Partial<QuitImpactSummary> | null) => void) {
-  useEffect(() => {
-    const listen = getTauriEventListen()
-    if (typeof listen !== "function") return
-    let unlisten: (() => void) | null = null
-    let disposed = false
-    void Promise.resolve(
-      listen<Partial<QuitImpactSummary> | null>("studio://request-quit", (evt) => {
-        if (disposed) return
-        const payload = evt && typeof evt === "object" && "payload" in evt ? evt.payload : null
-        onRequestQuit(payload && typeof payload === "object" ? payload : null)
-      }),
-    ).then((fn) => {
-      if (typeof fn !== "function") return
-      if (disposed) fn()
-      else unlisten = fn
-    }).catch(() => {})
-    return () => {
-      disposed = true
-      unlisten?.()
-    }
-  }, [onRequestQuit])
-}
 
 export interface QuitImpactDialogProps {
   open: boolean

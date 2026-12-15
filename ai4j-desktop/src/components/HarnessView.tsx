@@ -38,6 +38,8 @@ export interface HarnessViewProps {
   onSessionSnapshot?: (snap: SessionSnapshot) => void
   theme?: "light" | "dark"
   embeddedInPane?: boolean
+  initialNav?: HarnessNavId
+  initialNavNonce?: number
   onToggleTheme?: () => void
   onOpenCommandPalette?: () => void
   onBackToChat?: () => void
@@ -65,10 +67,13 @@ export function HarnessView(props: HarnessViewProps) {
   const { t } = useTranslation()
 
   const [navState, setNavState] = useState<{ nav: HarnessNavId; workSubMode: WorkBoardSubMode; taskId: string | null; agentId: string | null }>({
-    nav: "overview", workSubMode: "board", taskId: null, agentId: null,
+    nav: props.initialNav ?? "overview", workSubMode: "board", taskId: null, agentId: null,
   })
   const { nav, workSubMode, taskId: focusedTaskId, agentId: focusedAgentId } = navState
   const setNav = (next: HarnessNavId, extra?: Partial<typeof navState>) => setNavState((prev) => ({ ...prev, ...extra, nav: next }))
+  useEffect(() => {
+    if (props.initialNav) setNavState((prev) => ({ ...prev, nav: props.initialNav! }))
+  }, [props.initialNav, props.initialNavNonce])
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [modal, setModal] = useState<"runtime" | "node" | null>(null)

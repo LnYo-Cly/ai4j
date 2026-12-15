@@ -15,7 +15,6 @@ import { ResizeHandle } from "@/components/ui/resize-handle"
 import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
 import { AppModalsHost, type AppModalsState, type LightboxImageTarget } from "@/components/workbench/AppModalsHost"
 import { AppSecondaryViews } from "@/components/workbench/AppSecondaryViews"
-import { DaemonAuthMismatchBanner } from "@/components/workbench/DaemonAuthMismatchBanner"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
 import { buildOverviewStageStyle, FloatingOverviewHost, resolveOverviewInlineMode, useOverviewPanelControls } from "@/components/workbench/FloatingOverviewHost"
 import { PrimaryChatPane } from "@/components/workbench/PrimaryChatPane"
@@ -50,6 +49,7 @@ import type { KnowledgeCitationItem, KnowledgeFocusTarget } from "@/types/knowle
 
 const ChatMessageStream = lazy(() => import("@/components/workbench/ChatMessageStream").then((m) => ({ default: m.ChatMessageStream })))
 const ComposerInteractionCards = lazy(() => import("@/components/workbench/ComposerInteractionCards").then((m) => ({ default: m.ComposerInteractionCards })))
+const DaemonAuthMismatchBanner = lazy(() => import("@/components/workbench/DaemonAuthMismatchBanner").then((m) => ({ default: m.DaemonAuthMismatchBanner })))
 const SessionOverviewCard = lazy(() => import("@/components/workbench/SessionOverviewCard").then((m) => ({ default: m.SessionOverviewCard })))
 const SidePanelHost = lazy(() => import("@/components/workbench/SidePanelHost").then((m) => ({ default: m.SidePanelHost })))
 
@@ -455,11 +455,11 @@ export default function App() {
       activePendingQuestionCount={session.questions.length} harnessOverview={session.harnessOverview} agentsSnapshot={session.agentsSnapshot}
       pendingDecisions={overviewPendingItems} workspaceInboxSummaries={iceberg.globalInbox.workspaceSummaries} daemonClient={client} connected={daemon.connected} authMismatch={Boolean(daemon.authMismatch)} onRecoverAuthMismatch={() => void daemon.recoverTokenHandshake()}
       showMobileQuickPair={!isMobile && !daemon.hasPairedDeviceToken} onOpenRemoteSettings={() => navigateTo("settings", () => setSettingsInitialSection(SETTINGS_REMOTE_ID))} onToast={showToast}
-      theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onNewSession={afterMobile(() => { focusPrimaryChat(); void actions.handleNewSession() })}
+      theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onNewSession={afterMobile(() => { focusPrimaryChat(); void actions.handleNewSession() })} onNewSessionInWorkspace={afterMobile((wsPath: string) => { goToChat(); void actions.handleSwitchWorkspace(wsPath, { freshSession: true }) })}
       onRefresh={() => void daemon.connectDaemon({ allowRestart: true })} onSwitchWorkspace={afterMobile((wsPath: string) => void actions.handleSwitchWorkspace(wsPath))}
       onOpenCreateWorkspace={afterMobile(() => setModal("createWs", true))} onEditWorkspace={afterMobile((ws: SessionSnapshot) => setEditingWorkspace(ws))}
       onRemoveWorkspace={(wsPath) => runToast(async () => session.set.setWorkspaces(await client.removeWorkspace(wsPath)), t("appWave3.workspaceRemoved"))}
-      onResumeSession={afterMobile((sid: string) => { focusPrimaryChat(); void actions.handleResumeSession(sid) })}
+      onResumeSession={afterMobile((sid: string) => { focusPrimaryChat(); void actions.handleResumeSession(sid) })} onResumeWorkspaceSession={afterMobile((wsPath: string, sid: string) => { focusPrimaryChat(); void actions.handleJumpToSession(sid, wsPath) })}
       onRenameSession={(sid, title) => runToast(async () => session.set.setSessions(await client.renameSession(sid, title)), t("appWave3.sessionRenamed"))}
       onPinSession={(sid, pinned) => runToast(async () => session.set.setSessions(await client.pinSession(sid, pinned)), t(pinned ? "appWave3.sessionPinned" : "appWave3.sessionUnpinned"))}
       onArchiveSession={(sid, archived) => runToast(async () => session.set.setSessions(await client.archiveSession(sid, archived)), t(archived ? "appWave3.sessionArchived" : "appWave3.sessionUnarchived"))}
@@ -520,7 +520,7 @@ export default function App() {
               onOpenDistillKnowledge={() => setModal("distill", true)} onOpenCommandPalette={() => setModal("palette", true)} onUndo={() => void actions.handleUndo()}
               onSelectDeliverable={session.set.setSelectedDeliverable} onFocusGoal={() => goToChat(() => setGoalUi({ editing: true, draft: session.activeGoal?.title ?? "" }))}
             />
-            {daemon.authMismatch && <DaemonAuthMismatchBanner authMismatch={daemon.authMismatch} isLocalTarget={client.getTarget().isLocal} onRecoverTokenHandshake={daemon.recoverTokenHandshake} />}
+            {daemon.authMismatch && <Suspense fallback={null}><DaemonAuthMismatchBanner authMismatch={daemon.authMismatch} isLocalTarget={client.getTarget().isLocal} onRecoverTokenHandshake={daemon.recoverTokenHandshake} /></Suspense>}
 
             <div data-overview-stage={overviewDesktopOpen ? (overviewInline ? "inline" : "overlay") : "closed"} style={buildOverviewStageStyle(overviewDesktopOpen && overviewInline)} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
               <AppSecondaryViews

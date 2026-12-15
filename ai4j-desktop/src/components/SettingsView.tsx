@@ -31,7 +31,7 @@ import {
   type SettingsSectionId,
 } from "@/components/settings/settingsIds"
 import { SettingsSidebar } from "@/components/settings/SettingsSidebar"
-import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
+import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsNavContext, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { Button } from "@/components/ui/button"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
@@ -49,7 +49,7 @@ export interface SettingsViewProps {
   workspaceName?: string; activeSessionId?: string | null; desktopNotificationsEnabled?: boolean
   onToggleDesktopNotifications?: (next: boolean) => void; teamCollaborationEnabled?: boolean
   onToggleTeamCollaboration?: (next: boolean) => void; onUpdateSection: (namespace: string, patch: Record<string, unknown>) => Promise<void>
-  onOpenControlPlane?: () => void; initialSection?: string | null; modelsPanel?: React.ReactNode; agentsPanel?: React.ReactNode; usagePanel?: React.ReactNode
+  onOpenControlPlane?: () => void; onOpenCenterControlPlane?: () => void; initialSection?: string | null; modelsPanel?: React.ReactNode; agentsPanel?: React.ReactNode; usagePanel?: React.ReactNode
   onToast?: (message: string) => void; poolAlertCount?: number; autoCheckUpdateToken?: number; onConsumeUpdateCheckToken?: () => void
   modal?: boolean; embeddedInPane?: boolean; isMac?: boolean; onClose?: () => void
 }
@@ -68,7 +68,7 @@ function downloadJsonFile(data: unknown, fileName: string) {
 export function SettingsView({
   client, connected = true, authMismatch = false, onRecoverTokenHandshake, onReconnectDaemon, settings, webConfig, workspaceName = "Workspace", activeSessionId = null,
   desktopNotificationsEnabled = true, onToggleDesktopNotifications, teamCollaborationEnabled = false,
-  onToggleTeamCollaboration, onUpdateSection, onOpenControlPlane, initialSection = null,
+  onToggleTeamCollaboration, onUpdateSection, onOpenControlPlane, onOpenCenterControlPlane, initialSection = null,
   modelsPanel, agentsPanel, usagePanel, onToast, poolAlertCount = 0, autoCheckUpdateToken = 0, onConsumeUpdateCheckToken, modal = false, embeddedInPane = false, isMac, onClose,
 }: SettingsViewProps) {
   const { t, i18n } = useTranslation()
@@ -221,24 +221,33 @@ export function SettingsView({
           ) : nav.section === SETTINGS_APPEARANCE_ID ? (
             <AppearanceSettingsPanel settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
           ) : nav.section === SETTINGS_MODELS_ID ? (
-            <div className="mx-auto max-w-4xl">
-              <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-                {modelsPanel}
-              </Suspense>
-            </div>
+            <SettingsNavContext.Provider value={(section) => setNav({ section, query: "" })}>
+              <div className="mx-auto max-w-4xl">
+                <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                  {modelsPanel}
+                </Suspense>
+              </div>
+            </SettingsNavContext.Provider>
           ) : nav.section === SETTINGS_AGENTS_ID ? (
-            <div data-testid="settings-agents-panel" className="mx-auto max-w-3xl">
-              <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-                {agentsPanel ?? <AcpAgentCatalogView client={client} connected={connected} onToast={onToast} onOpenModels={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))} />}
-              </Suspense>
-            </div>
+            <SettingsNavContext.Provider value={(section) => setNav({ section, query: "" })}>
+              <div data-testid="settings-agents-panel" className="mx-auto max-w-3xl">
+                <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                  {agentsPanel ?? <AcpAgentCatalogView client={client} connected={connected} onToast={onToast} onOpenModels={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))} />}
+                </Suspense>
+              </div>
+            </SettingsNavContext.Provider>
           ) : nav.section === SETTINGS_MEMORY_ID ? (
             <div className="-mx-6 -mt-1 sm:-mx-10"><MemoryView client={client} connected={connected} workspaceName={workspaceName} activeSessionId={activeSessionId} onToast={(m) => onToast?.(m)} /></div>
           ) : nav.section === SETTINGS_CENTER_ID ? (
             <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-5">
-              <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} actions={onOpenControlPlane && <Button variant="outline" size="sm" onClick={onOpenControlPlane}>{t("settings6.centerOpenOps")}</Button>} />
+              <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} />
               <CenterMeshCard transport={client} onToast={onToast} />
-              <div className={SETTINGS_CARD_CLS}><SettingsRow title={t("settings6.centerChannelsTitle")} control={<Button variant="outline" size="sm" onClick={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))}><span>{t("settings6.groupModels")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} /></div>
+              <div className={SETTINGS_DIVIDE_CARD_CLS}>
+                <SettingsRow title={t("settings6.centerChannelsTitle")} control={<Button variant="outline" size="sm" onClick={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))}><span>{t("settings6.groupModels")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} />
+                {(onOpenCenterControlPlane || onOpenControlPlane) && (
+                  <SettingsRow title={t("settings6.centerConsoleTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-center-ops" onClick={onOpenCenterControlPlane ?? onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} />
+                )}
+              </div>
             </div>
           ) : nav.section === SETTINGS_REMOTE_ID ? (
             <div className="mx-auto max-w-3xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div>

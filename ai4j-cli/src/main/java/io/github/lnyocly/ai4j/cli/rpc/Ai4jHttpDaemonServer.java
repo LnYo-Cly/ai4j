@@ -682,7 +682,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                         gitHubPreviewService.fetchPreview(owner, repo, num, req.query.get("kind")), requestOrigin);
                 return;
             }
-            if (!isBlank(workspaceParam)) {
+            if (!isBlank(workspaceParam) && !"1".equals(req.query.get("peek")) && !"true".equalsIgnoreCase(req.query.get("peek"))) {
                 try {
                     workspaceProvisioner.touchLastOpened(Paths.get(workspaceParam));
                 } catch (Exception ignored) {
