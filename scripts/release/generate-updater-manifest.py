@@ -58,6 +58,10 @@ def classify_platform_artifact(filename: str):
             return ["darwin-x86_64"]
         # Default macOS build in release-studio.yml is Apple Silicon (macos-latest / aarch64)
         return ["darwin-aarch64"]
+    if lower.endswith("-update.tar.gz"):
+        if "arm64" in lower or "aarch64" in lower:
+            return ["windows-aarch64-seamless"]
+        return ["windows-x86_64-seamless"]
     if lower.endswith("-setup.exe"):
         if "arm64" in lower or "aarch64" in lower:
             return ["windows-aarch64"]

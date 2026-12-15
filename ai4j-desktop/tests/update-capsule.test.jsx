@@ -345,6 +345,7 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
     expect(resolveUpdateProgressPercent({ stage: "downloading", downloadedBytes: 4200, totalBytes: 10000, percent: 42 }, false)).toBe(42)
     expect(resolveUpdateProgressPercent({ stage: "downloading", downloadedBytes: 4200, totalBytes: null, percent: null }, false)).toBeNull()
     expect(resolveUpdateProgressPercent({ stage: "verifying", downloadedBytes: 10000, totalBytes: 10000, percent: 100 }, false)).toBe(100)
+    expect(resolveUpdateProgressPercent({ stage: "extracting", downloadedBytes: 5000, totalBytes: null, percent: 64 }, false)).toBe(64)
     expect(resolveUpdateProgressPercent({ stage: "installing", downloadedBytes: 0, totalBytes: null, percent: 100 }, false)).toBe(100)
 
     const connectingHtml = renderToStaticMarkup(
@@ -360,6 +361,13 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
     )
     expect(downloadingHtml).toContain('aria-valuenow="42"')
     expect(downloadingHtml).toContain("width:42%")
+
+    const extractingHtml = renderToStaticMarkup(
+      <UpdateProgressBar progress={{ stage: "extracting", downloadedBytes: 5000, totalBytes: null, percent: 64 }} isConnecting={false} />,
+    )
+    expect(extractingHtml).toContain('aria-valuenow="64"')
+    expect(extractingHtml).toContain("width:64%")
+    expect(extractingHtml).not.toContain('data-indeterminate="true"')
 
     const unknownTotalHtml = renderToStaticMarkup(
       <UpdateProgressBar progress={{ stage: "downloading", downloadedBytes: 4200, totalBytes: null, percent: null }} isConnecting={false} />,

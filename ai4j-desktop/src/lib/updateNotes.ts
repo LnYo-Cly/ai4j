@@ -24,7 +24,7 @@ export interface UpdateCheckResult {
   seamlessUpdaterReady?: boolean
 }
 
-export type UpdateProgressStage = "downloading" | "verifying" | "installing" | "opened"
+export type UpdateProgressStage = "downloading" | "verifying" | "extracting" | "installing" | "opened"
 export type ChangelogCategory = "features" | "improvements" | "fixes"
 
 export interface UpdateProgressEvent {

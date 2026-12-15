@@ -298,11 +298,49 @@ jobs:
       - name: Stage desktop installers and generate platform checksums (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           New-Item -ItemType Directory -Path dist-studio -Force | Out-Null
           Get-ChildItem -Path ai4j-desktop/src-tauri/target/release/bundle -Recurse -File |
-            Where-Object { $_.Extension -in @('.msi', '.exe', '.zip', '.sig') } |
+            Where-Object { $_.Extension -in @('.msi', '.exe', '.zip', '.gz', '.sig') } |
             ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination dist-studio/ -Force }
+
+          $tauriConf = Get-Content -LiteralPath 'ai4j-desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          $studioVer = $tauriConf.version
+          $builtExe = 'ai4j-desktop/src-tauri/target/release/ai4j-studio.exe'
+          $seamlessArchive = "dist-studio/AI4J Studio_${studioVer}_x64-update.tar.gz"
+          $extraArgs = @()
+          $webviewDll = 'ai4j-desktop/src-tauri/target/release/WebView2Loader.dll'
+          if (Test-Path -LiteralPath $webviewDll -PathType Leaf) {
+            $extraArgs += @('--extra-file', $webviewDll)
+          }
+          if (Test-Path -LiteralPath $builtExe -PathType Leaf) {
+            python scripts/release/package-windows-seamless-update.py `
+              --exe $builtExe `
+              --runtime-dir 'ai4j-desktop/src-tauri/runtime' `
+              --output $seamlessArchive `
+              @extraArgs
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to package Windows seamless update archive (exit $LASTEXITCODE)."
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+              $resolvedArchive = (Resolve-Path -LiteralPath $seamlessArchive).Path
+              Push-Location ai4j-desktop
+              try {
+                bunx tauri signer sign $resolvedArchive
+                if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to sign Windows seamless update archive (exit $LASTEXITCODE)."
+                }
+              } finally {
+                Pop-Location
+              }
+            } else {
+              Write-Host '[updater] TAURI_SIGNING_PRIVATE_KEY not configured; skipping seamless archive signature.'
+            }
+          }
+
           $files = Get-ChildItem -Path dist-studio -File
           if ($files.Count -gt 0) {
             $lines = foreach ($f in $files) {

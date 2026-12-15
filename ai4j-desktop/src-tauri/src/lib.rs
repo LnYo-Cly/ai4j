@@ -17,6 +17,11 @@ mod proxy_config;
 mod standalone_service;
 mod updater;
 mod window_state;
+mod windows_atomic_updater;
+
+pub fn maybe_run_internal_apply_update() -> Option<i32> {
+    windows_atomic_updater::maybe_run_internal_apply_update()
+}
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static QUIT_CHECK_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -504,6 +509,33 @@ impl DaemonProcessState {
 
     pub fn stop(&self) {
         self.stop_for_desktop_exit();
+    }
+
+    /// Invoked right before applying an update. Stops both a desktop-managed child AND a
+    /// detached `standalone_local_service` daemon so `runtime\jre\lib\modules` is released cleanly.
+    pub fn stop_for_update(&self) {
+        self.stop_managed_child();
+        let detached_target = self
+            .inner
+            .lock()
+            .ok()
+            .and_then(|g| {
+                if g.detached && g.port > 0 {
+                    g.auth_token.clone().map(|tok| (g.port, tok))
+                } else {
+                    None
+                }
+            });
+        if let Some((port, token)) = detached_target {
+            if standalone_service::request_graceful_shutdown_for_upgrade(port, &token)
+                .unwrap_or(false)
+            {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < deadline && probe_health_endpoint(port) {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            }
+        }
     }
 
     pub fn info(&self) -> DaemonInfo {
@@ -1889,6 +1921,7 @@ pub fn run() {
             }
 
             setup_tray(app)?;
+            windows_atomic_updater::spawn_startup_cleanup_if_needed();
 
             let app_handle = app.handle().clone();
             std::thread::spawn(move || {

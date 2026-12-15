@@ -32,6 +32,10 @@ class GenerateUpdaterManifestTest(unittest.TestCase):
             win_nsis.write_bytes(b"win-exe")
             (artifacts / "AI4J Studio_0.8.2_x64-setup.exe.sig").write_text("WIN_NSIS_SIG\n", encoding="utf-8")
 
+            win_seamless = artifacts / "AI4J Studio_0.8.2_x64-update.tar.gz"
+            win_seamless.write_bytes(b"win-seamless-tar-gz")
+            (artifacts / "AI4J Studio_0.8.2_x64-update.tar.gz.sig").write_text("WIN_SEAMLESS_SIG\n", encoding="utf-8")
+
             # Also add an MSI to ensure NSIS -setup.exe remains preferred
             win_msi = artifacts / "AI4J Studio_0.8.2_x64_en-US.msi"
             win_msi.write_bytes(b"win-msi")
@@ -72,6 +76,12 @@ class GenerateUpdaterManifestTest(unittest.TestCase):
             self.assertEqual(platforms["windows-x86_64"]["signature"], "WIN_NSIS_SIG")
 
             self.assertEqual(
+                platforms["windows-x86_64-seamless"]["url"],
+                "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.8.2/AI4J.Studio_0.8.2_x64-update.tar.gz",
+            )
+            self.assertEqual(platforms["windows-x86_64-seamless"]["signature"], "WIN_SEAMLESS_SIG")
+
+            self.assertEqual(
                 platforms["linux-x86_64"]["url"],
                 "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.8.2/AI4J.Studio_0.8.2_amd64.AppImage",
             )
@@ -101,6 +111,58 @@ class GenerateUpdaterManifestTest(unittest.TestCase):
             self.assertTrue(updated["bundle"]["createUpdaterArtifacts"])
             self.assertTrue(updated["plugins"]["updater"]["active"])
             self.assertEqual(updated["plugins"]["updater"]["pubkey"], "EXISTING_PUBKEY")
+
+    def test_windows_seamless_packager_preserves_even_utc_mtimes_and_posix_layout(self):
+        import tarfile
+
+        pkg_script = pathlib.Path(__file__).resolve().with_name("package-windows-seamless-update.py")
+        pkg_spec = importlib.util.spec_from_file_location("package_windows_seamless_update", pkg_script)
+        pkg_mod = importlib.util.module_from_spec(pkg_spec)
+        assert pkg_spec and pkg_spec.loader
+        pkg_spec.loader.exec_module(pkg_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "ai4j-studio.exe"
+            exe.write_bytes(b"MZ-fake-exe")
+
+            runtime = root / "runtime"
+            (runtime / "jre" / "lib").mkdir(parents=True)
+            (runtime / "bin").mkdir(parents=True)
+
+            cli_jar = runtime / "ai4j-cli.jar"
+            cli_jar.write_bytes(b"PK-fake-jar")
+            aot_cache = runtime / "ai4j-cli.aot"
+            aot_cache.write_bytes(b"AOT-fake-cache")
+            modules = runtime / "jre" / "lib" / "modules"
+            modules.write_bytes(b"JIMAGE-modules")
+            rg_exe = runtime / "bin" / "rg.exe"
+            rg_exe.write_bytes(b"MZ-fake-rg")
+
+            # Set exact even UTC timestamp (matching build-jlink-jre.ps1 invariant)
+            even_ts = 1765764000
+            os.utime(cli_jar, (even_ts, even_ts))
+            os.utime(modules, (even_ts, even_ts))
+
+            archive = root / "dist" / "AI4J Studio_0.9.0_x64-update.tar.gz"
+            summary = pkg_mod.package_windows_seamless_archive(exe, runtime, archive)
+            self.assertTrue(archive.is_file())
+            self.assertEqual(summary["files"], 5)
+            self.assertEqual(summary["jar_mtime_sec"], even_ts)
+            self.assertTrue(summary["jar_mtime_even"])
+
+            with tarfile.open(archive, "r:gz") as tf:
+                names = [m.name for m in tf.getmembers()]
+                self.assertIn("ai4j-studio.exe", names)
+                self.assertIn("runtime/ai4j-cli.jar", names)
+                self.assertIn("runtime/ai4j-cli.aot", names)
+                self.assertIn("runtime/jre/lib/modules", names)
+                self.assertIn("runtime/bin/rg.exe", names)
+                for m in tf.getmembers():
+                    self.assertNotIn("\\", m.name)
+                    self.assertFalse(m.name.startswith("/"))
+                self.assertEqual(tf.getmember("runtime/ai4j-cli.jar").mtime, even_ts)
+                self.assertEqual(tf.getmember("runtime/jre/lib/modules").mtime, even_ts)
 
 
 if __name__ == "__main__":

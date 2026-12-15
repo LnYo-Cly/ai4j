@@ -109,12 +109,18 @@ export function UpdateAvailableModal() {
 
   const stage = progress?.stage
   const isInstallingHandoff = installing && stage === "installing"
-  const isConnecting = installing && stage !== "verifying" && stage !== "installing" && (!progress || progress.downloadedBytes <= 0)
+  const isConnecting = installing && stage !== "verifying" && stage !== "extracting" && stage !== "installing" && (!progress || progress.downloadedBytes <= 0)
   const autoReady = Boolean(update.seamlessUpdaterReady || update.canAutoInstall)
   const primaryLabel = installing
-    ? stage === "verifying" ? t("updateModalWave3.verifyingBtn") : stage === "installing" ? t("updateModalWave3.restartingBtn") : typeof progress?.percent === "number" ? t("updateModalWave3.downloadingPctBtn", { pct: progress.percent }) : t("updateModalWave3.downloadingBtn")
+    ? stage === "verifying" ? t("updateModalWave3.verifyingBtn")
+      : stage === "extracting" ? (typeof progress?.percent === "number" ? t("updateModalWave3.extractingPctBtn", { pct: progress.percent }) : t("updateModalWave3.extractingBtn"))
+      : stage === "installing" ? t("updateModalWave3.restartingBtn")
+      : typeof progress?.percent === "number" ? t("updateModalWave3.downloadingPctBtn", { pct: progress.percent }) : t("updateModalWave3.downloadingBtn")
     : installError && autoReady ? t("updateModalWave3.retryUpdateBtn") : autoReady ? t(update.seamlessUpdaterReady || isWindowsPlatform() ? "updateModalWave3.restartUpdateBtn" : "updateModalWave3.downloadUpdateBtn") : t("updateModalWave3.downloadReleaseBtn")
-  const statusText = stage === "verifying" ? t("updateModalWave3.verifyingStatus") : stage === "installing" ? t("updateModalWave3.installingStatus") : isConnecting ? t("updateModalWave3.connectingStatus") : t("updateModalWave3.downloadingStatus")
+  const statusText = stage === "verifying" ? t("updateModalWave3.verifyingStatus")
+    : stage === "extracting" ? t("updateModalWave3.extractingStatus")
+    : stage === "installing" ? t("updateModalWave3.installingStatus")
+    : isConnecting ? t("updateModalWave3.connectingStatus") : t("updateModalWave3.downloadingStatus")
 
   return (
     <Dialog open={modalOpen} onOpenChange={(next) => { if (next || !isInstallingHandoff) setModalOpen(next) }}>
@@ -139,7 +145,9 @@ export function UpdateAvailableModal() {
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     {stage === "verifying" ? <ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /> : <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" />}<span>{statusText}</span>
                   </span>
-                  {progress && progress.downloadedBytes > 0 ? (
+                  {stage === "extracting" && typeof progress?.percent === "number" ? (
+                    <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{progress.percent}%</span>
+                  ) : progress && progress.downloadedBytes > 0 ? (
                     <span className="font-mono text-[12px] text-[var(--ai4j-text-muted)]">{progress.totalBytes ? `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}` : formatBytes(progress.downloadedBytes)}</span>
                   ) : isConnecting && (
                     <button type="button" onClick={() => void openReleasePage()} className="shrink-0 text-[12px] font-medium text-[var(--ai4j-text-muted)] underline underline-offset-2 transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer">{t("updateModalWave3.openReleaseFallback")}</button>

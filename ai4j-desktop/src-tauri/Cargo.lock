@@ -21,11 +21,16 @@ dependencies = [
 name = "ai4j-studio"
 version = "0.1.1"
 dependencies = [
+ "base64 0.23.1",
+ "filetime",
+ "flate2",
  "hex",
+ "minisign-verify",
  "reqwest",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -33,6 +38,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "windows-registry",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

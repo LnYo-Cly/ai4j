@@ -120,13 +120,20 @@ fn update_coordinator() -> &'static UpdateDownloadCoordinator {
     COORDINATOR.get_or_init(UpdateDownloadCoordinator::new)
 }
 
-fn cancelled_outcome() -> InstallUpdateOutcome {
+pub(crate) fn cancelled_outcome() -> InstallUpdateOutcome {
     InstallUpdateOutcome {
         action: "cancelled".to_string(),
         file_path: String::new(),
         sha256: String::new(),
         verified: false,
     }
+}
+
+pub(crate) fn enter_installing_stage_pub(
+    cancel_flag: &AtomicBool,
+    in_installing_stage: &AtomicBool,
+) -> bool {
+    enter_installing_stage(cancel_flag, in_installing_stage)
 }
 
 fn enter_installing_stage(
@@ -496,7 +503,7 @@ async fn try_native_tauri_updater(
                 emit_progress(&app_finish, "installing", 0, None, Some(100), None);
                 crate::mark_quitting();
                 if let Some(state) = app_finish.try_state::<crate::DaemonProcessState>() {
-                    state.stop();
+                    state.stop_for_update();
                     daemon_stopped_finish.store(true, AtomicOrdering::SeqCst);
                 }
             },
@@ -617,6 +624,29 @@ async fn run_download_and_install_update(
     part_path_slot: Arc<Mutex<Option<PathBuf>>>,
 ) -> Result<InstallUpdateOutcome, String> {
     let proxy_policy = proxy_config::resolve_update_proxy_policy();
+    if let Some(atomic_outcome) = crate::windows_atomic_updater::try_windows_atomic_update(
+        &app,
+        &proxy_policy,
+        &cancel_flag,
+        &in_installing_stage,
+    )
+    .await
+    {
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            return Ok(cancelled_outcome());
+        }
+        if atomic_outcome.is_ok() {
+            return atomic_outcome;
+        }
+        if let Err(ref err) = atomic_outcome {
+            let lower = err.to_ascii_lowercase();
+            if lower.contains("signature") || lower.contains("minisign") {
+                return atomic_outcome;
+            }
+        }
+        // If Windows atomic update is unavailable or failed pre-install, fall through to native signed updater
+    }
+
     if let Some(native_outcome) =
         try_native_tauri_updater(&app, &proxy_policy, &cancel_flag, &in_installing_stage).await
     {
@@ -889,6 +919,17 @@ async fn run_download_and_install_update(
     })
 }
 
+pub(crate) fn emit_progress_pub(
+    app: &AppHandle,
+    stage: &str,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    percent: Option<u8>,
+    message: Option<String>,
+) {
+    emit_progress(app, stage, downloaded_bytes, total_bytes, percent, message);
+}
+
 fn emit_progress(
     app: &AppHandle,
     stage: &str,
@@ -914,7 +955,7 @@ fn launch_downloaded_installer(app: &AppHandle, installer_path: &Path) -> Result
     {
         crate::mark_quitting();
         if let Some(state) = app.try_state::<crate::DaemonProcessState>() {
-            state.stop();
+            state.stop_for_update();
         }
 
         let ext = installer_path
@@ -922,9 +963,16 @@ fn launch_downloaded_installer(app: &AppHandle, installer_path: &Path) -> Result
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+        let file_name_lower = installer_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
 
         let spawn_result = if ext == "msi" {
             Command::new("msiexec").arg("/i").arg(installer_path).spawn()
+        } else if file_name_lower.ends_with("-setup.exe") {
+            Command::new(installer_path).arg("/P").spawn()
         } else {
             Command::new(installer_path).spawn()
         };
@@ -1044,6 +1092,10 @@ fn extract_url_filename(url: &str) -> Option<String> {
         return None;
     }
     Some(segment.to_string())
+}
+
+pub(crate) fn sanitize_path_token_pub(raw: &str, fallback: &str) -> String {
+    sanitize_path_token(raw, fallback)
 }
 
 fn sanitize_path_token(raw: &str, fallback: &str) -> String {
@@ -1211,6 +1263,10 @@ fn compare_semver(a: &str, b: &str) -> Ordering {
         },
         ord => ord,
     }
+}
+
+pub(crate) fn is_newer_version_pub(candidate: &str, current: &str) -> bool {
+    is_newer_version(candidate, current)
 }
 
 fn is_newer_version(candidate: &str, current: &str) -> bool {
