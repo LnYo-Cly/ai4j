@@ -31,7 +31,7 @@ import {
   type SettingsSectionId,
 } from "@/components/settings/settingsIds"
 import { SettingsSidebar } from "@/components/settings/SettingsSidebar"
-import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
+import { EmptyDashedBox, SETTINGS_CARD_CLS, SETTINGS_DIVIDE_CARD_CLS, SettingsAlert, SettingsNavContext, SettingsRow, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { Button } from "@/components/ui/button"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
@@ -221,17 +221,21 @@ export function SettingsView({
           ) : nav.section === SETTINGS_APPEARANCE_ID ? (
             <AppearanceSettingsPanel settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
           ) : nav.section === SETTINGS_MODELS_ID ? (
-            <div className="mx-auto max-w-4xl">
-              <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-                {modelsPanel}
-              </Suspense>
-            </div>
+            <SettingsNavContext.Provider value={(section) => setNav({ section, query: "" })}>
+              <div className="mx-auto max-w-4xl">
+                <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                  {modelsPanel}
+                </Suspense>
+              </div>
+            </SettingsNavContext.Provider>
           ) : nav.section === SETTINGS_AGENTS_ID ? (
-            <div data-testid="settings-agents-panel" className="mx-auto max-w-3xl">
-              <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-                {agentsPanel ?? <AcpAgentCatalogView client={client} connected={connected} onToast={onToast} onOpenModels={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))} />}
-              </Suspense>
-            </div>
+            <SettingsNavContext.Provider value={(section) => setNav({ section, query: "" })}>
+              <div data-testid="settings-agents-panel" className="mx-auto max-w-3xl">
+                <Suspense fallback={<div className="p-6 text-xs text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
+                  {agentsPanel ?? <AcpAgentCatalogView client={client} connected={connected} onToast={onToast} onOpenModels={() => setNav((p) => ({ ...p, section: SETTINGS_MODELS_ID }))} />}
+                </Suspense>
+              </div>
+            </SettingsNavContext.Provider>
           ) : nav.section === SETTINGS_MEMORY_ID ? (
             <div className="-mx-6 -mt-1 sm:-mx-10"><MemoryView client={client} connected={connected} workspaceName={workspaceName} activeSessionId={activeSessionId} onToast={(m) => onToast?.(m)} /></div>
           ) : nav.section === SETTINGS_CENTER_ID ? (

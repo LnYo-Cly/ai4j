@@ -252,7 +252,7 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
           />
         )}
         usagePanel={<StatsView fetchHeatmap={(days) => latestRef.current.p.client.getStatsHeatmap(days)} />}
-        agentsPanel={<AcpAgentCatalogView client={cur.client} connected={cur.daemon.connected} presets={cur.session.harnessOverview?.acpPresets} detectedInstallations={cur.session.harnessOverview?.detectedInstallations} runtimes={cur.session.harnessOverview?.runtimes} activeRuntimeId={cur.session.activeRuntimeId} activeRuntimeModel={cur.session.activeRuntimeModel} activeBuiltinModel={cur.session.model} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} onChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onOpenModels={() => cur.setNavPage("models")} onToast={cur.showToast} />}
+        agentsPanel={<AcpAgentCatalogView client={cur.client} connected={cur.daemon.connected} presets={cur.session.harnessOverview?.acpPresets} detectedInstallations={cur.session.harnessOverview?.detectedInstallations} runtimes={cur.session.harnessOverview?.runtimes} activeRuntimeId={cur.session.activeRuntimeId} activeRuntimeModel={cur.session.activeRuntimeModel} activeBuiltinModel={cur.session.model} onSessionSnapshot={(snap) => latestRef.current.p.session.applySnapshot(snap, { syncBusy: false })} onChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onToast={cur.showToast} />}
       />
     )
   }, [goWorkbench, openControlPlane])

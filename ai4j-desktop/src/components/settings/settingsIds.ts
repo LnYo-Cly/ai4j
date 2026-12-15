@@ -75,7 +75,7 @@ const RAIL_GROUP_LABELS: Record<SettingsRailGroupKey, readonly [zh: string, en: 
 const SECTION_LABELS: Record<SettingsSectionId, readonly [zh: string, en: string]> = {
   [SETTINGS_GENERAL_ID]: ["常规", "General"],
   [SETTINGS_APPEARANCE_ID]: ["外观", "Appearance"],
-  [SETTINGS_MODELS_ID]: ["模型与运行实例", "Models & Runtimes"],
+  [SETTINGS_MODELS_ID]: ["模型与供应商", "Models & Providers"],
   [SETTINGS_AGENTS_ID]: ["Agent", "Agent"],
   [SETTINGS_MEMORY_ID]: ["记忆", "Memory"],
   [SETTINGS_CENTER_ID]: ["中心与同步", "Center & Sync"],

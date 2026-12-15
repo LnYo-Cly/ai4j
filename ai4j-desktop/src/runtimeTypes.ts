@@ -75,6 +75,7 @@ export interface RuntimeInstanceItem {
   capabilities?: string[]
   command?: string | null
   args?: string[]
+  env?: Record<string, string>
   baseUrl?: string | null
   description?: string
   health: "ready" | "partial" | "blocked" | string
@@ -220,6 +221,7 @@ export interface AcpPresetItem {
   acpAvailable?: boolean
   cliInstalled?: boolean
   detectionStatus?: "ready" | "cli-only" | "missing" | string
+  bridgeInstallHint?: string
   description?: string
 }
 

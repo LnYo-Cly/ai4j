@@ -31,12 +31,14 @@ final class AcpClientCatalog {
         final String clientKind;
         final String icon;
         final String acpCommand;
+        final List<String> alternateAcpCommands;
         final List<String> acpArgs;
         final String cliCommand;
         final List<String> versionArgs;
         final boolean builtin;
         final boolean alwaysInclude;
         final String description;
+        final String bridgeInstallHint;
 
         PresetSpec(String id,
                    String label,
@@ -49,11 +51,31 @@ final class AcpClientCatalog {
                    boolean builtin,
                    boolean alwaysInclude,
                    String description) {
+            this(id, label, clientKind, icon, acpCommand, Collections.<String>emptyList(),
+                    acpArgs, cliCommand, versionArgs, builtin, alwaysInclude, description, null);
+        }
+
+        PresetSpec(String id,
+                   String label,
+                   String clientKind,
+                   String icon,
+                   String acpCommand,
+                   List<String> alternateAcpCommands,
+                   List<String> acpArgs,
+                   String cliCommand,
+                   List<String> versionArgs,
+                   boolean builtin,
+                   boolean alwaysInclude,
+                   String description,
+                   String bridgeInstallHint) {
             this.id = id;
             this.label = label;
             this.clientKind = clientKind;
             this.icon = icon;
             this.acpCommand = acpCommand;
+            this.alternateAcpCommands = alternateAcpCommands == null
+                    ? Collections.<String>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<String>(alternateAcpCommands));
             this.acpArgs = acpArgs == null
                     ? Collections.<String>emptyList()
                     : Collections.unmodifiableList(new ArrayList<String>(acpArgs));
@@ -64,6 +86,7 @@ final class AcpClientCatalog {
             this.builtin = builtin;
             this.alwaysInclude = alwaysInclude;
             this.description = description;
+            this.bridgeInstallHint = safeTrim(bridgeInstallHint);
         }
     }
 
@@ -78,15 +101,17 @@ final class AcpClientCatalog {
         ));
         list.add(new PresetSpec(
                 "codex-acp", "Codex CLI", "codex", "codex",
-                "codex-acp", Collections.<String>emptyList(),
+                "codex-acp", Collections.<String>emptyList(), Collections.<String>emptyList(),
                 "codex", Collections.singletonList("--version"),
-                false, true, "OpenAI Codex CLI ACP 桥接"
+                false, true, "OpenAI Codex CLI ACP 桥接",
+                "npm i -g @zed-industries/codex-acp"
         ));
         list.add(new PresetSpec(
                 "claude-acp", "Claude Code", "claude", "claude",
-                "claude-code-acp", Collections.<String>emptyList(),
+                "claude-agent-acp", Collections.singletonList("claude-code-acp"), Collections.<String>emptyList(),
                 "claude", Collections.singletonList("--version"),
-                false, true, "Anthropic Claude Code ACP 桥接"
+                false, true, "Anthropic Claude Code ACP 桥接",
+                "npm i -g @agentclientprotocol/claude-agent-acp"
         ));
         list.add(new PresetSpec(
                 "opencode-acp", "OpenCode", "opencode", "opencode",

@@ -16,6 +16,7 @@ export interface AgentPlatformGroup {
   defaultCommand: string
   defaultArgs: string[]
   cliCommand: string | null
+  bridgeInstallHint: string | null
   instances: RuntimeInstanceItem[]
   isActiveInChat: boolean
   activeChatInstanceId: string | null
@@ -23,6 +24,9 @@ export interface AgentPlatformGroup {
 }
 
 export interface AgentCatalogResult {
+  connected: AgentPlatformGroup[]
+  detected: AgentPlatformGroup[]
+  needsBridge: AgentPlatformGroup[]
   available: AgentPlatformGroup[]
   more: AgentPlatformGroup[]
   remoteA2a: RuntimeInstanceItem[]
@@ -119,6 +123,7 @@ export function buildAgentCatalog(input: {
     defaultCommand: builtinPreset?.command || "ai4j",
     defaultArgs: builtinPreset?.args ?? [],
     cliCommand: "ai4j",
+    bridgeInstallHint: null,
     instances: builtinRuntime ? [builtinRuntime] : [],
     isActiveInChat: builtinActive,
     activeChatInstanceId: builtinActive ? "sdk-default" : null,
@@ -152,6 +157,7 @@ export function buildAgentCatalog(input: {
       defaultCommand: preset.command,
       defaultArgs: preset.args ?? [],
       cliCommand: preset.cliCommand || null,
+      bridgeInstallHint: preset.bridgeInstallHint || null,
       instances: matched,
       isActiveInChat: Boolean(activeInst),
       activeChatInstanceId: activeInst?.id ?? null,
@@ -195,6 +201,7 @@ export function buildAgentCatalog(input: {
       defaultCommand: first.command || "",
       defaultArgs: first.args ?? [],
       cliCommand: first.command || null,
+      bridgeInstallHint: null,
       instances: list,
       isActiveInChat: Boolean(activeInst),
       activeChatInstanceId: activeInst?.id ?? null,
@@ -202,15 +209,27 @@ export function buildAgentCatalog(input: {
     })
   }
 
-  // Sort available: builtin first -> active in chat -> has instances -> ready -> cliOnly
-  available.sort((a, b) => {
-    if (a.builtin !== b.builtin) return a.builtin ? -1 : 1
+  const connected: AgentPlatformGroup[] = []
+  const detectedGroups: AgentPlatformGroup[] = []
+  const needsBridge: AgentPlatformGroup[] = []
+
+  for (const g of available) {
+    if (g.builtin || g.instances.length > 0) {
+      connected.push(g)
+    } else if (g.cliOnly) {
+      needsBridge.push(g)
+    } else {
+      detectedGroups.push(g)
+    }
+  }
+
+  connected.sort((a, b) => {
     if (a.isActiveInChat !== b.isActiveInChat) return a.isActiveInChat ? -1 : 1
-    if ((a.instances.length > 0) !== (b.instances.length > 0)) return a.instances.length > 0 ? -1 : 1
-    if (a.acpAvailable !== b.acpAvailable) return a.acpAvailable ? -1 : 1
+    if (a.builtin !== b.builtin) return a.builtin ? -1 : 1
     return 0
   })
 
+  const orderedAvailable = [...connected, ...detectedGroups, ...needsBridge]
   const remoteA2a = runtimes.filter((r) => norm(r.runtimeType) === "a2a")
-  return { available, more, remoteA2a }
+  return { connected, detected: detectedGroups, needsBridge, available: orderedAvailable, more, remoteA2a }
 }

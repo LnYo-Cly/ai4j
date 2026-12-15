@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 mod proxy_config;
+mod shell_env;
 mod standalone_service;
 mod updater;
 mod window_state;
@@ -260,6 +261,7 @@ impl DaemonProcessState {
             cmd.env("AI4J_RG_PATH", &rg_path);
         }
         cmd.env("AI4J_APP_VERSION", &app_version);
+        shell_env::apply_daemon_path_env(&mut cmd);
 
         let (stdout_cfg, stderr_cfg) = open_sidecar_log_stdio();
         cmd.stdin(Stdio::null())

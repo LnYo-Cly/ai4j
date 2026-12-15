@@ -1,7 +1,11 @@
 import { AlertCircle } from "lucide-react"
 import type React from "react"
-import { useCallback, useState } from "react"
+import { createContext, useCallback, useContext, useState } from "react"
+import type { SettingsSectionId } from "@/components/settings/settingsIds"
 import { cn } from "@/lib/utils"
+
+export const SettingsNavContext = createContext<((section: SettingsSectionId) => void) | null>(null)
+export const useSettingsNavigate = () => useContext(SettingsNavContext)
 
 export const SETTINGS_CARD_CLS = "border-t border-[var(--ai4j-border-subtle)]"
 export const SETTINGS_DIVIDE_CARD_CLS = "divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]"

@@ -108,6 +108,7 @@ public class AcpClientDetectorTest {
             assertTrue(probedBinaries.contains("opencode"));
             assertTrue(probedBinaries.contains("agy"));
             assertFalse(probedBinaries.contains("claude"));
+            assertFalse(probedBinaries.contains("claude-agent-acp"));
             assertFalse(probedBinaries.contains("claude-code-acp"));
             assertFalse(probedBinaries.contains("gemini"));
             assertFalse(probedBinaries.contains("dsh"));
@@ -136,6 +137,7 @@ public class AcpClientDetectorTest {
     public void infersAgentKindsAndIconsForRuntimesAndMergesInstallations() {
         assertEquals("codex", AcpClientCatalog.inferClientKind("codex-acp", "acp", null, null, "Codex"));
         assertEquals("codex", AcpClientCatalog.iconKeyForKind("codex"));
+        assertEquals("claude", AcpClientCatalog.inferClientKind("claude-agent-acp", "acp", null, null, null));
         assertEquals("claude", AcpClientCatalog.inferClientKind("claude-code-acp", "acp", null, null, null));
         assertEquals("deepseek-harness", AcpClientCatalog.inferClientKind("dsh", "acp", null, null, null));
         assertEquals("deepseek", AcpClientCatalog.iconKeyForKind("deepseek-harness"));
@@ -256,6 +258,92 @@ public class AcpClientDetectorTest {
             assertNotNull("Expected version output from .cmd inside directory with spaces", raw);
             assertEquals("0.164.0", AcpClientCatalog.extractVersion(raw));
         }
+    }
+
+    @Test
+    public void detectsAlternateClaudeBridgeAndSurfacesBridgeInstallHints() {
+        final Map<String, Path> installed = new HashMap<String, Path>();
+        installed.put("claude", Paths.get("/opt/homebrew/bin/claude"));
+        installed.put("claude-code-acp", Paths.get("/opt/homebrew/bin/claude-code-acp"));
+        installed.put("codex", Paths.get("/opt/homebrew/bin/codex"));
+
+        AcpClientDetector detector = new AcpClientDetector(
+                AcpClientCatalog.defaultSpecs(),
+                new AcpClientDetector.ExecutableResolver() {
+                    @Override
+                    public Path resolve(String command) {
+                        return installed.get(command);
+                    }
+                },
+                new AcpClientDetector.VersionProber() {
+                    @Override
+                    public String probeRawVersion(Path executable, List<String> args) {
+                        String name = executable.getFileName().toString();
+                        if ("claude".equals(name)) return "2.1.337 (Claude Code)";
+                        if ("codex".equals(name)) return "codex-cli 0.177.3";
+                        return null;
+                    }
+                }
+        );
+
+        try {
+            Map<String, Map<String, Object>> byId = indexById(detector.listAcpPresets(true));
+            Map<String, Object> claude = byId.get("claude-acp");
+            assertEquals(Boolean.TRUE, claude.get("acpAvailable"));
+            assertEquals("ready", claude.get("detectionStatus"));
+            assertEquals("claude-code-acp", claude.get("command"));
+            assertEquals("claude-code-acp", claude.get("detectedCommand"));
+            assertEquals("npm i -g @agentclientprotocol/claude-agent-acp", claude.get("bridgeInstallHint"));
+
+            Map<String, Object> codex = byId.get("codex-acp");
+            assertEquals(Boolean.FALSE, codex.get("acpAvailable"));
+            assertEquals("cli-only", codex.get("detectionStatus"));
+            assertEquals("npm i -g @zed-industries/codex-acp", codex.get("bridgeInstallHint"));
+        } finally {
+            detector.shutdown();
+        }
+    }
+
+    @Test
+    public void posixPathSupportRecoversMacOsMinimalLaunchdPathWithNvmAndLocalBins() throws Exception {
+        File fakeHome = temporaryFolder.newFolder("mac-home");
+        File fakeBrew = temporaryFolder.newFolder("opt-homebrew-bin");
+        Path localBin = fakeHome.toPath().resolve(".local").resolve("bin");
+        Path claudeLocal = fakeHome.toPath().resolve(".claude").resolve("local");
+        Path nvmAliasDir = fakeHome.toPath().resolve(".nvm").resolve("alias");
+        Path nvmV18 = fakeHome.toPath().resolve(".nvm").resolve("versions").resolve("node").resolve("v18.20.0").resolve("bin");
+        Path nvmV22 = fakeHome.toPath().resolve(".nvm").resolve("versions").resolve("node").resolve("v22.14.0").resolve("bin");
+        Path nvmV9 = fakeHome.toPath().resolve(".nvm").resolve("versions").resolve("node").resolve("v9.9.9").resolve("bin");
+        Files.createDirectories(localBin);
+        Files.createDirectories(claudeLocal);
+        Files.createDirectories(nvmAliasDir);
+        Files.createDirectories(nvmV18);
+        Files.createDirectories(nvmV22);
+        Files.createDirectories(nvmV9);
+        Files.write(nvmAliasDir.resolve("default"), "22\n".getBytes(StandardCharsets.UTF_8));
+
+        String marked = PosixPathSupport.extractMarkedPath(
+                "Last login: Tue\n" + PosixPathSupport.PATH_MARKER_START
+                        + fakeBrew.getAbsolutePath()
+                        + PosixPathSupport.PATH_MARKER_END + "\n"
+        );
+        assertEquals(fakeBrew.getAbsolutePath(), marked);
+
+        String effective = PosixPathSupport.buildEffectivePath(
+                "/usr/bin" + File.pathSeparator + "/bin",
+                null,
+                fakeHome.toPath(),
+                Collections.singletonList(fakeBrew.toPath()),
+                true
+        );
+        assertTrue(effective.contains(fakeBrew.getAbsolutePath()));
+        assertTrue(effective.contains(localBin.toString()));
+        assertTrue(effective.contains(claudeLocal.toString()));
+        assertTrue(effective.contains(nvmV22.toString()));
+        assertTrue("nvm default v22 should precede v18",
+                effective.indexOf(nvmV22.toString()) < effective.indexOf(nvmV18.toString()));
+        assertTrue("semver v18 should precede v9",
+                effective.indexOf(nvmV18.toString()) < effective.indexOf(nvmV9.toString()));
     }
 
     private static Map<String, Map<String, Object>> indexById(List<Map<String, Object>> list) {

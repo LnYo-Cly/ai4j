@@ -189,6 +189,7 @@ public final class AcpProcessIsolationSupport {
             }
         }
         if (pb != null) {
+            PosixPathSupport.enrichProcessBuilderPath(pb, null);
             Map<String, String> env = pb.environment();
             for (String keyToClear : plan.getClearedEnvKeys()) {
                 removeEnvKey(env, keyToClear);

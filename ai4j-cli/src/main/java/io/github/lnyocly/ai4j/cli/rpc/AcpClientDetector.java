@@ -387,7 +387,18 @@ final class AcpClientDetector {
             return m;
         }
 
+        String matchedAcpCommand = spec.acpCommand;
         Path acpPath = executableResolver.resolve(spec.acpCommand);
+        if (acpPath == null && spec.alternateAcpCommands != null) {
+            for (String alt : spec.alternateAcpCommands) {
+                Path altPath = executableResolver.resolve(alt);
+                if (altPath != null) {
+                    acpPath = altPath;
+                    matchedAcpCommand = alt;
+                    break;
+                }
+            }
+        }
         Path cliPath = spec.cliCommand != null ? executableResolver.resolve(spec.cliCommand) : acpPath;
         boolean acpAvailable = acpPath != null;
         boolean cliInstalled = cliPath != null;
@@ -401,7 +412,10 @@ final class AcpClientDetector {
             return m;
         }
 
-        m.put("detectedCommand", acpAvailable ? spec.acpCommand : spec.cliCommand);
+        if (acpAvailable && matchedAcpCommand != null) {
+            m.put("command", matchedAcpCommand);
+        }
+        m.put("detectedCommand", acpAvailable ? matchedAcpCommand : spec.cliCommand);
         m.put("executablePath", (acpAvailable ? acpPath : cliPath).toString());
         m.put("detectionStatus", acpAvailable ? "ready" : "cli-only");
         return m;
@@ -409,8 +423,9 @@ final class AcpClientDetector {
 
     private Map<String, Object> enrichWithLocalVersion(PresetSpec spec, Map<String, Object> existence) {
         Map<String, Object> m = new LinkedHashMap<String, Object>(existence);
+        String resolvedAcpCmd = AcpClientCatalog.str(existence.get("detectedCommand"));
         Path acpPath = Boolean.TRUE.equals(existence.get("acpAvailable"))
-                ? executableResolver.resolve(spec.acpCommand)
+                ? executableResolver.resolve(resolvedAcpCmd != null ? resolvedAcpCmd : spec.acpCommand)
                 : null;
         Path cliPath = spec.cliCommand != null && Boolean.TRUE.equals(existence.get("cliInstalled"))
                 ? executableResolver.resolve(spec.cliCommand)
@@ -470,6 +485,9 @@ final class AcpClientDetector {
         }
         m.put("builtin", Boolean.valueOf(spec.builtin));
         m.put("description", spec.description);
+        if (spec.bridgeInstallHint != null) {
+            m.put("bridgeInstallHint", spec.bridgeInstallHint);
+        }
         return m;
     }
 
@@ -524,7 +542,9 @@ final class AcpClientDetector {
             if (cmd.indexOf('/') >= 0 || cmd.indexOf('\\') >= 0) {
                 return resolveCandidateFile(Paths.get(cmd));
             }
-            String pathEnv = explicitPathEnv != null ? explicitPathEnv : System.getenv("PATH");
+            String pathEnv = explicitPathEnv != null
+                    ? explicitPathEnv
+                    : (windows ? System.getenv("PATH") : PosixPathSupport.resolveEffectivePath());
             if (pathEnv == null || pathEnv.trim().isEmpty()) {
                 return null;
             }
@@ -585,6 +605,9 @@ final class AcpClientDetector {
         public String probeRawVersion(Path executable, List<String> args) {
             if (executable == null || !Files.isRegularFile(executable)) return null;
             ProcessBuilder pb = new ProcessBuilder(buildCommandLine(executable, args));
+            if (!windows) {
+                PosixPathSupport.enrichProcessBuilderPath(pb, executable);
+            }
             pb.redirectErrorStream(true);
             Process proc = null;
             try {
