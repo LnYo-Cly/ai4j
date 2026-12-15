@@ -94,7 +94,7 @@ steps:
       interval_ms: 200
       until:
         - path: $.text
-          contains: "STOPPED"
+          contains: "Stopped"
 
   # 5. Sign in via auth-local and verify principal + live SSE connection
   - browser.click:
@@ -191,7 +191,7 @@ steps:
       interval_ms: 200
       until:
         - path: $.text
-          contains: "CONNECTED"
+          contains: "Connected"
   - browser.read:
       testid: center-mesh-ipv4
     expect:
@@ -211,7 +211,7 @@ steps:
       interval_ms: 200
       until:
         - path: $.text
-          contains: "STOPPED"
+          contains: "Stopped"
 
   # 9. Cross-layer DB consistency check against real persisted ledger rows
   - db.query:
