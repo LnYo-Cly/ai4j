@@ -10,7 +10,7 @@ import { normalizeModeKey } from "@/components/ai/ComposerParts"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { LeftSidebar } from "@/components/LeftSidebar"
-import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
+import { SETTINGS_MODELS_ID, SETTINGS_REMOTE_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
 import { ResizeHandle } from "@/components/ui/resize-handle"
 import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
 import { AppModalsHost, type AppModalsState, type LightboxImageTarget } from "@/components/workbench/AppModalsHost"
@@ -437,6 +437,7 @@ export default function App() {
       activeSessionId={session.activeSessionId} activeSessionBusy={session.busy} activePendingApprovalCount={session.approvals.length}
       activePendingQuestionCount={session.questions.length} harnessOverview={session.harnessOverview} agentsSnapshot={session.agentsSnapshot}
       pendingDecisions={overviewPendingItems} workspaceInboxSummaries={iceberg.globalInbox.workspaceSummaries} daemonClient={client} connected={daemon.connected} authMismatch={Boolean(daemon.authMismatch)} onRecoverAuthMismatch={() => void daemon.recoverTokenHandshake()}
+      showMobileQuickPair={!isMobile && !daemon.hasPairedDeviceToken} onOpenRemoteSettings={() => navigateTo("settings", () => setSettingsInitialSection(SETTINGS_REMOTE_ID))} onToast={showToast}
       theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onNewSession={afterMobile(() => { focusPrimaryChat(); void actions.handleNewSession() })}
       onRefresh={() => void daemon.connectDaemon({ allowRestart: true })} onSwitchWorkspace={afterMobile((wsPath: string) => void actions.handleSwitchWorkspace(wsPath))}
       onOpenCreateWorkspace={afterMobile(() => setModal("createWs", true))} onEditWorkspace={afterMobile((ws: SessionSnapshot) => setEditingWorkspace(ws))}

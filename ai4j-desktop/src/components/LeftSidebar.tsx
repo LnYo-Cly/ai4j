@@ -12,6 +12,7 @@ import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
 import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
+import { MobileQuickPairPopover } from "@/components/workbench/MobileQuickPairPopover"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useCenterBindings } from "@/hooks/useCenterBindings"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
@@ -46,6 +47,7 @@ export interface LeftSidebarProps {
   daemonClient?: HttpTransport | null
   projectBindings?: ProjectBindingEntry[]; centerConnectivity?: Record<string, CenterConnectivityStatus>
   connected: boolean; authMismatch?: boolean; onRecoverAuthMismatch?: () => void; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
+  showMobileQuickPair?: boolean; onOpenRemoteSettings?: () => void; onToast?: (message: string) => void
   onNewSession: () => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void; onOpenCreateWorkspace: () => void
   onEditWorkspace?: (workspace: SessionSnapshot) => void; onRemoveWorkspace: (path: string) => Promise<void>
   onResumeSession: (sessionId: string) => void; onRenameSession: (sessionId: string, title: string) => Promise<void>
@@ -101,7 +103,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
   harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [],
   daemonClient = null, projectBindings: propProjectBindings, centerConnectivity: propCenterConnectivity, connected,
   authMismatch = false, onRecoverAuthMismatch,
-  onOpenCommandPalette, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
+  onOpenCommandPalette, showMobileQuickPair = true, onOpenRemoteSettings, onToast, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
   onRemoveWorkspace, onResumeSession, onRenameSession, onPinSession, onArchiveSession,
   onAutoTitleSession, onDeleteSession, onCopySessionId,
 }: LeftSidebarProps) {
@@ -418,13 +420,33 @@ export const LeftSidebar = React.memo(function LeftSidebar({
         ) : (
           <div data-testid="sidebar-daemon-disconnected" className="flex items-center gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] font-medium text-amber-700 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{t("sidebar.daemonReconnecting")}</span></div>
         ))}
-        <Tip content={!connected ? t(authMismatch ? "sidebar.daemonAuthMismatch" : "sidebar.daemonReconnecting") : t("iceberg.navSettings")} side="right" disabled={open}>
-          <button type="button" data-testid="nav-utility-settings" aria-label={t("iceberg.navSettings")} onClick={() => onSelectNav("settings")} className={navRowCls(open, settingsOpen || navPage === "settings")}>
-            <Settings className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-            {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{t("iceberg.navSettings")}</span>}
-            {!open && !connected && <span data-testid={authMismatch ? "sidebar-daemon-auth-mismatch" : "sidebar-daemon-disconnected"} className={cn("absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-1)]", authMismatch ? "bg-rose-500" : "bg-amber-500")} />}
-          </button>
-        </Tip>
+        <div className={cn(open ? "flex items-center gap-1" : "flex flex-col items-center gap-1")}>
+          {!open && showMobileQuickPair && (
+            <MobileQuickPairPopover
+              daemonClient={daemonClient}
+              connected={connected}
+              sidebarOpen={false}
+              onOpenRemoteSettings={() => (onOpenRemoteSettings ? onOpenRemoteSettings() : onSelectNav("settings"))}
+              onToast={onToast}
+            />
+          )}
+          <Tip content={!connected ? t(authMismatch ? "sidebar.daemonAuthMismatch" : "sidebar.daemonReconnecting") : t("iceberg.navSettings")} side="right" disabled={open}>
+            <button type="button" data-testid="nav-utility-settings" aria-label={t("iceberg.navSettings")} onClick={() => onSelectNav("settings")} className={cn(navRowCls(open, settingsOpen || navPage === "settings"), open && "min-w-0 flex-1")}>
+              <Settings className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
+              {open && <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{t("iceberg.navSettings")}</span>}
+              {!open && !connected && <span data-testid={authMismatch ? "sidebar-daemon-auth-mismatch" : "sidebar-daemon-disconnected"} className={cn("absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-1)]", authMismatch ? "bg-rose-500" : "bg-amber-500")} />}
+            </button>
+          </Tip>
+          {open && showMobileQuickPair && (
+            <MobileQuickPairPopover
+              daemonClient={daemonClient}
+              connected={connected}
+              sidebarOpen={true}
+              onOpenRemoteSettings={() => (onOpenRemoteSettings ? onOpenRemoteSettings() : onSelectNav("settings"))}
+              onToast={onToast}
+            />
+          )}
+        </div>
       </div>
 
       <Dialog open={Boolean(ui.confirm)} onOpenChange={(next) => { if (!next && !ui.confirmBusy) patchUi({ confirm: null }) }}>
