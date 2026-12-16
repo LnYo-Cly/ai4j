@@ -12,7 +12,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import type { MeshHttpTransport } from "@/services/meshClient"
 
 export interface CenterFleetTabProps {
-  nodes: CenterFleetNodeRecord[], busyAction: string | null, meshTransport?: MeshHttpTransport, hideLocalMesh?: boolean
+  nodes: CenterFleetNodeRecord[], busyAction: string | null, meshTransport?: MeshHttpTransport, hideLocalMesh?: boolean, hideInnerRefresh?: boolean
   onRefreshNodes: () => Promise<void> | void
   onIssueInvite: (opts: { preboundNodeId?: string, ttlMillis?: number }) => Promise<CenterNodeInviteResponse | null>
   onEnrollNode?: (payload: CenterNodeEnrollPayload) => Promise<CenterFleetNodeRecord | null>
@@ -30,7 +30,7 @@ const FILTERS: ReadonlyArray<[NodeStatusFilter, string]> = [
 ]
 
 export function CenterFleetTab({
-  nodes, busyAction, meshTransport, hideLocalMesh = false,
+  nodes, busyAction, meshTransport, hideLocalMesh = false, hideInnerRefresh = false,
   onRefreshNodes, onIssueInvite, onEnrollNode, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench, onToast,
 }: CenterFleetTabProps) {
   const { t } = useTranslation()
@@ -86,25 +86,34 @@ export function CenterFleetTab({
   ].filter(Boolean) as Array<{ key: string, title: string, value: string, tone: "amber" | "emerald" }>
 
   return (
-    <div data-testid="center-fleet-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5 sm:p-5">
+    <div data-testid="center-fleet-tab" className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="mx-auto w-full max-w-5xl space-y-5">
       <div
         data-testid="center-fleet-separation-notice"
-        className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2 text-[12px] text-[var(--ai4j-text-secondary)]"
+        className="flex items-center gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2.5 text-xs text-[var(--ai4j-text-secondary)]"
       >
         <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" aria-hidden="true" />
         <span>{t("centerW08.fleet.separationNotice")}</span>
       </div>
       {!hideLocalMesh && <CenterMeshCard transport={meshTransport} onToast={onToast} />}
 
-      <div className="rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-4">
+      <div className="rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/85 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("center.fleet.issueInviteTitle")}</h3>
-          <Button size="sm" variant="ghost" onClick={() => void onRefreshNodes()}><RefreshCw className="h-3.5 w-3.5" /><span>{t("common.refresh")}</span></Button>
+          <h3 className="text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("center.fleet.issueInviteTitle")}</h3>
+          {!hideInnerRefresh && (
+            <Button size="sm" variant="ghost" onClick={() => void onRefreshNodes()}><RefreshCw className="h-3.5 w-3.5" /><span>{t("common.refresh")}</span></Button>
+          )}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Input value={inviteForm.nodeId} onChange={(e) => setInviteForm((f) => ({ ...f, nodeId: e.target.value }))} placeholder={t("center.fleet.preboundNodePlaceholder")} className="h-8 max-w-xs bg-[var(--ai4j-surface-elevated)] font-mono text-[12px]" />
-          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("center.fleet.ttlMinutesLabel")}</span><Input type="number" min={1} max={1440} value={inviteForm.ttl} onChange={(e) => setInviteForm((f) => ({ ...f, ttl: e.target.value }))} className="h-8 w-20 bg-[var(--ai4j-surface-elevated)] font-mono tabular-nums text-[12px]" /></label>
-          <Button size="sm" variant="secondary" disabled={busyAction === "issue-invite"} onClick={() => void handleIssueInvite()}><KeyRound className="h-3.5 w-3.5" /><span>{busyAction === "issue-invite" ? t("center.fleet.issuingInvite") : t("center.fleet.issueInviteBtn")}</span></Button>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <div className="min-w-[200px] flex-1 space-y-1">
+            <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("center.fleet.preboundNodeLabel")}</label>
+            <Input value={inviteForm.nodeId} onChange={(e) => setInviteForm((f) => ({ ...f, nodeId: e.target.value }))} placeholder={t("center.fleet.preboundNodePlaceholder")} className="h-8 bg-[var(--ai4j-surface-elevated)] font-mono text-xs" />
+          </div>
+          <div className="w-28 space-y-1">
+            <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("center.fleet.ttlMinutesLabel")}</label>
+            <Input type="number" min={1} max={1440} value={inviteForm.ttl} onChange={(e) => setInviteForm((f) => ({ ...f, ttl: e.target.value }))} className="h-8 w-full bg-[var(--ai4j-surface-elevated)] font-mono tabular-nums text-xs" />
+          </div>
+          <Button size="sm" variant="primary" disabled={busyAction === "issue-invite"} onClick={() => void handleIssueInvite()}><KeyRound className="h-3.5 w-3.5" /><span>{busyAction === "issue-invite" ? t("center.fleet.issuingInvite") : t("center.fleet.issueInviteBtn")}</span></Button>
         </div>
         {secrets.map((sec) => (
           <AlertBanner key={sec.key} tone={sec.tone} className="mt-3 p-3">
@@ -119,49 +128,31 @@ export function CenterFleetTab({
       </div>
 
       {onEnrollNode && (
-        <div data-testid="center-fleet-enroll-card" className={`${CP_CARD_CLASS} p-4`}>
-          <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("centerW08.fleet.enrollTitle")}</h3>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-4">
-            <Input
-              data-testid="center-fleet-enroll-code"
-              value={enrollForm.inviteCode}
-              onChange={(e) => setEnrollForm((f) => ({ ...f, inviteCode: e.target.value }))}
-              placeholder={t("centerW08.fleet.inviteCodePlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-            <Input
-              data-testid="center-fleet-enroll-node-id"
-              value={enrollForm.nodeId}
-              onChange={(e) => setEnrollForm((f) => ({ ...f, nodeId: e.target.value }))}
-              placeholder={t("centerW08.fleet.enrollNodeIdPlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-            <Input
-              data-testid="center-fleet-enroll-display-name"
-              value={enrollForm.displayName}
-              onChange={(e) => setEnrollForm((f) => ({ ...f, displayName: e.target.value }))}
-              placeholder={t("centerW08.fleet.enrollDisplayNamePlaceholder")}
-              className="h-8 text-[12px]"
-            />
-            <div className="flex items-center gap-2">
-              <Input
-                data-testid="center-fleet-enroll-tags"
-                value={enrollForm.tags}
-                onChange={(e) => setEnrollForm((f) => ({ ...f, tags: e.target.value }))}
-                placeholder={t("centerW08.fleet.enrollTagsPlaceholder")}
-                className="h-8 flex-1 font-mono text-[12px]"
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="center-fleet-enroll-submit"
-                disabled={!enrollForm.inviteCode.trim() || busyAction === "enroll-node"}
-                onClick={() => void handleEnrollNode()}
-              >
-                <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{busyAction === "enroll-node" ? t("centerW08.fleet.enrolling") : t("centerW08.fleet.enrollBtn")}</span>
-              </Button>
+        <div data-testid="center-fleet-enroll-card" className={`${CP_CARD_CLASS} space-y-4 p-5`}>
+          <h3 className="text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("centerW08.fleet.enrollTitle")}</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.fleet.inviteCodePlaceholder")}</label>
+              <Input data-testid="center-fleet-enroll-code" value={enrollForm.inviteCode} onChange={(e) => setEnrollForm((f) => ({ ...f, inviteCode: e.target.value }))} placeholder="inv_..." className="h-8 font-mono text-xs" />
             </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.fleet.enrollNodeIdPlaceholder")}</label>
+              <Input data-testid="center-fleet-enroll-node-id" value={enrollForm.nodeId} onChange={(e) => setEnrollForm((f) => ({ ...f, nodeId: e.target.value }))} placeholder="edge-mac-01" className="h-8 font-mono text-xs" />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.fleet.enrollDisplayNamePlaceholder")}</label>
+              <Input data-testid="center-fleet-enroll-display-name" value={enrollForm.displayName} onChange={(e) => setEnrollForm((f) => ({ ...f, displayName: e.target.value }))} placeholder="MacBook Pro" className="h-8 text-xs" />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.fleet.enrollTagsPlaceholder")}</label>
+              <Input data-testid="center-fleet-enroll-tags" value={enrollForm.tags} onChange={(e) => setEnrollForm((f) => ({ ...f, tags: e.target.value }))} placeholder="java, gpu, macos" className="h-8 font-mono text-xs" />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button size="sm" variant="outline" data-testid="center-fleet-enroll-submit" disabled={!enrollForm.inviteCode.trim() || busyAction === "enroll-node"} onClick={() => void handleEnrollNode()}>
+              <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{busyAction === "enroll-node" ? t("centerW08.fleet.enrolling") : t("centerW08.fleet.enrollBtn")}</span>
+            </Button>
           </div>
         </div>
       )}
@@ -225,8 +216,9 @@ export function CenterFleetTab({
           </>
         )}
       >
-        <Input value={confirm?.reason ?? ""} onChange={(e) => setConfirm((c) => (c ? { ...c, reason: e.target.value } : c))} placeholder={t("center.fleet.reasonPlaceholder")} className="h-9 text-[12px]" />
+        <Input value={confirm?.reason ?? ""} onChange={(e) => setConfirm((c) => (c ? { ...c, reason: e.target.value } : c))} placeholder={t("center.fleet.reasonPlaceholder")} className="h-9 text-xs" />
       </CompactModal>
+      </div>
     </div>
   )
 }

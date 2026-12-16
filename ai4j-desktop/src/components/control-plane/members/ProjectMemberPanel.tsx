@@ -11,10 +11,12 @@ import {
 } from "@/api/centerTypes"
 import { CopyActionButton, useClipboardCopy } from "@/components/control-plane/centerPrimitives"
 import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
+import { getProjectRoleMeta } from "@/components/control-plane/hubRoleMeta"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import {
   type CenterScopedBodyCache,
   type ProjectScopeTuple,
@@ -247,9 +249,12 @@ export function ProjectMemberPanel({
     }
   }
 
+  const selectedInviteRoleMeta = getProjectRoleMeta(inviteRole, t)
+
   return (
-    <div data-testid="project-member-panel" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-[12px] text-[var(--ai4j-text-secondary)]">
+    <div data-testid="project-member-panel" className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-3 text-xs text-[var(--ai4j-text-secondary)]">
         <div className="flex items-center gap-2">
           <Users className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" aria-hidden="true" />
           <span>{t("centerW08.members.separationNotice")}</span>
@@ -268,7 +273,7 @@ export function ProjectMemberPanel({
             onKeyDown={(e) => {
               if (e.key === "Enter" && activeProject.trim()) void refreshMembers()
             }}
-            className="h-7 w-40 bg-[var(--ai4j-surface-elevated)] font-mono text-[12px]"
+            className="h-8 w-40 bg-[var(--ai4j-surface-elevated)] font-mono text-xs"
           />
           <Button size="sm" variant="ghost" data-testid="project-member-refresh" disabled={loading || !activeProject.trim()} onClick={() => void refreshMembers()}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
@@ -296,50 +301,37 @@ export function ProjectMemberPanel({
         <>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <section className={`${CP_CARD_CLASS} flex flex-col gap-3 p-4`}>
-              <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ai4j-text-primary)]">
                 <UserPlus className="h-4 w-4 text-[var(--ai4j-text-muted)]" aria-hidden="true" />
                 <span>{t("centerW08.members.inviteTitle")}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label={t("centerW08.members.roleLabel")}
-                  data-testid="project-member-invite-role"
-                  value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value as ProjectMemberRole)}
-                  className="h-8 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)]"
-                >
-                  {MEMBER_ROLES.map((r) => (
-                    <option key={r} value={r}>{t(`centerW08.members.roles.${r}`, { defaultValue: r })}</option>
-                  ))}
-                </select>
-                <Input
-                  type="number"
-                  min={1}
-                  max={10080}
-                  aria-label={t("centerW08.members.ttlLabel")}
-                  value={inviteTtl}
-                  onChange={(e) => setInviteTtl(e.target.value)}
-                  className="h-8 w-24 font-mono text-[12px] tabular-nums"
-                />
-                <Input
-                  value={targetPrincipal}
-                  onChange={(e) => setTargetPrincipal(e.target.value)}
-                  placeholder={t("centerW08.members.targetPrincipalPlaceholder")}
-                  className="h-8 min-w-[160px] flex-1 font-mono text-[12px]"
-                />
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.members.roleLabel")}</label>
+                  <select aria-label={t("centerW08.members.roleLabel")} data-testid="project-member-invite-role" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as ProjectMemberRole)} className="h-8 w-full rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 text-xs text-[var(--ai4j-text-primary)]">
+                    {MEMBER_ROLES.map((r) => (<option key={r} value={r}>{getProjectRoleMeta(r, t).label}</option>))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.members.ttlLabel")}</label>
+                  <Input type="number" min={1} max={10080} aria-label={t("centerW08.members.ttlLabel")} value={inviteTtl} onChange={(e) => setInviteTtl(e.target.value)} className="h-8 w-full font-mono text-xs tabular-nums" />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerW08.members.targetPrincipalPlaceholder")}</label>
+                  <Input value={targetPrincipal} onChange={(e) => setTargetPrincipal(e.target.value)} placeholder={t("centerW08.members.targetPrincipalPlaceholder")} className="h-8 w-full font-mono text-xs" />
+                </div>
               </div>
+              {selectedInviteRoleMeta.description && (
+                <p className="text-xs leading-relaxed text-[var(--ai4j-text-muted)]">
+                  {selectedInviteRoleMeta.label}：{selectedInviteRoleMeta.description}
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-[var(--ai4j-text-secondary)]">
-                  <input type="checkbox" checked={requiresApproval} onChange={(e) => setRequiresApproval(e.target.checked)} />
+                <div className="inline-flex items-center gap-2 text-xs text-[var(--ai4j-text-secondary)]">
+                  <Switch size="sm" checked={requiresApproval} onCheckedChange={setRequiresApproval} aria-label={t("centerW08.members.requiresApproval")} />
                   <span>{t("centerW08.members.requiresApproval")}</span>
-                </label>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  data-testid="project-member-create-invite"
-                  disabled={!activeProject.trim() || busyKey === "create-invite"}
-                  onClick={() => void handleCreateInvite()}
-                >
+                </div>
+                <Button size="sm" variant="primary" data-testid="project-member-create-invite" disabled={!activeProject.trim() || busyKey === "create-invite"} onClick={() => void handleCreateInvite()}>
                   <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{busyKey === "create-invite" ? t("centerW08.members.creatingInvite") : t("centerW08.members.createInviteBtn")}</span>
                 </Button>
@@ -496,12 +488,13 @@ export function ProjectMemberPanel({
                           aria-label={`${member.principalId} ${t("centerW08.members.roleLabel")}`}
                           data-testid={`project-member-role-${member.principalId}`}
                           value={member.role}
+                          title={getProjectRoleMeta(member.role, t).description}
                           disabled={status === "REVOKED" || busyKey === `role:${member.principalId}`}
                           onChange={(e) => void handleRoleChange(member.principalId, e.target.value as ProjectMemberRole)}
-                          className="h-7 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)]"
+                          className="h-7 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-xs text-[var(--ai4j-text-primary)]"
                         >
                           {MEMBER_ROLES.map((r) => (
-                            <option key={r} value={r}>{t(`centerW08.members.roles.${r}`, { defaultValue: r })}</option>
+                            <option key={r} value={r}>{getProjectRoleMeta(r, t).label}</option>
                           ))}
                         </select>
                         {status === "PENDING_APPROVAL" && (
@@ -545,37 +538,21 @@ export function ProjectMemberPanel({
         <DialogContent data-testid="project-member-revoke-dialog" className="max-w-md">
           <DialogHeader>
             <DialogTitle>{t("centerW08.members.revokeDialogTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("centerW08.members.revokeDialogDesc", { principal: revokeTarget?.principalId ?? "" })}
-            </DialogDescription>
+            <DialogDescription>{t("centerW08.members.revokeDialogDesc", { principal: revokeTarget?.principalId ?? "" })}</DialogDescription>
           </DialogHeader>
           <div className="mt-3">
-            <Input
-              data-testid="project-member-revoke-reason"
-              value={revokeReason}
-              onChange={(e) => setRevokeReason(e.target.value)}
-              placeholder={t("centerW08.members.revokeReasonPlaceholder")}
-              className="h-8 text-[12px]"
-            />
+            <Input data-testid="project-member-revoke-reason" value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} placeholder={t("centerW08.members.revokeReasonPlaceholder")} className="h-8 text-xs" />
           </div>
           <DialogFooter>
-            <Button size="sm" variant="outline" disabled={Boolean(busyKey)} onClick={() => setRevokeTarget(null)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              data-testid="project-member-revoke-confirm"
-              disabled={Boolean(busyKey)}
-              className="bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]"
-              onClick={() => void handleConfirmRevoke()}
-            >
+            <Button size="sm" variant="outline" disabled={Boolean(busyKey)} onClick={() => setRevokeTarget(null)}>{t("common.cancel")}</Button>
+            <Button size="sm" variant="destructive" data-testid="project-member-revoke-confirm" disabled={Boolean(busyKey)} className="bg-[var(--radix-red-solid)] text-white hover:bg-[var(--radix-red-solid-hover)]" onClick={() => void handleConfirmRevoke()}>
               {busyKey?.startsWith("revoke:") && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               <span>{busyKey?.startsWith("revoke:") ? t("centerW08.members.revoking") : t("centerW08.members.confirmRevokeBtn")}</span>
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   )
 }

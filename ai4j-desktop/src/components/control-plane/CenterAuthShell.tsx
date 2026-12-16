@@ -1,4 +1,4 @@
-import { Building2, ExternalLink, Globe, KeyRound, LogOut, Plus, RefreshCw, Server, Shield, Trash2, UserCheck } from "lucide-react"
+import { Building2, ChevronDown, ExternalLink, Globe, KeyRound, LogOut, Plus, RefreshCw, Server, Shield, Trash2, UserCheck } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH } from "@/api/centerClient"
@@ -55,10 +55,11 @@ export function CenterAuthShell({
   const [adding, setAdding] = useState(false)
   const [ssoCodeInput, setSsoCodeInput] = useState("")
   const [showManualCode, setShowManualCode] = useState(false)
+  const [showTenantInput, setShowTenantInput] = useState(false)
   const [draft, setDraft] = useState({ name: "", baseUrl: "", basePath: DEFAULT_CENTER_BASE_PATH, tenant: "" })
   const defaultMethod = useMemo(() => selectDefaultAuthMethod(methods, activeProfile.providerId), [methods, activeProfile.providerId])
   const [selectedProviderId, setSelectedProviderId] = useState<string>(defaultMethod?.providerId ?? "")
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>({ tenantId: activeProfile.tenantId || "" })
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({ tenantId: activeProfile.tenantId ?? "" })
 
   useEffect(() => {
     if (defaultMethod && !methods.some((m) => m.providerId === selectedProviderId)) setSelectedProviderId(defaultMethod.providerId)
@@ -69,6 +70,7 @@ export function CenterAuthShell({
 
   const activeMethod = useMemo(() => methods.find((m) => m.providerId === selectedProviderId) ?? defaultMethod, [methods, selectedProviderId, defaultMethod])
   const activeFields = useMemo(() => (activeMethod ? defaultLoginFields(activeMethod) : []), [activeMethod])
+  const hasTenantField = activeFields.some((f) => f.trim() === "tenantId")
 
   const handleSaveProfile = () => {
     const cleanUrl = draft.baseUrl.trim()
@@ -90,7 +92,9 @@ export function CenterAuthShell({
       if (KNOWN_FIELDS.has(field)) (payload as Record<string, unknown>)[field] = val
       else extra[field] = val
     }
-    if (!payload.tenantId && activeProfile.tenantId) payload.tenantId = activeProfile.tenantId
+    if (webHostedMode && hasTenantField && !payload.tenantId) {
+      payload.tenantId = (fieldValues.tenantId || activeProfile.tenantId || "default").trim() || "default"
+    }
     if (Object.keys(extra).length > 0) payload.attributes = extra
     void onLogin(payload)
   }
@@ -104,6 +108,7 @@ export function CenterAuthShell({
   const showMultiBar = !webHostedMode && (profiles.length > 1 || Boolean(onOpenBindDialog) || Object.keys(connectivityByCenter).length > 0)
   const webConn = connectivityByCenter[activeProfile.id] ?? "unknown"
   const webConnDot = webConn === "connected" ? "bg-[var(--radix-green-9)]" : webConn === "disconnected" ? "bg-[var(--radix-red-9)]" : "bg-[var(--radix-gray-8)]"
+  const primaryFields = webHostedMode ? activeFields.filter((f) => f.trim() !== "tenantId") : activeFields
 
   return (
     <div
@@ -112,7 +117,7 @@ export function CenterAuthShell({
         principal
           ? "space-y-2 rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2"
           : webHostedMode
-            ? `${CP_CARD_CLASS} mx-auto my-8 w-full max-w-md space-y-4 p-6 shadow-[var(--ai4j-shadow-md)]`
+            ? "mx-auto my-10 w-full max-w-[400px] space-y-5 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-7 shadow-[var(--ai4j-shadow-md)]"
             : `${CP_CARD_CLASS} space-y-2.5 p-4`
       }
     >
@@ -156,18 +161,20 @@ export function CenterAuthShell({
           </div>
         </div>
       ) : webHostedMode ? (
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
-          <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-[var(--ai4j-accent)]" />
-            <span className="text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("center.auth.signInTitle")}</span>
-            <span data-testid={`multi-center-pill-${activeProfile.id}`} data-connectivity={webConn} className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[11px] text-[var(--ai4j-text-muted)]">
-              <span className={`h-1.5 w-1.5 rounded-full ${webConnDot}`} />
-              <span>{discovery?.multiTenant ? t("center.multiTenantBadge") : t("center.singleTenantBadge")}</span>
+        <div className="space-y-2 text-center">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] shadow-2xs">
+            <img src="/logo.svg" alt="AI4J" className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-base font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{t("webHub.brandTitle")}</h1>
+            <p className="text-xs text-[var(--ai4j-text-muted)]">{t("center.hubConsole.signInSubtitle")}</p>
+          </div>
+          <div className="flex items-center justify-center gap-2 pt-0.5">
+            <span data-testid={`multi-center-pill-${activeProfile.id}`} data-connectivity={webConn} className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ai4j-surface-1)] px-2.5 py-0.5 text-[11px] text-[var(--ai4j-text-muted)]">
+              <span className={`h-1.5 w-1.5 rounded-full ${webConn === "disconnected" ? "bg-[var(--radix-red-9)]" : discovery ? "bg-[var(--radix-green-9)]" : webConnDot}`} />
+              <span>{webConn === "disconnected" ? t("center.hubConsole.offlineBadge") : t("center.hubConsole.onlineBadge")}</span>
             </span>
           </div>
-          <Button size="icon-sm" variant="ghost" title={t("center.profile.discoverMethods")} aria-label={t("center.profile.discoverMethods")} onClick={() => void onDiscover()} disabled={discovering}>
-            <RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} />
-          </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
@@ -205,36 +212,53 @@ export function CenterAuthShell({
               <span className="inline-flex items-center gap-1 text-xs text-[var(--ai4j-text-muted)]"><Shield className="h-3 w-3 text-[var(--ai4j-text-muted)]" /><span>{t("center.zeroCredentialNotice")}</span></span>
             </div>
           )}
-          {webHostedMode && bootstrapStatus?.rootActive && (
-            <AlertBanner tone="amber" className="text-xs">
-              {t("center.hubConsole.rootActiveBadge")}
-            </AlertBanner>
-          )}
-          {discovering ? <div className="text-[12px] text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("center.auth.providerLabel")}>
-                {methods.map((method) => {
-                  const sel = activeMethod?.providerId === method.providerId
-                  return (
-                    <button key={method.providerId} type="button" role="tab" aria-selected={sel} data-testid={`center-auth-provider-${method.providerId}`} onClick={() => setSelectedProviderId(method.providerId)} className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer ${sel ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-semibold text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]"}`}>
-                      <span>{method.displayName}</span><Badge variant="outline">{method.authMode}</Badge>
-                    </button>
-                  )
-                })}
-              </div>
+          {discovering ? <div className="py-4 text-center text-xs text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
+            <div className="space-y-4">
+              {(!webHostedMode || methods.length > 1) && (
+                <div className={webHostedMode ? "grid grid-cols-2 gap-1 rounded-xl bg-[var(--ai4j-surface-1)] p-1" : "flex flex-wrap gap-1.5"} role="tablist" aria-label={t("center.auth.providerLabel")}>
+                  {methods.map((method) => {
+                    const sel = activeMethod?.providerId === method.providerId
+                    return (
+                      <button
+                        key={method.providerId}
+                        type="button"
+                        role="tab"
+                        aria-selected={sel}
+                        data-testid={`center-auth-provider-${method.providerId}`}
+                        onClick={() => setSelectedProviderId(method.providerId)}
+                        className={
+                          webHostedMode
+                            ? `inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs transition-colors cursor-pointer ${sel ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]"}`
+                            : `inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors cursor-pointer ${sel ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-semibold text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)]"}`
+                        }
+                      >
+                        <span className="truncate">{method.displayName}</span>
+                        {!webHostedMode && <Badge variant="outline">{method.authMode}</Badge>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
               {activeMethod && (
-                <div className="space-y-2.5 rounded-xl bg-[var(--ai4j-surface-1)] p-3">
-                  {activeMethod.authMode === "LOCAL_SINGLE_OWNER" && <p className="text-[12px] text-[var(--ai4j-text-secondary)]">{t("center.auth.localAutoHint")}</p>}
-                  {activeMethod.authMode === "NODE_TOKEN" && <p className="text-[12px] text-amber-700 dark:text-amber-300">{t("center.auth.nodeTokenHint")}</p>}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    handleSubmitLogin()
+                  }}
+                  className={webHostedMode ? "space-y-3.5" : "space-y-2.5 rounded-xl bg-[var(--ai4j-surface-1)] p-3"}
+                >
+                  {activeMethod.authMode === "LOCAL_SINGLE_OWNER" && <p className="text-xs text-[var(--ai4j-text-secondary)]">{t("center.auth.localAutoHint")}</p>}
+                  {activeMethod.authMode === "NODE_TOKEN" && <p className="text-xs text-amber-700 dark:text-amber-300">{t("center.auth.nodeTokenHint")}</p>}
                   {activeMethod.interactiveLoginUrl && (
                     <div className="space-y-2">
-                      <AlertBanner tone="blue" className="flex flex-wrap items-center justify-between gap-2 rounded-lg">
-                        <div>
-                          <div className="font-medium">{activeMethod.issuer ? `Issuer: ${activeMethod.issuer}` : activeMethod.displayName}</div>
+                      <AlertBanner tone="blue" className="flex flex-wrap items-center justify-between gap-2 rounded-xl">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium">{activeMethod.displayName}</div>
                           <div className="text-xs opacity-80">{t("center.auth.ssoExchangeHint")}</div>
                         </div>
                         {onBrowserSso ? (
                           <Button
+                            type="button"
                             size="sm"
                             variant="primary"
                             data-testid={`center-auth-sso-launch-${activeMethod.providerId}`}
@@ -245,7 +269,7 @@ export function CenterAuthShell({
                             <ExternalLink className="h-3.5 w-3.5" />
                           </Button>
                         ) : (
-                          <a href={activeMethod.interactiveLoginUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"><span>{t("center.auth.openSsoUrl")}</span><ExternalLink className="h-3.5 w-3.5" /></a>
+                          <a href={activeMethod.interactiveLoginUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-[var(--ai4j-accent)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"><span>{t("center.auth.openSsoUrl")}</span><ExternalLink className="h-3.5 w-3.5" /></a>
                         )}
                       </AlertBanner>
                       {onExchangeSsoCode && (
@@ -268,6 +292,7 @@ export function CenterAuthShell({
                                 className="h-8 font-mono text-xs"
                               />
                               <Button
+                                type="button"
                                 size="sm"
                                 variant="outline"
                                 data-testid="center-auth-sso-code-submit"
@@ -288,21 +313,81 @@ export function CenterAuthShell({
                       )}
                     </div>
                   )}
-                  {activeFields.length > 0 && (
-                    <div className={webHostedMode ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-1 gap-2 sm:grid-cols-3"}>
-                      {activeFields.map((field) => {
-                        const label = KNOWN_FIELDS.has(field.trim()) ? t(`center.auth.fields.${field.trim()}`) : field
+                  {primaryFields.length > 0 && (
+                    <div className={webHostedMode ? "space-y-3" : "grid grid-cols-1 gap-2 sm:grid-cols-3"}>
+                      {primaryFields.map((field) => {
+                        const cleanField = field.trim()
+                        const label = KNOWN_FIELDS.has(cleanField) ? t(`center.auth.fields.${cleanField}`) : field
+                        const placeholder = webHostedMode
+                          ? cleanField === "username"
+                            ? "root / alice"
+                            : /password|secret/i.test(cleanField)
+                              ? "••••••••"
+                              : ""
+                          : label
                         return (
-                          <label key={field} className="flex flex-col gap-1 text-[12px] text-[var(--ai4j-text-secondary)]">
+                          <label key={field} className="flex flex-col gap-1.5 text-xs font-medium text-[var(--ai4j-text-secondary)]">
                             <span>{label}</span>
-                            <Input name={field} data-testid={`center-auth-field-${field}`} type={/password|secret|token/i.test(field) ? "password" : "text"} value={fieldValues[field] ?? ""} onChange={(e) => setFieldValues((prev) => ({ ...prev, [field]: e.target.value }))} placeholder={label} className="h-8 font-mono text-[12px]" />
+                            <Input
+                              name={field}
+                              data-testid={`center-auth-field-${field}`}
+                              type={/password|secret|token/i.test(field) ? "password" : "text"}
+                              autoComplete={field === "password" ? "current-password" : field === "username" ? "username" : "off"}
+                              value={fieldValues[field] ?? ""}
+                              onChange={(e) => setFieldValues((prev) => ({ ...prev, [field]: e.target.value }))}
+                              placeholder={placeholder}
+                              className={webHostedMode ? "h-9 bg-[var(--ai4j-surface-0)] text-sm" : "h-8 font-mono text-xs"}
+                            />
                           </label>
                         )
                       })}
                     </div>
                   )}
-                  {activeMethod.loginSupported && <div className="flex justify-end pt-1"><Button size="sm" variant="primary" data-testid="center-auth-submit" disabled={signingIn} onClick={handleSubmitLogin}>{signingIn ? t("center.auth.signingIn") : t("center.auth.signInAction")}</Button></div>}
-                </div>
+                  {activeMethod.loginSupported && (
+                    <div className={webHostedMode ? "pt-1" : "flex justify-end pt-1"}>
+                      <Button
+                        type="submit"
+                        size={webHostedMode ? "default" : "sm"}
+                        variant="primary"
+                        className={webHostedMode ? "h-9 w-full" : undefined}
+                        data-testid="center-auth-submit"
+                        disabled={signingIn}
+                        onClick={(e) => {
+                          e.preventDefault()
+                          handleSubmitLogin()
+                        }}
+                      >
+                        {signingIn ? t("center.auth.signingIn") : t("center.auth.signInAction")}
+                      </Button>
+                    </div>
+                  )}
+                  {webHostedMode && hasTenantField && (
+                    <div className="border-t border-[var(--ai4j-border-subtle)] pt-3">
+                      <button
+                        type="button"
+                        data-testid="center-auth-toggle-tenant"
+                        onClick={() => setShowTenantInput((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                      >
+                        <span>{t("center.hubConsole.advancedTenantToggle")}</span>
+                        <ChevronDown className={`h-3 w-3 transition-transform ${showTenantInput ? "rotate-180" : ""}`} />
+                      </button>
+                      {showTenantInput && (
+                        <label className="mt-2 flex flex-col gap-1 text-xs text-[var(--ai4j-text-secondary)]">
+                          <span>{t("center.auth.fields.tenantId")}</span>
+                          <Input
+                            name="tenantId"
+                            data-testid="center-auth-field-tenantId"
+                            value={fieldValues.tenantId ?? "default"}
+                            onChange={(e) => setFieldValues((prev) => ({ ...prev, tenantId: e.target.value }))}
+                            placeholder="default"
+                            className="h-8 bg-[var(--ai4j-surface-0)] font-mono text-xs"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+                </form>
               )}
             </div>
           )}

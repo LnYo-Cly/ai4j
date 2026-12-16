@@ -10,8 +10,10 @@ import {
   type CenterLoginPayload, type CenterProfile, type HubBootstrapStatus,
   type HubCreateProjectPayload, type ProjectBindingSpec, type PublicHarnessBoardResponse,
 } from "@/api/centerTypes"
+import { HubConsoleHeaderBar } from "@/components/control-plane/HubConsoleHeaderBar"
+import { HubOnboardingEmptyState } from "@/components/control-plane/HubOnboardingEmptyState"
 import { HubOrgAdminPanel } from "@/components/control-plane/HubOrgAdminPanel"
-import { HubProjectSidebar, type HubOrgSection } from "@/components/control-plane/HubProjectSidebar"
+import { HubProjectSidebar, type HubClusterSection, type HubOrgSection } from "@/components/control-plane/HubProjectSidebar"
 import { consumeSsoCodeFromUrl, runBrowserSsoFlow } from "@/lib/centerBrowserSso"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
@@ -73,6 +75,8 @@ export function CenterOpsPanel({
   const [authorizedProjects, setAuthorizedProjects] = useState<ProjectBindingSpec[]>([])
   const [bootstrapStatus, setBootstrapStatus] = useState<HubBootstrapStatus | null>(null)
   const [activeOrgSection, setActiveOrgSection] = useState<HubOrgSection | null>(null)
+  const [createProjectOpen, setCreateProjectOpen] = useState(false)
+  const [orgRefreshTick, setOrgRefreshTick] = useState(0)
   const bodyCacheRef = useRef(new CenterScopedBodyCache())
   const connectivityRef = useRef<Record<string, CenterConnectivityStatus>>({ ...(initialConnectivityByCenter ?? {}) })
   const boundCenterIdByProfileRef = useRef<Record<string, string>>({})
@@ -390,16 +394,22 @@ export function CenterOpsPanel({
   const isTenantAdmin = Boolean(state.principal?.roles?.includes("TENANT_ADMIN"))
   const showingPublicBoard = Boolean(!state.principal && ui.publicBoard?.enabled && !ui.showAuthShell)
   const activeAccessRevoked = accessRevokedByScope[activeScopeKey] ?? null
+  const activeClusterSection: HubClusterSection | null =
+    ui.subTab === "fleet" || ui.subTab === "dispatch" || ui.subTab === "peers" ? ui.subTab : null
+  const showHubOnboarding = Boolean(
+    webHostedMode && !activeOrgSection && ui.subTab === "ledger" && authorizedProjects.length === 0 &&
+    scoped.tasks.length === 0 && !ui.loadingPage && !activeAccessRevoked && !isCenterDisconnected,
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {!showingPublicBoard && !(webHostedMode && !state.principal) && (
+      {!showingPublicBoard && !webHostedMode && (
         <div className="shrink-0 space-y-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 py-2.5 sm:px-5 sm:py-3">
           {!state.principal && ui.publicBoard?.enabled && <div className="flex justify-end"><Button size="sm" variant="ghost" data-testid="center-back-to-public-board" onClick={() => patchUi({ showAuthShell: false })}><ArrowLeft className="h-3.5 w-3.5" /><span>{t("publicBoard.backToBoard")}</span></Button></div>}
           <CenterAuthShell
             profiles={profState.profiles} activeProfile={activeProfile} discovery={state.authDiscovery} discovering={ui.discovering} signingIn={ui.signingIn} principal={state.principal} departments={state.departments}
-            connectivityByCenter={connectivityByCenter} webHostedMode={webHostedMode} bootstrapStatus={bootstrapStatus}
-            onOpenBindDialog={webHostedMode ? undefined : () => setBindDialogOpen(true)}
+            connectivityByCenter={connectivityByCenter} webHostedMode={false} bootstrapStatus={bootstrapStatus}
+            onOpenBindDialog={() => setBindDialogOpen(true)}
             onSelectProfile={(id) => persistProfiles(profState.profiles, id)} onSaveProfile={saveProfile}
             onRemoveProfile={(id) => {
               const rem = profState.profiles.filter((p) => p.id !== id)
@@ -409,7 +419,7 @@ export function CenterOpsPanel({
             onBrowserSso={handleBrowserSso} onExchangeSsoCode={handleExchangeSsoCode}
           />
           <CenterConflictBanners conflicts={state.conflicts} onRefresh={() => void loadInitialPages()} onDismiss={(id) => setState((p) => dismissCenterConflict(p, id))} />
-          {state.principal && !activeOrgSection && (
+          {state.principal && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div data-testid="center-subtabs" className="max-w-full overflow-x-auto [scrollbar-width:none]">
                 <SegmentedControl<"ledger" | "members" | "fleet" | "dispatch" | "peers"> value={ui.subTab} onValueChange={(subTab) => patchUi({ subTab })} testIdPrefix="center-subtab" options={[
@@ -434,9 +444,9 @@ export function CenterOpsPanel({
       {showingPublicBoard && ui.publicBoard ? (
         <PublicHarnessBoardView board={ui.publicBoard} refreshing={ui.loadingPublicBoard} onRefresh={refreshPublicBoard} onOpenSignIn={() => patchUi({ showAuthShell: true })} />
       ) : !state.principal ? (
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <div className={`min-h-0 flex-1 overflow-y-auto ${webHostedMode ? "flex items-center justify-center p-6" : "space-y-4 p-5"}`}>
           {webHostedMode ? (
-            <div className="mx-auto max-w-md space-y-3">
+            <div className="w-full max-w-[400px] space-y-3">
               {ui.publicBoard?.enabled && (
                 <div className="flex justify-start">
                   <Button size="sm" variant="ghost" data-testid="center-back-to-public-board" onClick={() => patchUi({ showAuthShell: false })}>
@@ -446,7 +456,7 @@ export function CenterOpsPanel({
               )}
               <CenterAuthShell
                 profiles={profState.profiles} activeProfile={activeProfile} discovery={state.authDiscovery} discovering={ui.discovering} signingIn={ui.signingIn} principal={null}
-                webHostedMode bootstrapStatus={bootstrapStatus}
+                connectivityByCenter={connectivityByCenter} webHostedMode bootstrapStatus={bootstrapStatus}
                 onSelectProfile={(id) => persistProfiles(profState.profiles, id)} onSaveProfile={saveProfile}
                 onDiscover={discoverAuth} onLogin={handleLogin} onLogout={handleLogout}
                 onBrowserSso={handleBrowserSso} onExchangeSsoCode={handleExchangeSsoCode}
@@ -461,46 +471,65 @@ export function CenterOpsPanel({
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {webHostedMode && (
             <HubProjectSidebar
-              projects={authorizedProjects}
-              activeScope={currentScopeFilter}
-              isTenantAdmin={isTenantAdmin}
-              bootstrapStatus={bootstrapStatus}
-              activeOrgSection={activeOrgSection}
-              creatingProject={ui.busyAction === "create-project"}
+              projects={authorizedProjects} activeScope={currentScopeFilter} isTenantAdmin={isTenantAdmin}
+              bootstrapStatus={bootstrapStatus} activeOrgSection={activeOrgSection} activeClusterSection={activeClusterSection}
+              nodeCount={state.nodes.length} creatingProject={ui.busyAction === "create-project"}
+              createDialogOpen={createProjectOpen} onCreateDialogOpenChange={setCreateProjectOpen}
               onSelectProject={(pid) => {
                 setActiveOrgSection(null)
+                if (activeClusterSection) patchUi({ subTab: "ledger" })
                 setCurrentScopeFilter(pid)
                 void loadInitialPages({ scope: pid })
               }}
+              onSelectClusterSection={(sec) => { setActiveOrgSection(null); patchUi({ subTab: sec }) }}
               onSelectOrgSection={(sec) => setActiveOrgSection(sec)}
               onCreateProject={handleRegisterProject}
             />
           )}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {webHostedMode && (
+              <>
+                <HubConsoleHeaderBar
+                  activeProfile={activeProfile} principal={state.principal} activeOrgSection={activeOrgSection}
+                  subTab={ui.subTab} activeScope={currentScopeFilter} showOnboarding={showHubOnboarding}
+                  taskCount={scoped.tasks.length} sseStatus={effectiveSseStatus} lastEventSeq={state.lastEventSeq}
+                  connectivity={activeConnectivity} loadingPage={ui.loadingPage}
+                  onSelectSubTab={(subTab) => { setActiveOrgSection(null); patchUi({ subTab }) }}
+                  onRefresh={() => {
+                    if (activeOrgSection) setOrgRefreshTick((n) => n + 1)
+                    else void loadInitialPages()
+                  }}
+                  onLogout={() => void handleLogout()} onToast={onToast}
+                />
+                {state.conflicts.length > 0 && (
+                  <div className="shrink-0 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-4 py-2">
+                    <CenterConflictBanners conflicts={state.conflicts} onRefresh={() => void loadInitialPages()} onDismiss={(id) => setState((p) => dismissCenterConflict(p, id))} />
+                  </div>
+                )}
+              </>
+            )}
           {webHostedMode && activeOrgSection ? (
             <HubOrgAdminPanel
-              client={client}
-              section={activeOrgSection}
-              currentPrincipalId={state.principal.principalId}
-              bootstrapStatus={bootstrapStatus}
+              client={client} section={activeOrgSection} currentPrincipalId={state.principal.principalId}
+              bootstrapStatus={bootstrapStatus} hideHeader refreshTick={orgRefreshTick}
               onBootstrapStatusChange={setBootstrapStatus}
-              onRefreshAuth={discoverAuth}
-              onRootDeletedSelf={handleLogout}
-              onToast={onToast}
+              onRefreshAuth={discoverAuth} onRootDeletedSelf={handleLogout} onToast={onToast}
+            />
+          ) : showHubOnboarding ? (
+            <HubOnboardingEmptyState
+              hubOrigin={activeProfile.baseUrl?.trim() || (typeof window !== "undefined" ? window.location.origin : "")}
+              isTenantAdmin={isTenantAdmin} bootstrapStatus={bootstrapStatus} projectCount={authorizedProjects.length}
+              onOpenAccounts={() => setActiveOrgSection("accounts")} onOpenCreateProject={() => setCreateProjectOpen(true)} onToast={onToast}
             />
           ) : ui.subTab === "members" ? (
         <ProjectMemberPanel
-          key={activeProfile.id}
-          client={client}
-          projectId={currentScopeFilter}
-          activeScope={activeScopeTuple}
-          bodyCache={bodyCacheRef.current}
-          onProjectIdChange={setCurrentScopeFilter}
-          onAccessRevoked={clearRevokedScopeState}
-          onToast={onToast}
+          key={activeProfile.id} client={client} projectId={currentScopeFilter} activeScope={activeScopeTuple}
+          bodyCache={bodyCacheRef.current} onProjectIdChange={setCurrentScopeFilter}
+          onAccessRevoked={clearRevokedScopeState} onToast={onToast}
         />
       ) : ui.subTab === "fleet" ? (
         <CenterFleetTab
-          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
+          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} hideInnerRefresh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
           onRefreshNodes={() => runVoid("refresh-nodes", null, () => client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))), undefined, false)}
           onIssueInvite={(opts) => runAction("issue-invite", opts.preboundNodeId ?? null, () => client.issueNodeInvite(opts), (r) => t("center.fleet.inviteIssuedToast", { nodeId: r.nodeId }), true)}
           onEnrollNode={(payload) => runAction("enroll-node", payload.nodeId ?? null, () => client.enrollNode(payload), (node) => t("centerW08.fleet.enrolledToast", { nodeId: node.nodeId, status: node.status }), true)}
@@ -509,22 +538,19 @@ export function CenterOpsPanel({
           onRevokeNode={(nodeId, reason) => runVoid(`revoke:${nodeId}`, nodeId, () => client.revokeNode(nodeId, reason), t("center.fleet.revokedToast", { nodeId }))}
         />
       ) : ui.subTab === "dispatch" ? (
-        <CenterDispatchTab m2Client={m2Client} tasks={scoped.tasks} executions={scoped.execs} recentEvents={state.recentEvents} onRefreshCenter={loadInitialPages} onError={handleCenterError} onToast={onToast} />
+        <CenterDispatchTab m2Client={m2Client} tasks={scoped.tasks} executions={scoped.execs} recentEvents={state.recentEvents} hideInnerRefresh={webHostedMode} onRefreshCenter={loadInitialPages} onError={handleCenterError} onToast={onToast} />
       ) : ui.subTab === "peers" ? (
         <CenterPeerInboxTab m2Client={m2Client} defaultActorId={state.principal.principalId} recentEvents={state.recentEvents} onError={handleCenterError} onToast={onToast} />
       ) : (
         <CenterLedgerPane
           key={activeProfile.id}
           blockerTree={blockerTree} loadedTaskCount={scoped.tasks.length} loadedPages={state.tasks.loadedPages} hasMoreTasks={state.tasks.hasMore} loadingPage={ui.loadingPage}
-          projectKey={boundScope || undefined} scopeFilter={currentScopeFilter} statusFilter={ui.statusFilter}
+          projectKey={boundScope || undefined} scopeFilter={currentScopeFilter} statusFilter={ui.statusFilter} hideScopeInput={webHostedMode}
           activeScopeTuple={activeScopeTuple} centerConnectivity={activeConnectivity} accessRevoked={activeAccessRevoked}
           onRetryConnect={() => void loadInitialPages()}
           selectedTask={selectedTask} selectedTaskExecs={selectedTaskExecs} agenda={scoped.agenda} busyAction={ui.busyAction}
           onScopeChange={setCurrentScopeFilter} onApplyFilters={() => void loadInitialPages()} onSelectTask={setCurrentSelectedTaskId}
-          onStatusChange={(statusFilter) => {
-            patchUi({ statusFilter })
-            void loadInitialPages({ status: statusFilter })
-          }}
+          onStatusChange={(statusFilter) => { patchUi({ statusFilter }); void loadInitialPages({ status: statusFilter }) }}
           onLoadMoreTasks={() => !ui.loadingPage && state.tasks.hasMore && state.tasks.nextCursor && void withFlag("loadingPage", () => client.listTasks({ scope: activeScope || undefined, status: ui.statusFilter.trim() || undefined, cursor: state.tasks.nextCursor, limit: 100 }).then((next) => setState((p) => ({ ...p, tasks: mergeCursorPage(p.tasks, next, (i) => i.taskId, true) }))))}
           onSendSteer={async (instructions) => {
             const execId = selectedTaskExecs[0]?.executionId || selectedTask?.lastExecutionId
@@ -536,24 +562,18 @@ export function CenterOpsPanel({
           onAddDependsOn={(fromId, toId) => runVoid(`dep:${fromId}:${toId}`, fromId, () => client.createRelation({ type: "DEPENDS_ON", fromId, toId, scopeKey: currentScopeFilter || undefined }), t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))}
         />
       )}
+          </div>
         </div>
       )}
       <ProjectBindingDialog
-        open={bindDialogOpen}
-        onOpenChange={setBindDialogOpen}
-        centerId={activeProfile.id}
-        centerName={activeProfile.name}
-        centerUrl={activeProfile.baseUrl}
-        tenantId={state.activeTenantId || activeProfile.tenantId || "default"}
-        defaultProjectId={activeScope}
-        defaultWorkspacePath={workspacePath || ""}
+        open={bindDialogOpen} onOpenChange={setBindDialogOpen} centerId={activeProfile.id} centerName={activeProfile.name}
+        centerUrl={activeProfile.baseUrl} tenantId={state.activeTenantId || activeProfile.tenantId || "default"}
+        defaultProjectId={activeScope} defaultWorkspacePath={workspacePath || ""}
         onListAuthorizedProjects={() => client.listAuthorizedProjects().then((res) => res.projects)}
         onFetchBindingSpec={(pid) => client.getProjectBindingSpec(pid)}
         onBindProject={handleDefaultBindProject}
         onBound={(entry, res) => {
-          if (entry?.centerId) {
-            boundCenterIdByProfileRef.current[activeProfile.id] = entry.centerId
-          }
+          if (entry?.centerId) boundCenterIdByProfileRef.current[activeProfile.id] = entry.centerId
           emitCenterBindingsUpdated()
           onProjectBound?.(entry, res)
         }}

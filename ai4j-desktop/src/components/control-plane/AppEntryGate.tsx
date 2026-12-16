@@ -70,6 +70,7 @@ export function AppEntryGate() {
         <LazyWebHostedHubShell
           initialAuthDiscovery={probe.authDiscovery}
           initialPublicBoard={probe.publicBoard}
+          showHeaderWorkbenchButton={false}
           onSwitchToWorkbench={(node) => {
             setSelectedHubNode(node ?? null)
             setForceWorkbench(true)

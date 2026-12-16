@@ -17,6 +17,7 @@ export interface CenterDispatchTabProps {
   tasks: CenterTaskRecord[]
   executions: CenterExecutionRecord[]
   recentEvents?: CenterSseEventFrame[]
+  hideInnerRefresh?: boolean
   onRefreshCenter: () => Promise<void> | void
   onError: (err: unknown, entityId?: string | null) => void
   onToast: (msg: string) => void
@@ -24,12 +25,12 @@ export interface CenterDispatchTabProps {
 
 const parseCsvTags = (raw: string) => raw.split(",").map((s) => s.trim()).filter(Boolean)
 const EXTRA_INPUTS = [
-  ["tags", "dispatch-tags-input", "centerDispatch.form.tagsPlaceholder"],
-  ["nodeId", "dispatch-target-node-input", "centerDispatch.form.targetNodePlaceholder"],
-  ["model", "dispatch-model-input", "centerDispatch.form.modelPlaceholder"],
+  ["tags", "dispatch-tags-input", "centerDispatch.form.tagsLabel", "centerDispatch.form.tagsPlaceholder"],
+  ["nodeId", "dispatch-target-node-input", "centerDispatch.form.targetNodeLabel", "centerDispatch.form.targetNodePlaceholder"],
+  ["model", "dispatch-model-input", "centerDispatch.form.modelLabel", "centerDispatch.form.modelPlaceholder"],
 ] as const
 
-export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = [], onRefreshCenter, onError, onToast }: CenterDispatchTabProps) {
+export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = [], hideInnerRefresh = false, onRefreshCenter, onError, onToast }: CenterDispatchTabProps) {
   const { t } = useTranslation()
   const [pkgs, setPkgs] = useState({
     agents: [] as AgentBlueprintRecord[], squads: [] as SquadPackageRecord[], loading: false, modalOpen: false,
@@ -106,23 +107,26 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
   )
 
   return (
-    <div data-testid="center-dispatch-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
-      <div className={`${CP_CARD_CLASS} p-4`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{t("centerDispatch.packagesTitle")}</h3>
-            <p className="text-[12px] text-zinc-500 dark:text-zinc-400">{t("centerDispatch.subtitle")}</p>
+    <div data-testid="center-dispatch-tab" className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="mx-auto w-full max-w-5xl space-y-5">
+      <div className={`${CP_CARD_CLASS} p-5`}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("centerDispatch.packagesTitle")}</h3>
+            <p className="mt-0.5 text-xs text-[var(--ai4j-text-muted)]">{t("centerDispatch.subtitle")}</p>
           </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" disabled={pkgs.loading} onClick={() => void loadPackages()}><RefreshCw className={`h-3.5 w-3.5 ${pkgs.loading ? "animate-spin" : ""}`} /><span>{t("common.refresh")}</span></Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {!hideInnerRefresh && (
+              <Button size="sm" variant="ghost" disabled={pkgs.loading} onClick={() => void loadPackages()}><RefreshCw className={`h-3.5 w-3.5 ${pkgs.loading ? "animate-spin" : ""}`} /><span>{t("common.refresh")}</span></Button>
+            )}
             <Button size="sm" variant="primary" data-testid="dispatch-open-package-modal" onClick={() => setPkgs((p) => ({ ...p, modalOpen: true }))}><Package className="h-3.5 w-3.5" /><span>{t("centerDispatch.openPackageModal")}</span></Button>
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {renderPkgCol("dispatch-agent-list", <Bot className="h-3.5 w-3.5 text-blue-500" />, t("centerDispatch.agentPackages", { count: pkgs.agents.length }), t("centerDispatch.noAgentPackages"),
+        <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+          {renderPkgCol("dispatch-agent-list", <Bot className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, t("centerDispatch.agentPackages", { count: pkgs.agents.length }), t("centerDispatch.noAgentPackages"),
             pkgs.agents.map((pkg) => ({ key: pkg.blueprintId || pkg.name, testId: `dispatch-package-agent-${pkg.name}`, name: pkg.name, sub: pkg.model, version: pkg.version, extra: Boolean(pkg.metadata?.reviewEligible) && <Badge variant="emerald">{t("centerDispatch.reviewEligibleBadge")}</Badge>, onClick: () => void handleInspect("agent", pkg.name) })))}
-          {renderPkgCol("dispatch-squad-list", <Users className="h-3.5 w-3.5 text-violet-500" />, t("centerDispatch.squadPackages", { count: pkgs.squads.length }), t("centerDispatch.noSquadPackages"),
+          {renderPkgCol("dispatch-squad-list", <Users className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, t("centerDispatch.squadPackages", { count: pkgs.squads.length }), t("centerDispatch.noSquadPackages"),
             pkgs.squads.map((pkg) => ({ key: pkg.squadPackageId || pkg.name, testId: `dispatch-package-squad-${pkg.name}`, name: pkg.name, sub: pkg.leaderAgentId ? t("centerDispatch.leaderLabel", { id: pkg.leaderAgentId }) : undefined, version: pkg.version, extra: <Badge variant="sky">{t("centerDispatch.membersCount", { count: pkg.memberAgentIds?.length ?? 0 })}</Badge>, onClick: () => void handleInspect("squad", pkg.name) })))}
         </div>
         {pkgs.inspected && (
@@ -132,16 +136,30 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
         )}
       </div>
 
-      <div className={`${CP_CARD_CLASS} p-4`}>
-        <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{t("centerDispatch.form.title")}</h3>
-        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-3">
-          <Input data-testid="dispatch-task-input" value={form.taskId} onChange={(e) => setForm((f) => ({ ...f, taskId: e.target.value }))} placeholder={tasks[0]?.taskId || t("centerDispatch.form.taskPlaceholder")} className="h-8 font-mono text-[12px]" />
-          <SelectBox testId="dispatch-agent-select" value={form.agentId} onChange={(agentId) => setForm((f) => ({ ...f, agentId }))} options={[{ value: "", label: `${t("centerDispatch.form.agentLabel")}: ${t("centerDispatch.form.noneOption")}` }, ...pkgs.agents.map((p) => ({ value: p.name, label: `${p.name} (v${p.version})` }))]} />
-          <SelectBox testId="dispatch-squad-select" value={form.squadId} onChange={(squadId) => setForm((f) => ({ ...f, squadId }))} options={[{ value: "", label: `${t("centerDispatch.form.squadLabel")}: ${t("centerDispatch.form.noneOption")}` }, ...pkgs.squads.map((p) => ({ value: p.name, label: `${p.name} (v${p.version})` }))]} />
-          {EXTRA_INPUTS.map(([key, testId, ph]) => <Input key={key} data-testid={testId} value={form[key]} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))} placeholder={t(ph)} className="h-8 font-mono text-[12px]" />)}
+      <div className={`${CP_CARD_CLASS} space-y-4 p-5`}>
+        <h3 className="text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("centerDispatch.form.title")}</h3>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerDispatch.form.taskLabel")}</label>
+            <Input data-testid="dispatch-task-input" value={form.taskId} onChange={(e) => setForm((f) => ({ ...f, taskId: e.target.value }))} placeholder={tasks[0]?.taskId || t("centerDispatch.form.taskPlaceholder")} className="h-8 font-mono text-xs" />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerDispatch.form.agentLabel")}</label>
+            <SelectBox testId="dispatch-agent-select" value={form.agentId} onChange={(agentId) => setForm((f) => ({ ...f, agentId }))} className="h-8 w-full text-xs" options={[{ value: "", label: t("centerDispatch.form.noneOption") }, ...pkgs.agents.map((p) => ({ value: p.name, label: `${p.name} (v${p.version})` }))]} />
+          </div>
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerDispatch.form.squadLabel")}</label>
+            <SelectBox testId="dispatch-squad-select" value={form.squadId} onChange={(squadId) => setForm((f) => ({ ...f, squadId }))} className="h-8 w-full text-xs" options={[{ value: "", label: t("centerDispatch.form.noneOption") }, ...pkgs.squads.map((p) => ({ value: p.name, label: `${p.name} (v${p.version})` }))]} />
+          </div>
+          {EXTRA_INPUTS.map(([key, testId, lbl, ph]) => (
+            <div key={key} className="space-y-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t(lbl)}</label>
+              <Input data-testid={testId} value={form[key]} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))} placeholder={t(ph)} className="h-8 font-mono text-xs" />
+            </div>
+          ))}
         </div>
-        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <Input data-testid="dispatch-summary-input" value={form.summary} onChange={(e) => setForm((f) => ({ ...f, summary: e.target.value }))} placeholder={t("centerDispatch.form.summaryPlaceholder")} className="h-8 min-w-[240px] flex-1 text-[12px]" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Input data-testid="dispatch-summary-input" value={form.summary} onChange={(e) => setForm((f) => ({ ...f, summary: e.target.value }))} placeholder={t("centerDispatch.form.summaryPlaceholder")} className="h-8 min-w-[240px] flex-1 text-xs" />
           <Button size="sm" variant="outline" data-testid="dispatch-preview-candidates-btn" disabled={busyKey === "preview"} onClick={() => void runDispatchAction("preview")}><Cpu className="h-3.5 w-3.5" /><span>{busyKey === "preview" ? t("centerDispatch.form.previewing") : t("centerDispatch.form.previewBtn")}</span></Button>
           <Button size="sm" variant="primary" data-testid="dispatch-submit-btn" disabled={busyKey === "dispatch" || (!form.taskId.trim() && tasks.length === 0)} onClick={() => void runDispatchAction("dispatch")}><Send className="h-3.5 w-3.5" /><span>{busyKey === "dispatch" ? t("centerDispatch.form.dispatching") : t("centerDispatch.form.dispatchBtn")}</span></Button>
         </div>
@@ -177,6 +195,7 @@ export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = 
           await loadPackages()
         }}
       />
+      </div>
     </div>
   )
 }
