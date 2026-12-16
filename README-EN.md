@@ -13,6 +13,7 @@
   <a href="https://search.maven.org/artifact/io.github.lnyo-cly/ai4j"><img src="https://img.shields.io/maven-central/v/io.github.lnyo-cly/ai4j?color=2563EB&label=Maven%20Central" alt="Maven Central" /></a>
   <a href="https://www.npmjs.com/package/@lnyocly/ai4j"><img src="https://img.shields.io/npm/v/%40lnyocly%2Fai4j?color=CB3837&label=npm%20%40lnyocly%2Fai4j" alt="npm @lnyocly/ai4j" /></a>
   <a href="https://github.com/LnYo-Cly/ai4j/releases"><img src="https://img.shields.io/github/v/release/LnYo-Cly/ai4j?color=7C3AED&label=AI4J%20Studio" alt="AI4J Studio Release" /></a>
+  <a href="https://github.com/users/LnYo-Cly/packages/container/package/ai4j-harness-hub"><img src="https://img.shields.io/badge/GHCR-ai4j--harness--hub%20v0.1.0-0EA5E9" alt="AI4J Harness Hub GHCR" /></a>
   <img src="https://img.shields.io/badge/JDK-8%2B%20%7C%2025%20LTS-16A34A" alt="JDK 8+ | 25 LTS" />
   <img src="https://img.shields.io/badge/Spring%20Boot-2%20%7C%203%20%7C%204-6DB33F" alt="Spring Boot 2 | 3 | 4" />
 </p>
@@ -25,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://github.com/LnYo-Cly/ai4j/releases">Download AI4J Studio</a> · <a href="https://lnyo-cly.github.io/ai4j/en/">Docs</a> · <a href="https://github.com/LnYo-Cly/ai4j-plugins">Plugin Registry</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://github.com/LnYo-Cly/ai4j/releases">Download AI4J Studio</a> · <a href="deploy/harness-hub/README.md">Deploy Harness Hub</a> · <a href="https://lnyo-cly.github.io/ai4j/en/">Docs</a> · <a href="https://github.com/LnYo-Cly/ai4j-plugins">Plugin Registry</a>
 </p>
 
 ---
@@ -62,6 +63,37 @@ ai4j doctor
 > - Windows PowerShell: `irm https://lnyo-cly.github.io/ai4j/install.ps1 | iex`
 
 See the [Install and Release Guide](https://lnyo-cly.github.io/ai4j/en/docs/products/coding-agent/install-and-release) for full CLI options and distribution channels.
+
+---
+
+## Deploying AI4J Harness Hub (Team & Enterprise Control Plane)
+
+`ai4j-harness-hub` is the standalone pure-center control plane for multi-machine and team-scale human + agent collaboration (built-in Web Console, project-level ACLs, stateless multi-replica HA, Day-0 temporary `root` handover, OIDC PKCE / Beyond Zero-Trust SSO, and external auth plugin loading):
+
+### Quickstart with Docker (Public Multi-Arch `linux/amd64`, `linux/arm64`)
+
+```bash
+docker run -d --name ai4j-hub -p 8080:8080 \
+  ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0
+```
+
+### Production / Stateless HA with Docker Compose (PostgreSQL 17 `FORCE RLS` + Redis 7 + MinIO)
+
+```bash
+cd deploy/harness-hub
+cp .env.example .env   # Configure database, Redis, MinIO, and enterprise SSO settings
+docker compose up -d   # Single replica; add --profile ha for dual-replica stateless HA
+```
+
+### Without Docker (Executable Fat JAR)
+
+Download `ai4j-harness-hub-0.1.0.jar` and `SHA256SUMS` from **[Hub Releases (`hub-v0.1.0`)](https://github.com/LnYo-Cly/ai4j/releases/tag/hub-v0.1.0)**:
+
+```bash
+java -jar ai4j-harness-hub-0.1.0.jar --port 8080
+```
+
+> Full Docker Compose / Kubernetes Helm v3 Chart, temporary `root` handover, OIDC / Beyond SSO, custom auth plugin directory (`/opt/ai4j/plugins`), and DR runbooks are documented in **[deploy/harness-hub/README.md](deploy/harness-hub/README.md)** and the **[Deployment Guide](https://lnyo-cly.github.io/ai4j/en/docs/agent/harness-hub-deployment)**.
 
 ---
 
@@ -136,6 +168,7 @@ See [LnYo-Cly/ai4j-plugins](https://github.com/LnYo-Cly/ai4j-plugins) and the [P
 ## Documentation & Navigation
 
 - **[Documentation Site](https://lnyo-cly.github.io/ai4j/en/)**: Guides, feature map, and API reference
+- **[Harness Hub Deployment Guide](deploy/harness-hub/README.md)**: GHCR image, Docker Compose HA, Helm v3 Chart, and enterprise SSO setup
 - **[DeepWiki](https://deepwiki.com/LnYo-Cly/ai4j)**: AI-assisted interactive codebase guide
 - **[Monorepo Module Map](MODULES.md)**: Overview of every module in this repository
 - **[Contributing Guide](CONTRIBUTING.md)**: Development workflow and PR guidelines
