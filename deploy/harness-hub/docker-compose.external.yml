@@ -108,7 +108,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ai4j_harness}
       POSTGRES_USER: ${POSTGRES_USER:-ai4j_hub}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD when using --profile with-pg}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -121,11 +121,13 @@ services:
     profiles: ["with-redis"]
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD when using --profile with-redis}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "test -n \"$$REDIS_PASSWORD\" || { echo 'Set REDIS_PASSWORD in .env when using --profile with-redis' >&2; exit 1; }; exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -143,7 +145,7 @@ services:
       RUSTFS_CONSOLE_ADDRESS: "0.0.0.0:9001"
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_ACCESS_KEY: "${RUSTFS_ACCESS_KEY:-ai4j_rustfs}"
-      RUSTFS_SECRET_KEY: "${RUSTFS_SECRET_KEY:?Set RUSTFS_SECRET_KEY when using --profile with-rustfs}"
+      RUSTFS_SECRET_KEY: "${RUSTFS_SECRET_KEY:-}"
     volumes:
       - rustfs_data:/data
 
@@ -154,7 +156,7 @@ services:
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ai4j_minio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD when using --profile with-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
     ports:
       - "${MINIO_API_PORT:-9000}:9000"
       - "${MINIO_CONSOLE_PORT:-9001}:9001"
