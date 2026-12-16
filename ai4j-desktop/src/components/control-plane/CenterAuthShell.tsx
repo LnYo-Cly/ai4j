@@ -59,7 +59,7 @@ export function CenterAuthShell({
   const [draft, setDraft] = useState({ name: "", baseUrl: "", basePath: DEFAULT_CENTER_BASE_PATH, tenant: "" })
   const defaultMethod = useMemo(() => selectDefaultAuthMethod(methods, activeProfile.providerId), [methods, activeProfile.providerId])
   const [selectedProviderId, setSelectedProviderId] = useState<string>(defaultMethod?.providerId ?? "")
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>({ tenantId: activeProfile.tenantId || "default" })
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({ tenantId: activeProfile.tenantId ?? "" })
 
   useEffect(() => {
     if (defaultMethod && !methods.some((m) => m.providerId === selectedProviderId)) setSelectedProviderId(defaultMethod.providerId)
@@ -70,6 +70,7 @@ export function CenterAuthShell({
 
   const activeMethod = useMemo(() => methods.find((m) => m.providerId === selectedProviderId) ?? defaultMethod, [methods, selectedProviderId, defaultMethod])
   const activeFields = useMemo(() => (activeMethod ? defaultLoginFields(activeMethod) : []), [activeMethod])
+  const hasTenantField = activeFields.some((f) => f.trim() === "tenantId")
 
   const handleSaveProfile = () => {
     const cleanUrl = draft.baseUrl.trim()
@@ -91,7 +92,7 @@ export function CenterAuthShell({
       if (KNOWN_FIELDS.has(field)) (payload as Record<string, unknown>)[field] = val
       else extra[field] = val
     }
-    if (!payload.tenantId) {
+    if (webHostedMode && hasTenantField && !payload.tenantId) {
       payload.tenantId = (fieldValues.tenantId || activeProfile.tenantId || "default").trim() || "default"
     }
     if (Object.keys(extra).length > 0) payload.attributes = extra
@@ -107,7 +108,6 @@ export function CenterAuthShell({
   const showMultiBar = !webHostedMode && (profiles.length > 1 || Boolean(onOpenBindDialog) || Object.keys(connectivityByCenter).length > 0)
   const webConn = connectivityByCenter[activeProfile.id] ?? "unknown"
   const webConnDot = webConn === "connected" ? "bg-[var(--radix-green-9)]" : webConn === "disconnected" ? "bg-[var(--radix-red-9)]" : "bg-[var(--radix-gray-8)]"
-  const hasTenantField = activeFields.some((f) => f.trim() === "tenantId")
   const primaryFields = webHostedMode ? activeFields.filter((f) => f.trim() !== "tenantId") : activeFields
 
   return (
