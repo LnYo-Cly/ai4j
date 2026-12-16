@@ -99,7 +99,7 @@ final class ProjectMemberReadCache {
                 new CacheEntry<List<ProjectDeviceBindingRecord>>(tenantId, copyDeviceList(list), now + ttlMillis));
     }
 
-    Boolean getDeviceBlocked(String tenantId, String nodeId, String projectId, long now) {
+    CacheHit<Boolean> getDeviceBlocked(String tenantId, String nodeId, String projectId, long now) {
         if (ttlMillis <= 0L) {
             return null;
         }
@@ -107,7 +107,7 @@ final class ProjectMemberReadCache {
         if (entry == null || now >= entry.expiresAtEpochMs) {
             return null;
         }
-        return entry.value;
+        return new CacheHit<Boolean>(entry.value);
     }
 
     void putDeviceBlocked(String tenantId, String nodeId, String projectId, boolean blocked, long now) {

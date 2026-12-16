@@ -586,9 +586,9 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         }
         final String normProject = HarnessSupport.trimToNull(projectId);
         long now = System.currentTimeMillis();
-        Boolean cached = readCache.getDeviceBlocked(normTenant, normNode, normProject, now);
+        ProjectMemberReadCache.CacheHit<Boolean> cached = readCache.getDeviceBlocked(normTenant, normNode, normProject, now);
         if (cached != null) {
-            return cached.booleanValue();
+            return Boolean.TRUE.equals(cached.value);
         }
         boolean blocked = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
                 "failed to check device claim eligibility", new TenantContext.TenantConnectionAction<Boolean>() {
