@@ -68,7 +68,7 @@ public class HarnessStatelessScaleAndPerfTest {
                 .displayName("Alice")
                 .email("alice@example.com")
                 .authProvider("hub-managed")
-                .roles(EnumSet.of(TenantRole.DEVELOPER))
+                .roles(EnumSet.of(TenantRole.MEMBER))
                 .build();
 
         final HarnessSseTicketStore.IssuedTicket issued = replicaA.issue(alice, "tenant-a", "proj-alpha");
@@ -170,7 +170,7 @@ public class HarnessStatelessScaleAndPerfTest {
                         .tenantId("tenant-a")
                         .principalId(pid)
                         .displayName(pid)
-                        .roles(EnumSet.of(TenantRole.DEVELOPER))
+                        .roles(EnumSet.of(TenantRole.MEMBER))
                         .build());
             }
 
