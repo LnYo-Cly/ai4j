@@ -121,10 +121,8 @@ steps:
       height: 900
       locale: en-US
   - browser.wait:
-      testid: center-auth-provider-auth-local
+      testid: center-auth-submit
       timeout_ms: 15000
-  - browser.click:
-      testid: center-auth-provider-auth-local
   - browser.click:
       testid: center-auth-submit
   - browser.wait:
