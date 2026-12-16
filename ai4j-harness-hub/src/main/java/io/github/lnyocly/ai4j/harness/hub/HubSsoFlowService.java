@@ -357,11 +357,15 @@ final class HubSsoFlowService {
                 .tenantClaim(HarnessSupport.trimToNull(s.oidcTenantClaim) == null ? "tenant_id" : s.oidcTenantClaim)
                 .httpFetcher(oidcHttpFetcher)
                 .clock(clock);
-        if (s.oidcAdminGroups != null) {
+        if (s.oidcAdminGroups != null && !s.oidcAdminGroups.isEmpty()) {
+            Map<String, TenantRole> roleMap = new LinkedHashMap<String, TenantRole>();
             for (String grp : s.oidcAdminGroups) {
                 if (HarnessSupport.trimToNull(grp) != null) {
-                    cfg.roleMapping(grp.trim(), TenantRole.TENANT_ADMIN);
+                    roleMap.put(grp.trim(), TenantRole.TENANT_ADMIN);
                 }
+            }
+            if (!roleMap.isEmpty()) {
+                cfg.roleMapping(roleMap);
             }
         }
         return new OidcJwtVerifier(cfg.build());
