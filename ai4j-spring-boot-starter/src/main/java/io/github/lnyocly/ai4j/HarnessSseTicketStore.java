@@ -238,10 +238,13 @@ final class HarnessSseTicketStore {
         public String principalId;
         public String displayName;
         public String email;
+        public String departmentId;
+        public String departmentPath;
         public String nodeId;
         public String authProvider;
-        public String principalType;
         public List<String> roles;
+        public long authenticatedAtEpochMs;
+        public long principalExpiresAtEpochMs;
         public long expiresAtEpochMs;
         public long ttlSeconds;
 
@@ -256,9 +259,10 @@ final class HarnessSseTicketStore {
             p.principalId = pr.getPrincipalId();
             p.displayName = pr.getDisplayName();
             p.email = pr.getEmail();
+            p.departmentId = pr.getDepartmentId();
+            p.departmentPath = pr.getDepartmentPath();
             p.nodeId = pr.getNodeId();
             p.authProvider = pr.getAuthProvider();
-            p.principalType = pr.getPrincipalType() == null ? null : pr.getPrincipalType().name();
             p.roles = new ArrayList<String>();
             if (pr.getRoles() != null) {
                 for (TenantRole r : pr.getRoles()) {
@@ -267,6 +271,8 @@ final class HarnessSseTicketStore {
                     }
                 }
             }
+            p.authenticatedAtEpochMs = pr.getAuthenticatedAtEpochMs();
+            p.principalExpiresAtEpochMs = pr.getExpiresAtEpochMs();
             p.expiresAtEpochMs = issued.expiresAtEpochMs;
             p.ttlSeconds = issued.ttlSeconds;
             return p;
@@ -282,22 +288,20 @@ final class HarnessSseTicketStore {
                     }
                 }
             }
-            AuthPrincipal.Builder builder = AuthPrincipal.builder()
+            AuthPrincipal principal = AuthPrincipal.builder()
                     .principalId(principalId)
                     .tenantId(tenantId)
                     .displayName(displayName == null ? principalId : displayName)
                     .email(email)
+                    .departmentId(departmentId)
+                    .departmentPath(departmentPath)
                     .nodeId(nodeId)
                     .authProvider(authProvider)
-                    .roles(parsedRoles);
-            if (principalType != null) {
-                try {
-                    builder.principalType(AuthPrincipal.PrincipalType.valueOf(principalType));
-                } catch (IllegalArgumentException ignored) {
-                    // Keep default principal type.
-                }
-            }
-            return new IssuedTicket(rawTicket, builder.build(), tenantId, projectId, expiresAtEpochMs, ttlSeconds);
+                    .roles(parsedRoles)
+                    .authenticatedAtEpochMs(authenticatedAtEpochMs)
+                    .expiresAtEpochMs(principalExpiresAtEpochMs)
+                    .build();
+            return new IssuedTicket(rawTicket, principal, tenantId, projectId, expiresAtEpochMs, ttlSeconds);
         }
     }
 
