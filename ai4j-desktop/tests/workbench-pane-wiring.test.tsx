@@ -17,6 +17,7 @@ import type { HarnessSubViewContext } from "../src/components/control-plane/harn
 import { HarnessView } from "../src/components/HarnessView"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { ModelConfigPopover } from "../src/components/ModelConfigPopover"
+import { ModelsAndRuntimesPanel } from "../src/components/settings/ModelsAndRuntimesPanel"
 import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -531,6 +532,166 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
     expect(targetBtn).toBeTruthy()
     await act(async () => { targetBtn!.click() })
     expect(picked[0]).toMatchObject({ profileName: "sub2api-2", model: "claude-sonnet-4-6" })
+  })
+
+  test("ModelConfigPopover renders raw model IDs, preserves provider protocol, shows provider tabs and caps multi-provider overflow", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const { doc, root } = installTestDom(cleanups)
+    const picked: Array<Record<string, unknown>> = []
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelConfigPopover
+              open
+              onToggle={() => {}}
+              onClose={() => {}}
+              model="sub2api-61/deepseek-v4.1-flash"
+              protocol="chat"
+              reasoningEffort="max"
+              config={{
+                configured: true,
+                workspace: "/ws/demo",
+                provider: "openai",
+                protocol: "chat",
+                model: "sub2api-61/deepseek-v4.1-flash",
+                baseUrl: "http://127.0.0.1:3425/v1",
+                apiKeyConfigured: true,
+                apiKeyMasked: "k***1",
+                activeProfile: "magpie-local",
+                profiles: [
+                  { name: "magpie-local", provider: "openai", protocol: "chat", model: "sub2api-61/deepseek-v4.1-flash", baseUrl: "http://127.0.0.1:3425/v1", apiKeyConfigured: true, apiKeyMasked: "k***1", customModels: ["custom/my-private-r1"] },
+                  { name: "magpie-flash", provider: "openai", protocol: "chat", model: "auto/gemini-3.8-flash", baseUrl: "http://127.0.0.1:3425/v1", apiKeyConfigured: true, apiKeyMasked: "k***1" },
+                ],
+              }}
+              onSetReasoning={() => {}}
+              onSelectModel={async (inp) => { picked.push(inp) }}
+              onFetchModels={async (inp) => {
+                if (inp.profileName === "magpie-local") {
+                  return {
+                    models: ["auto/claude-3-5-haiku", "auto/claude-3-7-sonnet", "auto/claude-opus-4-1", "auto/claude-opus-4-5", "auto/claude-opus-4-6", "group/anygpt-compact"],
+                    items: [
+                      { id: "auto/claude-3-5-haiku", displayName: "Claude 3.5 Haiku", group: "Claude", reasoning: false, reasoningLevels: [], inputModalities: ["text"], toolCall: true, recommendedProtocol: "messages" },
+                      { id: "auto/claude-3-7-sonnet", displayName: "Claude 3.7 Sonnet", group: "Claude", reasoning: true, reasoningLevels: ["low", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "messages" },
+                      { id: "auto/claude-opus-4-1", displayName: "Claude Opus 4.1", group: "Claude", reasoning: true, reasoningLevels: ["low", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "messages" },
+                      { id: "auto/claude-opus-4-5", displayName: "Claude Opus 4.5", group: "Claude", reasoning: true, reasoningLevels: ["low", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "messages" },
+                      { id: "auto/claude-opus-4-6", displayName: "Claude Fable 5.2", group: "Claude", reasoning: true, reasoningLevels: ["low", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "messages" },
+                      { id: "group/anygpt-compact", displayName: "anygpt-compact", group: "Routing", reasoning: false, reasoningLevels: [], inputModalities: ["text"], toolCall: true, recommendedProtocol: "chat" },
+                    ],
+                  }
+                }
+                return { models: ["auto/gemini-3.8-flash"], items: [{ id: "auto/gemini-3.8-flash", displayName: "Gemini 3.8 Flash", group: "Gemini", reasoning: false, reasoningLevels: [], inputModalities: ["text"], toolCall: true, recommendedProtocol: "chat" }] }
+              }}
+              onOpenModelsPage={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 60))
+    })
+
+    const gLocal = await waitForSelector(doc.body, '[data-testid="model-provider-group-magpie-local"]')
+    const gFlash = await waitForSelector(doc.body, '[data-testid="model-provider-group-magpie-flash"]')
+    expect(gLocal).toBeTruthy()
+    expect(gFlash).toBeTruthy()
+    // Provider tabs exist for immediate multi-provider switching
+    expect(doc.body.querySelector('[data-testid="model-provider-tab-magpie-flash"]')).toBeTruthy()
+    // Renders real model IDs & customModels instead of mismatched displayName strings
+    expect(gLocal!.textContent).toContain("custom/my-private-r1")
+    expect(gLocal!.textContent).toContain("auto/claude-3-5-haiku")
+    expect(gLocal!.textContent).not.toContain("Claude 3.5 Haiku")
+    expect(gLocal!.textContent).not.toContain("Claude Fable 5.2")
+    // Identical masked key across same-host profiles is suppressed to avoid noisy ****** clutter
+    expect(gLocal!.textContent).not.toContain("k***1")
+    // Capped in All view with expand toggle so the second provider stays visible immediately
+    expect(doc.body.querySelector('[data-testid="model-provider-expand-magpie-local"]')).toBeTruthy()
+    // Picking auto/claude-3-5-haiku preserves provider protocol "chat" (never overwritten by recommendedProtocol "messages")
+    const claudeBtn = Array.from(gLocal!.querySelectorAll("button")).find((b) => b.textContent?.includes("auto/claude-3-5-haiku"))
+    expect(claudeBtn).toBeTruthy()
+    await act(async () => { claudeBtn!.click() })
+    expect(picked[0]).toMatchObject({ profileName: "magpie-local", model: "auto/claude-3-5-haiku", protocol: "chat" })
+  })
+
+  test("ModelsAndRuntimesPanel supports optional custom model IDs without forced Save & Switch and confirms provider deletion", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const { doc, root } = installTestDom(cleanups)
+    const saved: Array<Record<string, unknown>> = []
+    const deleted: string[] = []
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelsAndRuntimesPanel
+              client={{} as DesktopDaemonClient}
+              connected
+              activeModel="sub2api-61/deepseek-v4.1-flash"
+              activeProtocol="chat"
+              activeEffort="max"
+              config={{
+                configured: true,
+                workspace: "/ws/demo",
+                provider: "openai",
+                protocol: "chat",
+                model: "sub2api-61/deepseek-v4.1-flash",
+                baseUrl: "http://127.0.0.1:3425/v1",
+                apiKeyConfigured: true,
+                apiKeyMasked: "k***1",
+                activeProfile: "magpie-local",
+                profiles: [
+                  { name: "magpie-local", provider: "openai", protocol: "chat", model: "sub2api-61/deepseek-v4.1-flash", baseUrl: "http://127.0.0.1:3425/v1", apiKeyConfigured: true, apiKeyMasked: "k***1" },
+                  { name: "magpie-flash", provider: "openai", protocol: "chat", model: "auto/gemini-3.8-flash", baseUrl: "http://127.0.0.1:3425/v1", apiKeyConfigured: true, apiKeyMasked: "k***2" },
+                ],
+              }}
+              onSelectModel={async (inp) => { saved.push(inp) }}
+              onFetchModels={async () => ({ models: ["auto/gemini-3.8-flash"], items: [] })}
+              onDeleteProvider={async (name) => { deleted.push(name) }}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 60))
+    })
+
+    // 1) Open Add Provider modal: submit says "添加" (not "保存并切换"), allows saving with Base URL + custom IDs without switching active model
+    const addBtn = await waitForSelector(doc.body, '[data-testid="add-provider-btn"]')
+    await act(async () => { addBtn!.click() })
+    const submitBtn = await waitForSelector(doc.body, '[data-testid="model-conn-submit-btn"]')
+    expect(submitBtn!.textContent).toBe("添加")
+    expect(doc.body.textContent).not.toContain("保存并切换")
+
+    const nameInput = doc.body.querySelector('[data-testid="model-conn-name-input"]')
+    const urlInput = doc.body.querySelector('[data-testid="model-conn-baseurl-input"]')
+    const customInput = doc.body.querySelector('[data-testid="model-conn-custom-input"]')
+    const setVal = (el: unknown, val: string) => {
+      const rec = el as Record<string, unknown>
+      rec.value = val
+      const propsKey = Object.keys(rec).find((k) => k.startsWith("__reactProps$"))
+      const onChange = propsKey ? (rec[propsKey] as { onChange?: (e: { target: { value: string } }) => void })?.onChange : undefined
+      onChange?.({ target: { value: val } })
+    }
+    await act(async () => {
+      setVal(nameInput, "发算法")
+      setVal(urlInput, "https://api.example.com/v1")
+      setVal(customInput, "custom-deepseek-r2")
+    })
+    await act(async () => { doc.body.querySelector('[data-testid="model-conn-submit-btn"]')!.click() })
+    expect(saved[0]).toMatchObject({
+      profileName: "发算法",
+      baseUrl: "https://api.example.com/v1",
+      customModels: ["custom-deepseek-r2"],
+      createNew: true,
+      activate: false,
+    })
+
+    // 2) Delete secondary provider via card delete button + confirmation dialog
+    const delBtn = await waitForSelector(doc.body, '[data-testid="provider-delete-profile-magpie-flash"]')
+    await act(async () => { delBtn!.click() })
+    const confirmBtn = await waitForSelector(doc.body, '[data-testid="confirm-delete-provider-btn"]')
+    expect(confirmBtn).toBeTruthy()
+    await act(async () => { confirmBtn!.click() })
+    expect(deleted).toEqual(["magpie-flash"])
   })
 
   test("PaneManager embedded views suppress Tauri window-chrome drag regions and insets; Settings CenterMeshCard, polish & perf guards hold", () => {

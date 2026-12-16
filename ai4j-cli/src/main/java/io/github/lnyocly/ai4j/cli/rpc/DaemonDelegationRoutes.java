@@ -362,6 +362,8 @@ final class DaemonDelegationRoutes {
             rawAction = "settings.update";
         } else if ("POST".equals(m) && "/config/provider".equals(path)) {
             rawAction = "config.saveProvider";
+        } else if ("POST".equals(m) && "/config/provider/delete".equals(path)) {
+            rawAction = "config.deleteProvider";
         } else if ("POST".equals(m) && "/plugins/registries".equals(path)) {
             rawAction = "plugins.registries";
         } else if ("POST".equals(m) && "/plugins/install".equals(path)) {

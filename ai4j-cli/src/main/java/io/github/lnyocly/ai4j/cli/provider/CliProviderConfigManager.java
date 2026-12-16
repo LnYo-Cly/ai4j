@@ -354,6 +354,11 @@ public class CliProviderConfigManager {
             profile.setApiKey(apiKey);
             changed = true;
         }
+        List<String> customModels = normalizeNames(profile.getCustomModels());
+        if (customModels == null ? profile.getCustomModels() != null : !customModels.equals(profile.getCustomModels())) {
+            profile.setCustomModels(customModels);
+            changed = true;
+        }
         return changed;
     }
 

@@ -84,9 +84,9 @@ export function applyHarnessOverview(ov: HarnessOverview, session: Pick<AppSessi
 }
 export async function fetchAndSyncModelCatalog(
   client: DesktopDaemonClient, provider: string | undefined, baseUrl: string, targetModel: string | null | undefined,
-  session: Pick<AppSessionState, "patchState">, isStale?: () => boolean,
+  session: Pick<AppSessionState, "patchState">, isStale?: () => boolean, profileName?: string | null,
 ): Promise<ModelDescriptor | null> {
-  const res = await client.fetchModels({ provider, baseUrl })
+  const res = await client.fetchModels({ ...(profileName ? { profileName } : {}), provider, baseUrl })
   if (isStale?.() || !Array.isArray(res.items) || !res.items.length) return null
   const matched = findModelDescriptor(res.items, targetModel || undefined)
   session.patchState({ modelCatalog: res.items, ...(matched ? { activeModelMeta: matched } : {}) })

@@ -138,7 +138,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
     if (!connected) return showToast(t("appWave3.syncMetaDisconnected"))
     await withBusy(setRefreshingModelMeta, async () => {
       const baseUrl = session.config?.baseUrl?.trim()
-      let matched = baseUrl ? await fetchAndSyncModelCatalog(client, session.config?.provider, baseUrl, session.model, session) : null
+      let matched = baseUrl ? await fetchAndSyncModelCatalog(client, session.config?.provider, baseUrl, session.model, session, undefined, session.config?.activeProfile) : null
       const snap = await client.getSession().catch(() => null)
       if (snap) {
         applySnapshot(snap, { syncBusy: false })

@@ -211,7 +211,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       patchState({ config: init.config, sessions: sessList, sessionsLoading: false, ...(init.interruptedTurn !== undefined ? { interruptedTurn: init.interruptedTurn ?? null } : {}) })
       applySnapshot(initialSnap)
       if (init.config?.baseUrl?.trim()) {
-        void fetchAndSyncModelCatalog(client, init.config.provider, init.config.baseUrl.trim(), init.session?.model || init.config?.model, stableSession, isStale)
+        void fetchAndSyncModelCatalog(client, init.config.provider, init.config.baseUrl.trim(), init.session?.model || init.config?.model, stableSession, isStale, init.config.activeProfile)
           .then((m) => { if (m?.contextWindow && m.contextWindow > 0) set.setStats((prev) => ({ ...prev, contextLimit: m.contextWindow! })) }).catch(() => {})
       }
       const [wsList, trajPayload, settingsPayload] = await Promise.all([

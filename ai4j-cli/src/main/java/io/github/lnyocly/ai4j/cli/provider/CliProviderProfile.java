@@ -1,5 +1,8 @@
 package io.github.lnyocly.ai4j.cli.provider;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class CliProviderProfile {
 
     private String provider;
@@ -7,16 +10,22 @@ public class CliProviderProfile {
     private String model;
     private String baseUrl;
     private String apiKey;
+    private List<String> customModels;
 
     public CliProviderProfile() {
     }
 
     public CliProviderProfile(String provider, String protocol, String model, String baseUrl, String apiKey) {
+        this(provider, protocol, model, baseUrl, apiKey, null);
+    }
+
+    public CliProviderProfile(String provider, String protocol, String model, String baseUrl, String apiKey, List<String> customModels) {
         this.provider = provider;
         this.protocol = protocol;
         this.model = model;
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
+        this.customModels = customModels == null ? null : new ArrayList<String>(customModels);
     }
 
     public static Builder builder() {
@@ -29,7 +38,8 @@ public class CliProviderProfile {
                 .protocol(protocol)
                 .model(model)
                 .baseUrl(baseUrl)
-                .apiKey(apiKey);
+                .apiKey(apiKey)
+                .customModels(customModels);
     }
 
     public String getProvider() {
@@ -72,6 +82,14 @@ public class CliProviderProfile {
         this.apiKey = apiKey;
     }
 
+    public List<String> getCustomModels() {
+        return customModels == null ? null : new ArrayList<String>(customModels);
+    }
+
+    public void setCustomModels(List<String> customModels) {
+        this.customModels = customModels == null ? null : new ArrayList<String>(customModels);
+    }
+
     public static final class Builder {
 
         private String provider;
@@ -79,6 +97,7 @@ public class CliProviderProfile {
         private String model;
         private String baseUrl;
         private String apiKey;
+        private List<String> customModels;
 
         private Builder() {
         }
@@ -108,8 +127,13 @@ public class CliProviderProfile {
             return this;
         }
 
+        public Builder customModels(List<String> customModels) {
+            this.customModels = customModels == null ? null : new ArrayList<String>(customModels);
+            return this;
+        }
+
         public CliProviderProfile build() {
-            return new CliProviderProfile(provider, protocol, model, baseUrl, apiKey);
+            return new CliProviderProfile(provider, protocol, model, baseUrl, apiKey, customModels);
         }
     }
 }

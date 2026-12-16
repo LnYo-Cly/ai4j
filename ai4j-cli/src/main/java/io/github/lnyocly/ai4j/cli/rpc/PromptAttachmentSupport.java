@@ -3,7 +3,12 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.config.CliWorkspaceConfig;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderProfile;
+import io.github.lnyocly.ai4j.cli.provider.CliProvidersConfig;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -238,6 +243,105 @@ final class PromptAttachmentSupport {
             }
         }
         return false;
+    }
+
+    static List<String> parseCustomModelsParam(ObjectNode params) {
+        if (params == null || !params.has("customModels")) {
+            return null;
+        }
+        ArrayNode arr = CliJson.getArray(params, "customModels");
+        List<String> list = new ArrayList<String>();
+        if (arr == null) {
+            return list;
+        }
+        Set<String> seen = new java.util.LinkedHashSet<String>();
+        for (int i = 0; i < arr.size(); i++) {
+            String raw = arr.get(i) == null || arr.get(i).isNull() ? "" : arr.get(i).asText("").trim();
+            if (!raw.isEmpty() && seen.add(raw)) {
+                list.add(raw);
+            }
+        }
+        return list;
+    }
+
+    static String maskApiKey(String apiKey) {
+        if (apiKey == null) {
+            return "";
+        }
+        String trimmed = apiKey.trim();
+        int len = trimmed.length();
+        if (len == 0) {
+            return "";
+        }
+        if (len <= 2) {
+            return "**";
+        }
+        if (len <= 6) {
+            return trimmed.substring(0, 1) + "***" + trimmed.substring(len - 1);
+        }
+        if (len <= 10) {
+            return trimmed.substring(0, 2) + "***" + trimmed.substring(len - 2);
+        }
+        return trimmed.substring(0, 3) + "..." + trimmed.substring(len - 4);
+    }
+
+    static String resolveExistingProfileKey(CliProvidersConfig providersConfig, String requestedName) {
+        String clean = str(requestedName);
+        if (clean.isEmpty() || providersConfig == null || providersConfig.getProfiles() == null) {
+            return null;
+        }
+        Map<String, CliProviderProfile> profiles = providersConfig.getProfiles();
+        if (profiles.containsKey(clean)) {
+            return clean;
+        }
+        for (String key : profiles.keySet()) {
+            if (key != null && clean.equalsIgnoreCase(key.trim())) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    static boolean isProfileCurrentlyActive(CliProvidersConfig providersConfig,
+                                            CliWorkspaceConfig workspaceConfig,
+                                            String profileKey) {
+        String clean = str(profileKey);
+        if (clean.isEmpty()) {
+            return false;
+        }
+        String wsActive = workspaceConfig == null ? "" : str(workspaceConfig.getActiveProfile());
+        if (!wsActive.isEmpty()) {
+            return wsActive.equalsIgnoreCase(clean);
+        }
+        String defProfile = providersConfig == null ? "" : str(providersConfig.getDefaultProfile());
+        return !defProfile.isEmpty() && defProfile.equalsIgnoreCase(clean);
+    }
+
+    static boolean removeProfileAndReassignActive(CliProviderConfigManager configManager,
+                                                  CliProvidersConfig providersConfig,
+                                                  CliWorkspaceConfig workspaceConfig,
+                                                  String profileKey) throws IOException {
+        Map<String, CliProviderProfile> profiles = providersConfig.getProfiles();
+        if (profiles != null) {
+            profiles.remove(profileKey);
+        }
+        String fallbackKey = (profiles == null || profiles.isEmpty()) ? null : profiles.keySet().iterator().next();
+        boolean defaultMatched = !str(providersConfig.getDefaultProfile()).isEmpty()
+                && str(providersConfig.getDefaultProfile()).equalsIgnoreCase(profileKey);
+        if (defaultMatched) {
+            providersConfig.setDefaultProfile(fallbackKey);
+        }
+        configManager.saveProvidersConfig(providersConfig);
+
+        boolean activeChanged = defaultMatched && str(workspaceConfig == null ? null : workspaceConfig.getActiveProfile()).isEmpty();
+        if (workspaceConfig != null && !str(workspaceConfig.getActiveProfile()).isEmpty()
+                && str(workspaceConfig.getActiveProfile()).equalsIgnoreCase(profileKey)) {
+            workspaceConfig.setActiveProfile(fallbackKey);
+            workspaceConfig.setModelOverride(null);
+            configManager.saveWorkspaceConfig(workspaceConfig);
+            activeChanged = true;
+        }
+        return activeChanged;
     }
 
     private static Map<String, Object> imagePart(String url) {
