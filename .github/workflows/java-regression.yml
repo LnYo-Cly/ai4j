@@ -299,7 +299,7 @@ jobs:
           tar -xzf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository"
 
       - name: Run shard quality gates (JDK 8 tests + animal-sniffer + jacoco + spotbugs + japicmp)
-        run: mvn -B -ntp -nsu -T 1C -pl ${{ matrix.modules }} "-DskipTests=false" "-Dai4j.cli.assembly.skip=true" verify
+        run: mvn -B -ntp -nsu -T 2 -pl ${{ matrix.modules }} "-DskipTests=false" "-Dai4j.cli.assembly.skip=true" verify
 
       - name: Upload JaCoCo reports on failure
         if: failure()
