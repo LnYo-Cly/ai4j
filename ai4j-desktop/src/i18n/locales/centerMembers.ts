@@ -14,6 +14,10 @@ export const { zh: centerW08Zh, en: centerW08En } = expandDotNamespaces({
     "multiCenter.switchAria": ["切换中心", "Switch center"],
 
     "binding.dialogTitle": ["绑定远程中心项目", "Bind Remote Center Project"],
+    "binding.authorizedProjectsLabel": ["我有权限的远程账本", "Authorized Remote Ledgers"],
+    "binding.loadingProjects": ["正在读取有权限的远程账本…", "Loading authorized remote ledgers…"],
+    "binding.noAuthorizedProjects": ["当前账号尚未加入远程项目，可输入项目 ID 或先接受邀请。", "No authorized remote projects yet. Enter a project ID or accept an invite first."],
+    "binding.refreshProjectsBtn": ["刷新", "Refresh"],
     "binding.projectIdLabel": ["项目 ID", "Project ID"],
     "binding.projectIdPlaceholder": ["例如：proj-app", "e.g. proj-app"],
     "binding.workspacePathLabel": ["本地工作目录", "Local Workspace Directory"],

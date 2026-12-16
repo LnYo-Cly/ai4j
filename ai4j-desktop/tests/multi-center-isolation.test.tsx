@@ -428,6 +428,36 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
     const spec = await client.getProjectBindingSpec("proj-app")
     expect(spec.centerId).toBe("center-a")
     expect(spec.privateSessionsIsolated).toBe(true)
+
+    // Authorized remote ledger listing & project-scoped SSE URL/ticket helpers
+    const projectListCalls: Array<{ method: string; url: string; body?: string }> = []
+    const scopedClient = new HarnessCenterClient({
+      baseUrl: "http://center.local:8080",
+      accessToken: "tok-user",
+      tenantId: "t1",
+      fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url)
+        projectListCalls.push({ method: init?.method || "GET", url: u, body: typeof init?.body === "string" ? init.body : undefined })
+        if (u.includes("/events/ticket")) {
+          return new Response(JSON.stringify({ ticket: "sse_proj_1", projectId: "proj-alpha" }), { status: 200, headers: { "Content-Type": "application/json" } })
+        }
+        return new Response(JSON.stringify({
+          tenantId: "t1",
+          principalId: "user-bob",
+          count: 1,
+          projects: [{ centerId: "center-a", tenantId: "t1", projectId: "proj-alpha", allowedRepoRemotes: [], memberRole: "MEMBER", memberStatus: "ACTIVE", boundDeviceIds: [] }],
+        }), { status: 200, headers: { "Content-Type": "application/json" } })
+      }) as typeof fetch,
+    })
+    const authorized = await scopedClient.listAuthorizedProjects()
+    expect(authorized.count).toBe(1)
+    expect(authorized.projects[0].projectId).toBe("proj-alpha")
+    const ticket = await scopedClient.requestSseTicket({ projectId: "proj-alpha" })
+    expect(ticket.ticket).toBe("sse_proj_1")
+    expect(projectListCalls[1].body).toContain("proj-alpha")
+    const streamUrl = scopedClient.buildStreamUrl({ projectId: "proj-alpha", ticket: "sse_proj_1", afterSeq: 5 })
+    expect(streamUrl).toContain("projectId=proj-alpha")
+    expect(streamUrl).toContain("ticket=sse_proj_1")
   })
 
   test("T13: Composite 4-tuple isolates same-basename Center A, Center B, and Personal drafts/caches/searches & enforces no-local-fallback", () => {
@@ -622,6 +652,49 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
         await changeInput(migRadio, "MIGRATE_PLANNED")
         await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
         expect(submittedResolutions).toEqual(["MIGRATE_PLANNED"])
+      },
+    )
+  })
+
+  test("Interactive UI: ProjectBindingDialog lists authorized remote ledgers and populates spec on click", async () => {
+    const authorized: ProjectBindingSpec[] = [
+      {
+        centerId: "center-ent", tenantId: "t-ent", projectId: "proj-alpha",
+        allowedRepoRemotes: ["https://git.corp/alpha.git"], memberRole: "MEMBER",
+        memberStatus: "ACTIVE", deviceBound: true, boundDeviceIds: ["node-1"], privateSessionsIsolated: true,
+      },
+      {
+        centerId: "center-ent", tenantId: "t-ent", projectId: "proj-ops",
+        allowedRepoRemotes: [], memberRole: "REVIEWER",
+        memberStatus: "ACTIVE", deviceBound: false, boundDeviceIds: [], privateSessionsIsolated: true,
+      },
+    ]
+
+    await mountInteractive(
+      <I18nextProvider i18n={i18n}>
+        <ProjectBindingDialog
+          open
+          onOpenChange={() => {}}
+          centerId="center-ent"
+          tenantId="t-ent"
+          defaultWorkspacePath="/work/alpha"
+          onListAuthorizedProjects={async () => authorized}
+          onFetchBindingSpec={async () => authorized[0]}
+          onBindProject={async () => ({ bound: true })}
+        />
+      </I18nextProvider>,
+      async ({ doc }) => {
+        await new Promise((r) => setTimeout(r, 20))
+        expect(doc.querySelector('[data-testid="project-binding-authorized-list"]')).not.toBeNull()
+        const alphaBtn = doc.querySelector('[data-testid="project-binding-authorized-item-proj-alpha"]')
+        expect(alphaBtn).not.toBeNull()
+        expect(alphaBtn?.textContent).toContain("proj-alpha")
+        expect(alphaBtn?.textContent).toContain("MEMBER")
+
+        await clickNode(alphaBtn)
+        const input = doc.querySelector('[data-testid="project-binding-project-id"]') as HTMLInputElement | null
+        expect(input?.value).toBe("proj-alpha")
+        expect(doc.querySelector('[data-testid="project-binding-spec-preview"]')?.textContent).toContain("center-ent")
       },
     )
   })

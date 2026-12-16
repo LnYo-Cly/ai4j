@@ -469,6 +469,7 @@ export function CenterOpsPanel({
         tenantId={state.activeTenantId || activeProfile.tenantId || "default"}
         defaultProjectId={activeScope}
         defaultWorkspacePath={workspacePath || ""}
+        onListAuthorizedProjects={() => client.listAuthorizedProjects().then((res) => res.projects)}
         onFetchBindingSpec={(pid) => client.getProjectBindingSpec(pid)}
         onBindProject={handleDefaultBindProject}
         onBound={(entry, res) => {

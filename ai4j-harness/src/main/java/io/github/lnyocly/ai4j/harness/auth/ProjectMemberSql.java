@@ -313,6 +313,12 @@ final class ProjectMemberSql {
             "SELECT tenant_id, project_id, center_id, allowed_repo_remotes_json, repo_fingerprint, approval_required, updated_at "
                     + "FROM ai4j_harness_project_binding_specs WHERE tenant_id = ? AND project_id = ?";
 
+    static final String SQL_LIST_PROJECT_IDS =
+            "SELECT project_id FROM ai4j_harness_project_members WHERE tenant_id = ? "
+                    + "UNION "
+                    + "SELECT project_id FROM ai4j_harness_project_binding_specs WHERE tenant_id = ? "
+                    + "ORDER BY project_id ASC";
+
     private ProjectMemberSql() {
     }
 

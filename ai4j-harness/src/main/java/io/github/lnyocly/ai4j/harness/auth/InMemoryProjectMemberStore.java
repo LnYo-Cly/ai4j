@@ -11,6 +11,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Thread-safe in-memory {@link ProjectMemberStore} for standalone/local mode and deterministic unit testing.
@@ -376,6 +378,23 @@ public final class InMemoryProjectMemberStore implements ProjectMemberStore {
         }
         ProjectBindingSpec found = specsByKey.get(key(normTenant, normProject));
         return found == null ? null : found.copy();
+    }
+
+    @Override
+    public synchronized List<String> listProjectIds(String tenantId) {
+        String normTenant = TenantContext.normalizeTenantId(tenantId);
+        Set<String> ids = new TreeSet<String>();
+        for (ProjectMemberRecord member : membersByKey.values()) {
+            if (normTenant.equals(member.getTenantId()) && member.getProjectId() != null) {
+                ids.add(member.getProjectId());
+            }
+        }
+        for (ProjectBindingSpec spec : specsByKey.values()) {
+            if (normTenant.equals(spec.getTenantId()) && spec.getProjectId() != null) {
+                ids.add(spec.getProjectId());
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<String>(ids));
     }
 
     private ProjectMemberRecord attachActiveDevices(ProjectMemberRecord member) {

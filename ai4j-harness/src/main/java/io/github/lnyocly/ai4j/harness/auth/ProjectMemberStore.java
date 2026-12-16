@@ -63,4 +63,7 @@ public interface ProjectMemberStore {
     ProjectBindingSpec saveBindingSpec(ProjectBindingSpec spec);
 
     ProjectBindingSpec findBindingSpec(String tenantId, String projectId);
+
+    /** Returns sorted distinct project IDs registered in {@code tenantId} (members or binding specs). */
+    List<String> listProjectIds(String tenantId);
 }

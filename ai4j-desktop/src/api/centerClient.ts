@@ -209,6 +209,8 @@ export class HarnessCenterClient {
     this.request("POST", `/projects/${enc(projectId)}/members/${enc(principalId)}/role`, body)
   revokeProjectMember = (projectId: string, principalId: string, body: { reason?: string; tenantId?: string } = {}): Promise<CT.ProjectMemberRevokeResponse> =>
     this.request("POST", `/projects/${enc(projectId)}/members/${enc(principalId)}/revoke`, body)
+  listAuthorizedProjects = (query: { tenantId?: string } = {}): Promise<CT.AuthorizedProjectListResponse> =>
+    this.request("GET", `/projects${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
   getProjectBindingSpec = (projectId: string, query: { tenantId?: string } = {}): Promise<CT.ProjectBindingSpec> =>
     this.request("GET", `/projects/${enc(projectId)}/binding-spec${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
 
@@ -218,13 +220,15 @@ export class HarnessCenterClient {
     this.request("GET", `/tasks/${enc(taskId)}/overlaps`)
   createRelation = (input: { type?: string; fromId: string; toId: string; scopeKey?: string }, idempotencyKey?: string): Promise<{ relation: Record<string, unknown> }> =>
     this.mutate("POST", "/relations", input, "rel", idempotencyKey)
-  requestSseTicket = (): Promise<{ ticket: string; expiresAtEpochMs?: number }> => this.request("POST", "/events/ticket", {})
+  requestSseTicket = (opts: { projectId?: string } = {}): Promise<{ ticket: string; expiresAtEpochMs?: number; projectId?: string }> =>
+    this.request("POST", "/events/ticket", opts.projectId?.trim() ? { projectId: opts.projectId.trim() } : {})
 
-  buildStreamUrl(opts: { afterSeq?: number; limit?: number; ticket?: string } = {}): string {
+  buildStreamUrl(opts: { afterSeq?: number; limit?: number; ticket?: string; projectId?: string } = {}): string {
     const qs = buildQuery({
       afterSeq: typeof opts.afterSeq === "number" && opts.afterSeq >= 0 ? opts.afterSeq : undefined,
       limit: opts.limit,
       tenantId: this.tenantId || undefined,
+      projectId: opts.projectId?.trim() || undefined,
       ticket: opts.ticket?.trim() || undefined,
     })
     return `${this.endpoint.apiBaseUrl}/events/stream${qs}`
@@ -240,7 +244,7 @@ export class HarnessCenterClient {
         getAccessToken: () => this.accessToken,
         getTenantId: () => this.tenantId,
         buildStreamUrl: (opts) => this.buildStreamUrl(opts),
-        requestSseTicket: async () => (await this.requestSseTicket())?.ticket?.trim() || null,
+        requestSseTicket: async () => (await this.requestSseTicket({ projectId: options.projectId }))?.ticket?.trim() || null,
       },
       options,
     )

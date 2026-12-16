@@ -9,7 +9,6 @@ import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 
 import java.security.SecureRandom;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.EnumSet;
 import java.util.List;
@@ -464,33 +463,41 @@ public final class ProjectMemberService {
             }
         }
 
-        ProjectBindingSpec stored = store.findBindingSpec(tenantId, normProject);
-        String effectivePrincipal = resolvedMember != null ? resolvedMember.getPrincipalId() : caller.getPrincipalId();
-        List<ProjectDeviceBindingRecord> bindings = store.listDeviceBindingsForPrincipal(
-                tenantId, normProject, effectivePrincipal);
-        List<String> activeDevices = new ArrayList<String>();
-        for (ProjectDeviceBindingRecord binding : bindings) {
-            if (!binding.isBlocked()) {
-                activeDevices.add(binding.getNodeId());
-            }
-        }
+        return ProjectDirectoryQuerySupport.buildBindingSpec(
+                store, defaultCenterId, clock.getAsLong(), tenantId, normProject, caller, resolvedMember);
+    }
 
-        return ProjectBindingSpec.builder()
-                .centerId(stored != null && HarnessSupport.trimToNull(stored.getCenterId()) != null
-                        ? stored.getCenterId() : defaultCenterId)
-                .tenantId(tenantId)
-                .projectId(normProject)
-                .allowedRepoRemotes(stored == null
-                        ? new ArrayList<String>() : HarnessSupport.copyList(stored.getAllowedRepoRemotes()))
-                .repoFingerprint(stored == null ? null : stored.getRepoFingerprint())
-                .memberStatus(resolvedMember == null ? ProjectMemberStatus.ACTIVE : resolvedMember.getStatus())
-                .memberRole(resolvedMember == null ? ProjectMemberRole.ADMIN : resolvedMember.getRole())
-                .approvalRequired(stored != null && stored.isApprovalRequired())
-                .deviceBound(!activeDevices.isEmpty())
-                .boundDeviceIds(activeDevices)
-                .privateSessionsIsolated(true)
-                .updatedAtEpochMs(stored == null ? clock.getAsLong() : stored.getUpdatedAtEpochMs())
-                .build();
+    /**
+     * Lists all remote project ledgers the authenticated {@code caller} is authorized to view/bind
+     * within their tenant. {@link TenantRole#TENANT_ADMIN} sees all non-revoked projects in the tenant;
+     * normal human callers see only projects where their membership is {@code ACTIVE}; worker nodes see
+     * only projects where their device binding is unblocked and owned by an {@code ACTIVE} human member.
+     */
+    public List<ProjectBindingSpec> listAuthorizedProjects(AuthPrincipal caller) {
+        if (caller == null) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_UNAUTHENTICATED,
+                    "authenticated principal is required");
+        }
+        long now = clock.getAsLong();
+        if (caller.isExpired(now)) {
+            throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_TOKEN_EXPIRED,
+                    "principal session has expired");
+        }
+        boolean admin = !caller.isWorkerNode() && isTenantAdmin(caller.getTenantId(), caller);
+        return ProjectDirectoryQuerySupport.listAuthorizedProjects(
+                store, gateway, defaultCenterId, now, caller, admin);
+    }
+
+    /** Normalizes a raw scope key (e.g. {@code "project:proj-a"} or {@code "proj-a"}) into a canonical project ID. */
+    public static String normalizeProjectId(String rawScope) {
+        String trimmed = HarnessSupport.trimToNull(rawScope);
+        if (trimmed == null) {
+            return null;
+        }
+        if (trimmed.length() > 8 && "project:".equalsIgnoreCase(trimmed.substring(0, 8))) {
+            return HarnessSupport.trimToNull(trimmed.substring(8));
+        }
+        return trimmed;
     }
 
     /** Returns true when a scope key or metadata denotes a private session that must never enter team views. */

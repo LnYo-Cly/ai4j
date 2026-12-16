@@ -32,6 +32,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Handles cursor-paginated ledger reads, governance mutations, and tenant-isolated SSE streaming
@@ -57,21 +59,38 @@ final class HarnessCenterGovernanceHandler {
                                      final boolean includeArchived) {
         final WorkStatus parsedStatus = HarnessCenterSupport.parseEnum(WorkStatus.class, status, "work status");
         final int pageLimit = support.clampLimit(limit);
+        final String trimmedScope = HarnessCenterSupport.trimToNull(scope);
+        final String scopedProjectId = HarnessProjectScopeGuard.normalizeProjectId(trimmedScope);
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
-                AuthAction.READ_LEDGER, "work", null, null, null,
+                AuthAction.READ_LEDGER, "work", null, null, null, scopedProjectId,
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<WorkRecord>>() {
                     @Override
                     public CursorPage<WorkRecord> execute(AuthPrincipal principal) {
-                        JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
-                        if (jdbcStore != null) {
-                            return JdbcHarnessArchiveQuerySupport.listWorksPage(
-                                    jdbcStore,
-                                    HarnessCenterSupport.trimToNull(scope), parsedStatus,
-                                    HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
+                        final JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
+                        Function<String, CursorPage<WorkRecord>> fetcher = new Function<String, CursorPage<WorkRecord>>() {
+                            @Override
+                            public CursorPage<WorkRecord> apply(String cur) {
+                                if (jdbcStore != null) {
+                                    return JdbcHarnessArchiveQuerySupport.listWorksPage(
+                                            jdbcStore, trimmedScope, parsedStatus, cur, pageLimit, true);
+                                }
+                                return support.gateway.listWorksPage(trimmedScope, parsedStatus, cur, pageLimit);
+                            }
+                        };
+                        if (scopedProjectId != null) {
+                            return fetcher.apply(HarnessCenterSupport.trimToNull(cursor));
                         }
-                        return support.gateway.listWorksPage(
-                                HarnessCenterSupport.trimToNull(scope), parsedStatus,
-                                HarnessCenterSupport.trimToNull(cursor), pageLimit);
+                        HarnessProjectScopeGuard.VisibilityScope visibility =
+                                HarnessProjectScopeGuard.resolveVisibility(support.authorizer, principal.getTenantId(), principal);
+                        return HarnessProjectScopeGuard.fetchFilteredPage(
+                                HarnessCenterSupport.trimToNull(cursor), pageLimit, visibility,
+                                new Function<WorkRecord, String>() {
+                                    @Override
+                                    public String apply(WorkRecord item) {
+                                        return item.getScopeKey();
+                                    }
+                                },
+                                fetcher);
                     }
                 });
     }
@@ -86,21 +105,38 @@ final class HarnessCenterGovernanceHandler {
                                      final boolean includeArchived) {
         final TaskStatus parsedStatus = HarnessCenterSupport.parseEnum(TaskStatus.class, status, "task status");
         final int pageLimit = support.clampLimit(limit);
+        final String trimmedScope = HarnessCenterSupport.trimToNull(scope);
+        final String scopedProjectId = HarnessProjectScopeGuard.normalizeProjectId(trimmedScope);
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
-                AuthAction.READ_LEDGER, "task", null, null, null,
+                AuthAction.READ_LEDGER, "task", null, null, null, scopedProjectId,
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<TaskRecord>>() {
                     @Override
                     public CursorPage<TaskRecord> execute(AuthPrincipal principal) {
-                        JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
-                        if (jdbcStore != null) {
-                            return JdbcHarnessArchiveQuerySupport.listTasksPage(
-                                    jdbcStore,
-                                    HarnessCenterSupport.trimToNull(scope), parsedStatus,
-                                    HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
+                        final JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
+                        Function<String, CursorPage<TaskRecord>> fetcher = new Function<String, CursorPage<TaskRecord>>() {
+                            @Override
+                            public CursorPage<TaskRecord> apply(String cur) {
+                                if (jdbcStore != null) {
+                                    return JdbcHarnessArchiveQuerySupport.listTasksPage(
+                                            jdbcStore, trimmedScope, parsedStatus, cur, pageLimit, true);
+                                }
+                                return support.gateway.listTasksPage(trimmedScope, parsedStatus, cur, pageLimit);
+                            }
+                        };
+                        if (scopedProjectId != null) {
+                            return fetcher.apply(HarnessCenterSupport.trimToNull(cursor));
                         }
-                        return support.gateway.listTasksPage(
-                                HarnessCenterSupport.trimToNull(scope), parsedStatus,
-                                HarnessCenterSupport.trimToNull(cursor), pageLimit);
+                        HarnessProjectScopeGuard.VisibilityScope visibility =
+                                HarnessProjectScopeGuard.resolveVisibility(support.authorizer, principal.getTenantId(), principal);
+                        return HarnessProjectScopeGuard.fetchFilteredPage(
+                                HarnessCenterSupport.trimToNull(cursor), pageLimit, visibility,
+                                new Function<TaskRecord, String>() {
+                                    @Override
+                                    public String apply(TaskRecord item) {
+                                        return item.getScopeKey();
+                                    }
+                                },
+                                fetcher);
                     }
                 });
     }
@@ -116,21 +152,41 @@ final class HarnessCenterGovernanceHandler {
         final ExecutionStatus parsedStatus = HarnessCenterSupport.parseEnum(
                 ExecutionStatus.class, status, "execution status");
         final int pageLimit = support.clampLimit(limit);
+        final String trimmedScope = HarnessCenterSupport.trimToNull(scope);
+        final String scopedProjectId = HarnessProjectScopeGuard.normalizeProjectId(trimmedScope);
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
-                AuthAction.READ_LEDGER, "execution", null, null, null,
+                AuthAction.READ_LEDGER, "execution", null, null, null, scopedProjectId,
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<ExecutionRecord>>() {
                     @Override
                     public CursorPage<ExecutionRecord> execute(AuthPrincipal principal) {
-                        JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
-                        if (jdbcStore != null) {
-                            return JdbcHarnessArchiveQuerySupport.listExecutionsPage(
-                                    jdbcStore,
-                                    HarnessCenterSupport.trimToNull(scope), parsedStatus,
-                                    HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
+                        final JdbcHarnessStore jdbcStore = includeArchived ? support.jdbcStoreOrNull() : null;
+                        Function<String, CursorPage<ExecutionRecord>> fetcher = new Function<String, CursorPage<ExecutionRecord>>() {
+                            @Override
+                            public CursorPage<ExecutionRecord> apply(String cur) {
+                                if (jdbcStore != null) {
+                                    return JdbcHarnessArchiveQuerySupport.listExecutionsPage(
+                                            jdbcStore, trimmedScope, parsedStatus, cur, pageLimit, true);
+                                }
+                                return support.gateway.listExecutionsPage(trimmedScope, parsedStatus, cur, pageLimit);
+                            }
+                        };
+                        if (scopedProjectId != null) {
+                            return fetcher.apply(HarnessCenterSupport.trimToNull(cursor));
                         }
-                        return support.gateway.listExecutionsPage(
-                                HarnessCenterSupport.trimToNull(scope), parsedStatus,
-                                HarnessCenterSupport.trimToNull(cursor), pageLimit);
+                        HarnessProjectScopeGuard.VisibilityScope visibility =
+                                HarnessProjectScopeGuard.resolveVisibility(support.authorizer, principal.getTenantId(), principal);
+                        return HarnessProjectScopeGuard.fetchFilteredPage(
+                                HarnessCenterSupport.trimToNull(cursor), pageLimit, visibility,
+                                new Function<ExecutionRecord, String>() {
+                                    @Override
+                                    public String apply(ExecutionRecord item) {
+                                        String direct = item.getScopeKey();
+                                        return HarnessCenterSupport.trimToNull(direct) != null
+                                                ? direct
+                                                : HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, item.getTaskId());
+                                    }
+                                },
+                                fetcher);
                     }
                 });
     }
@@ -140,13 +196,21 @@ final class HarnessCenterGovernanceHandler {
                              String tenantParam,
                              final String scope,
                              final String actorId) {
+        final String trimmedScope = HarnessCenterSupport.trimToNull(scope);
+        final String scopedProjectId = HarnessProjectScopeGuard.normalizeProjectId(trimmedScope);
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
-                AuthAction.READ_LEDGER, "agenda", null, null, null,
+                AuthAction.READ_LEDGER, "agenda", null, null, null, scopedProjectId,
                 new HarnessCenterSupport.AuthenticatedSupplier<SupervisoryAgenda>() {
                     @Override
                     public SupervisoryAgenda execute(AuthPrincipal principal) {
                         String effectiveActorId = HarnessCenterSupport.firstNonBlank(actorId, principal.getPrincipalId());
-                        return support.gateway.projectAgenda(effectiveActorId, HarnessCenterSupport.trimToNull(scope));
+                        SupervisoryAgenda raw = support.gateway.projectAgenda(effectiveActorId, trimmedScope);
+                        if (scopedProjectId != null) {
+                            return raw;
+                        }
+                        HarnessProjectScopeGuard.VisibilityScope visibility =
+                                HarnessProjectScopeGuard.resolveVisibility(support.authorizer, principal.getTenantId(), principal);
+                        return HarnessProjectScopeGuard.filterAgenda(raw, visibility, support.gateway);
                     }
                 });
     }
@@ -161,11 +225,21 @@ final class HarnessCenterGovernanceHandler {
         ZeroCredentialGuard.validatePayload(body);
         final String idempotencyKey = support.requireIdempotencyKey(
                 idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
+        final String workProjectId = HarnessProjectScopeGuard.normalizeProjectId(HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(body.get("scopeKey")),
+                HarnessCenterSupport.asString(body.get("projectId"))));
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.CREATE_WORK, "work",
                 HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("workId"))),
-                null, null, "works:create", idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
+                null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return workProjectId;
+                    }
+                },
+                "works:create", idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
                         HarnessBudgetPolicy policy = HarnessCenterSupport.parseBudgetPolicy(body.get("budgetPolicy"));
@@ -198,7 +272,21 @@ final class HarnessCenterGovernanceHandler {
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.CREATE_TASK, "task",
                 HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("taskId"))),
-                null, null, "tasks:create", idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
+                null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        String direct = HarnessProjectScopeGuard.normalizeProjectId(HarnessCenterSupport.firstNonBlank(
+                                HarnessCenterSupport.asString(body.get("scopeKey")),
+                                HarnessCenterSupport.asString(body.get("projectId"))));
+                        if (direct != null) {
+                            return direct;
+                        }
+                        return HarnessProjectScopeGuard.resolveWorkProjectId(
+                                support.gateway, HarnessCenterSupport.asString(body.get("workId")));
+                    }
+                },
+                "tasks:create", idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
                         HarnessTaskSpec spec = HarnessTaskSpec.builder()
@@ -251,7 +339,21 @@ final class HarnessCenterGovernanceHandler {
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.CREATE_TASK, "execution",
                 HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("executionId"))),
-                null, null, "executions:create", idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
+                null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        String direct = HarnessProjectScopeGuard.normalizeProjectId(HarnessCenterSupport.firstNonBlank(
+                                HarnessCenterSupport.asString(body.get("scopeKey")),
+                                HarnessCenterSupport.asString(body.get("projectId"))));
+                        if (direct != null) {
+                            return direct;
+                        }
+                        return HarnessProjectScopeGuard.resolveTaskProjectId(
+                                support.gateway, HarnessCenterSupport.asString(body.get("taskId")));
+                    }
+                },
+                "executions:create", idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
                         HarnessExecutionSpec spec = HarnessExecutionSpec.builder()
@@ -300,6 +402,12 @@ final class HarnessCenterGovernanceHandler {
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.UPDATE_TASK, "task", taskId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, taskId);
+                    }
+                },
                 "tasks:transition:" + taskId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
@@ -328,6 +436,12 @@ final class HarnessCenterGovernanceHandler {
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.UPDATE_TASK, "task", taskId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, taskId);
+                    }
+                },
                 "tasks:budget:" + taskId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
@@ -355,6 +469,12 @@ final class HarnessCenterGovernanceHandler {
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.CREATE_WORK, "work", workId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveWorkProjectId(support.gateway, workId);
+                    }
+                },
                 "works:budget:" + workId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
@@ -383,6 +503,12 @@ final class HarnessCenterGovernanceHandler {
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.STEER_EXECUTION, "execution", executionId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveExecutionProjectId(support.gateway, executionId);
+                    }
+                },
                 "executions:steer:" + executionId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
@@ -412,6 +538,12 @@ final class HarnessCenterGovernanceHandler {
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.RESOLVE_ESCALATION, "escalation", escalationId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveEscalationProjectId(support.gateway, escalationId);
+                    }
+                },
                 "escalations:answer:" + escalationId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
@@ -458,25 +590,41 @@ final class HarnessCenterGovernanceHandler {
 
     Map<String, Object> issueSseTicket(String authorization,
                                        String tenantHeader,
-                                       String tenantParam) {
+                                       String tenantParam,
+                                       String projectIdParam,
+                                       String scopeParam,
+                                       Map<String, Object> body) {
         final HarnessCenterSupport.VerifiedAuth verified =
                 support.authenticateBearer(HarnessCenterSupport.requireBearerToken(authorization));
+        String bodyProject = body == null ? null : HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(body.get("projectId")),
+                HarnessCenterSupport.asString(body.get("scope")));
+        String bodyTenant = body == null ? null : HarnessCenterSupport.asString(body.get("tenantId"));
+        String requestedProject = HarnessProjectScopeGuard.normalizeProjectId(HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.firstNonBlank(projectIdParam, scopeParam), bodyProject));
         try (AuthContext.Scope ignored = AuthContext.open(verified.principal)) {
             String targetTenant = HarnessCenterSupport.resolveTargetTenant(
-                    HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader), verified.principal);
-            support.authorizer.check(AuthorizationRequest.builder()
+                    HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.firstNonBlank(tenantParam, bodyTenant), tenantHeader),
+                    verified.principal);
+            AuthorizationRequest.Builder authReq = AuthorizationRequest.builder()
                     .principal(verified.principal)
                     .targetTenantId(targetTenant)
                     .action(AuthAction.READ_LEDGER)
-                    .resourceType("event_stream")
-                    .build());
+                    .resourceType("event_stream");
+            if (requestedProject != null) {
+                authReq.attribute("projectId", requestedProject);
+            }
+            support.authorizer.check(authReq.build());
             HarnessSseTicketStore.IssuedTicket issued =
-                    support.sseTicketStore.issue(verified.principal, targetTenant);
+                    support.sseTicketStore.issue(verified.principal, targetTenant, requestedProject);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("ticket", issued.ticket);
             out.put("expiresAtEpochMs", Long.valueOf(issued.expiresAtEpochMs));
             out.put("ttlSeconds", Long.valueOf(issued.ttlSeconds));
             out.put("tenantId", issued.tenantId);
+            if (issued.projectId != null) {
+                out.put("projectId", issued.projectId);
+            }
             return out;
         }
     }
@@ -487,6 +635,8 @@ final class HarnessCenterGovernanceHandler {
                             String sseTicket,
                             String queryToken,
                             String tenantParam,
+                            String projectIdParam,
+                            String scopeParam,
                             Long afterSeqParam,
                             Integer limitParam) {
         if (HarnessCenterSupport.trimToNull(queryToken) != null) {
@@ -496,12 +646,14 @@ final class HarnessCenterGovernanceHandler {
         }
         final AuthPrincipal principal;
         String ticketTenant = null;
+        String ticketProject = null;
         String trimmedTicket = HarnessCenterSupport.trimToNull(sseTicket);
         String headerBearer = HarnessCenterSupport.extractBearerTokenOrNull(authorization);
         if (trimmedTicket != null) {
             HarnessSseTicketStore.IssuedTicket consumed = support.sseTicketStore.consume(trimmedTicket);
             principal = consumed.principal;
             ticketTenant = consumed.tenantId;
+            ticketProject = consumed.projectId;
         } else if (headerBearer != null) {
             principal = support.authenticateBearer(headerBearer).principal;
         } else {
@@ -516,22 +668,37 @@ final class HarnessCenterGovernanceHandler {
                         HarnessAuthorizationException.ERROR_FORBIDDEN,
                         "SSE ticket tenant mismatch");
             }
+            String requestedProject = HarnessProjectScopeGuard.normalizeProjectId(
+                    HarnessCenterSupport.firstNonBlank(projectIdParam, scopeParam));
+            if (ticketProject != null && requestedProject != null && !ticketProject.equals(requestedProject)) {
+                throw new HarnessAuthorizationException(
+                        HarnessAuthorizationException.ERROR_FORBIDDEN,
+                        "SSE ticket project mismatch");
+            }
+            String effectiveProject = requestedProject != null ? requestedProject : ticketProject;
             String targetTenant = HarnessCenterSupport.resolveTargetTenant(
                     requestedTenant != null ? requestedTenant : ticketTenant, principal);
-            support.authorizer.check(AuthorizationRequest.builder()
+            AuthorizationRequest.Builder authReq = AuthorizationRequest.builder()
                     .principal(principal)
                     .targetTenantId(targetTenant)
                     .action(AuthAction.READ_LEDGER)
-                    .resourceType("event_stream")
-                    .build());
+                    .resourceType("event_stream");
+            if (effectiveProject != null) {
+                authReq.attribute("projectId", effectiveProject);
+            }
+            support.authorizer.check(authReq.build());
 
+            Predicate<HarnessEventRecord> eventFilter = HarnessProjectScopeGuard.buildEventFilter(
+                    support.authorizer, support.gateway, targetTenant, principal, effectiveProject);
             Long effectiveAfterSeq = HarnessCenterSupport.resolveAfterSeq(afterSeqParam, lastEventIdHeader);
             List<HarnessEventRecord> catchUp = Collections.emptyList();
             if (effectiveAfterSeq != null) {
                 int catchUpLimit = support.clampLimit(limitParam);
-                catchUp = support.gateway.eventsSince(Math.max(0L, effectiveAfterSeq.longValue()), catchUpLimit);
+                catchUp = HarnessProjectScopeGuard.filterEvents(
+                        support.gateway.eventsSince(Math.max(0L, effectiveAfterSeq.longValue()), catchUpLimit),
+                        eventFilter);
             }
-            return support.sseHub.subscribe(principal.getTenantId(), catchUp);
+            return support.sseHub.subscribe(principal.getTenantId(), catchUp, null, eventFilter);
         }
     }
 

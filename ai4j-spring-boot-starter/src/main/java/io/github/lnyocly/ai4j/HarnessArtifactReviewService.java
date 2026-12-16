@@ -78,6 +78,12 @@ public final class HarnessArtifactReviewService {
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                 AuthAction.SUBMIT_TASK, "task", taskId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, taskId);
+                    }
+                },
                 "tasks:submit:" + taskId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
@@ -242,14 +248,20 @@ public final class HarnessArtifactReviewService {
             String targetTenant = HarnessCenterSupport.resolveTargetTenant(
                     HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                     verified.principal);
-            support.authorizer.check(AuthorizationRequest.builder()
+            String projectId = HarnessCenterSupport.firstNonBlank(
+                    HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, taskId),
+                    HarnessProjectScopeGuard.resolveSubmissionProjectId(support.gateway, submission));
+            AuthorizationRequest.Builder completeAuth = AuthorizationRequest.builder()
                     .principal(verified.principal)
                     .targetTenantId(targetTenant)
                     .action(AuthAction.COMPLETE_TASK)
                     .resourceType("task")
                     .resourceId(taskId)
-                    .submitterPrincipalId(submitterId)
-                    .build());
+                    .submitterPrincipalId(submitterId);
+            if (projectId != null) {
+                completeAuth.attribute("projectId", projectId);
+            }
+            support.authorizer.check(completeAuth.build());
 
             // Durable idempotency replay before state-transition checks so retries after delayed receipts succeed cleanly.
             HarnessCenterIdempotencyStore.StoredReceipt cached =
@@ -469,15 +481,19 @@ public final class HarnessArtifactReviewService {
             String targetTenant = HarnessCenterSupport.resolveTargetTenant(
                     HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
                     verified.principal);
+            String projectId = HarnessProjectScopeGuard.resolveSubmissionProjectId(support.gateway, submission);
+            AuthorizationRequest.Builder subAuth = AuthorizationRequest.builder()
+                    .principal(verified.principal)
+                    .targetTenantId(targetTenant)
+                    .action(action)
+                    .resourceType("submission")
+                    .resourceId(submissionId)
+                    .submitterPrincipalId(submitterId);
+            if (projectId != null) {
+                subAuth.attribute("projectId", projectId);
+            }
             try {
-                support.authorizer.check(AuthorizationRequest.builder()
-                        .principal(verified.principal)
-                        .targetTenantId(targetTenant)
-                        .action(action)
-                        .resourceType("submission")
-                        .resourceId(submissionId)
-                        .submitterPrincipalId(submitterId)
-                        .build());
+                support.authorizer.check(subAuth.build());
             } catch (HarnessAuthorizationException authEx) {
                 if (HarnessAuthorizationException.ERROR_SELF_REVIEW_DENIED.equals(authEx.getErrorCode())) {
                     return selfReviewForbiddenResponse(true, authEx.getMessage(),

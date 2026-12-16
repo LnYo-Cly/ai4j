@@ -68,6 +68,27 @@ public class HarnessProjectMemberController {
         this.memberService = memberService;
     }
 
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/projects")
+    public Map<String, Object> listAuthorizedProjects(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_NODE_ID, required = false) String nodeIdHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_NODE_TOKEN, required = false) String nodeTokenHeader,
+            @RequestParam(value = "tenantId", required = false) String tenantParam) {
+        String requestedTenant = HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader);
+        AuthPrincipal caller = authenticateCaller(authorization, nodeIdHeader, nodeTokenHeader, requestedTenant);
+        try (AuthContext.Scope ignored = AuthContext.open(caller)) {
+            assertSameTenantIfExplicit(requestedTenant, caller);
+            List<ProjectBindingSpec> projects = memberService.listAuthorizedProjects(caller);
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("tenantId", caller.getTenantId());
+            out.put("principalId", caller.getPrincipalId());
+            out.put("count", Integer.valueOf(projects.size()));
+            out.put("projects", projects);
+            return out;
+        }
+    }
+
     @PostMapping("${ai4j.harness.web.base-path:/api/harness}/projects/{projectId}/invites")
     public ResponseEntity<Map<String, Object>> createInvite(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
