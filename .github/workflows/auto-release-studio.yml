@@ -177,4 +177,5 @@ jobs:
       ref: ${{ needs.plan.outputs.head_sha }}
       notes_artifact: studio-release-notes
       publish: true
+      skip_tests: ${{ github.event_name != 'workflow_dispatch' }}
     secrets: inherit

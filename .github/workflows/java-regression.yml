@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MAVEN_OPTS: "-Xmx2048m -Daether.connector.http.retryHandler.count=5 -Daether.connector.http.connectionMaxTtl=60 -Dmaven.wagon.http.retryHandler.count=5"
+
 # Keep main runs alive so automated release triggers always observe a finished green run;
 # PR pushes still cancel superseded runs to save CI minutes.
 concurrency:
@@ -24,6 +27,7 @@ jobs:
       java: ${{ steps.changed.outputs.java }}
       full: ${{ steps.changed.outputs.full }}
       affected_csv: ${{ steps.changed.outputs.affected_csv }}
+      build_targets_csv: ${{ steps.changed.outputs.build_targets_csv }}
       quality_matrix: ${{ steps.changed.outputs.quality_matrix }}
       cross_jdk_matrix: ${{ steps.changed.outputs.cross_jdk_matrix }}
       has_cross_jdk: ${{ steps.changed.outputs.has_cross_jdk }}
@@ -65,6 +69,7 @@ jobs:
               "ai4j-plugin-codeact",
               "ai4j-plugin-sandbox-docker",
               "ai4j-plugin-redis",
+              "ai4j-plugin-easytier",
               "ai4j-testing",
               "ai4j-harness",
               "ai4j-plugin-auth-local",
@@ -86,12 +91,11 @@ jobs:
           SHARDS = [
               ("core", ["ai4j-extension-api", "ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j"]),
               ("capabilities", ["ai4j-mcp", "ai4j-rag", "ai4j-document-tika", "ai4j-sandbox", "ai4j-a2a"]),
-              ("agent-plugins", ["ai4j-agent", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing"]),
+              ("agent-plugins", ["ai4j-agent", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-plugin-easytier", "ai4j-testing"]),
               ("harness-ambient-channel", ["ai4j-harness", "ai4j-plugin-auth-local", "ai4j-plugin-auth-satoken", "ai4j-plugin-auth-oidc", "ai4j-plugin-auth-directory", "ai4j-ambient", "ai4j-plugin-channel"]),
               ("shells-starters", ["ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-harness-hub", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-bom"]),
           ]
 
-          # Direct reverse-dependency edges (module -> modules that depend on it)
           DOWNSTREAM = {
               "ai4j-extension-api": ["ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-plugin-auth-local", "ai4j-plugin-auth-satoken", "ai4j-plugin-auth-oidc", "ai4j-plugin-auth-directory"],
               "ai4j-a2ui": ["ai4j-plugin-ask-user", "ai4j-a2a", "ai4j-web", "ai4j-cli", "ai4j-spring-boot-starter"],
@@ -103,6 +107,7 @@ jobs:
               "ai4j-agent": ["ai4j-a2a", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing", "ai4j-harness", "ai4j-ambient", "ai4j-plugin-channel", "ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter"],
               "ai4j-a2a": ["ai4j-cli", "ai4j-harness-hub"],
               "ai4j-plugin-redis": ["ai4j-harness-hub"],
+              "ai4j-plugin-easytier": ["ai4j-cli"],
               "ai4j-harness": ["ai4j-plugin-auth-local", "ai4j-plugin-auth-satoken", "ai4j-plugin-auth-oidc", "ai4j-plugin-auth-directory", "ai4j-ambient", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-harness-hub"],
               "ai4j-plugin-auth-local": ["ai4j-harness-hub"],
               "ai4j-plugin-auth-satoken": ["ai4j-harness-hub"],
@@ -163,21 +168,33 @@ jobs:
               if hit:
                   quality_include.append({"shard": shard_name, "modules": ",".join(hit)})
 
-          # Cross-JDK (17/21) verification runs on PRs only for affected modules (JDK 8 already runs in quality-gates)
+          # Cross-JDK (17/21) verification runs on PRs sharded like quality-gates (max 10 parallel legs instead of 50+ per-module runners)
           cross_jdk_include = []
           if event == "pull_request" and has_java:
-              for m in ordered_affected:
-                  if m in NO_CROSS_JDK:
-                      continue
-                  cross_jdk_include.append({"module": m, "jdk": "17"})
-                  if m not in NO_JDK21:
-                      cross_jdk_include.append({"module": m, "jdk": "21"})
+              for shard_name, shard_mods in SHARDS:
+                  mods_17 = [m for m in shard_mods if m in affected and m not in NO_CROSS_JDK]
+                  if mods_17:
+                      cross_jdk_include.append({"shard": shard_name, "modules": ",".join(mods_17), "jdk": "17"})
+                  mods_21 = [m for m in shard_mods if m in affected and m not in NO_CROSS_JDK and m not in NO_JDK21]
+                  if mods_21:
+                      cross_jdk_include.append({"shard": shard_name, "modules": ",".join(mods_21), "jdk": "21"})
 
           run_check_size = full or ("ai4j" in directly_changed)
           run_starter_compat = full or ("ai4j-spring-boot-starter" in affected) or ("ai4j-harness-hub" in affected)
           run_p0_gate = full or has_java
 
+          build_targets = list(ordered_affected)
+          if run_p0_gate:
+              for p0_mod in ("ai4j-harness", "ai4j-cli"):
+                  if p0_mod not in build_targets:
+                      build_targets.append(p0_mod)
+          if run_starter_compat:
+              for s_mod in ("ai4j-spring-boot-starter", "ai4j-harness-hub"):
+                  if s_mod not in build_targets:
+                      build_targets.append(s_mod)
+
           print(f"Affected modules ({len(ordered_affected)}): {ordered_affected}")
+          print(f"Build-once targets ({len(build_targets)}): {build_targets}")
           print(f"Quality shards ({len(quality_include)}): {[s['shard'] for s in quality_include]}")
           print(f"Cross-JDK matrix legs: {len(cross_jdk_include)}, check-size={run_check_size}, starter-compat={run_starter_compat}, p0-gate={run_p0_gate}")
 
@@ -185,6 +202,7 @@ jobs:
               out.write(f"java={'true' if has_java else 'false'}\n")
               out.write(f"full={'true' if full else 'false'}\n")
               out.write(f"affected_csv={','.join(ordered_affected)}\n")
+              out.write(f"build_targets_csv={','.join(build_targets)}\n")
               out.write(f"quality_matrix={json.dumps({'include': quality_include})}\n")
               out.write(f"cross_jdk_matrix={json.dumps({'include': cross_jdk_include})}\n")
               out.write(f"has_cross_jdk={'true' if len(cross_jdk_include) > 0 else 'false'}\n")
@@ -193,39 +211,67 @@ jobs:
               out.write(f"run_p0_gate={'true' if run_p0_gate else 'false'}\n")
           PYEOF
 
+  # Compile & install affected reactor modules ONCE on JDK 8 and share snapshot JARs across all downstream gates
   package-smoke:
     name: package-smoke
     runs-on: ubuntu-latest
     needs: detect-java-changes
     if: needs.detect-java-changes.outputs.java == 'true'
-    timeout-minutes: 30
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 8 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '8'
           cache: maven
 
-      - name: Package affected modules
+      - name: Build and install affected reactor once in parallel
         run: |
+          COMMON_FLAGS=(
+            -B -ntp -nsu -T 1.5C
+            -DskipTests
+            "-Droot.publish.skip=false"
+            "-Dspotbugs.skip=true"
+            "-Danimal.sniffer.skip=true"
+            "-Djacoco.skip=true"
+            "-Djapicmp.skip=true"
+            "-Dai4j.cli.assembly.skip=true"
+          )
           if [[ "${{ needs.detect-java-changes.outputs.full }}" == "true" ]]; then
-            mvn -B -ntp -T 1C -DskipTests package
+            mvn "${COMMON_FLAGS[@]}" install
           else
-            mvn -B -ntp -T 1C -pl "${{ needs.detect-java-changes.outputs.affected_csv }}" -am -DskipTests package
+            mvn "${COMMON_FLAGS[@]}" -pl "${{ needs.detect-java-changes.outputs.build_targets_csv }}" -am install
           fi
+
+      - name: Pack built project SNAPSHOTs for downstream gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository" io/github/lnyo-cly
+          ls -lh "${{ runner.temp }}/m2-ai4j-reactor.tar.gz"
+
+      - name: Upload built project SNAPSHOTs
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2-ai4j-reactor
+          path: ${{ runner.temp }}/m2-ai4j-reactor.tar.gz
+          retention-days: 1
+          compression-level: 0
 
   # E3-E7: Quality gates (JDK 8 tests + animal-sniffer + jacoco + spotbugs + japicmp) scoped to affected shards only
   quality-gates:
     name: quality-gates (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    needs: detect-java-changes
+    needs:
+      - detect-java-changes
+      - package-smoke
     if: needs.detect-java-changes.outputs.java == 'true'
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       max-parallel: 5
@@ -235,49 +281,51 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 8 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '8'
           cache: maven
 
-      - name: Build and install shard upstream dependencies in parallel
-        run: >
-          mvn -B -ntp -T 1C
-          -pl ${{ matrix.modules }} -am
-          -DskipTests
-          "-Droot.publish.skip=false"
-          "-Dspotbugs.skip=true"
-          "-Danimal.sniffer.skip=true"
-          "-Djacoco.skip=true"
-          "-Djapicmp.skip=true"
-          "-Dai4j.cli.assembly.skip=true"
-          install
+      - name: Download pre-built project SNAPSHOTs
+        uses: actions/download-artifact@v4
+        with:
+          name: m2-ai4j-reactor
+          path: ${{ runner.temp }}
+
+      - name: Restore project SNAPSHOTs into local .m2
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -xzf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository"
 
       - name: Run shard quality gates (JDK 8 tests + animal-sniffer + jacoco + spotbugs + japicmp)
-        run: mvn -B -ntp -pl ${{ matrix.modules }} "-DskipTests=false" "-Dai4j.cli.assembly.skip=true" verify
+        run: mvn -B -ntp -nsu -T 1C -pl ${{ matrix.modules }} "-DskipTests=false" "-Dai4j.cli.assembly.skip=true" verify
 
-      - name: Upload JaCoCo reports
-        if: always()
+      - name: Upload JaCoCo reports on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: jacoco-reports-${{ matrix.shard }}
           path: |
             **/target/site/jacoco/**
             **/target/japicmp/**
+          retention-days: 7
           if-no-files-found: ignore
 
-  # E1: Cross-JDK (17/21) verification on PRs for affected modules only (JDK 8 already verified in quality-gates)
+  # E1: Cross-JDK (17/21) verification on PRs for affected shards only (JDK 8 already verified in quality-gates)
   module-tests:
-    name: module-tests (${{ matrix.module }} / JDK ${{ matrix.jdk }})
+    name: module-tests (${{ matrix.shard }} / JDK ${{ matrix.jdk }})
     runs-on: ubuntu-latest
-    needs: detect-java-changes
+    needs:
+      - detect-java-changes
+      - package-smoke
     if: needs.detect-java-changes.outputs.java == 'true' && github.event_name == 'pull_request' && needs.detect-java-changes.outputs.has_cross_jdk == 'true'
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 10
       matrix: ${{ fromJSON(needs.detect-java-changes.outputs.cross_jdk_matrix) }}
 
     continue-on-error: true
@@ -292,36 +340,38 @@ jobs:
           java-version: ${{ matrix.jdk }}
           cache: maven
 
-      - name: Compile and install module dependencies in parallel
-        run: >
-          mvn -B -ntp -T 1C
-          -pl ${{ matrix.module }} -am
-          -DskipTests
-          "-Droot.publish.skip=false"
-          "-Dspotbugs.skip=true"
-          "-Danimal.sniffer.skip=true"
-          "-Djacoco.skip=true"
-          "-Djapicmp.skip=true"
-          "-Dai4j.cli.assembly.skip=true"
-          install
+      - name: Download pre-built project SNAPSHOTs
+        uses: actions/download-artifact@v4
+        with:
+          name: m2-ai4j-reactor
+          path: ${{ runner.temp }}
 
-      - name: Run module test gate
-        run: mvn -B -ntp -pl ${{ matrix.module }} "-DskipTests=false" "-Dai4j.cli.assembly.skip=true" test
+      - name: Restore project SNAPSHOTs into local .m2
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -xzf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository"
 
-      - name: Upload surefire reports
-        if: always()
+      - name: Run shard cross-JDK test gate
+        run: mvn -B -ntp -nsu -T 1C -pl ${{ matrix.modules }} "-DskipTests=false" "-Djacoco.skip=true" "-Dai4j.cli.assembly.skip=true" test
+
+      - name: Upload surefire reports on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-${{ matrix.module }}-jdk${{ matrix.jdk }}
+          name: surefire-${{ matrix.shard }}-jdk${{ matrix.jdk }}
           path: |
             **/target/surefire-reports/**
+          retention-days: 7
           if-no-files-found: ignore
 
   # E2: Dependency size assertion for ai4j core runtime classpath (only when core ai4j or root pom changes)
   check-size:
     name: check-size
     runs-on: ubuntu-latest
-    needs: detect-java-changes
+    needs:
+      - detect-java-changes
+      - package-smoke
     if: needs.detect-java-changes.outputs.run_check_size == 'true'
     timeout-minutes: 15
 
@@ -336,12 +386,24 @@ jobs:
           java-version: '8'
           cache: maven
 
+      - name: Download pre-built project SNAPSHOTs
+        uses: actions/download-artifact@v4
+        with:
+          name: m2-ai4j-reactor
+          path: ${{ runner.temp }}
+
+      - name: Restore project SNAPSHOTs into local .m2
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -xzf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository"
+
       - name: Assert ai4j runtime dependency size
         shell: bash
         run: |
           set -euo pipefail
 
-          mvn -B -ntp -pl ai4j dependency:copy-dependencies \
+          mvn -B -ntp -nsu -pl ai4j dependency:copy-dependencies \
             -DincludeScope=runtime \
             -DoutputDirectory=target/runtime-deps
 
@@ -366,7 +428,9 @@ jobs:
   starter-boot-compat:
     name: starter-boot-compat (${{ matrix.profile }} / JDK 17)
     runs-on: ubuntu-latest
-    needs: detect-java-changes
+    needs:
+      - detect-java-changes
+      - package-smoke
     if: needs.detect-java-changes.outputs.run_starter_compat == 'true'
     timeout-minutes: 20
     strategy:
@@ -384,28 +448,30 @@ jobs:
           java-version: '17'
           cache: maven
 
-      - name: Install upstream modules for starter and hub compatibility test
-        run: >
-          mvn -B -ntp -T 1C
-          -pl ai4j-spring-boot-starter,ai4j-harness-hub -am
-          -DskipTests
-          "-Droot.publish.skip=false"
-          "-Dspotbugs.skip=true"
-          "-Danimal.sniffer.skip=true"
-          "-Djacoco.skip=true"
-          "-Djapicmp.skip=true"
-          "-Dai4j.cli.assembly.skip=true"
-          install
+      - name: Download pre-built project SNAPSHOTs
+        uses: actions/download-artifact@v4
+        with:
+          name: m2-ai4j-reactor
+          path: ${{ runner.temp }}
+
+      - name: Restore project SNAPSHOTs into local .m2
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -xzf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository"
 
       - name: Verify ai4j-spring-boot-starter and ai4j-harness-hub on Spring Boot ${{ matrix.profile }}
-        run: mvn -B -ntp -pl ai4j-spring-boot-starter,ai4j-harness-hub -P${{ matrix.profile }} "-DskipTests=false" clean test
+        run: mvn -B -ntp -nsu -T 1C -pl ai4j-spring-boot-starter,ai4j-harness-hub -P${{ matrix.profile }} "-DskipTests=false" "-Djacoco.skip=true" test
 
+  # P0 security & storage negative tests (JDK 8 animal-sniffer & SpotBugs already enforced on all affected modules in quality-gates)
   p0-security-storage-gate:
-    name: p0-security-storage-gate (JDK 8 + animal-sniffer + spotbugs + P0 suites)
+    name: p0-security-storage-gate (JDK 8 + P0 security/storage suites)
     runs-on: ubuntu-latest
-    needs: detect-java-changes
+    needs:
+      - detect-java-changes
+      - package-smoke
     if: needs.detect-java-changes.outputs.run_p0_gate == 'true'
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -418,45 +484,56 @@ jobs:
           java-version: '8'
           cache: maven
 
-      - name: Build and install upstream dependencies for P0 governance modules
-        run: >
-          mvn -B -ntp -T 1C
-          -pl ai4j-harness,ai4j-harness-hub,ai4j-ambient,ai4j-cli,ai4j-spring-boot-starter -am
-          -DskipTests
-          "-Droot.publish.skip=false"
-          "-Dspotbugs.skip=true"
-          "-Danimal.sniffer.skip=true"
-          "-Djacoco.skip=true"
-          "-Djapicmp.skip=true"
-          "-Dai4j.cli.assembly.skip=true"
-          install
+      - name: Download pre-built project SNAPSHOTs
+        uses: actions/download-artifact@v4
+        with:
+          name: m2-ai4j-reactor
+          path: ${{ runner.temp }}
 
-      - name: Enforce Java 8 animal-sniffer & SpotBugs across core governance/runtime modules
-        run: >
-          mvn -B -ntp
-          -pl ai4j-harness,ai4j-harness-hub,ai4j-ambient,ai4j-cli,ai4j-spring-boot-starter
-          -DskipTests=true
-          "-Dai4j.cli.assembly.skip=true"
-          test-compile animal-sniffer:check spotbugs:check
+      - name: Restore project SNAPSHOTs into local .m2
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.m2/repository"
+          tar -xzf "${{ runner.temp }}/m2-ai4j-reactor.tar.gz" -C "$HOME/.m2/repository"
 
-      - name: Run P0 security, storage, audit, peer & docsync negative tests (ai4j-harness)
-        run: >
-          mvn -B -ntp
-          -pl ai4j-harness
-          "-Dtest=HarnessActorFailClosedTest,SqliteHarnessStoreAndMigratorTest,HarnessAuditOfflineVerifierTest,PeerContinuationAndFrozenContractTest,DocSyncAndPublicLedgerTest"
-          "-Dsurefire.failIfNoSpecifiedTests=true"
-          -DskipTests=false
-          test
+      - name: Run P0 security, storage, audit, peer & docsync negative tests in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG_HARNESS="${{ runner.temp }}/p0-harness.log"
+          LOG_CLI="${{ runner.temp }}/p0-cli.log"
 
-      - name: Run P0 supply-chain, actor-derivation & duty security negative tests (ai4j-cli)
-        run: >
-          mvn -B -ntp
-          -pl ai4j-cli
-          "-Dtest=PluginSupplyChainGuardTest,DaemonActorDerivationSecurityTest,DaemonDutyRoutesSecurityTest"
-          "-Dsurefire.failIfNoSpecifiedTests=true"
-          "-Dai4j.cli.assembly.skip=true"
-          -DskipTests=false
-          test
+          (
+            mvn -B -ntp -nsu \
+              -pl ai4j-harness \
+              "-Dtest=HarnessActorFailClosedTest,SqliteHarnessStoreAndMigratorTest,HarnessAuditOfflineVerifierTest,PeerContinuationAndFrozenContractTest,DocSyncAndPublicLedgerTest" \
+              "-Dsurefire.failIfNoSpecifiedTests=true" \
+              "-Djacoco.skip=true" \
+              -DskipTests=false \
+              test
+          ) >"$LOG_HARNESS" 2>&1 &
+          PID_HARNESS=$!
+
+          (
+            mvn -B -ntp -nsu \
+              -pl ai4j-cli \
+              "-Dtest=PluginSupplyChainGuardTest,DaemonActorDerivationSecurityTest,DaemonDutyRoutesSecurityTest" \
+              "-Dsurefire.failIfNoSpecifiedTests=true" \
+              "-Djacoco.skip=true" \
+              "-Dai4j.cli.assembly.skip=true" \
+              -DskipTests=false \
+              test
+          ) >"$LOG_CLI" 2>&1 &
+          PID_CLI=$!
+
+          STATUS=0
+          wait "$PID_HARNESS" || STATUS=$?
+          echo "=== P0 ai4j-harness ==="
+          cat "$LOG_HARNESS"
+          wait "$PID_CLI" || STATUS=$?
+          echo "=== P0 ai4j-cli ==="
+          cat "$LOG_CLI"
+          exit "$STATUS"
 
       - name: Upload P0 security & storage Surefire reports on failure
         if: failure()

@@ -21,6 +21,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MAVEN_OPTS: "-Xmx2048m -Daether.connector.http.retryHandler.count=5 -Daether.connector.http.connectionMaxTtl=60 -Dmaven.wagon.http.retryHandler.count=5"
+
 concurrency:
   group: harness-hub-e2e-${{ github.event.pull_request.number || (github.event_name == 'schedule' && 'nightly-schedule') || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'schedule' }}
@@ -62,8 +65,7 @@ jobs:
           CHANGED_FILES="$(git diff --name-only "$BASE" "$HEAD")"
           printf 'Changed files:\n%s\n' "$CHANGED_FILES"
 
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]] || \
-             printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-harness/|ai4j-harness-hub/|\.github/workflows/harness-hub-e2e\.yml)'; then
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-harness/|ai4j-harness-hub/|pom\.xml|\.github/workflows/harness-hub-e2e\.yml)'; then
             echo "pg15_rls=true" >> "$GITHUB_OUTPUT"
           else
             echo "pg15_rls=false" >> "$GITHUB_OUTPUT"
@@ -112,7 +114,7 @@ jobs:
 
       - name: Build and install upstream dependencies for harness & hub
         run: >
-          mvn -B -ntp -T 1C
+          mvn -B -ntp -nsu -T 1.5C
           -pl ai4j-harness,ai4j-harness-hub -am
           -DskipTests
           "-Droot.publish.skip=false"
@@ -125,7 +127,7 @@ jobs:
 
       - name: Run live PostgreSQL 15 FORCE RLS watermark & archive integration suite
         run: >
-          mvn -B -ntp
+          mvn -B -ntp -nsu
           -pl ai4j-harness
           "-Dtest=PostgreSqlWatermarkArchiveRlsIntegrationTest"
           "-Dsurefire.failIfNoSpecifiedTests=true"
@@ -134,7 +136,7 @@ jobs:
 
       - name: Run live PostgreSQL 15 FORCE RLS SQLite->PG migrator integration suite
         run: >
-          mvn -B -ntp
+          mvn -B -ntp -nsu
           -pl ai4j-harness-hub
           "-Dtest=SqliteToPostgresMigratorTest"
           "-Dsurefire.failIfNoSpecifiedTests=true"
@@ -273,7 +275,6 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/da" --version
-          "$HOME/.local/bin/da" update --check || true
 
       - name: Build ai4j-desktop production bundle
         working-directory: ai4j-desktop
@@ -283,11 +284,11 @@ jobs:
 
       - name: Package ai4j-harness-hub executable Fat JAR (-Psb3 / JDK 21)
         run: |
-          mvn -B -ntp -T 1C -pl ai4j-harness-hub -am \
+          mvn -B -ntp -nsu -T 1.5C -pl ai4j-harness-hub -am \
             -DskipTests -Droot.publish.skip=false \
             -Dspotbugs.skip=true -Danimal.sniffer.skip=true -Djacoco.skip=true -Djapicmp.skip=true \
             install
-          mvn -B -ntp -pl ai4j-harness-hub -Psb3 \
+          mvn -B -ntp -nsu -pl ai4j-harness-hub -Psb3 \
             -DskipTests -Dspotbugs.skip=true -Djacoco.skip=true \
             package
 
@@ -417,7 +418,6 @@ jobs:
           fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/da" --version
-          "$HOME/.local/bin/da" update --check || true
 
       - name: Build ai4j-desktop production bundle
         working-directory: ai4j-desktop
@@ -427,11 +427,11 @@ jobs:
 
       - name: Package ai4j-harness-hub executable Fat JAR (-Psb3 / JDK 21)
         run: |
-          mvn -B -ntp -T 1C -pl ai4j-harness-hub -am \
+          mvn -B -ntp -nsu -T 1.5C -pl ai4j-harness-hub -am \
             -DskipTests -Droot.publish.skip=false \
             -Dspotbugs.skip=true -Danimal.sniffer.skip=true -Djacoco.skip=true -Djapicmp.skip=true \
             install
-          mvn -B -ntp -pl ai4j-harness-hub -Psb3 \
+          mvn -B -ntp -nsu -pl ai4j-harness-hub -Psb3 \
             -DskipTests -Dspotbugs.skip=true -Djacoco.skip=true \
             package
 
