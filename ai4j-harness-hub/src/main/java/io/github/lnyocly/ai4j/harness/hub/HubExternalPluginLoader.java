@@ -127,7 +127,8 @@ final class HubExternalPluginLoader implements DisposableBean {
                 summary.put("name", m.getName());
                 summary.put("version", m.getVersion());
                 summary.put("vendor", m.getVendor());
-                summary.put("jar", jar.getFileName() == null ? jar.toString() : jar.getFileName().toString());
+                Path jarName = jar.getFileName();
+                summary.put("jar", jarName == null ? jar.toString() : jarName.toString());
                 summary.put("providesAuth", Boolean.valueOf(m.hasCapability(ExtensionCapability.AUTH)));
                 summary.put("providesDirectory", Boolean.valueOf(m.hasCapability(ExtensionCapability.DIRECTORY)));
                 pluginSummaries.add(Collections.unmodifiableMap(summary));

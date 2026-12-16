@@ -17,7 +17,6 @@ import io.github.lnyocly.ai4j.plugin.auth.local.LocalAuthConfig;
 import io.github.lnyocly.ai4j.plugin.auth.local.LocalDirectoryResolver;
 import io.github.lnyocly.ai4j.plugin.auth.local.LocalIdentityProvider;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -37,7 +36,6 @@ import java.util.List;
 public class HarnessHubAuthConfiguration {
 
     @Bean
-    @ConditionalOnBean(DataSource.class)
     @ConditionalOnMissingBean(JdbcHubAuthStore.class)
     public JdbcHubAuthStore jdbcHubAuthStore(DataSource dataSource,
                                              ObjectProvider<AiHarnessProperties> harnessPropertiesProvider) {
@@ -48,7 +46,6 @@ public class HarnessHubAuthConfiguration {
     }
 
     @Bean
-    @ConditionalOnBean(JdbcHubAuthStore.class)
     @ConditionalOnMissingBean(HubAuthSettingsResolver.class)
     public HubAuthSettingsResolver hubAuthSettingsResolver(JdbcHubAuthStore store,
                                                            HarnessHubProperties hubProperties) {
@@ -63,7 +60,6 @@ public class HarnessHubAuthConfiguration {
 
     @Bean
     @Order(10)
-    @ConditionalOnBean(JdbcHubAuthStore.class)
     @ConditionalOnMissingBean(HubManagedIdentityProvider.class)
     public HubManagedIdentityProvider hubManagedIdentityProvider(
             JdbcHubAuthStore store,
@@ -91,7 +87,6 @@ public class HarnessHubAuthConfiguration {
 
     @Bean
     @Order(20)
-    @ConditionalOnBean(HubAuthSettingsResolver.class)
     public IdentityProvider hubDynamicOidcIdentityProvider(
             HubAuthSettingsResolver settingsResolver,
             ObjectProvider<AiHarnessProperties> harnessPropertiesProvider) {
@@ -105,7 +100,6 @@ public class HarnessHubAuthConfiguration {
 
     @Bean
     @Order(30)
-    @ConditionalOnBean(HubAuthSettingsResolver.class)
     public IdentityProvider hubDynamicProxyIdentityProvider(
             HubAuthSettingsResolver settingsResolver,
             ObjectProvider<AiHarnessProperties> harnessPropertiesProvider) {
@@ -119,13 +113,11 @@ public class HarnessHubAuthConfiguration {
 
     @Bean
     @Order(40)
-    @ConditionalOnBean(HubExternalPluginLoader.class)
     public IdentityProvider hubExternalPluginsIdentityProvider(final HubExternalPluginLoader pluginLoader) {
         return new ExternalPluginCompositeIdentityProvider(pluginLoader);
     }
 
     @Bean
-    @ConditionalOnBean(HubManagedIdentityProvider.class)
     @ConditionalOnMissingBean(HubSsoFlowService.class)
     public HubSsoFlowService hubSsoFlowService(JdbcHubAuthStore authStore,
                                                HubAuthSettingsResolver settingsResolver,
@@ -141,7 +133,6 @@ public class HarnessHubAuthConfiguration {
     }
 
     @Bean
-    @ConditionalOnBean(HubManagedIdentityProvider.class)
     @ConditionalOnMissingBean(HubAuthAdminController.class)
     public HubAuthAdminController hubAuthAdminController(
             HubManagedIdentityProvider hubAuth,

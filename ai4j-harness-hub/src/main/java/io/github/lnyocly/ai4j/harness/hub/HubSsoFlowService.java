@@ -273,11 +273,12 @@ final class HubSsoFlowService {
                     HarnessAuthorizationException.ERROR_INVALID_TOKEN, "SSO exchange code is invalid, expired, or already used");
         }
         OneTimeSsoGrant grant = HarnessJson.fromJson(grantJson, OneTimeSsoGrant.class);
-        if (grant == null || grant.session == null) {
+        if (grant == null || HarnessSupport.trimToNull(grant.accessToken) == null
+                || HarnessSupport.trimToNull(grant.principalId) == null) {
             throw new HarnessAuthorizationException(
                     HarnessAuthorizationException.ERROR_INVALID_TOKEN, "SSO exchange code payload invalid");
         }
-        return grant.session;
+        return grant.toAuthSession();
     }
 
     static String renderDesktopHandoffHtml(String oneTimeCode, String loopbackUrl, String desktopState) {
@@ -600,15 +601,75 @@ final class HubSsoFlowService {
     }
 
     static final class OneTimeSsoGrant {
-        public AuthSession session;
+        public String tenantId;
+        public String principalId;
+        public String displayName;
+        public String email;
+        public List<String> roles;
+        public String authSource;
+        public String accessToken;
+        public String tokenType;
+        public String sessionId;
+        public long issuedAtEpochMs;
+        public long sessionExpiresAtEpochMs;
         public long expiresAtEpochMs;
 
         public OneTimeSsoGrant() {
         }
 
-        OneTimeSsoGrant(AuthSession session, long expiresAtEpochMs) {
-            this.session = session;
-            this.expiresAtEpochMs = expiresAtEpochMs;
+        OneTimeSsoGrant(AuthSession session, long grantExpiresAtEpochMs) {
+            AuthPrincipal p = session.getPrincipal();
+            this.tenantId = p.getTenantId();
+            this.principalId = p.getPrincipalId();
+            this.displayName = p.getDisplayName();
+            this.email = p.getEmail();
+            this.roles = new ArrayList<String>();
+            if (p.getRoles() != null) {
+                for (TenantRole r : p.getRoles()) {
+                    if (r != null) {
+                        this.roles.add(r.name());
+                    }
+                }
+            }
+            Object src = p.getAttributes() == null ? null : p.getAttributes().get("authSource");
+            this.authSource = src == null ? "sso" : String.valueOf(src);
+            this.accessToken = session.getAccessToken();
+            this.tokenType = session.getTokenType();
+            this.sessionId = session.getSessionId();
+            this.issuedAtEpochMs = session.getIssuedAtEpochMs();
+            this.sessionExpiresAtEpochMs = session.getExpiresAtEpochMs();
+            this.expiresAtEpochMs = grantExpiresAtEpochMs;
+        }
+
+        AuthSession toAuthSession() {
+            Set<TenantRole> parsedRoles = new LinkedHashSet<TenantRole>();
+            if (roles != null) {
+                for (String r : roles) {
+                    TenantRole tr = TenantRole.fromName(r);
+                    if (tr != null) {
+                        parsedRoles.add(tr);
+                    }
+                }
+            }
+            AuthPrincipal principal = AuthPrincipal.builder()
+                    .principalId(principalId)
+                    .tenantId(tenantId)
+                    .displayName(displayName == null ? principalId : displayName)
+                    .email(email)
+                    .roles(parsedRoles)
+                    .authenticatedAtEpochMs(issuedAtEpochMs)
+                    .expiresAtEpochMs(sessionExpiresAtEpochMs)
+                    .attribute("authSource", authSource == null ? "sso" : authSource)
+                    .attribute("isRoot", Boolean.valueOf(HubManagedIdentityProvider.ROOT_PRINCIPAL_ID.equals(principalId)))
+                    .build();
+            return AuthSession.builder()
+                    .principal(principal)
+                    .accessToken(accessToken)
+                    .tokenType(tokenType == null ? "Bearer" : tokenType)
+                    .sessionId(sessionId)
+                    .issuedAtEpochMs(issuedAtEpochMs)
+                    .expiresAtEpochMs(sessionExpiresAtEpochMs)
+                    .build();
         }
     }
 
