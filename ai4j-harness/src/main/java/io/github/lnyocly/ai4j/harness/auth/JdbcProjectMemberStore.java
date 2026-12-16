@@ -556,13 +556,23 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         if (normProject != null) {
                             ProjectDeviceBindingRecord binding = selectDevice(
                                     connection, activeTenant, normProject, normNode);
-                            if (binding == null || binding.isBlocked()) {
+                            if (binding != null) {
+                                if (binding.isBlocked()) {
+                                    return Boolean.TRUE;
+                                }
+                                ProjectMemberRecord owner = selectMember(
+                                        connection, ProjectMemberSql.SQL_SELECT_MEMBER,
+                                        activeTenant, normProject, binding.getOwnerPrincipalId());
+                                return Boolean.valueOf(owner == null || owner.getStatus() != ProjectMemberStatus.ACTIVE);
+                            }
+                            // Fail closed whenever the project is governed by project memberships/binding spec
+                            // OR the device is personally bound to any project in this tenant.
+                            // Standalone tenant-level fleet workers claiming an ad-hoc scope with no project ACLs remain allowed.
+                            if (hasProjectGovernanceRecords(connection, activeTenant, normProject)
+                                    || !selectDevicesByNode(connection, activeTenant, normNode).isEmpty()) {
                                 return Boolean.TRUE;
                             }
-                            ProjectMemberRecord owner = selectMember(
-                                    connection, ProjectMemberSql.SQL_SELECT_MEMBER,
-                                    activeTenant, normProject, binding.getOwnerPrincipalId());
-                            return Boolean.valueOf(owner == null || owner.getStatus() != ProjectMemberStatus.ACTIVE);
+                            return Boolean.FALSE;
                         }
                         List<ProjectDeviceBindingRecord> bindings = selectDevicesByNode(connection, activeTenant, normNode);
                         if (bindings.isEmpty()) {
@@ -699,5 +709,26 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return Collections.unmodifiableList(ids);
                     }
                 });
+    }
+
+    private static boolean hasProjectGovernanceRecords(Connection connection,
+                                                       String tenantId,
+                                                       String projectId) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(ProjectMemberSql.SQL_LIST_MEMBERS_BY_PROJECT)) {
+            st.setString(1, tenantId);
+            st.setString(2, projectId);
+            try (ResultSet rs = st.executeQuery()) {
+                if (rs.next()) {
+                    return true;
+                }
+            }
+        }
+        try (PreparedStatement st = connection.prepareStatement(ProjectMemberSql.SQL_SELECT_SPEC)) {
+            st.setString(1, tenantId);
+            st.setString(2, projectId);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 }

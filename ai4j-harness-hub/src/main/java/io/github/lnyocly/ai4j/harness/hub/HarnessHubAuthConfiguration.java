@@ -24,7 +24,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 
 import javax.sql.DataSource;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -130,33 +129,6 @@ public class HarnessHubAuthConfiguration {
         HarnessAuthorizer authorizer = authorizerProvider == null ? null : authorizerProvider.getIfAvailable();
         JdbcRbacAuthorizer rbac = KernelGovernanceGuard.unwrap(authorizer, JdbcRbacAuthorizer.class);
         return new HubSsoFlowService(authStore, settingsResolver, hubAuth, rbac, defaultTenant);
-    }
-
-    @Bean
-    @ConditionalOnMissingBean(HubAuthAdminController.class)
-    public HubAuthAdminController hubAuthAdminController(
-            HubManagedIdentityProvider hubAuth,
-            HubAuthSettingsResolver settingsResolver,
-            HubSsoFlowService ssoFlowService,
-            HubExternalPluginLoader pluginLoader,
-            ObjectProvider<HarnessAuthorizer> authorizerProvider,
-            ObjectProvider<List<IdentityProvider>> providersProvider,
-            ObjectProvider<AiHarnessProperties> harnessPropertiesProvider) {
-        AiHarnessProperties harnessProps = harnessPropertiesProvider == null
-                ? null : harnessPropertiesProvider.getIfAvailable();
-        String defaultTenant = harnessProps == null ? TenantContext.DEFAULT_TENANT_ID : harnessProps.getDefaultTenantId();
-        HarnessAuthorizer authorizer = authorizerProvider == null ? null : authorizerProvider.getIfAvailable();
-        JdbcRbacAuthorizer rbac = KernelGovernanceGuard.unwrap(authorizer, JdbcRbacAuthorizer.class);
-        List<IdentityProvider> merged = new ArrayList<IdentityProvider>();
-        List<IdentityProvider> springProviders = providersProvider == null ? null : providersProvider.getIfAvailable();
-        if (springProviders != null) {
-            merged.addAll(springProviders);
-        }
-        if (pluginLoader != null) {
-            merged.addAll(pluginLoader.getIdentityProviders());
-        }
-        return new HubAuthAdminController(
-                hubAuth, settingsResolver, ssoFlowService, rbac, merged, pluginLoader, defaultTenant);
     }
 
     @Configuration(proxyBeanMethods = false)

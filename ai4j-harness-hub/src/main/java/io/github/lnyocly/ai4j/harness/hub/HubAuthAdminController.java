@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness.hub;
 
+import io.github.lnyocly.ai4j.AiHarnessProperties;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
@@ -9,10 +10,13 @@ import io.github.lnyocly.ai4j.harness.auth.AuthContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
 import io.github.lnyocly.ai4j.harness.auth.AuthSession;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
 import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
 import io.github.lnyocly.ai4j.harness.auth.JdbcRbacAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.KernelGovernanceGuard;
 import io.github.lnyocly.ai4j.harness.auth.TenantRole;
 import io.github.lnyocly.ai4j.harness.auth.TenantRoleBinding;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -22,9 +26,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.UnsupportedEncodingException;
@@ -46,8 +49,7 @@ import java.util.Set;
  *
  * <p>Uses zero {@code javax.servlet} or {@code jakarta.servlet} references.</p>
  */
-@RequestMapping
-@ResponseBody
+@RestController
 public class HubAuthAdminController {
 
     private final HubManagedIdentityProvider hubAuth;
@@ -61,17 +63,29 @@ public class HubAuthAdminController {
     public HubAuthAdminController(HubManagedIdentityProvider hubAuth,
                                   HubAuthSettingsResolver settingsResolver,
                                   HubSsoFlowService ssoFlowService,
-                                  JdbcRbacAuthorizer rbacAuthorizer,
-                                  List<IdentityProvider> allProviders,
                                   HubExternalPluginLoader pluginLoader,
-                                  String defaultTenantId) {
+                                  ObjectProvider<HarnessAuthorizer> authorizerProvider,
+                                  ObjectProvider<List<IdentityProvider>> providersProvider,
+                                  ObjectProvider<AiHarnessProperties> harnessPropertiesProvider) {
+        AiHarnessProperties harnessProps = harnessPropertiesProvider == null
+                ? null : harnessPropertiesProvider.getIfAvailable();
+        String defaultTenant = harnessProps == null ? TenantContext.DEFAULT_TENANT_ID : harnessProps.getDefaultTenantId();
+        HarnessAuthorizer authorizer = authorizerProvider == null ? null : authorizerProvider.getIfAvailable();
+        List<IdentityProvider> merged = new ArrayList<IdentityProvider>();
+        List<IdentityProvider> springProviders = providersProvider == null ? null : providersProvider.getIfAvailable();
+        if (springProviders != null) {
+            merged.addAll(springProviders);
+        }
+        if (pluginLoader != null) {
+            merged.addAll(pluginLoader.getIdentityProviders());
+        }
         this.hubAuth = hubAuth;
         this.settingsResolver = settingsResolver;
         this.ssoFlowService = ssoFlowService;
-        this.rbacAuthorizer = rbacAuthorizer;
-        this.allProviders = allProviders == null ? Collections.<IdentityProvider>emptyList() : allProviders;
+        this.rbacAuthorizer = KernelGovernanceGuard.unwrap(authorizer, JdbcRbacAuthorizer.class);
+        this.allProviders = Collections.unmodifiableList(merged);
         this.pluginLoader = pluginLoader;
-        this.defaultTenantId = TenantContext.normalizeTenantId(defaultTenantId);
+        this.defaultTenantId = TenantContext.normalizeTenantId(defaultTenant);
     }
 
     // ---- Public Bootstrap Status & Browser/Desktop SSO Endpoints ----
