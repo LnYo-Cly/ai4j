@@ -12,19 +12,26 @@ Official releases are built and published by `.github/workflows/release-harness-
 - **Executable Fat JAR + `SHA256SUMS`**: Attached to GitHub Releases for `hub-v*` tags (`ai4j-harness-hub-<version>.jar` + `SHA256SUMS`).
 
 ```bash
-# Pull the multi-arch container image from GHCR
+# Pull the multi-arch container image from GHCR (public, no login required)
+docker pull ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0
+# or latest stable
 docker pull ghcr.io/lnyo-cly/ai4j-harness-hub:latest
 
 # Or verify a downloaded Fat JAR against SHA256SUMS
 sha256sum -c SHA256SUMS
 ```
 
-## 2. Zero-Config Single-File H2 Quickstart (Scenario 2)
+## 2. Zero-Config Quickstart (Docker or Single-File H2)
 
 Run directly with zero external database setup:
 
 ```bash
-java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar \
+# Option A: Docker
+docker run -d --name ai4j-hub -p 8080:8080 \
+  ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0
+
+# Option B: Executable Fat JAR (from GitHub Releases hub-v0.1.0)
+java -jar ai4j-harness-hub-0.1.0.jar \
   --server.port=8080 \
   --ai4j.harness.hub.data-dir="$HOME/.ai4j/harness-hub"
 ```
@@ -32,16 +39,22 @@ java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar \
 Headless API-only mode (disable built-in Web GUI):
 
 ```bash
-java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar --server.port=8080 --no-ui
+java -jar ai4j-harness-hub-0.1.0.jar --server.port=8080 --no-ui
 ```
 
 Serve a locally built `ai4j-desktop/dist` directory:
 
 ```bash
-java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar \
+java -jar ai4j-harness-hub-0.1.0.jar \
   --server.port=8080 \
   --ai4j.harness.hub.ui.static-dir=/path/to/ai4j-desktop/dist
 ```
+
+### Day-0 Bootstrap `root`, Enterprise SSO & Auth Plugins
+
+- **Temporary `root` Handover**: On first boot (`AI4J_HARNESS_BOOTSTRAP_ROOT_ENABLED=true`, default), the Hub initializes a temporary `root` administrator (printing a generated initial password to startup logs unless `AI4J_HARNESS_ROOT_PASSWORD` is supplied). Sign in at `http://<host>:8080`, configure corporate SSO or grant `TENANT_ADMIN` to your real administrator account, then click **Retire Temporary Root** in Organization & Access Settings — the server enforces that at least one active non-root `TENANT_ADMIN` exists before permanently deleting `root`.
+- **Enterprise OIDC (PKCE) & Beyond / Zero-Trust Trusted Proxy**: Configure via environment variables (`AI4J_HARNESS_OIDC_*` / `AI4J_HARNESS_PROXY_AUTH_*`) or directly inside the Web Console. Both Web Console and AI4J Studio Desktop support system-browser loopback SSO login (`sso_*` one-time handoff codes).
+- **Custom Enterprise Auth Plugins**: Mount custom `IdentityProvider` / `DirectoryResolver` / `HarnessAuthorizer` JARs into `/opt/ai4j/plugins` (configurable via `AI4J_HARNESS_PLUGINS_DIR`) and the Hub loads them automatically via Java `ServiceLoader` on startup.
 
 Readiness & discovery probes:
 
@@ -58,7 +71,7 @@ Migrate all 13 Harness JDBC tables (preserving `tenant_id` ownership and enforci
 export AI4J_HARNESS_PG_USER=ai4j_hub
 export AI4J_HARNESS_PG_PASSWORD="<your-pg-password>"
 
-java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar migrate \
+java -jar ai4j-harness-hub-0.1.0.jar migrate \
   --from-h2 "$HOME/.ai4j/harness-hub/harness-hub" \
   --to-pg "jdbc:postgresql://pg.internal:5432/ai4j_harness"
 ```
@@ -91,7 +104,9 @@ In production, connect `ai4j-harness-hub` as a dedicated `NOSUPERUSER NOBYPASSRL
 
 Running two or more stateless `ai4j-harness-hub` replicas behind an L7 load balancer does **not** require sticky SSE sessions:
 
-- **Tenant-Isolated Pub/Sub Channels**: Each replica publishes zero-credential event envelopes (`{ replicaId, tenantId, publishedAtEpochMs, events }`) to `<ai4j.harness.redis.sse-key-prefix>tenant:<tenantId>:sse` (default `ai4j:harness:sse:tenant:<tenantId>:sse`) and subscribes to `tenant:*:sse`. Any malformed or cross-tenant payload whose channel tenant does not strictly equal the envelope `tenantId` is rejected fail-closed.
+- **Stateless Multi-Replica SSE Tickets**: `POST /api/harness/events/ticket` persists tenant-prefixed single-use tickets in `ai4j_harness_entities` and consumes them atomically via optimistic `entityVersion` CAS so tickets issued on Replica A can be redeemed on Replica B with zero sticky sessions.
+- **Instant Cross-Replica L1 Cache Invalidation**: Hot-path RBAC, project membership, and edge node token verification use bounded 2s TTL L1 caches that are evicted immediately on local mutations and within milliseconds across peer replicas whenever `project.*`, `fleet.node_*`, or `auth.*` events arrive over Redis SSE fan-out.
+- **Tenant-Isolated Pub/Sub Channels**: Each replica publishes zero-credential event envelopes (`{ replicaId, tenantId, publishedAtEpochMs, events }`) asynchronously off the HTTP write path to `<ai4j.harness.redis.sse-key-prefix>tenant:<tenantId>:sse` (default `ai4j:harness:sse:tenant:<tenantId>:sse`) and subscribes to `tenant:*:sse`. Any malformed or cross-tenant payload whose channel tenant does not strictly equal the envelope `tenantId` is rejected fail-closed.
 - **Self-Echo Suppression & Deduplication**: Each replica drops its own `replicaId` echo frames, and `HarnessCenterSseHub` enforces per-subscriber monotonic `seq` ordering (for durable ledger events) plus a bounded `eventId` deduplication ring (for synthetic events such as `peer.message_received`).
 - **Automatic Redis Outage Degradation & Recovery**: When Redis is disabled (`AI4J_HARNESS_REDIS_ENABLED=false`), the Hub runs cleanly in `LOCAL_ONLY` mode. When Redis is enabled and temporarily unavailable, publishing never throws to HTTP callers: the Hub transitions to `REDIS_DEGRADED` while keeping local SSE delivery uninterrupted, reconnects the Pub/Sub listener with bounded exponential backoff, and automatically restores `REDIS_PUBSUB` mode when Redis recovers.
 - **Prometheus Observability**: Scrape `GET /actuator/prometheus` on each replica for `ai4j_harness_hub_status{...,sse_fanout_mode="REDIS_PUBSUB|REDIS_DEGRADED|LOCAL_ONLY"}`, `ai4j_harness_hub_sse_subscribers`, live `ai4j_harness_hub_sse_fanout_degraded` (`1` = `REDIS_DEGRADED`, `0` = healthy/local), and `http_server_requests_seconds_bucket` histograms.
@@ -124,7 +139,7 @@ kubectl -n ai4j-hub create secret generic ai4j-harness-hub-secrets \
 # Production HA profile (PostgreSQL FORCE RLS + Redis 7 SSE fan-out + S3 + SSE Ingress + HPA/PDB/ServiceMonitor)
 helm upgrade --install ai4j-harness-hub deploy/harness-hub/charts/ai4j-harness-hub \
   --namespace ai4j-hub \
-  --set image.tag="2.8.2" \
+  --set image.tag="0.1.0" \
   --set secrets.existingSecret="ai4j-harness-hub-secrets" \
   --set hub.storage.dbUrl="jdbc:postgresql://pg.internal:5432/ai4j_harness" \
   --set hub.storage.dbUsername="ai4j_hub" \

@@ -13,6 +13,7 @@
   <a href="https://search.maven.org/artifact/io.github.lnyo-cly/ai4j"><img src="https://img.shields.io/maven-central/v/io.github.lnyo-cly/ai4j?color=2563EB&label=Maven%20Central" alt="Maven Central" /></a>
   <a href="https://www.npmjs.com/package/@lnyocly/ai4j"><img src="https://img.shields.io/npm/v/%40lnyocly%2Fai4j?color=CB3837&label=npm%20%40lnyocly%2Fai4j" alt="npm @lnyocly/ai4j" /></a>
   <a href="https://github.com/LnYo-Cly/ai4j/releases"><img src="https://img.shields.io/github/v/release/LnYo-Cly/ai4j?color=7C3AED&label=AI4J%20Studio" alt="AI4J Studio Release" /></a>
+  <a href="https://github.com/users/LnYo-Cly/packages/container/package/ai4j-harness-hub"><img src="https://img.shields.io/badge/GHCR-ai4j--harness--hub%20v0.1.0-0EA5E9" alt="AI4J Harness Hub GHCR" /></a>
   <img src="https://img.shields.io/badge/JDK-8%2B%20%7C%2025%20LTS-16A34A" alt="JDK 8+ | 25 LTS" />
   <img src="https://img.shields.io/badge/Spring%20Boot-2%20%7C%203%20%7C%204-6DB33F" alt="Spring Boot 2 | 3 | 4" />
 </p>
@@ -25,7 +26,7 @@
 </p>
 
 <p align="center">
-  <strong>中文</strong> · <a href="README-EN.md">English</a> · <a href="https://github.com/LnYo-Cly/ai4j/releases">下载 AI4J Studio</a> · <a href="https://lnyo-cly.github.io/ai4j/">在线文档</a> · <a href="https://github.com/LnYo-Cly/ai4j-plugins">插件市场</a>
+  <strong>中文</strong> · <a href="README-EN.md">English</a> · <a href="https://github.com/LnYo-Cly/ai4j/releases">下载 AI4J Studio</a> · <a href="deploy/harness-hub/README.md">部署 Harness Hub</a> · <a href="https://lnyo-cly.github.io/ai4j/">在线文档</a> · <a href="https://github.com/LnYo-Cly/ai4j-plugins">插件市场</a>
 </p>
 
 ---
@@ -62,6 +63,37 @@ ai4j doctor
 > - Windows PowerShell：`irm https://lnyo-cly.github.io/ai4j/install.ps1 | iex`
 
 更多安装方式与命令用法见 [安装与发布指南](https://lnyo-cly.github.io/ai4j/docs/products/coding-agent/install-and-release)。
+
+---
+
+## 部署 AI4J Harness Hub（团队 / 企业中心控制面）
+
+`ai4j-harness-hub` 是面向多机与千人团队/Agent 协同的独立纯中心控制面（内置 Web 控制台、跨项目权限治理、无状态多副本高可用与毫秒级热路径，支持临时 `root` 移交、OIDC PKCE / Beyond 零信任网关 SSO 与外置认证插件）：
+
+### Docker 快速体验（公开双架构镜像 `linux/amd64`, `linux/arm64`）
+
+```bash
+docker run -d --name ai4j-hub -p 8080:8080 \
+  ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0
+```
+
+### 生产 / 高可用一键部署（PostgreSQL 17 `FORCE RLS` + Redis 7 + MinIO）
+
+```bash
+cd deploy/harness-hub
+cp .env.example .env   # 填写数据库 / Redis / MinIO 密码与企业 SSO 配置
+docker compose up -d   # 单实例；加 --profile ha 启动双副本无状态高可用
+```
+
+### 无 Docker（可执行 Fat JAR）
+
+从 **[Hub Releases (`hub-v0.1.0`)](https://github.com/LnYo-Cly/ai4j/releases/tag/hub-v0.1.0)** 下载 `ai4j-harness-hub-0.1.0.jar` 与 `SHA256SUMS`：
+
+```bash
+java -jar ai4j-harness-hub-0.1.0.jar --port 8080
+```
+
+> 完整的 Docker Compose / Kubernetes Helm v3 Chart、临时 `root` 移交、企业 OIDC/Beyond 接入、认证插件目录（`/opt/ai4j/plugins`）与灾备演练手册见 **[deploy/harness-hub/README.md](deploy/harness-hub/README.md)** 与 **[官方部署文档](https://lnyo-cly.github.io/ai4j/docs/agent/harness-hub-deployment)**。
 
 ---
 
@@ -136,6 +168,7 @@ AI4J 维护统一的官方插件仓库 **[LnYo-Cly/ai4j-plugins](https://github.
 ## 文档与仓库导航
 
 - **[官方文档站](https://lnyo-cly.github.io/ai4j/)**：中英双语完整教程、能力地图与 API 文档
+- **[Harness Hub 部署指南](deploy/harness-hub/README.md)**：GHCR 镜像、Docker Compose HA、Helm v3 Chart 与企业 SSO 配置
 - **[DeepWiki](https://deepwiki.com/LnYo-Cly/ai4j)**：AI 问答式源码导览
 - **[Monorepo 模块地图](MODULES.md)**：各子模块职责边界一览
 - **[贡献指南](CONTRIBUTING.md)**：参与开发、提交 PR 与规范说明
