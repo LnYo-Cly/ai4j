@@ -5,9 +5,11 @@ import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClien
 import { HarnessCenterM2Client } from "@/api/centerDispatchClient"
 import {
   CenterApiError,
-  type AuthMethodsDiscoveryResponse, type CenterAgendaItem, type CenterAuthPrincipal,
-  type CenterFleetNodeRecord, type CenterLoginPayload, type CenterProfile, type PublicHarnessBoardResponse,
+  type AuthCapabilityManifest, type AuthMethodsDiscoveryResponse, type CenterAgendaItem,
+  type CenterAuthPrincipal, type CenterAuthSession, type CenterFleetNodeRecord,
+  type CenterLoginPayload, type CenterProfile, type PublicHarnessBoardResponse,
 } from "@/api/centerTypes"
+import { consumeSsoCodeFromUrl, runBrowserSsoFlow } from "@/lib/centerBrowserSso"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { CenterDispatchTab } from "@/components/control-plane/CenterDispatchTab"
@@ -274,12 +276,48 @@ export function CenterOpsPanel({
   const runVoid = (key: string, entityId: string | null, fn: () => Promise<unknown>, toastMsg?: string, reload = true) =>
     runAction(key, entityId, () => fn().then(() => true), toastMsg ? () => toastMsg : undefined, reload).then(() => undefined)
 
-  const handleLogin = (payload: CenterLoginPayload) => withFlag("signingIn", async () => {
-    const s = await client.login(payload)
-    saveProfile({ ...activeProfile, providerId: payload.providerId || activeProfile.providerId, tenantId: s.principal.tenantId, accessToken: s.accessToken, principal: s.principal, lastConnectedAt: Date.now() })
+  const completeSignedInSession = useCallback(async (s: CenterAuthSession, providerId?: string) => {
+    saveProfile({
+      ...activeProfile,
+      providerId: providerId || activeProfile.providerId,
+      tenantId: s.principal.tenantId,
+      accessToken: s.accessToken,
+      principal: s.principal,
+      lastConnectedAt: Date.now(),
+    })
     onToast(t("center.auth.signedInToast", { tenant: s.principal.tenantId, name: s.principal.displayName || s.principal.principalId }))
     await hydratePrincipal(s.principal)
+  }, [activeProfile, hydratePrincipal, onToast, saveProfile, t])
+
+  const handleLogin = (payload: CenterLoginPayload) => withFlag("signingIn", async () => {
+    const s = await client.login(payload)
+    await completeSignedInSession(s, payload.providerId)
   })
+  const handleExchangeSsoCode = useCallback((code: string) => withFlag("signingIn", async () => {
+    const s = await client.exchangeSsoCode(code)
+    await completeSignedInSession(s, "auth-hub-oidc")
+  }), [client, completeSignedInSession, withFlag])
+  const handleBrowserSso = useCallback((method: AuthCapabilityManifest, tenantId?: string) => withFlag("signingIn", async () => {
+    const res = await runBrowserSsoFlow({
+      client, method, tenantId, webHostedMode, daemonClient,
+    })
+    if (res.session) {
+      await completeSignedInSession(res.session, method.providerId)
+    } else if (res.awaitingManualCode) {
+      onToast(t("center.auth.ssoManualCodeHint"))
+    }
+  }), [client, completeSignedInSession, daemonClient, onToast, t, webHostedMode, withFlag])
+
+  const ssoUrlConsumedRef = useRef(false)
+  useEffect(() => {
+    if (ssoUrlConsumedRef.current) return
+    ssoUrlConsumedRef.current = true
+    const urlSso = consumeSsoCodeFromUrl()
+    if (urlSso?.code) {
+      patchUi({ showAuthShell: true })
+      void handleExchangeSsoCode(urlSso.code)
+    }
+  }, [handleExchangeSsoCode, patchUi])
   const handleLogout = async () => {
     await client.logout().catch(() => undefined)
     saveProfile({ ...activeProfile, accessToken: undefined, principal: null })
@@ -381,6 +419,7 @@ export function CenterOpsPanel({
               if (rem.length > 0) persistProfiles(rem, rem[0].id)
             }}
             onDiscover={discoverAuth} onLogin={handleLogin} onLogout={handleLogout}
+            onBrowserSso={handleBrowserSso} onExchangeSsoCode={handleExchangeSsoCode}
           />
           <CenterConflictBanners conflicts={state.conflicts} onRefresh={() => void loadInitialPages()} onDismiss={(id) => setState((p) => dismissCenterConflict(p, id))} />
           {state.principal && (

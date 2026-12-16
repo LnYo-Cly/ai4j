@@ -129,6 +129,45 @@ export class HarnessCenterClient {
     return session
   }
 
+  async exchangeSsoCode(code: string): Promise<CT.CenterAuthSession> {
+    const session = await this.request<CT.CenterAuthSession>("POST", "/auth/sso/exchange", { code }, { skipAuth: true })
+    if (session.accessToken) this.accessToken = session.accessToken
+    if (session.principal?.tenantId) this.tenantId = session.principal.tenantId
+    return session
+  }
+
+  async exchangeProxySession(tenantId?: string): Promise<CT.CenterAuthSession> {
+    const tid = (tenantId || this.tenantId || "").trim() || undefined
+    const session = await this.request<CT.CenterAuthSession>(
+      "POST",
+      `/auth/proxy/session${buildQuery({ tenantId: tid })}`,
+      tid ? { tenantId: tid } : {},
+      { skipAuth: true },
+    )
+    if (session.accessToken) this.accessToken = session.accessToken
+    if (session.principal?.tenantId) this.tenantId = session.principal.tenantId
+    return session
+  }
+
+  getBootstrapStatus = (tenantId?: string): Promise<CT.HubBootstrapStatus> =>
+    this.request("GET", `/admin/bootstrap-status${buildQuery({ tenantId: tenantId || this.tenantId || undefined })}`, undefined, { skipAuth: true })
+  getAuthAdminConfig = (tenantId?: string): Promise<CT.HubAuthAdminConfig> =>
+    this.request("GET", `/admin/auth/config${buildQuery({ tenantId: tenantId || this.tenantId || undefined })}`)
+  updateAuthAdminConfig = (patch: CT.HubAuthAdminConfigPatch): Promise<CT.HubAuthAdminConfig> =>
+    this.request("PUT", "/admin/auth/config", patch)
+  listAuthPlugins = (): Promise<CT.HubExternalPluginsResponse> =>
+    this.request("GET", "/admin/auth/plugins")
+  listAdminAccounts = (tenantId?: string): Promise<CT.HubAdminAccountsResponse> =>
+    this.request("GET", `/admin/accounts${buildQuery({ tenantId: tenantId || this.tenantId || undefined })}`)
+  upsertAdminAccount = (payload: CT.HubUpsertAccountPayload): Promise<{ account: CT.HubManagedAccountRecord; canDeleteRoot: boolean }> =>
+    this.request("POST", "/admin/accounts", payload)
+  grantTenantRole = (payload: { principalId: string; role: string; departmentId?: string; tenantId?: string }): Promise<CT.HubBootstrapStatus & { granted: boolean }> =>
+    this.request("POST", "/admin/roles/grant", payload)
+  revokeTenantRole = (payload: { principalId: string; role: string; tenantId?: string }): Promise<{ revoked: boolean; principalId: string; role: string }> =>
+    this.request("POST", "/admin/roles/revoke", payload)
+  deleteBootstrapRoot = (tenantId?: string): Promise<{ deleted: boolean; rootActive: boolean; hasNonRootAdmin: boolean; tenantId: string }> =>
+    this.request("POST", "/admin/root/delete", tenantId ? { tenantId } : {})
+
   async logout(opts?: { allDevices?: boolean; deviceId?: string }): Promise<{ loggedOut: boolean; principalId?: string; tenantId?: string }> {
     const res = await this.request<{ loggedOut: boolean; principalId?: string; tenantId?: string }>("POST", "/auth/logout", opts ?? {})
     this.accessToken = ""
@@ -211,6 +250,8 @@ export class HarnessCenterClient {
     this.request("POST", `/projects/${enc(projectId)}/members/${enc(principalId)}/revoke`, body)
   listAuthorizedProjects = (query: { tenantId?: string } = {}): Promise<CT.AuthorizedProjectListResponse> =>
     this.request("GET", `/projects${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
+  createProject = (payload: CT.HubCreateProjectPayload): Promise<CT.HubCreateProjectResponse> =>
+    this.request("POST", "/projects", payload)
   getProjectBindingSpec = (projectId: string, query: { tenantId?: string } = {}): Promise<CT.ProjectBindingSpec> =>
     this.request("GET", `/projects/${enc(projectId)}/binding-spec${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
 

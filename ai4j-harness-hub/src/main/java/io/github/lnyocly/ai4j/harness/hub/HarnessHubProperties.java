@@ -12,6 +12,9 @@ public class HarnessHubProperties {
     /** Root directory for default single-file H2 storage and local blobs. */
     private String dataDir = "";
 
+    /** External auth/directory plugin JAR drop-in directory (default /opt/ai4j/plugins or <data-dir>/plugins). */
+    private String pluginsDir = "";
+
     /** Dual-mode database configuration (empty URL selects local single-file H2). */
     private Db db = new Db();
 
@@ -36,6 +39,14 @@ public class HarnessHubProperties {
 
     public void setDataDir(String dataDir) {
         this.dataDir = dataDir;
+    }
+
+    public String getPluginsDir() {
+        return pluginsDir;
+    }
+
+    public void setPluginsDir(String pluginsDir) {
+        this.pluginsDir = pluginsDir;
     }
 
     public Db getDb() {
@@ -250,38 +261,81 @@ public class HarnessHubProperties {
         private String staticToken = "";
         private String ownerPrincipalId = "local-owner";
         private String ownerDisplayName = "Local Owner";
+        private boolean bootstrapRootEnabled = true;
+        private String rootPassword = "";
+        private String bootstrapAdminEmails = "";
+        private boolean oidcEnabled = false;
+        private String oidcDisplayName = "Enterprise SSO (OIDC)";
+        private String oidcIssuer = "";
+        private String oidcClientId = "";
+        private String oidcClientSecret = "";
+        private String oidcAuthorizationEndpoint = "";
+        private String oidcTokenEndpoint = "";
+        private String oidcJwksUri = "";
+        private String oidcScopes = "openid profile email";
+        private String oidcAdminGroups = "";
+        private boolean proxyEnabled = false;
+        private String proxyDisplayName = "Corporate Gateway (Beyond / Proxy)";
+        private String proxyUserHeader = "X-Forwarded-User";
+        private String proxyEmailHeader = "X-Forwarded-Email";
+        private String proxyNameHeader = "X-Forwarded-Preferred-Username";
+        private String proxyGroupsHeader = "X-Forwarded-Groups";
+        private String proxyTenantHeader = "X-Ai4j-Tenant-Id";
+        private String proxySharedSecret = "";
+        private String proxyAdminGroups = "";
 
-        public boolean isLocalEnabled() {
-            return localEnabled;
-        }
-
-        public void setLocalEnabled(boolean localEnabled) {
-            this.localEnabled = localEnabled;
-        }
-
-        public String getStaticToken() {
-            return staticToken;
-        }
-
-        public void setStaticToken(String staticToken) {
-            this.staticToken = staticToken;
-        }
-
-        public String getOwnerPrincipalId() {
-            return ownerPrincipalId;
-        }
-
-        public void setOwnerPrincipalId(String ownerPrincipalId) {
-            this.ownerPrincipalId = ownerPrincipalId;
-        }
-
-        public String getOwnerDisplayName() {
-            return ownerDisplayName;
-        }
-
-        public void setOwnerDisplayName(String ownerDisplayName) {
-            this.ownerDisplayName = ownerDisplayName;
-        }
+        public boolean isLocalEnabled() { return localEnabled; }
+        public void setLocalEnabled(boolean localEnabled) { this.localEnabled = localEnabled; }
+        public String getStaticToken() { return staticToken; }
+        public void setStaticToken(String staticToken) { this.staticToken = staticToken; }
+        public String getOwnerPrincipalId() { return ownerPrincipalId; }
+        public void setOwnerPrincipalId(String ownerPrincipalId) { this.ownerPrincipalId = ownerPrincipalId; }
+        public String getOwnerDisplayName() { return ownerDisplayName; }
+        public void setOwnerDisplayName(String ownerDisplayName) { this.ownerDisplayName = ownerDisplayName; }
+        public boolean isBootstrapRootEnabled() { return bootstrapRootEnabled; }
+        public void setBootstrapRootEnabled(boolean bootstrapRootEnabled) { this.bootstrapRootEnabled = bootstrapRootEnabled; }
+        public String getRootPassword() { return rootPassword; }
+        public void setRootPassword(String rootPassword) { this.rootPassword = rootPassword; }
+        public String getBootstrapAdminEmails() { return bootstrapAdminEmails; }
+        public void setBootstrapAdminEmails(String bootstrapAdminEmails) { this.bootstrapAdminEmails = bootstrapAdminEmails; }
+        public boolean isOidcEnabled() { return oidcEnabled; }
+        public void setOidcEnabled(boolean oidcEnabled) { this.oidcEnabled = oidcEnabled; }
+        public String getOidcDisplayName() { return oidcDisplayName; }
+        public void setOidcDisplayName(String oidcDisplayName) { this.oidcDisplayName = oidcDisplayName; }
+        public String getOidcIssuer() { return oidcIssuer; }
+        public void setOidcIssuer(String oidcIssuer) { this.oidcIssuer = oidcIssuer; }
+        public String getOidcClientId() { return oidcClientId; }
+        public void setOidcClientId(String oidcClientId) { this.oidcClientId = oidcClientId; }
+        public String getOidcClientSecret() { return oidcClientSecret; }
+        public void setOidcClientSecret(String oidcClientSecret) { this.oidcClientSecret = oidcClientSecret; }
+        public String getOidcAuthorizationEndpoint() { return oidcAuthorizationEndpoint; }
+        public void setOidcAuthorizationEndpoint(String oidcAuthorizationEndpoint) { this.oidcAuthorizationEndpoint = oidcAuthorizationEndpoint; }
+        public String getOidcTokenEndpoint() { return oidcTokenEndpoint; }
+        public void setOidcTokenEndpoint(String oidcTokenEndpoint) { this.oidcTokenEndpoint = oidcTokenEndpoint; }
+        public String getOidcJwksUri() { return oidcJwksUri; }
+        public void setOidcJwksUri(String oidcJwksUri) { this.oidcJwksUri = oidcJwksUri; }
+        public String getOidcScopes() { return oidcScopes; }
+        public void setOidcScopes(String oidcScopes) { this.oidcScopes = oidcScopes; }
+        public String getOidcAdminGroups() { return oidcAdminGroups; }
+        public void setOidcAdminGroups(String oidcAdminGroups) { this.oidcAdminGroups = oidcAdminGroups; }
+        public boolean isProxyEnabled() { return proxyEnabled; }
+        public void setProxyEnabled(boolean proxyEnabled) { this.proxyEnabled = proxyEnabled; }
+        public String getProxyDisplayName() { return proxyDisplayName; }
+        public void setProxyDisplayName(String proxyDisplayName) { this.proxyDisplayName = proxyDisplayName; }
+        public String getProxyUserHeader() { return proxyUserHeader; }
+        public void setProxyUserHeader(String proxyUserHeader) { this.proxyUserHeader = proxyUserHeader; }
+        public String getProxyEmailHeader() { return proxyEmailHeader; }
+        public void setProxyEmailHeader(String proxyEmailHeader) { this.proxyEmailHeader = proxyEmailHeader; }
+        public String getProxyNameHeader() { return proxyNameHeader; }
+        public void setProxyNameHeader(String proxyNameHeader) { this.proxyNameHeader = proxyNameHeader; }
+        public String getProxyGroupsHeader() { return proxyGroupsHeader; }
+        public void setProxyGroupsHeader(String proxyGroupsHeader) { this.proxyGroupsHeader = proxyGroupsHeader; }
+        public String getProxyTenantHeader() { return proxyTenantHeader; }
+        public void setProxyTenantHeader(String proxyTenantHeader) { this.proxyTenantHeader = proxyTenantHeader; }
+        public String getProxySharedSecret() { return proxySharedSecret; }
+        public void setProxySharedSecret(String proxySharedSecret) { this.proxySharedSecret = proxySharedSecret; }
+        public String getProxyAdminGroups() { return proxyAdminGroups; }
+        public void setProxyAdminGroups(String proxyAdminGroups) { this.proxyAdminGroups = proxyAdminGroups; }
     }
 
     public static class Ui {

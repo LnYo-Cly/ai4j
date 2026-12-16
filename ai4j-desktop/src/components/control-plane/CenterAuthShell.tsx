@@ -19,6 +19,8 @@ export interface CenterAuthShellProps {
   onOpenBindDialog?: () => void
   onSelectProfile: (profileId: string) => void; onSaveProfile: (profile: CenterProfile) => void; onRemoveProfile?: (profileId: string) => void
   onDiscover: () => Promise<void> | void; onLogin: (payload: CenterLoginPayload) => Promise<void> | void; onLogout?: () => Promise<void> | void
+  onBrowserSso?: (method: AuthCapabilityManifest, tenantId?: string) => Promise<void> | void
+  onExchangeSsoCode?: (code: string) => Promise<void> | void
 }
 
 const KNOWN_FIELDS = new Set(["tenantId", "username", "password", "token", "deviceId"])
@@ -44,10 +46,13 @@ export function CenterAuthShell({
   profiles, activeProfile, discovery, discovering = false, signingIn = false, principal,
   departments = [], connectivityByCenter = {}, onOpenBindDialog,
   onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
+  onBrowserSso, onExchangeSsoCode,
 }: CenterAuthShellProps) {
   const { t } = useTranslation()
   const methods = discovery?.methods ?? []
   const [adding, setAdding] = useState(false)
+  const [ssoCodeInput, setSsoCodeInput] = useState("")
+  const [showManualCode, setShowManualCode] = useState(false)
   const [draft, setDraft] = useState({ name: "", baseUrl: "", basePath: DEFAULT_CENTER_BASE_PATH, tenant: "" })
   const defaultMethod = useMemo(() => selectDefaultAuthMethod(methods, activeProfile.providerId), [methods, activeProfile.providerId])
   const [selectedProviderId, setSelectedProviderId] = useState<string>(defaultMethod?.providerId ?? "")
@@ -181,13 +186,66 @@ export function CenterAuthShell({
                   {activeMethod.authMode === "LOCAL_SINGLE_OWNER" && <p className="text-[12px] text-[var(--ai4j-text-secondary)]">{t("center.auth.localAutoHint")}</p>}
                   {activeMethod.authMode === "NODE_TOKEN" && <p className="text-[12px] text-amber-700 dark:text-amber-300">{t("center.auth.nodeTokenHint")}</p>}
                   {activeMethod.interactiveLoginUrl && (
-                    <AlertBanner tone="blue" className="flex flex-wrap items-center justify-between gap-2 rounded-lg">
-                      <div>
-                        <div className="font-medium">{activeMethod.issuer ? `Issuer: ${activeMethod.issuer}` : activeMethod.displayName}</div>
-                        <div className="text-[12px] opacity-80">{t("center.auth.ssoExchangeHint")}</div>
-                      </div>
-                      <a href={activeMethod.interactiveLoginUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-blue-700"><span>{t("center.auth.openSsoUrl")}</span><ExternalLink className="h-3.5 w-3.5" /></a>
-                    </AlertBanner>
+                    <div className="space-y-2">
+                      <AlertBanner tone="blue" className="flex flex-wrap items-center justify-between gap-2 rounded-lg">
+                        <div>
+                          <div className="font-medium">{activeMethod.issuer ? `Issuer: ${activeMethod.issuer}` : activeMethod.displayName}</div>
+                          <div className="text-xs opacity-80">{t("center.auth.ssoExchangeHint")}</div>
+                        </div>
+                        {onBrowserSso ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            data-testid={`center-auth-sso-launch-${activeMethod.providerId}`}
+                            disabled={signingIn}
+                            onClick={() => void onBrowserSso(activeMethod, fieldValues.tenantId || activeProfile.tenantId)}
+                          >
+                            <span>{signingIn ? t("center.auth.ssoWaitingBrowser") : t("center.auth.openSsoUrl")}</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </Button>
+                        ) : (
+                          <a href={activeMethod.interactiveLoginUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"><span>{t("center.auth.openSsoUrl")}</span><ExternalLink className="h-3.5 w-3.5" /></a>
+                        )}
+                      </AlertBanner>
+                      {onExchangeSsoCode && (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            data-testid="center-auth-toggle-manual-sso-code"
+                            onClick={() => setShowManualCode((v) => !v)}
+                            className="text-xs text-[var(--ai4j-text-muted)] underline hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                          >
+                            {t("center.auth.ssoManualCodeToggle")}
+                          </button>
+                          {showManualCode && (
+                            <div className="flex items-center gap-2">
+                              <Input
+                                data-testid="center-auth-sso-code-input"
+                                value={ssoCodeInput}
+                                onChange={(e) => setSsoCodeInput(e.target.value)}
+                                placeholder={t("center.auth.ssoManualCodePlaceholder")}
+                                className="h-8 font-mono text-xs"
+                              />
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="center-auth-sso-code-submit"
+                                disabled={signingIn || !ssoCodeInput.trim()}
+                                onClick={() => {
+                                  const code = ssoCodeInput.trim()
+                                  if (code) {
+                                    setSsoCodeInput("")
+                                    void onExchangeSsoCode(code)
+                                  }
+                                }}
+                              >
+                                {t("center.auth.ssoManualCodeSubmit")}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {activeFields.length > 0 && (
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">

@@ -43,18 +43,41 @@ ai4j:
       ssl: ${AI4J_HARNESS_REDIS_SSL:false}
     hub:
       data-dir: ${AI4J_HARNESS_HUB_DATA_DIR:${user.home}/.ai4j/harness-hub}
+      plugins-dir: ${AI4J_HARNESS_HUB_PLUGINS_DIR:}
       db:
         url: ${AI4J_HARNESS_DB_URL:}
         username: ${AI4J_HARNESS_DB_USERNAME:}
         password: ${AI4J_HARNESS_DB_PASSWORD:}
-        max-pool-size: ${AI4J_HARNESS_DB_MAX_POOL_SIZE:16}
-        min-idle: ${AI4J_HARNESS_DB_MIN_IDLE:2}
+        max-pool-size: ${AI4J_HARNESS_DB_MAX_POOL_SIZE:32}
+        min-idle: ${AI4J_HARNESS_DB_MIN_IDLE:8}
         connection-timeout-ms: ${AI4J_HARNESS_DB_CONNECTION_TIMEOUT_MS:10000}
       auth:
         local-enabled: ${AI4J_HARNESS_HUB_LOCAL_AUTH_ENABLED:true}
         static-token: ${AI4J_HARNESS_HUB_LOCAL_TOKEN:}
         owner-principal-id: ${AI4J_HARNESS_HUB_OWNER_ID:local-owner}
         owner-display-name: ${AI4J_HARNESS_HUB_OWNER_NAME:Local Owner}
+        bootstrap-root-enabled: ${AI4J_HARNESS_BOOTSTRAP_ROOT_ENABLED:true}
+        root-password: ${AI4J_HARNESS_ROOT_PASSWORD:}
+        bootstrap-admin-emails: ${AI4J_HARNESS_BOOTSTRAP_ADMINS:}
+        oidc-enabled: ${AI4J_HARNESS_OIDC_ENABLED:false}
+        oidc-display-name: ${AI4J_HARNESS_OIDC_DISPLAY_NAME:Enterprise SSO (OIDC)}
+        oidc-issuer: ${AI4J_HARNESS_OIDC_ISSUER:}
+        oidc-client-id: ${AI4J_HARNESS_OIDC_CLIENT_ID:}
+        oidc-client-secret: ${AI4J_HARNESS_OIDC_CLIENT_SECRET:}
+        oidc-authorization-endpoint: ${AI4J_HARNESS_OIDC_AUTHORIZATION_ENDPOINT:}
+        oidc-token-endpoint: ${AI4J_HARNESS_OIDC_TOKEN_ENDPOINT:}
+        oidc-jwks-uri: ${AI4J_HARNESS_OIDC_JWKS_URI:}
+        oidc-scopes: ${AI4J_HARNESS_OIDC_SCOPES:openid profile email}
+        oidc-admin-groups: ${AI4J_HARNESS_OIDC_ADMIN_GROUPS:}
+        proxy-enabled: ${AI4J_HARNESS_PROXY_AUTH_ENABLED:false}
+        proxy-display-name: ${AI4J_HARNESS_PROXY_DISPLAY_NAME:Corporate Gateway (Beyond / Proxy)}
+        proxy-user-header: ${AI4J_HARNESS_PROXY_USER_HEADER:X-Forwarded-User}
+        proxy-email-header: ${AI4J_HARNESS_PROXY_EMAIL_HEADER:X-Forwarded-Email}
+        proxy-name-header: ${AI4J_HARNESS_PROXY_NAME_HEADER:X-Forwarded-Preferred-Username}
+        proxy-groups-header: ${AI4J_HARNESS_PROXY_GROUPS_HEADER:X-Forwarded-Groups}
+        proxy-tenant-header: ${AI4J_HARNESS_PROXY_TENANT_HEADER:X-Ai4j-Tenant-Id}
+        proxy-shared-secret: ${AI4J_HARNESS_PROXY_SHARED_SECRET:}
+        proxy-admin-groups: ${AI4J_HARNESS_PROXY_ADMIN_GROUPS:}
       ui:
         enabled: ${AI4J_HARNESS_HUB_UI_ENABLED:true}
         static-dir: ${AI4J_HARNESS_HUB_UI_DIR:}
