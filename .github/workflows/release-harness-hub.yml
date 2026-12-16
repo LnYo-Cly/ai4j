@@ -233,7 +233,7 @@ jobs:
           print(f"Observability validation passed ({len(alerts)} alerts, {len(panels)} dashboard panels).")
           PY
 
-      - name: Validate Docker Compose --profile ha configuration
+      - name: Validate Docker Compose --profile ha and modular external compose configurations
         shell: bash
         run: |
           set -euo pipefail
@@ -241,7 +241,18 @@ jobs:
           REDIS_PASSWORD="$(openssl rand -hex 12)" \
           MINIO_ROOT_PASSWORD="$(openssl rand -hex 12)" \
           docker compose -f deploy/harness-hub/docker-compose.yml --profile ha config -q
-          echo "docker compose --profile ha config -q PASSED"
+          echo "docker-compose.yml --profile ha config -q PASSED"
+
+          docker compose -f deploy/harness-hub/docker-compose.external.yml config -q
+          echo "docker-compose.external.yml (Hub-only / external middleware) config -q PASSED"
+
+          POSTGRES_PASSWORD="$(openssl rand -hex 12)" \
+          REDIS_PASSWORD="$(openssl rand -hex 12)" \
+          RUSTFS_SECRET_KEY="$(openssl rand -hex 12)" \
+          MINIO_ROOT_PASSWORD="$(openssl rand -hex 12)" \
+          docker compose -f deploy/harness-hub/docker-compose.external.yml \
+            --profile with-pg --profile with-redis --profile with-rustfs --profile with-minio --profile ha config -q
+          echo "docker-compose.external.yml (all modular profiles + ha) config -q PASSED"
 
       - name: Zero-hardcoded-credential scan across deploy/harness-hub
         shell: bash
