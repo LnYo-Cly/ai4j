@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import type { ModelDescriptor } from "@/types"
 
 export interface ProviderGroup {
-  id: string; title: string; provider: string; protocol: string; baseUrl: string; active: boolean; models: ModelDescriptor[]
+  id: string; title: string; provider: string; protocol: string; baseUrl: string; apiKeyMasked?: string; active: boolean; models: ModelDescriptor[]
 }
 
 export interface ProviderProbeFeedback {
@@ -82,6 +82,7 @@ export function ProviderModelGrid({
             <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{group.title}</span>
             <span className="shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">{protocolLabel(group.protocol)}</span>
             {group.baseUrl && <span className="hidden truncate font-mono text-[12px] text-[var(--ai4j-text-muted)] sm:inline">{formatHost(group.baseUrl)}</span>}
+            {group.apiKeyMasked && <span data-testid={`provider-key-mask-${group.id}`} className="hidden shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)] md:inline">{group.apiKeyMasked}</span>}
             {probeFeedback?.status === "ok" && typeof probeFeedback.latencyMs === "number" && (
               <span data-testid={`provider-probe-ok-${group.id}`} className="shrink-0 rounded-full bg-[var(--ai4j-success-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ai4j-success)]">
                 {t("modelsView.testPassedInline", { ms: probeFeedback.latencyMs })}

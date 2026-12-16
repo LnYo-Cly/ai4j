@@ -15,16 +15,16 @@ export const MODEL_PROTOCOL_OPTIONS = [
 ] as const
 
 export interface ModelConnectionModalProps {
-  open: boolean; title: string; draftProtocol: string; draftBaseUrl: string; draftApiKey: string; draftModel: string
+  open: boolean; title: string; mode?: "add" | "edit" | null; draftName?: string; draftProtocol: string; draftBaseUrl: string; draftApiKey: string; draftModel: string
   modalFetched: string[]; modalFetching: boolean; saving: boolean
-  onClose: () => void; onSelectProtocol: (protocol: string, provider: string) => void
+  onClose: () => void; onChangeName?: (v: string) => void; onSelectProtocol: (protocol: string, provider: string) => void
   onChangeBaseUrl: (v: string) => void; onChangeApiKey: (v: string) => void; onChangeModel: (v: string) => void
   onFetchModels: () => Promise<void>; onSave: () => Promise<void>
 }
 
 export function ModelConnectionModal({
-  open, title, draftProtocol, draftBaseUrl, draftApiKey, draftModel, modalFetched, modalFetching, saving,
-  onClose, onSelectProtocol, onChangeBaseUrl, onChangeApiKey, onChangeModel, onFetchModels, onSave,
+  open, title, mode = "add", draftName = "", draftProtocol, draftBaseUrl, draftApiKey, draftModel, modalFetched, modalFetching, saving,
+  onClose, onChangeName, onSelectProtocol, onChangeBaseUrl, onChangeApiKey, onChangeModel, onFetchModels, onSave,
 }: ModelConnectionModalProps) {
   const { t } = useTranslation()
   return (
@@ -32,6 +32,11 @@ export function ModelConnectionModal({
       <DialogContent className="max-w-md">
         <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <div className="mt-4 space-y-3.5">
+          {onChangeName && (
+            <LabeledField label={t("modelsView.connectionNameLabel")}>
+              <Input data-testid="model-conn-name-input" value={draftName} onChange={(e) => onChangeName(e.target.value)} placeholder={t("modelsView.connectionNamePlaceholder")} className="text-[12px]" />
+            </LabeledField>
+          )}
           <LabeledField label={t("modelsView.protocolLabel")}>
             <SegmentedControl
               fullWidth size="md" value={draftProtocol}
@@ -46,7 +51,7 @@ export function ModelConnectionModal({
             <Input value={draftBaseUrl} onChange={(e) => onChangeBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" className="font-mono text-[12px]" />
           </LabeledField>
           <LabeledField label="API Key">
-            <Input type="password" value={draftApiKey} onChange={(e) => onChangeApiKey(e.target.value)} placeholder={t("modelsView.apiKeyPlaceholder")} className="font-mono text-[12px]" />
+            <Input type="password" value={draftApiKey} onChange={(e) => onChangeApiKey(e.target.value)} placeholder={t(mode === "edit" ? "modelsView.apiKeyPlaceholder" : "modelsView.apiKeyNewPlaceholder")} className="font-mono text-[12px]" />
           </LabeledField>
           <LabeledField
             label={t("modelsView.colModelId")}

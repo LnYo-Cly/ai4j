@@ -17,7 +17,7 @@ import type { ModelDescriptor, ProviderConfigSnapshot } from "@/types"
 export interface ModelsAndRuntimesPanelProps {
   client: DesktopDaemonClient; connected?: boolean; config: ProviderConfigSnapshot | null
   activeModel: string; activeProtocol: string; activeEffort: string | null
-  onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; apiKey?: string; profileName?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
+  onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; apiKey?: string; profileName?: string; previousProfileName?: string; createNew?: boolean; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
   onFetchModels: (input: { profileName?: string; provider?: string; baseUrl: string; apiKey?: string }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
   ragModelsSection?: React.ReactNode; onOpenAgents?: () => void; onToast?: (msg: string) => void; onPoolChanged?: () => void
   initialRuntimes?: RuntimeInstanceItem[]; initialPool?: RuntimePoolSummary | null
@@ -25,7 +25,7 @@ export interface ModelsAndRuntimesPanelProps {
 }
 
 const EFFORTS = ["low", "medium", "high", "max"] as const
-const EMPTY_CONN = { mode: null as "add" | "edit" | null, title: "", provider: "openai", protocol: "chat", baseUrl: "", apiKey: "", model: "", fetched: [] as string[], fetching: false }
+const EMPTY_CONN = { mode: null as "add" | "edit" | null, title: "", name: "", provider: "openai", protocol: "chat", baseUrl: "", apiKey: "", model: "", fetched: [] as string[], fetching: false }
 
 const STATE_STYLE: Record<ModelConnectionState, { dot: string; pill: string; labelKey: string }> = {
   verified: { dot: "bg-[var(--ai4j-success-solid)]", pill: "border-[var(--ai4j-success-border)] bg-[var(--ai4j-success-soft)] text-[var(--ai4j-success)]", labelKey: "modelsView.stateVerified" },
@@ -66,8 +66,8 @@ export function ModelsAndRuntimesPanel({
     const fbUrl = config?.baseUrl || ""
     const activeProv = (config?.provider || "openai").toLowerCase()
     const rawList = config?.profiles?.length
-      ? config.profiles.map((p) => ({ id: `profile-${p.name}`, title: p.name, provider: p.provider || activeProv, protocol: (p.protocol || "chat").toLowerCase(), baseUrl: p.baseUrl || fbUrl, active: Boolean(config.activeProfile) && config.activeProfile === p.name, defaultModel: p.model }))
-      : configured ? [{ id: "primary-active", title: config?.activeProfile || config?.provider || t("modelsView.defaultConnection"), provider: activeProv, protocol: (activeProtocol || config?.protocol || "chat").toLowerCase(), baseUrl: fbUrl, active: true, defaultModel: "" }] : []
+      ? config.profiles.map((p) => ({ id: `profile-${p.name}`, title: p.name, provider: p.provider || activeProv, protocol: (p.protocol || "chat").toLowerCase(), baseUrl: p.baseUrl || fbUrl, apiKeyMasked: p.apiKeyMasked, active: Boolean(config.activeProfile) && config.activeProfile === p.name, defaultModel: p.model }))
+      : configured ? [{ id: "primary-active", title: config?.activeProfile || config?.provider || t("modelsView.defaultConnection"), provider: activeProv, protocol: (activeProtocol || config?.protocol || "chat").toLowerCase(), baseUrl: fbUrl, apiKeyMasked: config?.apiKeyMasked, active: true, defaultModel: "" }] : []
     return rawList.map(({ defaultModel, ...g }) => {
       const models = fetchedModels[g.id] ? [...fetchedModels[g.id]] : []
       if (defaultModel && !models.some((m) => m.id === defaultModel)) models.unshift(makeDesc(defaultModel, g.protocol))
@@ -260,7 +260,7 @@ export function ModelsAndRuntimesPanel({
                 onToggleExpand={() => setExpandedLists((p) => ({ ...p, [group.id]: !p[group.id] }))}
                 onRefresh={() => void handleRefreshGroup(group)}
                 onTest={() => void handleTestGroup(group)}
-                onEdit={() => setConn({ mode: "edit", title: group.title, provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl, apiKey: "", model: group.active && configured ? activeModel : group.models[0]?.id || "", fetched: [], fetching: false })}
+                onEdit={() => setConn({ mode: "edit", title: group.title, name: group.title, provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl, apiKey: "", model: group.active && configured ? activeModel : group.models[0]?.id || "", fetched: [], fetching: false })}
                 onSelectModel={onSelectModel}
               />
             ))}
@@ -272,7 +272,9 @@ export function ModelsAndRuntimesPanel({
 
       <ModelConnectionModal
         open={conn.mode !== null}
+        mode={conn.mode}
         title={conn.mode === "edit" ? t("modelsView.editConnectionTitle", { name: conn.title }) : t("modelsView.addConnectionTitle")}
+        draftName={conn.name}
         draftProtocol={conn.protocol}
         draftBaseUrl={conn.baseUrl}
         draftApiKey={conn.apiKey}
@@ -281,13 +283,25 @@ export function ModelsAndRuntimesPanel({
         modalFetching={conn.fetching}
         saving={gridUi.saving}
         onClose={() => setConn(EMPTY_CONN)}
+        onChangeName={(name) => patchConn({ name })}
         onSelectProtocol={(protocol, provider) => patchConn({ protocol, provider })}
         onChangeBaseUrl={(baseUrl) => patchConn({ baseUrl })}
         onChangeApiKey={(apiKey) => patchConn({ apiKey })}
         onChangeModel={(model) => patchConn({ model })}
         onFetchModels={handleFetchInModal}
         onSave={() => !conn.model.trim() ? Promise.resolve() : runModelSave(async () => {
-          await onSelectModel({ provider: conn.provider, protocol: conn.protocol, model: conn.model.trim(), baseUrl: conn.baseUrl.trim() || undefined, apiKey: conn.apiKey.trim() || undefined, profileName: conn.mode === "edit" ? conn.title : undefined, reasoningEffort: currentEffort })
+          const trimmedName = conn.name.trim()
+          await onSelectModel({
+            provider: conn.provider,
+            protocol: conn.protocol,
+            model: conn.model.trim(),
+            baseUrl: conn.baseUrl.trim() || undefined,
+            apiKey: conn.apiKey.trim() || undefined,
+            profileName: trimmedName || (conn.mode === "edit" ? conn.title : undefined),
+            previousProfileName: conn.mode === "edit" ? conn.title : undefined,
+            createNew: conn.mode === "add",
+            reasoningEffort: currentEffort,
+          })
           setConn(EMPTY_CONN)
         })}
       />

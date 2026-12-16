@@ -145,7 +145,10 @@ export const { zh: settingsModelsZh, en: settingsModelsEn } = expandDotNamespace
     collapseList: ["收起列表", "Collapse list"],
     expandMoreModels: ["展开其余 {{count}} 个模型", "Show {{count}} more models"],
     protocolLabel: ["协议", "Protocol"],
+    connectionNameLabel: ["供应商名称", "Provider Name"],
+    connectionNamePlaceholder: ["可选，留空按网址自动区分（如 sub2api-2）", "Optional; auto-named from host (e.g. sub2api-2)"],
     apiKeyPlaceholder: ["留空则沿用已保存密钥", "Leave blank to keep saved key"],
+    apiKeyNewPlaceholder: ["输入 API Key", "Enter API key"],
     fetchAvailableModels: ["拉取可选模型", "Fetch available models"],
     modelIdPlaceholder: ["例如 deepseek-reasoner / claude-sonnet-4-6", "e.g. deepseek-reasoner / claude-sonnet-4-6"],
     saveAndSwitch: ["保存并切换", "Save & Switch"],
@@ -174,5 +177,6 @@ export const { zh: settingsModelsZh, en: settingsModelsEn } = expandDotNamespace
     configureProviderCta: ["配置模型供应商 / API Key", "Configure Provider / API Key"],
     searchModelsPlaceholder: ["搜索模型…", "Search models…"],
     noMatchingModels: ["未找到匹配的模型", "No matching models found"],
+    activeProviderTag: ["当前", "Active"],
   },
 })

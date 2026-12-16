@@ -201,6 +201,7 @@ public class TuiBridgeService implements Closeable {
     private final Map<String, Map<String, Object>> modelCatalog = new ConcurrentHashMap<String, Map<String, Object>>();
     private final Set<String> warmedUpModelBaseUrls = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private volatile String lastFetchedModelsBaseUrl;
+    private volatile String lastFetchedModelsProfile;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean suppressReasoningForCompaction = new AtomicBoolean(false);
     private volatile String activeOutputStyle = "auto";
@@ -1017,6 +1018,7 @@ public class TuiBridgeService implements Closeable {
                     item.put("model", profile.getModel());
                     item.put("baseUrl", profile.getBaseUrl());
                     item.put("apiKeyConfigured", Boolean.valueOf(!isBlank(profile.getApiKey())));
+                    item.put("apiKeyMasked", maskApiKey(profile.getApiKey()));
                     profiles.add(item);
                 }
             }
@@ -1040,10 +1042,9 @@ public class TuiBridgeService implements Closeable {
             throw new IllegalArgumentException("model is required");
         }
         String rawApiKey = trimToNull(CliJson.getString(params, "apiKey"));
-        String profileName = firstNonBlank(
-                trimToNull(CliJson.getString(params, "profileName")),
-                provider.getPlatform() + "-default"
-        );
+        String requestedProfileName = trimToNull(CliJson.getString(params, "profileName"));
+        String previousProfileName = trimToNull(CliJson.getString(params, "previousProfileName"));
+        boolean createNew = params.has("createNew") && params.get("createNew").asBoolean(false);
         String requestedEffort = trimToNull(CliJson.getString(params, "reasoningEffort"));
         int requestedContextWindow = CliJson.getIntValue(params, "contextWindow");
         int requestedMaxOutput = CliJson.getIntValue(params, "maxOutputTokens");
@@ -1053,10 +1054,18 @@ public class TuiBridgeService implements Closeable {
             if (anySessionBusyLocked()) {
                 throw new IllegalStateException("Cannot switch model provider while a turn is running; abort first.");
             }
+            CliProvidersConfig providersConfig = providerConfigManager.loadProvidersConfig();
+            String profileName = PromptAttachmentSupport.resolveProfileName(
+                    requestedProfileName, provider.getPlatform(), baseUrl, createNew,
+                    providersConfig.getProfiles() == null ? Collections.<String>emptySet() : providersConfig.getProfiles().keySet());
             String prevBase = lastFetchedModelsBaseUrl;
-            if (!isBlank(baseUrl) && !isBlank(prevBase) && !baseUrl.equalsIgnoreCase(prevBase)) {
+            String prevProf = lastFetchedModelsProfile;
+            boolean profileChanged = !isBlank(prevProf) && !prevProf.equalsIgnoreCase(profileName);
+            boolean baseChanged = !isBlank(baseUrl) && !isBlank(prevBase) && !baseUrl.equalsIgnoreCase(prevBase);
+            if (baseChanged || profileChanged) {
                 modelCatalog.clear();
                 lastFetchedModelsBaseUrl = null;
+                lastFetchedModelsProfile = null;
             }
             if (!isBlank(baseUrl)) {
                 warmedUpModelBaseUrls.remove(resolveModelsEndpoint(provider.getPlatform(), baseUrl));
@@ -1100,10 +1109,11 @@ public class TuiBridgeService implements Closeable {
             }
             settingsStore.saveStickyModelSelection(provider.getPlatform(), model, this.activeReasoningEffort);
             shouldTriggerWarmup = catalogEntry == null && !isBlank(baseUrl);
-            // If user left apiKey blank when editing an existing profile, keep the previously stored key
+            // If user left apiKey blank when editing an existing profile, keep the previously stored key (never steal key when createNew=true)
             String effectiveApiKey = rawApiKey;
-            if (isBlank(effectiveApiKey)) {
-                CliProviderProfile existing = providerConfigManager.getProfile(profileName);
+            if (isBlank(effectiveApiKey) && !createNew) {
+                String lookupName = !isBlank(previousProfileName) ? previousProfileName : profileName;
+                CliProviderProfile existing = providerConfigManager.getProfile(lookupName);
                 if (existing != null && !isBlank(existing.getApiKey())) {
                     effectiveApiKey = existing.getApiKey();
                 } else if (currentOptions != null
@@ -1113,7 +1123,6 @@ public class TuiBridgeService implements Closeable {
                 }
             }
 
-            CliProvidersConfig providersConfig = providerConfigManager.loadProvidersConfig();
             CliProviderProfile profile = CliProviderProfile.builder()
                     .provider(provider.getPlatform())
                     .protocol(protocol.getValue())
@@ -1121,6 +1130,9 @@ public class TuiBridgeService implements Closeable {
                     .baseUrl(baseUrl)
                     .apiKey(effectiveApiKey)
                     .build();
+            if (!createNew && !isBlank(previousProfileName) && !previousProfileName.equals(profileName)) {
+                providersConfig.getProfiles().remove(previousProfileName);
+            }
             providersConfig.getProfiles().put(profileName, profile);
             providersConfig.setDefaultProfile(profileName);
             providerConfigManager.saveProvidersConfig(providersConfig);
@@ -1163,21 +1175,43 @@ public class TuiBridgeService implements Closeable {
 
     private Map<String, Object> handleFetchModels(ObjectNode params) throws Exception {
         CodeCommandOptions snapOpts;
-        synchronized (stateLock) { snapOpts = currentOptions; }
+        String activeProfileName;
+        synchronized (stateLock) {
+            snapOpts = currentOptions;
+            CliWorkspaceConfig wsCfg = providerConfigManager.loadWorkspaceConfig();
+            CliProvidersConfig provCfg = providerConfigManager.loadProvidersConfig();
+            activeProfileName = firstNonBlank(wsCfg == null ? null : wsCfg.getActiveProfile(), provCfg == null ? null : provCfg.getDefaultProfile());
+        }
+        String requestedProfile = params == null ? null : trimToNull(CliJson.getString(params, "profileName"));
         String[] resolved = RuntimeConnectivityProbeSupport.resolveProviderCredentialsForFetch(params, harnessOrchestrator, snapOpts);
         String providerRaw = resolved[0], rawBaseUrl = resolved[1], apiKey = resolved[2];
         if (isBlank(rawBaseUrl)) throw new IllegalArgumentException("baseUrl is required to fetch models");
         String modelsUrl = resolveModelsEndpoint(providerRaw, rawBaseUrl);
-        List<Map<String, Object>> items = fetchModelDescriptorsFromUrl(modelsUrl, apiKey);
-        List<String> models = populateModelCatalog(rawBaseUrl, items);
-        boolean statusChanged;
-        synchronized (stateLock) { statusChanged = applyDiscoveredModelMetadataLocked(); }
-        if (statusChanged) emitEvent("session.status", buildSessionSnapshot());
+        List<Map<String, Object>> rawItems = fetchModelDescriptorsFromUrl(modelsUrl, apiKey);
+        boolean isActiveTarget = isBlank(requestedProfile) || requestedProfile.equalsIgnoreCase(activeProfileName);
+        List<Map<String, Object>> enrichedItems = new ArrayList<Map<String, Object>>(rawItems.size());
+        List<String> models = new ArrayList<String>(rawItems.size());
+        for (Map<String, Object> item : rawItems) {
+            String id = item == null ? null : (String) item.get("id");
+            if (!isBlank(id)) {
+                Map<String, Object> enriched = modelsDevRegistry.enrichCatalogItem(item);
+                enrichedItems.add(enriched);
+                models.add(id);
+                if (isActiveTarget) modelCatalog.put(id, enriched);
+            }
+        }
+        if (isActiveTarget) {
+            if (!isBlank(rawBaseUrl)) lastFetchedModelsBaseUrl = rawBaseUrl;
+            lastFetchedModelsProfile = firstNonBlank(requestedProfile, activeProfileName);
+            boolean statusChanged;
+            synchronized (stateLock) { statusChanged = applyDiscoveredModelMetadataLocked(); }
+            if (statusChanged) emitEvent("session.status", buildSessionSnapshot());
+        }
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("url", modelsUrl);
         result.put("count", Integer.valueOf(models.size()));
         result.put("models", models);
-        result.put("items", items);
+        result.put("items", enrichedItems);
         return result;
     }
 
@@ -3415,21 +3449,26 @@ public class TuiBridgeService implements Closeable {
     }
     private boolean isExternalAcpSlotLocked(TuiSessionSlot slot) { return AcpChatTurnCoordinator.isExternalAcpSlot(slot, defaultChatRuntimeId, harnessOrchestrator); }
     private Map<String, Object> handlePrompt(ObjectNode params) throws Exception {
-        final String rawInput = params == null ? null : trimToNull(CliJson.getString(params, "input"));
-        if (isBlank(rawInput)) {
+        final String trimmedInput = params == null ? null : trimToNull(CliJson.getString(params, "input"));
+        final List<Map<String, Object>> attachments = parsePromptAttachments(params);
+        if (isBlank(trimmedInput) && attachments.isEmpty()) {
             throw new IllegalArgumentException("input is required");
         }
+        final String rawInput = trimmedInput == null ? "" : trimmedInput;
         String behavior = params == null ? "queue" : firstNonBlank(trimToNull(CliJson.getString(params, "behavior")), "queue").toLowerCase(Locale.ROOT);
 
-        ExtensionSlashCommandRunner.SlashPreprocessResult pre =
-                ExtensionSlashCommandRunner.preprocessBuiltins(rawInput, extensionSlashHost(activeSlot));
-        if (pre.immediateResponse != null) {
-            return pre.immediateResponse;
+        String effectiveUserInput = rawInput;
+        if (!rawInput.isEmpty()) {
+            ExtensionSlashCommandRunner.SlashPreprocessResult pre =
+                    ExtensionSlashCommandRunner.preprocessBuiltins(rawInput, extensionSlashHost(activeSlot));
+            if (pre.immediateResponse != null) {
+                return pre.immediateResponse;
+            }
+            effectiveUserInput = pre.effectiveUserInput;
         }
-        String effectiveUserInput = pre.effectiveUserInput;
 
-        final List<Map<String, Object>> attachments = parsePromptAttachments(params);
-        final String extCmdToken = ExtensionSlashCommandRunner.extractActiveExtensionCommandToken(effectiveUserInput, pluginManager);
+        final String extCmdToken = effectiveUserInput.isEmpty()
+                ? null : ExtensionSlashCommandRunner.extractActiveExtensionCommandToken(effectiveUserInput, pluginManager);
         if (extCmdToken != null) {
             final TuiSessionSlot cmdSlot;
             synchronized (stateLock) {
@@ -3701,12 +3740,13 @@ public class TuiBridgeService implements Closeable {
                                      final HeadlessCodingSessionRuntime.PromptControl control,
                                      final CodeCommandOptions optsForTurn,
                                      final long promptSubmittedAtMs) {
-        String expandedInput = rawInput;
-        if (rawInput.startsWith("/")) {
-            String firstToken = rawInput.split("\\s+")[0];
+        final String safeRawInput = rawInput == null ? "" : rawInput;
+        String expandedInput = safeRawInput;
+        if (safeRawInput.startsWith("/")) {
+            String firstToken = safeRawInput.split("\\s+")[0];
             String pluginCmdPrompt = pluginManager.resolvePluginSlashCommandPrompt(firstToken);
             if (!isBlank(pluginCmdPrompt)) {
-                String rest = rawInput.length() > firstToken.length() ? rawInput.substring(firstToken.length()).trim() : "";
+                String rest = safeRawInput.length() > firstToken.length() ? safeRawInput.substring(firstToken.length()).trim() : "";
                 expandedInput = rest.isEmpty() ? pluginCmdPrompt : (pluginCmdPrompt + "\n\nUser arguments: " + rest);
             }
         }
@@ -3714,13 +3754,13 @@ public class TuiBridgeService implements Closeable {
         String attachmentContext = materializeAndFormatAttachments(attachments);
         final int preTurnTrajectorySeq = slot.trajectoryLedger.currentSeq();
         final int turnNumber = slot.trajectoryLedger.nextTurnNumber();
-        Map<String, Object> userTrajectory = slot.trajectoryLedger.recordUserInput(turnNumber, null, rawInput, attachments);
+        Map<String, Object> userTrajectory = slot.trajectoryLedger.recordUserInput(turnNumber, null, safeRawInput, attachments);
         emitSlotEvent(slot, "trajectory.entry", userTrajectory);
 
         // DeepSeek Harness append-only /<skill-name> injection (text is single source of truth across GUI/TUI/IM)
         List<SkillSlashInjector.SkillEntry> discoveredSkillEntries = discoverSkillEntries();
         SkillSlashInjector.InjectionResult skillInjection =
-                skillSlashInjector.scanAndBuildInjection(rawInput, discoveredSkillEntries);
+                skillSlashInjector.scanAndBuildInjection(safeRawInput, discoveredSkillEntries);
         if (skillInjection.hasInjections()) {
             for (Path skillRoot : skillInjection.readableRoots) {
                 extraReadableRoots.add(skillRoot);
@@ -3890,9 +3930,13 @@ public class TuiBridgeService implements Closeable {
         }
         knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder,
                 (evName, payload) -> emitSlotEvent(slot, evName, payload));
-        promptBuilder.append(expandedInput);
+        if (!isBlank(expandedInput)) {
+            promptBuilder.append(expandedInput);
+        } else if (attachments != null && !attachments.isEmpty()) {
+            promptBuilder.append(PromptAttachmentSupport.buildAttachmentOnlyModelPrompt(attachments));
+        }
         final String effectivePrompt = promptBuilder.toString();
-        executeTurn(slot, sessionForTurn, managerForTurn, optsForTurn, rawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
+        executeTurn(slot, sessionForTurn, managerForTurn, optsForTurn, safeRawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
     }
 
     private AcpChatTurnCoordinator.Host acpChatHost() {
@@ -3986,11 +4030,13 @@ public class TuiBridgeService implements Closeable {
                 data.put("sessionId", s == null ? null : s.getSessionId());
                 data.put("turnId", turnId);
                 data.put("input", displayInput);
+                if (turnAttachments != null && !turnAttachments.isEmpty()) { data.put("attachments", turnAttachments); }
                 data.put("prepMs", Long.valueOf(prepMs));
                 data.put("timestamp", Long.valueOf(now));
                 emitSlotEvent(slot, "turn.started", data);
                 if (s != null && !isBlank(s.getSessionId())) {
-                    scheduleLlmSessionTitle(s.getSessionId(), displayInput, false);
+                    String titleHint = firstNonBlank(displayInput, PromptAttachmentSupport.resolveAttachmentTitleHint(turnAttachments));
+                    scheduleLlmSessionTitle(s.getSessionId(), titleHint, false);
                 }
                 emitSessionsUpdated();
                 emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
@@ -5257,107 +5303,9 @@ public class TuiBridgeService implements Closeable {
         }
     }
 
-    private List<Map<String, Object>> parsePromptAttachments(ObjectNode params) {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        if (params == null) {
-            return list;
-        }
-        ArrayNode arr = CliJson.getArray(params, "attachments");
-        if (arr == null) {
-            return list;
-        }
-        for (int i = 0; i < arr.size(); i++) {
-            ObjectNode obj = CliJson.getObject(arr, i);
-            if (obj != null) {
-                list.add(CliJson.toPlainMap(obj));
-            }
-        }
-        return list;
-    }
-
-    private List<Map<String, Object>> extractVisionImageParts(List<Map<String, Object>> attachments) {
-        if (attachments == null || attachments.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<Map<String, Object>> parts = new ArrayList<Map<String, Object>>();
-        for (Map<String, Object> att : attachments) {
-            if (att == null) {
-                continue;
-            }
-            String type = att.get("type") == null ? "" : String.valueOf(att.get("type")).trim().toUpperCase(Locale.ROOT);
-            String mime = att.get("mimeType") == null ? "" : String.valueOf(att.get("mimeType")).trim().toLowerCase(Locale.ROOT);
-            if (!"IMAGE".equals(type) && !mime.startsWith("image/")) {
-                continue;
-            }
-            String rawUrl = att.get("url") != null
-                    ? String.valueOf(att.get("url"))
-                    : (att.get("dataUrl") != null ? String.valueOf(att.get("dataUrl")) : null);
-            if (!isBlank(rawUrl) && (rawUrl.startsWith("data:image/") || rawUrl.startsWith("http://") || rawUrl.startsWith("https://"))) {
-                Map<String, Object> part = new LinkedHashMap<String, Object>();
-                part.put("type", "input_image");
-                part.put("image_url", rawUrl);
-                parts.add(part);
-            }
-        }
-        return parts;
-    }
-
-    private String materializeAndFormatAttachments(List<Map<String, Object>> attachments) {
-        if (attachments == null || attachments.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder("<attachments>\n");
-        int maxBytes = 4 * 1024 * 1024;
-        for (int i = 0; i < attachments.size(); i++) {
-            Map<String, Object> att = attachments.get(i);
-            if (att == null) {
-                continue;
-            }
-            String type = att.get("type") == null ? "DOCUMENT" : String.valueOf(att.get("type"));
-            String name = att.get("name") == null ? ("attachment-" + (i + 1)) : String.valueOf(att.get("name"));
-            String mime = att.get("mimeType") == null ? "" : String.valueOf(att.get("mimeType"));
-            String rawUrl = att.get("url") != null
-                    ? String.valueOf(att.get("url"))
-                    : (att.get("dataUrl") != null ? String.valueOf(att.get("dataUrl")) : null);
-            String savedPath = null;
-            if (rawUrl != null && rawUrl.startsWith("data:") && rawUrl.contains(";base64,")) {
-                int comma = rawUrl.indexOf(',');
-                if (comma > 0 && comma + 1 < rawUrl.length()) {
-                    String b64 = rawUrl.substring(comma + 1);
-                    try {
-                        byte[] decoded = java.util.Base64.getDecoder().decode(b64);
-                        if (decoded.length > 0 && decoded.length <= maxBytes) {
-                            Path attachDir = workspacePath.resolve(".ai4j").resolve("attachments");
-                            Files.createDirectories(attachDir);
-                            String safeName = name.replaceAll("[^a-zA-Z0-9._-]", "_");
-                            if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
-                                safeName = "attachment-" + (i + 1);
-                            }
-                            Path target = attachDir.resolve(System.currentTimeMillis() + "-" + safeName).normalize();
-                            if (target.startsWith(attachDir)) {
-                                Files.write(target, decoded);
-                                savedPath = target.toAbsolutePath().toString();
-                                att.put("savedPath", savedPath);
-                            }
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-            sb.append("- [").append(type).append("] name=").append(name);
-            if (!mime.isEmpty()) {
-                sb.append(" mimeType=").append(mime);
-            }
-            if (savedPath != null) {
-                sb.append(" localPath=").append(savedPath);
-            } else if (rawUrl != null && !rawUrl.startsWith("data:")) {
-                sb.append(" url=").append(rawUrl);
-            }
-            sb.append("\n");
-        }
-        sb.append("</attachments>");
-        return sb.toString();
-    }
+    private List<Map<String, Object>> parsePromptAttachments(ObjectNode params) { return PromptAttachmentSupport.parsePromptAttachments(params); }
+    private List<Map<String, Object>> extractVisionImageParts(List<Map<String, Object>> attachments) { return PromptAttachmentSupport.extractVisionImageParts(workspacePath, attachments); }
+    private String materializeAndFormatAttachments(List<Map<String, Object>> attachments) { return PromptAttachmentSupport.materializeAndFormatAttachments(workspacePath, attachments); }
 
     public Map<String, Object> buildPluginsPayload() {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();

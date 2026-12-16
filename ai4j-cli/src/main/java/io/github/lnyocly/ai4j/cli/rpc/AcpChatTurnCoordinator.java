@@ -128,7 +128,11 @@ final class AcpChatTurnCoordinator {
         if (!isBlank(injectedSkillXml)) {
             acpPrompt.append(injectedSkillXml).append("\n\n");
         }
-        acpPrompt.append(expandedInput == null ? "" : expandedInput);
+        if (!isBlank(expandedInput)) {
+            acpPrompt.append(expandedInput);
+        } else if (!isBlank(attachmentContext)) {
+            acpPrompt.append("Please inspect the attached content and respond.");
+        }
 
         final String turnId = "acp-turn-" + UUID.randomUUID().toString().substring(0, 8);
         final long startMs = System.currentTimeMillis();

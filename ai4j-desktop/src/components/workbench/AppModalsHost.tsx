@@ -127,7 +127,7 @@ export function AppModalsHost(p: AppModalsHostProps) {
             sidebarOpen={p.isMobileViewport ? chrome.mobileDrawerOpen : p.sidebarOpen} rightDockOpen={p.rightDockOpen}
             sessions={session.sessions} activeSessionId={session.activeSessionId} workspaces={session.workspaces} activeWorkspacePath={session.activeWorkspacePath}
             onSelectWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} models={session.modelCatalog.map((m) => m.id)} activeModel={session.model}
-            onSelectModel={(m) => void client.saveProvider({ provider: session.config?.provider ?? "openai", protocol: session.protocol, model: m, ...(session.reasoningEffort && session.reasoningEffort !== "default" ? { reasoningEffort: session.reasoningEffort } : {}) }).then((res) => {
+            onSelectModel={(m) => void client.saveProvider({ provider: session.config?.provider ?? "openai", protocol: session.protocol, model: m, ...(session.config?.activeProfile ? { profileName: session.config.activeProfile } : {}), ...(session.reasoningEffort && session.reasoningEffort !== "default" ? { reasoningEffort: session.reasoningEffort } : {}) }).then((res) => {
               set.setConfig(res.config)
               applySnapshot(res.session, { syncBusy: false })
               showToast(t("appWave3.modelSwitched", { model: m }))

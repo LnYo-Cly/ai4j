@@ -175,9 +175,10 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
               : item.id === pending.assistantId ? { ...item, id: `${turnId}-a`, timeline: item.timeline || [] } : item))
         } else {
           const stamp = hhmm()
+          const startedAtts = Array.isArray(d.attachments) && d.attachments.length > 0 ? (d.attachments as import("@/types").TypedBlock[]) : undefined
           set.setTurns((prev) => [
             ...stripTrailingDuplicateSteer(applyDrainedOverlaysToTurns(prev, drained), text),
-            { id: `${turnId}-u`, role: "user", text, timestamp: stamp },
+            { id: `${turnId}-u`, role: "user", text, ...(startedAtts ? { attachments: startedAtts } : {}), timestamp: stamp },
             { id: `${turnId}-a`, role: "assistant", text: "", thinking: "", tools: [], timeline: [], streaming: true, timestamp: stamp },
           ])
         }
