@@ -592,6 +592,15 @@ public class IcebergControlPlaneBridgeTest {
                     .goal("No primarySessionId")
                     .build(), owner);
             alphaGw.transitionTask(legacyBlocked.getTaskId(), TaskStatus.BLOCKED, "Legacy blocker");
+
+            // Idle ACTIVE task with NO running execution must NOT falsely inflate runningTaskCount or runningSessionIds
+            TaskRecord idleActiveTask = alphaGw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(alphaScope)
+                    .title("Alpha Idle Active Ledger Task")
+                    .goal("Persistent ledger item without active execution")
+                    .metadata(Collections.<String, Object>singletonMap("primarySessionId", "sess-alpha-idle-active"))
+                    .build(), owner);
+            alphaGw.transitionTask(idleActiveTask.getTaskId(), TaskStatus.ACTIVE, "Open ledger task");
         }
 
         // Beta: decision linked to sess-beta-dec, failed execution falling back to execution.sessionId, and unlinked decision

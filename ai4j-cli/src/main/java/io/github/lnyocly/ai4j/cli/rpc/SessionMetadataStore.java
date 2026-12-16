@@ -53,6 +53,10 @@ final class SessionMetadataStore {
             "<title>([\\s\\S]*?)</title>",
             Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern SPECIAL_TOKEN_OR_TOOL_ARTIFACT_PATTERN = Pattern.compile(
+            "<\\s*[|\\uFF5C][^>\\r\\n]*[|\\uFF5C][^>\\r\\n]*>|<\\s*/?\\s*(?:dsml|function_calls?|tool_call|invoke|antml:function_calls)\\b[^>]*>",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final Object lock = new Object();
     private final Path metaFile;
@@ -472,6 +476,7 @@ final class SessionMetadataStore {
         }
         String text = XML_BLOCK_PATTERN.matcher(raw).replaceAll(" ");
         text = THINK_BLOCK_PATTERN.matcher(text).replaceAll(" ");
+        text = SPECIAL_TOKEN_OR_TOOL_ARTIFACT_PATTERN.matcher(text).replaceAll(" ");
         // Guard against truncated event summaries that cut off mid-<context ...> tag
         if (text.trim().matches("(?is)^<(?:con|context|goal_activated|goal_round|plan_mode|attachments|system)\\b.*")) {
             return null;
@@ -572,17 +577,32 @@ final class SessionMetadataStore {
                 || lower.startsWith("summary of previous");
     }
 
+    static boolean isCorruptedArtifactTitle(String title) {
+        String clean = trimToNull(title);
+        if (clean == null) {
+            return false;
+        }
+        if (SPECIAL_TOKEN_OR_TOOL_ARTIFACT_PATTERN.matcher(clean).find()) {
+            return true;
+        }
+        String lower = clean.toLowerCase(Locale.ROOT);
+        return lower.contains("dsml") && (clean.contains("|") || clean.contains("\uFF5C") || clean.contains("<"));
+    }
+
     static String cleanLlmTitle(String raw) {
         if (raw == null) {
             return null;
         }
         String text = THINK_BLOCK_PATTERN.matcher(raw).replaceAll(" ").trim();
-        if (text.isEmpty()) {
+        if (text.isEmpty() || isCorruptedArtifactTitle(text)) {
             return null;
         }
         java.util.regex.Matcher tagged = TITLE_TAG_PATTERN.matcher(text);
         if (tagged.find()) {
             text = tagged.group(1).trim();
+        }
+        if (text.isEmpty() || isCorruptedArtifactTitle(text)) {
+            return null;
         }
         // Take first non-empty line
         String first = "";
@@ -600,7 +620,7 @@ final class SessionMetadataStore {
                 .replaceFirst("[\"'」』》`。.!！?？]+$", "")
                 .replaceAll("\\s+", " ")
                 .trim();
-        if (first.isEmpty() || isBoilerplateLine(first) || isLeakedReasoningLine(first)) {
+        if (first.isEmpty() || isBoilerplateLine(first) || isLeakedReasoningLine(first) || isCorruptedArtifactTitle(first)) {
             return null;
         }
         if (first.length() > 32) {

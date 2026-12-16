@@ -14,7 +14,7 @@ import {
 import { applyDrainedOverlaysToTurns, applyStreamingSegmentsToTurn } from "@/lib/streamingDeltaBuffer"
 import {
   appendCompactTurnIfMissing, buildCompactTurn, extractCompactInfoFromEntry,
-  extractCompactInfoFromRecord, extractContextBlockFromEntry, hhmm, stripMarkdownPreview,
+  extractCompactInfoFromRecord, extractContextBlockFromEntry, hhmm, stripMarkdownPreview, stripTrailingDuplicateSteer,
 } from "@/lib/trajectoryHydrator"
 import type { PaneStore } from "@/panes/paneStore"
 import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
@@ -176,7 +176,7 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
         } else {
           const stamp = hhmm()
           set.setTurns((prev) => [
-            ...applyDrainedOverlaysToTurns(prev, drained),
+            ...stripTrailingDuplicateSteer(applyDrainedOverlaysToTurns(prev, drained), text),
             { id: `${turnId}-u`, role: "user", text, timestamp: stamp },
             { id: `${turnId}-a`, role: "assistant", text: "", thinking: "", tools: [], timeline: [], streaming: true, timestamp: stamp },
           ])

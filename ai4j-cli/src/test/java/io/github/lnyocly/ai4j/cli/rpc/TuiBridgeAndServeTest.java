@@ -873,6 +873,11 @@ public class TuiBridgeAndServeTest {
         assertEquals("AI4J 模块架构概览",
                 SessionMetadataStore.cleanLlmTitle("<think>We need to summarize...</think>\n<title>AI4J 模块架构概览</title>"));
         assertEquals(null, SessionMetadataStore.cleanLlmTitle("We need answer the user's request"));
+        assertEquals(null, SessionMetadataStore.cleanLlmTitle("< | DSML | calls>"));
+        assertEquals(null, SessionMetadataStore.cleanLlmTitle("<\uFF5CDSML\uFF5Cfunction_calls>"));
+        assertEquals(null, SessionMetadataStore.cleanLlmTitle("<function_calls><invoke name=\"bash\"/></function_calls>"));
+        assertTrue(SessionMetadataStore.isCorruptedArtifactTitle("< | DSML | calls>"));
+        assertFalse(SessionMetadataStore.isCorruptedArtifactTitle("AI4J 模块架构概览"));
 
         SessionMetadataStore metaStore = new SessionMetadataStore(ws);
         assertTrue(metaStore.needsAutoTitle("s-1"));

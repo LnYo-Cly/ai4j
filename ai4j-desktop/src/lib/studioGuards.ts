@@ -1,7 +1,7 @@
 import type { ModelDescriptor, PendingApproval, SessionSnapshot } from "@/types"
 
 export const INTERNAL_HIDDEN_CONTEXT_SOURCES = new Set([
-  "time-context", "skill-delta", "mode-delta", "plugin-delta", "mcp-delta", "memory-context", "harness-context",
+  "time-context", "skill-delta", "mode-delta", "plugin-delta", "mcp-delta", "memory-context", "harness-context", "user-steer",
 ])
 
 const DEVICE_PATTERNS: Array<[RegExp, string]> = [

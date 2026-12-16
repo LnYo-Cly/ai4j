@@ -24,9 +24,9 @@ export interface SessionRoutingState {
   hasRunningWorker: boolean; runningCount: number; hasPendingDecision: boolean; pendingCount: number
 }
 
-const ACTIVE_EXEC_STATUSES = new Set(["RUNNING", "LEASED", "CLAIMED", "ACTIVE", "READY"])
+const ACTIVE_EXEC_STATUSES = new Set(["RUNNING", "LEASED", "CLAIMED"])
 const PENDING_TASK_STATUSES = new Set(["IN_REVIEW", "BLOCKED", "WAITING"])
-const RUNNING_STATUSES = new Set(["running", "in_progress", "active", "pending", "leased", "working"])
+const RUNNING_STATUSES = new Set(["running", "in_progress", "leased", "working"])
 const NEEDS_YOU_STATUSES = new Set(["waiting", "waiting_input", "needs_input", "needs_you", "awaiting_approval", "in_review"])
 const FAILED_STATUSES = new Set(["failed", "error", "cancelled", "rejected", "blocked"])
 const SYNTHETIC_LEASE_SESSION_RE = /^session_[0-9a-f]{32}$/i
@@ -272,8 +272,7 @@ export function computeSessionRoutingMap(input: {
   }
   for (const tk of harnessOverview?.tasks ?? []) {
     const st = (tk.status || "").toUpperCase()
-    if (st === "ACTIVE") addMarker("run", taskSessionById.get(tk.taskId), `task:${tk.taskId}`)
-    else if (PENDING_TASK_STATUSES.has(st)) addMarker("pend", taskSessionById.get(tk.taskId), `${st === "IN_REVIEW" ? "approval" : "exception"}:${tk.submissionId || tk.taskId}`)
+    if (PENDING_TASK_STATUSES.has(st)) addMarker("pend", taskSessionById.get(tk.taskId), `${st === "IN_REVIEW" ? "approval" : "exception"}:${tk.submissionId || tk.taskId}`)
   }
   for (const item of pendingDecisions) {
     if (workspacePath && item.workspacePath && !matchesWorkspacePath(item.workspacePath, workspacePath)) continue

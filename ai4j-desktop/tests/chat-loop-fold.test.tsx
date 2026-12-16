@@ -11,13 +11,16 @@ import {
   deriveAgentLoopSummary,
   mapWorkerStepsToLoopSteps,
   partitionAssistantTimeline,
+  segmentAssistantTimeline,
   type AgentLoopFoldBlockProps,
   type AgentLoopStep,
 } from "../src/components/workbench/AgentLoopFoldBlock"
 import { ChatMessageStream } from "../src/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "../src/components/workbench/ComposerInteractionCards"
 import i18n from "../src/i18n"
+import { sanitizeSessionTitle } from "../src/lib/sessionTitle"
 import { createStreamingDeltaStore } from "../src/lib/streamingDeltaBuffer"
+import { hydrateTurnsFromTrajectory, stripTrailingDuplicateSteer } from "../src/lib/trajectoryHydrator"
 import { UiSlotRegistry } from "../src/slots/UiSlotRegistry"
 import type { ChatTimelineItem, ChatToolCall, ChatTurn, DeliverableItem } from "../src/types"
 
@@ -432,10 +435,9 @@ function build100PlusStepTimeline(options: { runningLastTool?: boolean; includeF
       })
     } else if (i === 52) {
       items.push({
-        id: "steer-52",
-        kind: "steer",
+        id: "note-52",
+        kind: "text",
         text: "Focus strictly on chat stream slimming",
-        timestamp: "17:02",
       })
     } else if (i % 10 === 2 || i % 10 === 3 || i % 10 === 4) {
       const tool: ChatToolCall = {
@@ -964,6 +966,92 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
           expect(src, `${rel} must not contain forbidden term ${term}`).not.toContain(term)
         }
       }
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("Codex-style segmented timeline renders mid-turn steer outside thinking fold, hides User-steer context, promotes trailing replies, and sanitizes DSML titles", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("zh-CN")
+    try {
+      const timeline: ChatTimelineItem[] = [
+        { id: "th-1", kind: "thinking", text: "Checking git status first." },
+        { id: "txt-1", kind: "text", text: "`git status` 显示分支与 `origin/main` 同步，没有未暂存修改。" },
+        { id: "st-1", kind: "steer", text: "介绍一下这个项目", timestamp: "17:41" },
+        { id: "ctx-steer", kind: "context", context: { source: "User-steer", body: "Queued prompt steered immediately: 介绍一下这个项目" } },
+        { id: "th-2", kind: "thinking", text: "Inspecting project structure after steer." },
+        { id: "txt-2", kind: "text", text: "这是一个 AI 模型路由网关项目。" },
+      ]
+
+      const segments = segmentAssistantTimeline(timeline, { streaming: false })
+      expect(segments.map((s) => s.kind)).toEqual(["segment", "steer", "segment"])
+      const firstSeg = segments[0] as Extract<(typeof segments)[number], { kind: "segment" }>
+      const steerSeg = segments[1] as Extract<(typeof segments)[number], { kind: "steer" }>
+      const secondSeg = segments[2] as Extract<(typeof segments)[number], { kind: "segment" }>
+
+      // First segment promotes assistant answer outside fold; second segment hides User-steer context
+      expect(firstSeg.replyItems.map((it) => it.kind)).toEqual(["text"])
+      expect(steerSeg.text).toBe("介绍一下这个项目")
+      expect(secondSeg.loopSteps.some((s) => s.kind === "context")).toBe(false)
+      expect(secondSeg.replyItems.map((it) => it.kind)).toEqual(["text"])
+
+      // Turn ending on trailing thinking still promotes previous assistant reply so it never disappears
+      const trailingThinkingSegments = segmentAssistantTimeline(
+        [
+          { id: "th-a", kind: "thinking", text: "Initial reasoning" },
+          { id: "txt-a", kind: "text", text: "最终答复正文不应被折叠吞没。" },
+          { id: "th-b", kind: "thinking", text: "Trailing reflection without new text" },
+        ],
+        { streaming: false },
+      )
+      expect(trailingThinkingSegments).toHaveLength(1)
+      const onlySeg = trailingThinkingSegments[0] as Extract<(typeof trailingThinkingSegments)[number], { kind: "segment" }>
+      expect(onlySeg.replyItems.some((it) => it.kind === "text" && it.text.includes("最终答复正文不应被折叠吞没"))).toBe(true)
+
+      // Mounted ChatMessageStream renders steer as a first-class right-aligned bubble outside AgentLoopFoldBlock
+      const turn: ChatTurn = {
+        id: "turn-codex-steer-a",
+        role: "assistant",
+        text: "这是一个 AI 模型路由网关项目。",
+        thinking: "",
+        tools: [],
+        timeline,
+        streaming: false,
+        timestamp: "17:41",
+      }
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ChatMessageStream {...makeStreamProps([turn])} />
+        </I18nextProvider>,
+      )
+      expect(html).toContain('data-testid="chat-steer-bubble"')
+      expect(html).toContain("介绍一下这个项目")
+      expect(html).toContain("中途插话")
+      expect(html).not.toContain("User-steer")
+      expect(html).toContain("这是一个 AI 模型路由网关项目")
+
+      // Trajectory hydration converts User-steer context into steer & deduplicates when promoted to next user turn
+      const hydrated = hydrateTurnsFromTrajectory([
+        { id: "u1", kind: "user", turnId: "t1", rawContent: "当前两处改动是什么？", timestampMs: 1000 },
+        { id: "a1", kind: "assistant", turnId: "t1", rawContent: "没有未暂存修改。", timestampMs: 2000 },
+        { id: "c1", kind: "context", turnId: "t1", source: "User-steer", preview: "Queued prompt steered immediately: 介绍一下这个项目", sourceMeta: { input: "介绍一下这个项目" }, timestampMs: 2500 },
+        { id: "u2", kind: "user", turnId: "t2", rawContent: "介绍一下这个项目", timestampMs: 3000 },
+      ])
+      expect(hydrated.map((item) => item.role)).toEqual(["user", "assistant", "user"])
+      expect(hydrated[1].timeline?.some((it) => it.kind === "steer")).toBe(false)
+
+      // Live stripTrailingDuplicateSteer helper removes trailing steer when next turn starts with same text
+      const deduped = stripTrailingDuplicateSteer(
+        [{ id: "t1-a", role: "assistant", text: "ok", timeline: [{ id: "st-tail", kind: "steer", text: "介绍一下这个项目" }] }],
+        "介绍一下这个项目",
+      )
+      expect(deduped[0].timeline).toEqual([])
+
+      // DSML token corruption never leaks into sidebar or header session title
+      expect(sanitizeSessionTitle("< | DSML | calls>", "sess-1", "未命名会话")).toBe("未命名会话")
+      expect(sanitizeSessionTitle("<\uFF5CDSML\uFF5Cfunction_calls>", "sess-1", "未命名会话")).toBe("未命名会话")
+      expect(sanitizeSessionTitle("ModelHarbor 架构介绍", "sess-1", "未命名会话")).toBe("ModelHarbor 架构介绍")
     } finally {
       await i18n.changeLanguage(prevLang)
     }
