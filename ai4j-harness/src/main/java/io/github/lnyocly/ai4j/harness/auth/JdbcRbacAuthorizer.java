@@ -365,6 +365,16 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         return loaded;
     }
 
+    /** Immediately evicts cached tenant role entries for {@code tenantId} (used on cross-replica invalidation). */
+    public void invalidateTenantCache(String tenantId) {
+        String prefix = TenantContext.normalizeTenantId(tenantId) + '\0';
+        for (String key : roleCache.keySet()) {
+            if (key != null && key.startsWith(prefix)) {
+                roleCache.remove(key);
+            }
+        }
+    }
+
     private void invalidateRoleCache(String tenantId, String principalId) {
         roleCache.remove(tenantId + '\0' + principalId);
     }

@@ -144,6 +144,7 @@ public final class JdbcNodeOnboardingStore {
     private final String harnessId;
     private final HarnessAuthorizer authorizer;
     private final LongSupplier clock;
+    private final NodeTokenReadCache readCache = new NodeTokenReadCache();
 
     public JdbcNodeOnboardingStore(DataSource dataSource, String harnessId) {
         this(dataSource, HarnessSqlDialect.detect(dataSource), harnessId, null, System::currentTimeMillis);
@@ -478,6 +479,11 @@ public final class JdbcNodeOnboardingStore {
         return authenticateNodeToken(tenantId, nodeId, rawToken, false);
     }
 
+    /** Immediately evicts cached node token/status entries for {@code tenantId} (cross-replica invalidation). */
+    public void invalidateTenantCache(String tenantId) {
+        readCache.invalidateTenant(tenantId);
+    }
+
     /**
      * Authenticates a node credential token against the SHA-256 hash stored in {@code ai4j_harness_nodes}.
      * Rejects revoked, pending, unknown, or mismatched tokens immediately.
@@ -496,71 +502,48 @@ public final class JdbcNodeOnboardingStore {
         }
         final String presentedHash = HarnessDigests.sha256Hex(token);
         final long now = clock.getAsLong();
-
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
-                "failed to authenticate fleet node token", new TenantContext.TenantConnectionAction<AuthPrincipal>() {
+        NodeTokenReadCache.CachedNode cached = readCache.get(normTenant, normNodeId, now);
+        if (cached != null) {
+            return NodeTokenReadCache.verifyNodeToken(normTenant, normNodeId, cached.record,
+                    cached.credentialTokenHash, presentedHash, allowDraining, now);
+        }
+        NodeRow loaded = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+                "failed to authenticate fleet node token", new TenantContext.TenantConnectionAction<NodeRow>() {
                     @Override
-                    public AuthPrincipal run(Connection connection, String activeTenant) throws SQLException {
-                        NodeRow row = findNode(connection, activeTenant, normNodeId);
-                        if (row == null) {
-                            throw new HarnessAuthorizationException(
-                                    HarnessAuthorizationException.ERROR_INVALID_TOKEN,
-                                    "fleet node not found in tenant '" + activeTenant + "': " + normNodeId);
-                        }
-                        FleetNodeStatus status = row.record.getStatus();
-                        if (status == FleetNodeStatus.REVOKED || status == FleetNodeStatus.UNREGISTERED) {
-                            throw new HarnessAuthorizationException(
-                                    HarnessAuthorizationException.ERROR_TOKEN_REVOKED,
-                                    "fleet node token has been revoked (" + status + "): " + normNodeId);
-                        }
-                        if (status == FleetNodeStatus.PENDING_APPROVAL) {
-                            throw new HarnessAuthorizationException(
-                                    ERROR_NODE_PENDING_APPROVAL,
-                                    "fleet node is pending admin approval: " + normNodeId);
-                        }
-                        if (status == FleetNodeStatus.DRAINING && !allowDraining) {
-                            throw new HarnessAuthorizationException(
-                                    ERROR_NODE_DRAINING,
-                                    "fleet node is draining and cannot accept new claims: " + normNodeId);
-                        }
-                        if (status != FleetNodeStatus.ACTIVE && !(allowDraining && status == FleetNodeStatus.DRAINING)) {
-                            throw new HarnessAuthorizationException(
-                                    HarnessAuthorizationException.ERROR_FORBIDDEN,
-                                    "fleet node is not active (" + status + "): " + normNodeId);
-                        }
-                        String storedHash = HarnessSupport.trimToNull(row.credentialTokenHash);
-                        if (storedHash == null) {
-                            storedHash = HarnessSupport.trimToNull(row.record.getCredentialTokenHash());
-                        }
-                        if (storedHash == null || !constantTimeEquals(storedHash, presentedHash)) {
-                            throw new HarnessAuthorizationException(
-                                    HarnessAuthorizationException.ERROR_INVALID_TOKEN,
-                                    "invalid credential token for node: " + normNodeId);
-                        }
-                        return AuthPrincipal.builder()
-                                .principalId("node:" + normNodeId)
-                                .tenantId(activeTenant)
-                                .displayName(row.record.getDisplayName())
-                                .nodeId(normNodeId)
-                                .authProvider("node-token")
-                                .role(TenantRole.WORKER_NODE)
-                                .authenticatedAtEpochMs(now)
-                                .build();
+                    public NodeRow run(Connection connection, String activeTenant) throws SQLException {
+                        return findNode(connection, activeTenant, normNodeId);
                     }
                 });
+        if (loaded != null && loaded.record != null
+                && (loaded.record.getStatus() == FleetNodeStatus.ACTIVE || loaded.record.getStatus() == FleetNodeStatus.DRAINING)) {
+            readCache.put(normTenant, normNodeId, loaded.record, loaded.credentialTokenHash, now);
+        }
+        return NodeTokenReadCache.verifyNodeToken(normTenant, normNodeId,
+                loaded == null ? null : loaded.record,
+                loaded == null ? null : loaded.credentialTokenHash,
+                presentedHash, allowDraining, now);
     }
 
     public FleetNodeRecord getNode(String tenantId, String nodeId) {
         final String normTenant = TenantContext.normalizeTenantId(tenantId);
         final String normNodeId = HarnessSupport.requireText(nodeId, "nodeId");
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
-                "failed to get fleet node", new TenantContext.TenantConnectionAction<FleetNodeRecord>() {
+        long now = clock.getAsLong();
+        NodeTokenReadCache.CachedNode cached = readCache.get(normTenant, normNodeId, now);
+        if (cached != null) {
+            return cached.record.copy();
+        }
+        NodeRow row = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+                "failed to get fleet node", new TenantContext.TenantConnectionAction<NodeRow>() {
                     @Override
-                    public FleetNodeRecord run(Connection connection, String activeTenant) throws SQLException {
-                        NodeRow row = findNode(connection, activeTenant, normNodeId);
-                        return row == null ? null : row.record.copy();
+                    public NodeRow run(Connection connection, String activeTenant) throws SQLException {
+                        return findNode(connection, activeTenant, normNodeId);
                     }
                 });
+        if (row == null) {
+            return null;
+        }
+        readCache.put(normTenant, normNodeId, row.record, row.credentialTokenHash, now);
+        return row.record.copy();
     }
 
     public List<FleetNodeRecord> listNodes(String tenantId, final FleetNodeStatus statusFilter) {
@@ -722,6 +705,7 @@ public final class JdbcNodeOnboardingStore {
                 st.executeUpdate();
             }
         }
+        readCache.invalidateNode(tenantId, sanitized.getNodeId());
     }
 
     private void bindNodeInsert(PreparedStatement st,

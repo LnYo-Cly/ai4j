@@ -94,7 +94,8 @@ final class HarnessCenterSupport {
         this.extensionRegistry = extensionRegistry;
         this.wakePublisher = wakePublisher;
         this.idempotencyStore = new HarnessCenterIdempotencyStore(gateway.incrementalStore());
-        this.sseTicketStore = new HarnessSseTicketStore();
+        this.sseTicketStore = new HarnessSseTicketStore(gateway.incrementalStore());
+        HarnessCacheInvalidationBridge.attach(this.sseHub, this.authorizer, this.nodeOnboardingStore);
     }
 
     <T> T executeAsUser(String authorization,
@@ -200,19 +201,21 @@ final class HarnessCenterSupport {
                                                                      String operation,
                                                                      String idempotencyKey,
                                                                      IdempotentAction mutation) {
-        HarnessCenterIdempotencyStore.StoredReceipt cached =
-                idempotencyStore.find(principal.getTenantId(), operation, idempotencyKey);
-        if (cached != null) {
-            Map<String, Object> replay = HarnessCenterIdempotencyStore.decodeMapResponse(cached);
+        boolean needEvents = sseHub.hasEventConsumers(principal.getTenantId());
+        HarnessCenterIdempotencyStore.FindWithHeadSeqResult lookup =
+                idempotencyStore.findWithHeadSeq(principal.getTenantId(), operation, idempotencyKey, needEvents);
+        if (lookup.receipt != null) {
+            Map<String, Object> replay = HarnessCenterIdempotencyStore.decodeMapResponse(lookup.receipt);
             replay.put("idempotentReplay", Boolean.TRUE);
-            return ResponseEntity.status(cached.getStatusCode()).body(replay);
+            return ResponseEntity.status(lookup.receipt.getStatusCode()).body(replay);
         }
-        long seqBefore = currentHeadSeq();
         MutationResult result = mutation.run(principal);
         Map<String, Object> response = new LinkedHashMap<String, Object>(result.body);
         response.put("idempotentReplay", Boolean.FALSE);
         idempotencyStore.save(principal.getTenantId(), operation, idempotencyKey, result.targetId, 200, response);
-        publishNewTenantEvents(principal.getTenantId(), seqBefore);
+        if (needEvents) {
+            publishNewTenantEvents(principal.getTenantId(), lookup.headSeq);
+        }
         return ResponseEntity.ok(response);
     }
 

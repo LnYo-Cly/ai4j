@@ -47,7 +47,7 @@ public class AiHarnessWebAutoConfiguration {
         AiHarnessProperties props = propertiesProvider == null ? null : propertiesProvider.getIfAvailable();
         long timeout = (props == null || props.getWeb() == null) ? 0L : props.getWeb().getSseTimeoutMillis();
         HarnessSseFanoutBridge bridge = fanoutBridgeProvider == null ? null : fanoutBridgeProvider.getIfAvailable();
-        return new HarnessCenterSseHub(timeout, bridge);
+        return new HarnessCenterSseHub(timeout, bridge, true);
     }
 
     @Bean
