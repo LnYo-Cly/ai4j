@@ -294,9 +294,10 @@ final class MultiWorkspaceInboxAggregator {
             ExecutionRecord latestExec = resolveLatestExecutionForTask(task, executions);
             boolean isFailedOrUnknownExec = latestExec != null
                     && (latestExec.getStatus() == ExecutionStatus.FAILED || latestExec.getStatus() == ExecutionStatus.UNKNOWN);
-            boolean isRunningTask = !isFailedOrUnknownExec && (task.getStatus() == TaskStatus.ACTIVE
-                    || (task.getStatus() == TaskStatus.PLANNED
-                        && latestExec != null && latestExec.getStatus() == ExecutionStatus.RUNNING));
+            boolean isRunningTask = !isFailedOrUnknownExec
+                    && latestExec != null
+                    && latestExec.getStatus() == ExecutionStatus.RUNNING
+                    && (task.getStatus() == TaskStatus.ACTIVE || task.getStatus() == TaskStatus.PLANNED);
             if (isRunningTask) {
                 wsCounters[0]++;
                 String runSessionId = HarnessPrimarySessionSupport.resolveForTask(task, latestExec, executions);

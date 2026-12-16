@@ -28,8 +28,10 @@ public class CodingAgentLoopController {
             "^(done|completed|finished|implemented|updated|fixed|resolved|summary:|here('| i)s|已完成|完成了|已经|已实现|已修复|已更新|总结)",
             Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern CODE_FENCE_PATTERN = Pattern.compile("```[\\s\\S]*?```");
+    private static final Pattern INLINE_CODE_PATTERN = Pattern.compile("`[^`\\r\\n]*`");
     private static final Pattern CONTINUE_PATTERN = Pattern.compile(
-            "\\b(next|continue|continuing|proceed|then I will|I'll next|still need to|remaining work)\\b|继续|下一步|接下来|仍需",
+            "\\b(continuing with|proceeding to|then I will|I'll next|I will next|next I will|next step\\b|still need to|remaining work)\\b|接下来(?:我|将|会|继续)|下一步(?:我|将|会|继续)|继续(?:排查|处理|实现|修改|检查|推进|执行)|仍需(?:处理|完成|修改|排查|补充)",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -483,7 +485,13 @@ public class CodingAgentLoopController {
         if (text == null || text.trim().isEmpty()) {
             return false;
         }
-        String normalized = text.trim().toLowerCase(Locale.ROOT);
+        String withoutCode = INLINE_CODE_PATTERN.matcher(
+                CODE_FENCE_PATTERN.matcher(text).replaceAll(" ")
+        ).replaceAll(" ");
+        String normalized = withoutCode.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            return false;
+        }
         return CONTINUE_PATTERN.matcher(normalized).find();
     }
 

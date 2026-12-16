@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next"
-import { AlertCircle, Brain, CheckCircle2, ChevronDown, ChevronRight, Compass, Loader2, MessageSquarePlus, Sparkles } from "lucide-react"
+import { AlertCircle, Brain, CheckCircle2, ChevronDown, ChevronRight, Compass, Loader2, MessageSquarePlus } from "lucide-react"
 import type { ReactNode } from "react"
 import React, { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -45,23 +45,79 @@ export function mapWorkerStepsToLoopSteps(rawSteps: Array<{ kind: string; name?:
   return rawSteps.map((s, idx) => ({ id: `worker-step-${idx}-${s.ts ?? idx}`, kind: "action", label: s.name || s.kind || "step", detail: s.summary, status: WORKER_STATUS[(s.status || "").toLowerCase()] ?? "success" }))
 }
 
-export function partitionAssistantTimeline(timeline: ChatTimelineItem[]): { loopSteps: AgentLoopStep[]; replyItems: ChatTimelineItem[] } {
+export type AssistantTimelineSegment =
+  | { kind: "segment"; id: string; loopSteps: AgentLoopStep[]; replyItems: ChatTimelineItem[] }
+  | { kind: "steer"; id: string; text: string; timestamp?: string }
+
+export function partitionAssistantTimeline(
+  timeline: ChatTimelineItem[],
+  options?: { promoteLastNoteIfNoReply?: boolean },
+): { loopSteps: AgentLoopStep[]; replyItems: ChatTimelineItem[] } {
   const hiddenCtx = (it: ChatTimelineItem) => it.kind === "context" && isInternalHiddenContextSource(it.context.source)
-  const isProc = (it: ChatTimelineItem) => it.kind === "tool" || it.kind === "steer" || (it.kind === "thinking" && it.text.trim().length > 0) || (it.kind === "context" && !hiddenCtx(it))
+  const isProc = (it: ChatTimelineItem) =>
+    it.kind === "tool" ||
+    (it.kind === "thinking" && it.text.trim().length > 0) ||
+    (it.kind === "context" && !hiddenCtx(it))
   let lastProc = -1
   timeline.forEach((it, i) => { if (isProc(it)) lastProc = i })
-  if (lastProc < 0) return { loopSteps: [], replyItems: timeline.filter((it) => !hiddenCtx(it)) }
+  if (lastProc < 0) {
+    return {
+      loopSteps: [],
+      replyItems: timeline.filter((it) => !hiddenCtx(it) && it.kind !== "steer"),
+    }
+  }
   const loopSteps: AgentLoopStep[] = []
   const replyItems: ChatTimelineItem[] = []
   timeline.forEach((it, i) => {
     if (it.kind === "context" && !hiddenCtx(it)) loopSteps.push({ id: it.id, kind: "context", context: it.context })
     else if (it.kind === "thinking" && it.text.trim()) loopSteps.push({ id: it.id, kind: "thinking", text: it.text })
     else if (it.kind === "tool") loopSteps.push({ id: it.id, kind: "tool", tool: it.tool })
-    else if (it.kind === "steer") loopSteps.push({ id: it.id, kind: "steer", text: it.text, timestamp: it.timestamp })
+    else if (it.kind === "steer") { /* handled as top-level conversation boundary by segmentAssistantTimeline */ }
     else if (it.kind === "a2ui" || it.kind === "media" || (it.kind === "text" && i >= lastProc)) replyItems.push(it)
     else if (it.kind === "text" && it.text.trim()) loopSteps.push({ id: it.id, kind: "note", text: it.text })
   })
+  if (options?.promoteLastNoteIfNoReply && !replyItems.some((it) => it.kind === "text" && it.text.trim().length > 0)) {
+    for (let i = loopSteps.length - 1; i >= 0; i--) {
+      const step = loopSteps[i]
+      if (step.kind === "note" && step.text.trim().length > 0) {
+        loopSteps.splice(i, 1)
+        replyItems.push({ id: step.id, kind: "text", text: step.text })
+        break
+      }
+    }
+  }
   return { loopSteps, replyItems }
+}
+
+export function segmentAssistantTimeline(
+  timeline: ChatTimelineItem[],
+  options?: { streaming?: boolean },
+): AssistantTimelineSegment[] {
+  const segments: AssistantTimelineSegment[] = []
+  let buf: ChatTimelineItem[] = []
+  let segIdx = 0
+  const flush = (isFinalChunk: boolean) => {
+    if (buf.length === 0) return
+    const { loopSteps, replyItems } = partitionAssistantTimeline(buf, {
+      promoteLastNoteIfNoReply: !(options?.streaming && isFinalChunk),
+    })
+    if (loopSteps.length > 0 || replyItems.length > 0) {
+      segments.push({ kind: "segment", id: `seg-${segIdx++}`, loopSteps, replyItems })
+    }
+    buf = []
+  }
+  for (const item of timeline) {
+    if (item.kind === "steer") {
+      flush(false)
+      if (item.text.trim()) {
+        segments.push({ kind: "steer", id: item.id, text: item.text.trim(), timestamp: item.timestamp })
+      }
+    } else {
+      buf.push(item)
+    }
+  }
+  flush(true)
+  return segments
 }
 
 export function deriveAgentLoopSummary(steps: AgentLoopStep[], running: boolean, t: TFunction, liveTitle?: string | null, totalDurationOverrideMs?: number): AgentLoopSummary {
@@ -203,21 +259,21 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
 
   return (
     <div data-testid="agent-loop-fold-block" data-running={isLive ? "true" : "false"} data-step-count={summary.stepCount} className={cn("my-1 min-w-0", className)}>
-      <button type="button" data-testid="agent-loop-fold-toggle" disabled={!canExpand} aria-expanded={canExpand ? open : undefined} aria-label={t("thoughtChain.toggleGroup")} onClick={() => canExpand && toggleOpen()} className={cn("ai4j-interactive group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[14px]", canExpand && "cursor-pointer", summary.hasError && !isLive ? "text-rose-700 hover:bg-rose-500/10 dark:text-rose-300" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
-        {isLive ? (summary.hasRunningTool ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Sparkles className="h-3.5 w-3.5 shrink-0 animate-pulse text-[var(--ai4j-accent)]" />) : summary.hasError ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
+      <button type="button" data-testid="agent-loop-fold-toggle" disabled={!canExpand} aria-expanded={canExpand ? open : undefined} aria-label={t("thoughtChain.toggleGroup")} onClick={() => canExpand && toggleOpen()} className={cn("ai4j-interactive group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[13px]", canExpand && "cursor-pointer", summary.hasError && !isLive ? "text-rose-700 hover:bg-rose-500/10 dark:text-rose-300" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+        {isLive ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : summary.hasError ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
         <span data-testid="agent-loop-fold-title" className="min-w-0 truncate font-medium">{isLive ? <Shimmer>{summary.title}</Shimmer> : summary.title}</span>
         <AgentLoopMetaLabel searchCount={summary.searchCount} nonSearch={nonSearch} isLive={isLive} elapsedSec={elapsedSec} totalDurationMs={summary.totalDurationMs} />
         {canExpand && <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-180")} />}
       </button>
       {open && canExpand && (
-        <div data-testid="agent-loop-fold-body" className="ai4j-collapse-in mt-1 ml-1.5 max-h-[460px] space-y-1 overflow-y-auto border-l border-[var(--ai4j-border-subtle)] pl-3">
+        <div data-testid="agent-loop-fold-body" className="ai4j-collapse-in mt-1.5 ml-1.5 space-y-1.5 border-l border-[var(--ai4j-border-subtle)] pl-3.5">
           {grouped.map((entry) => {
             if (entry.kind === "exploration") return <ExplorationCluster key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} />} />
             const { step, isLast } = entry
-            if (step.kind === "thinking") return <div key={step.id} className="my-1 space-y-1"><div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-dim)]"><Brain className="h-3 w-3 shrink-0" /><span>{t("thoughtChain.thinkingContent")}</span></div><div className="pl-4 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text.trim()} streaming={Boolean(step.streaming || (isLive && isLast))} className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_strong]:font-semibold [&_strong]:text-[var(--ai4j-text-primary)]" /></div></div>
+            if (step.kind === "thinking") return <div key={step.id} className="my-1 space-y-1"><div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ai4j-text-dim)]"><Brain className="h-3 w-3 shrink-0" /><span>{t("thoughtChain.thinkingContent")}</span></div><div className="pl-4 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text.trim()} streaming={Boolean(step.streaming || (isLive && isLast))} className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_strong]:font-semibold [&_strong]:text-[var(--ai4j-text-primary)]" /></div></div>
             if (step.kind === "context") return <ContextInjectionBlock key={step.id} block={step.context} />
-            if (step.kind === "note") return <div key={step.id} className="my-1 pl-1 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text} className="text-[12px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1" /></div>
-            if (step.kind === "steer") return <div key={step.id} data-steer-anchor={step.id} className="my-1 flex items-start gap-1.5 rounded-lg border border-blue-200/70 bg-blue-50/60 px-2.5 py-1.5 text-[12px] text-blue-900 dark:border-blue-800/60 dark:bg-blue-500/12 dark:text-blue-200"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{step.text}</span>{step.timestamp && <span className="shrink-0 font-mono text-[12px] opacity-70">{step.timestamp}</span>}</div>
+            if (step.kind === "note") return <div key={step.id} className="my-1 pl-1 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text} className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1" /></div>
+            if (step.kind === "steer") return <div key={step.id} data-steer-anchor={step.id} className="my-1 flex items-start gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[13px] text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{step.text}</span>{step.timestamp && <span className="shrink-0 font-mono text-xs text-[var(--ai4j-text-dim)]">{step.timestamp}</span>}</div>
             if (step.kind === "action") return <div key={step.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-[3px] text-[12px] text-[var(--ai4j-text-secondary)]">{step.status === "running" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : step.status === "error" ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}<span className="shrink-0 font-medium">{step.label}</span>{step.detail && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]"> {step.detail}</span>}{step.durationMs && step.durationMs > 0 ? <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(step.durationMs)}</span> : null}</div>
             const pluginNode = renderPluginTool?.(step.tool)
             return pluginNode ? <div key={step.id}>{pluginNode}</div> : isWebToolVerb(step.tool.verb) ? <WebSearchToolCard key={step.id} tool={step.tool} nested processMode={processMode} /> : <ToolCallCard key={step.id} tool={step.tool} processMode={processMode} onOpenFile={onOpenFile} />

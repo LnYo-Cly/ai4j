@@ -393,6 +393,38 @@ public class CodingAgentLoopControllerTest {
         assertTrue(prompt.contains("Wait for approval before deleting files."));
         assertTrue(prompt.contains("Checkpoint process snapshots:"));
         assertTrue(prompt.contains("proc_demo [RUNNING] npm run dev (restored snapshot)"));
+        assertTrue(prompt.contains("Latest assistant output excerpt:"));
+
+        String uncompactedPrompt = CodingContinuationPrompt.build(
+                CodingLoopDecision.builder()
+                        .turnNumber(1)
+                        .continueLoop(true)
+                        .continueReason(CodingLoopDecision.CONTINUE_AFTER_TOOL_WORK)
+                        .compactApplied(false)
+                        .build(),
+                CodingAgentResult.builder()
+                        .outputText("Full prior assistant prose already present in memory.")
+                        .build(),
+                null,
+                2
+        );
+        assertFalse(uncompactedPrompt.contains("Latest assistant output"));
+    }
+
+    @Test
+    public void shouldNotAutoContinueWhenNextWordAppearsOnlyInsideCodeBlock() throws Exception {
+        InspectableQueueModelClient modelClient = new InspectableQueueModelClient();
+        modelClient.enqueue(assistantResult(
+                "当前两处改动如下：\n```text\nnode_modules/\ndist/\n.next/\n```\n`git status` 显示分支与 `origin/main` 同步，没有已暂存或未暂存的修改。"));
+
+        try (CodingSession session = newAgent(modelClient, okToolExecutor(), defaultOptions()).newSession()) {
+            CodingAgentResult result = session.run(CodingAgentRequest.builder().input("当前两处改动是什么？").build());
+
+            assertEquals(CodingStopReason.COMPLETED, result.getStopReason());
+            assertEquals(1, result.getTurns());
+            assertFalse(result.isAutoContinued());
+            assertEquals(0, result.getAutoFollowUpCount());
+        }
     }
 
     private CodingAgent newAgent(InspectableQueueModelClient modelClient,

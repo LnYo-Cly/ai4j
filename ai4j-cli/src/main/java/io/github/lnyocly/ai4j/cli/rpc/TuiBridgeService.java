@@ -2385,7 +2385,11 @@ public class TuiBridgeService implements Closeable {
             String sid = descriptor.getSessionId();
             seenSids.add(sid);
             SessionMetadataStore.SessionMeta meta = sessionMetadataStore.get(sid);
-            String title = meta != null && !isBlank(meta.title)
+            boolean metaTitleUsable = meta != null
+                    && !isBlank(meta.title)
+                    && (SessionMetadataStore.SOURCE_USER.equals(meta.titleSource)
+                        || !SessionMetadataStore.isCorruptedArtifactTitle(meta.title));
+            String title = metaTitleUsable
                     ? meta.title
                     : SessionMetadataStore.sanitizeFallbackSummary(descriptor.getSummary());
             if (title == null && descriptor.getMemoryItemCount() > 0 && hydratedCount < 15) {
@@ -2394,7 +2398,9 @@ public class TuiBridgeService implements Closeable {
                 String sanitized = SessionMetadataStore.sanitizeFallbackSummary(extracted);
                 if (sanitized != null) {
                     title = sanitized;
-                    sessionMetadataStore.setFallbackTitleIfEmpty(sid, extracted);
+                    if (!metaTitleUsable) {
+                        sessionMetadataStore.setFallbackTitleIfEmpty(sid, extracted);
+                    }
                 }
             }
             String titleSource = meta != null && !isBlank(meta.titleSource)
@@ -3463,8 +3469,6 @@ public class TuiBridgeService implements Closeable {
                             "Mid-turn steer note queued: " + effectiveUserInput,
                             Collections.<String, Object>singletonMap("input", effectiveUserInput)
                     ));
-                    // Also enqueue so if current turn finishes before next step, steer still executes
-                    enqueuePromptItem(slot, effectiveUserInput, attachments);
                     emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
                     return steered;
                 }
@@ -3639,6 +3643,39 @@ public class TuiBridgeService implements Closeable {
         };
     }
 
+    private boolean tryLaunchPromptOnIdleSlot(final TuiSessionSlot slot, String input, List<Map<String, Object>> attachments) {
+        String nm = null;
+        HeadlessCodingSessionRuntime.PromptControl nc = null;
+        CodeCommandOptions no = null;
+        synchronized (stateLock) {
+            if (!slot.busy && (isOptionsConfigured(currentOptions) || isExternalAcpSlotLocked(slot))) {
+                slot.busy = true;
+                slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
+                nc = slot.activePromptControl;
+                nm = activeMode;
+                no = currentOptions;
+            }
+        }
+        if (nc != null) {
+            launchPromptTurn(slot, input, attachments, nm, nc, no);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean drainPendingSteerNotesOnSlot(final TuiSessionSlot slot) {
+        if (slot == null || slot.pendingSteerNotes.isEmpty()) { return false; }
+        StringBuilder joined = new StringBuilder();
+        while (!slot.pendingSteerNotes.isEmpty()) {
+            String note = slot.pendingSteerNotes.remove(0);
+            if (!isBlank(note)) {
+                if (joined.length() > 0) { joined.append("\n"); }
+                joined.append(note.trim());
+            }
+        }
+        return joined.length() > 0 && tryLaunchPromptOnIdleSlot(slot, joined.toString(), Collections.<Map<String, Object>>emptyList());
+    }
+
     private boolean drainNextQueuedOnSlot(final TuiSessionSlot slot) {
         Map<String, Object> nextQueued = slot.queuedPrompts.remove(0);
         if (nextQueued == null) { return false; }
@@ -3653,10 +3690,7 @@ public class TuiBridgeService implements Closeable {
             if (ok) { launchExtensionCommandTurn(slot, nextInput, nextTok, ExtensionSlashCommandRunner.extractArguments(nextInput, nextTok)); }
             return ok;
         }
-        String nm = null; HeadlessCodingSessionRuntime.PromptControl nc = null; CodeCommandOptions no = null;
-        synchronized (stateLock) { if (!slot.busy && (isOptionsConfigured(currentOptions) || isExternalAcpSlotLocked(slot))) { slot.busy = true; slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl(); nc = slot.activePromptControl; nm = activeMode; no = currentOptions; } }
-        if (nc != null) { launchPromptTurn(slot, nextInput, nextAtts, nm, nc, no); return true; }
-        return false;
+        return tryLaunchPromptOnIdleSlot(slot, nextInput, nextAtts);
     }
 
     private void runPromptTurnOnSlot(final TuiSessionSlot slot,
@@ -4272,6 +4306,9 @@ public class TuiBridgeService implements Closeable {
                 if (slot == activeSlot) {
                     harnessControlPlane.disarmGoalContinuationOnInterrupt(control.isCancelled() ? "aborted" : "error");
                 }
+            } else if (!closed.get() && !slot.pendingSteerNotes.isEmpty()) {
+                // Mid-turn steer notes execute immediately as the very next turn instead of silently dropping
+                followUpStarted = drainPendingSteerNotesOnSlot(slot);
             } else if (!closed.get() && !slot.queuedPrompts.isEmpty()) {
                 // Human queued prompt always takes precedence over autonomous Goal Rounds
                 followUpStarted = drainNextQueuedOnSlot(slot);
@@ -4279,37 +4316,22 @@ public class TuiBridgeService implements Closeable {
                 // Goal Round Driver (dsh-goal-round-driver parity): advance active autoContinue goal when idle
                 Map<String, Object> goalRound = harnessControlPlane.tryReserveNextGoalRound();
                 if (goalRound != null) {
-                    String nextMode = null;
-                    HeadlessCodingSessionRuntime.PromptControl nextCtrl = null;
-                    CodeCommandOptions nextOpts = null;
-                    synchronized (stateLock) {
-                        if (!slot.busy && isOptionsConfigured(currentOptions)) {
-                            slot.busy = true;
-                            slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
-                            nextCtrl = slot.activePromptControl;
-                            nextMode = activeMode;
-                            nextOpts = currentOptions;
-                        }
-                    }
-                    if (nextCtrl != null) {
-                        followUpStarted = true;
-                        String roundPrompt = "<goal_round round=\"" + goalRound.get("round")
-                                + "\" maxRounds=\"" + goalRound.get("maxGoalRounds") + "\">\n"
-                                + "Goal: " + goalRound.get("title") + "\n"
-                                + (goalRound.get("details") != null && !String.valueOf(goalRound.get("details")).trim().isEmpty()
-                                        ? "Details: " + goalRound.get("details") + "\n" : "")
-                                + "Continue advancing the active goal from current verified workspace state. "
-                                + "Call `goal_manage(operation=\"complete\", details=...)` as soon as the goal is fully achieved, "
-                                + "or `goal_manage(operation=\"block\", reason=...)` if human input is required.\n"
-                                + "</goal_round>";
-                        emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent(
-                                "Goal-round",
-                                "Autonomous Goal Round " + goalRound.get("round") + "/" + goalRound.get("maxGoalRounds")
-                                        + ": " + goalRound.get("title"),
-                                goalRound
-                        ));
-                        launchPromptTurn(slot, roundPrompt, Collections.<Map<String, Object>>emptyList(), nextMode, nextCtrl, nextOpts);
-                    }
+                    String roundPrompt = "<goal_round round=\"" + goalRound.get("round")
+                            + "\" maxRounds=\"" + goalRound.get("maxGoalRounds") + "\">\n"
+                            + "Goal: " + goalRound.get("title") + "\n"
+                            + (goalRound.get("details") != null && !String.valueOf(goalRound.get("details")).trim().isEmpty()
+                                    ? "Details: " + goalRound.get("details") + "\n" : "")
+                            + "Continue advancing the active goal from current verified workspace state. "
+                            + "Call `goal_manage(operation=\"complete\", details=...)` as soon as the goal is fully achieved, "
+                            + "or `goal_manage(operation=\"block\", reason=...)` if human input is required.\n"
+                            + "</goal_round>";
+                    emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent(
+                            "Goal-round",
+                            "Autonomous Goal Round " + goalRound.get("round") + "/" + goalRound.get("maxGoalRounds")
+                                    + ": " + goalRound.get("title"),
+                            goalRound
+                    ));
+                    followUpStarted = tryLaunchPromptOnIdleSlot(slot, roundPrompt, Collections.<Map<String, Object>>emptyList());
                 }
             }
             if (!followUpStarted) {

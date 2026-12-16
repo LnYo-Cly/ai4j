@@ -13,7 +13,7 @@ import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/T
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { AgentLoopFoldBlock, partitionAssistantTimeline } from "@/components/workbench/AgentLoopFoldBlock"
+import { AgentLoopFoldBlock, segmentAssistantTimeline } from "@/components/workbench/AgentLoopFoldBlock"
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
 import { partitionTurnA2uiSurfaces } from "@/lib/a2uiTimeline"
 import { mergeTurnAttachments, parseAttachmentMarkup, resolveAttachmentPreviewUrl } from "@/lib/attachmentBlocks"
@@ -184,7 +184,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
   const overlay = useStreamingTurnOverlay(p.streamingStore, p.turn.role === "assistant" && p.turn.streaming ? p.turn.id : null)
   const turn = useMemo(() => (p.turn.role === "assistant" ? mergeTurnWithStreamingOverlay(p.turn, overlay) : p.turn), [p.turn, overlay])
   const timeline = useMemo(() => (turn.role === "assistant" ? buildTimeline(turn, p.inheritedContexts) : []), [turn, p.inheritedContexts])
-  const { loopSteps, replyItems } = useMemo(() => partitionAssistantTimeline(timeline), [timeline])
+  const segments = useMemo(() => segmentAssistantTimeline(timeline, { streaming: Boolean(turn.streaming) }), [timeline, turn.streaming])
   const a2ui = useMemo(() => partitionTurnA2uiSurfaces(timeline, p.a2uiSurfaces), [timeline, p.a2uiSurfaces])
   const sources = useMemo(() => (turn.role === "assistant" ? extractTurnSources(turn) : []), [turn])
   const changedFiles = useMemo(() => (turn.role === "assistant" && !turn.streaming ? extractTurnChangedFiles(turn) : []), [turn])
@@ -192,8 +192,11 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
   if (p.turn.role === "compact") return <CompactTurnRow turn={p.turn} turnSpacingClass={p.turnSpacingClass} expandedCompact={p.expandedCompact} onToggleCompact={p.onToggleCompact} />
   if (p.turn.role === "user") return <UserTurnRow {...p} />
 
-  const loopRunning = Boolean(turn.streaming && (loopSteps.some((s) => s.kind === "tool" && s.tool.status === "running") || !replyItems.some((it) => it.kind === "text" && it.text.trim())))
-  const showFold = loopSteps.length > 0 || (Boolean(turn.streaming) && replyItems.length === 0)
+  const showEmptyLiveFold = Boolean(turn.streaming) && (segments.length === 0 || segments[segments.length - 1]?.kind === "steer")
+  const lastSegmentIdx = (() => {
+    for (let i = segments.length - 1; i >= 0; i--) if (segments[i].kind === "segment") return i
+    return -1
+  })()
   const renderPluginTool = (tool: ChatToolCall) => {
     const entry = p.slotRegistry.getKeyed("chat.toolRenderer", tool.verb.toLowerCase())
     return entry ? <SlotKeyedView entry={entry} slotId="chat.toolRenderer" props={{ ...p.sharedSlotProps, tool }} onDisablePlugin={p.onDisablePlugin} fallback={isWebToolVerb(tool.verb) ? <WebSearchToolCard tool={tool} processMode={p.chatProcessMode} /> : <ToolCallCard tool={tool} processMode={p.chatProcessMode} onOpenFile={p.onOpenWorkspaceFile} />} /> : null
@@ -210,16 +213,62 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
 
   return (
     <div className={cn(p.turnSpacingClass, !turn.streaming && "ai4j-turn-settled", "group min-w-0")}>
-      {showFold && <AgentLoopFoldBlock steps={loopSteps} running={loopRunning} elapsedSec={turn.streaming ? p.busyElapsedSec : undefined} totalDurationMs={!turn.streaming ? tu?.durationMs : undefined} processMode={p.chatProcessMode} renderPluginTool={renderPluginTool} onOpenFile={p.onOpenWorkspaceFile} />}
-      {replyItems.map((item, idx) => {
-        const gap = idx === 0 && !showFold ? "" : item.kind === "media" || item.kind === "a2ui" ? "mt-3" : "mt-2"
-        if (item.kind === "media") return <div key={item.id} className={gap}><TurnImageGallery items={[item.media]} resolveRawFileUrl={p.resolveRawFileUrl} onZoomImage={p.onZoomImage} /></div>
-        if (item.kind === "a2ui") {
-          const s = a2ui.byId[item.surfaceId]
-          return s && p.a2uiCallbacks ? <div key={item.id} className={gap}><A2uiSurfaceRenderer surface={s} defaultCollapsed={s.state !== "active" && s.state !== "streaming"} {...p.a2uiCallbacks} onOpenFile={(fp) => p.onOpenWorkspaceFile(fp)} /></div> : null
+      {segments.map((seg, segIdx) => {
+        if (seg.kind === "steer") {
+          return (
+            <div key={seg.id} data-testid="chat-steer-bubble" data-steer-anchor={seg.id} className="my-4 flex flex-col items-end">
+              <div className="min-w-0 max-w-[88%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap break-words text-[var(--ai4j-text-primary)] [overflow-wrap:anywhere] sm:max-w-[82%] sm:px-4 sm:py-2.5">
+                {renderUserBody(seg.text, p.skillsByName, p.onOpenWorkspaceFile)}
+              </div>
+              <div className="mt-1 flex items-center gap-1.5 px-1 text-xs text-[var(--ai4j-text-dim)]">
+                <span>{t("thoughtChain.steeredTag")}</span>
+                {seg.timestamp && <span className="font-mono tabular-nums">{seg.timestamp}</span>}
+              </div>
+            </div>
+          )
         }
-        return item.kind === "text" ? <div key={item.id} className={cn(gap, "min-w-0")}><MarkdownRenderer content={item.text} sources={sources} knowledgeCitations={p.knowledgeCitations} resolveKnowledgeMediaUrl={p.resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={p.onOpenKnowledgeCitation} streaming={Boolean(turn.streaming && idx === replyItems.length - 1)} resolveImageUrl={(src) => p.resolveRawFileUrl(src, false)} onOpenFile={p.onOpenWorkspaceFile} onImageClick={(info) => p.onZoomImage({ ...info, downloadUrl: info.path ? p.resolveRawFileUrl(info.path, true) : undefined })} /></div> : null
+        const isFinalSeg = segIdx === lastSegmentIdx && !showEmptyLiveFold
+        const segLoopRunning = Boolean(
+          turn.streaming &&
+          isFinalSeg &&
+          (seg.loopSteps.some((s) => s.kind === "tool" && s.tool.status === "running") || !seg.replyItems.some((it) => it.kind === "text" && it.text.trim())),
+        )
+        const segShowFold = seg.loopSteps.length > 0 || (Boolean(turn.streaming) && isFinalSeg && seg.replyItems.length === 0)
+        return (
+          <React.Fragment key={seg.id}>
+            {segShowFold && (
+              <AgentLoopFoldBlock
+                steps={seg.loopSteps}
+                running={segLoopRunning}
+                elapsedSec={turn.streaming && isFinalSeg ? p.busyElapsedSec : undefined}
+                totalDurationMs={!turn.streaming && isFinalSeg ? tu?.durationMs : undefined}
+                processMode={p.chatProcessMode}
+                renderPluginTool={renderPluginTool}
+                onOpenFile={p.onOpenWorkspaceFile}
+              />
+            )}
+            {seg.replyItems.map((item, idx) => {
+              const gap = idx === 0 && !segShowFold && segIdx === 0 ? "" : item.kind === "media" || item.kind === "a2ui" ? "mt-3" : "mt-2.5"
+              if (item.kind === "media") return <div key={item.id} className={gap}><TurnImageGallery items={[item.media]} resolveRawFileUrl={p.resolveRawFileUrl} onZoomImage={p.onZoomImage} /></div>
+              if (item.kind === "a2ui") {
+                const s = a2ui.byId[item.surfaceId]
+                return s && p.a2uiCallbacks ? <div key={item.id} className={gap}><A2uiSurfaceRenderer surface={s} defaultCollapsed={s.state !== "active" && s.state !== "streaming"} {...p.a2uiCallbacks} onOpenFile={(fp) => p.onOpenWorkspaceFile(fp)} /></div> : null
+              }
+              return item.kind === "text" ? <div key={item.id} className={cn(gap, "min-w-0")}><MarkdownRenderer content={item.text} sources={sources} knowledgeCitations={p.knowledgeCitations} resolveKnowledgeMediaUrl={p.resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={p.onOpenKnowledgeCitation} streaming={Boolean(turn.streaming && isFinalSeg && idx === seg.replyItems.length - 1)} resolveImageUrl={(src) => p.resolveRawFileUrl(src, false)} onOpenFile={p.onOpenWorkspaceFile} onImageClick={(info) => p.onZoomImage({ ...info, downloadUrl: info.path ? p.resolveRawFileUrl(info.path, true) : undefined })} /></div> : null
+            })}
+          </React.Fragment>
+        )
       })}
+      {showEmptyLiveFold && (
+        <AgentLoopFoldBlock
+          steps={[]}
+          running={true}
+          elapsedSec={p.busyElapsedSec}
+          processMode={p.chatProcessMode}
+          renderPluginTool={renderPluginTool}
+          onOpenFile={p.onOpenWorkspaceFile}
+        />
+      )}
       {p.a2uiCallbacks && a2ui.unplaced.length > 0 && <A2uiTurnSurfaces surfaces={a2ui.unplaced} {...p.a2uiCallbacks} onOpenFile={(fp) => p.onOpenWorkspaceFile(fp)} />}
       {!turn.streaming && sources.length > 0 && <div className="mt-3.5"><SourcesBlock sources={sources} onOpenFile={(fp) => p.onOpenWorkspaceFile(fp)} /></div>}
       {!turn.streaming && changedFiles.length > 0 && <div className="mt-3.5"><TurnChangedFilesCard files={changedFiles} onOpenInApp={p.onOpenInApp} onOpenFileDiff={(it) => p.onOpenWorkspaceFile(it.path, { diffPatch: it.patch, preferDiff: true })} onReviewAll={(all) => (p.onReviewChanges ? p.onReviewChanges() : all[0] && p.onOpenWorkspaceFile(all[0].path, { diffPatch: all[0].patch, preferDiff: true }))} /></div>}

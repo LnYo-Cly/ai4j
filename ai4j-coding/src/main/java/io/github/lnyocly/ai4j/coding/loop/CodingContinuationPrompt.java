@@ -29,10 +29,10 @@ public final class CodingContinuationPrompt {
         if (decision != null && decision.isCompactApplied()) {
             prompt.append("A context compaction was just applied. Re-anchor yourself from the retained checkpoint and recent messages.\n");
             appendCompactReanchor(prompt, compactResult);
-        }
-        if (previousResult != null && previousResult.getOutputText() != null && !previousResult.getOutputText().trim().isEmpty()) {
-            prompt.append("Latest assistant output:\n");
-            prompt.append(previousResult.getOutputText().trim()).append("\n");
+            if (previousResult != null && previousResult.getOutputText() != null && !previousResult.getOutputText().trim().isEmpty()) {
+                prompt.append("Latest assistant output excerpt:\n");
+                prompt.append(clip(previousResult.getOutputText().trim(), 280)).append("\n");
+            }
         }
         prompt.append("Continuation turn #").append(nextTurnNumber).append(".");
         return prompt.toString();

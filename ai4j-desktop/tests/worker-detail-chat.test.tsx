@@ -1234,6 +1234,35 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
         pendingCount: 1,
       })
 
+      // Idle durable ACTIVE tasks or READY executions must NOT falsely render a spinning running badge
+      const idleActiveMap = computeSessionRoutingMap({
+        workspacePath: "/ws/ai4j-sdk",
+        harnessOverview: {
+          ...makeHarnessOverviewFixture(),
+          tasks: [
+            {
+              taskId: "task_idle_active",
+              title: "验证标准收口交付",
+              status: "ACTIVE",
+              primarySessionId: "sess-idle-active",
+            },
+          ],
+          executions: [
+            {
+              executionId: "exec_ready_only",
+              taskId: "task_idle_active",
+              sessionId: "sess-idle-active",
+              status: "READY",
+              version: 1,
+            },
+          ],
+        },
+        agents: { subagentTotal: 0, subagentRunning: 0, teamTotal: 0, teamRunning: 0, workerTotal: 0, workerRunning: 0, activities: [] },
+        pendingDecisions: [],
+        workspaceSummaries: [],
+      })
+      expect(idleActiveMap["sess-idle-active"]).toBeUndefined()
+
       // 2) Mounted LeftSidebar renders ● and ◐ strictly on originating session rows
       const nowMs = Date.now()
       const sessions: SessionListItem[] = [

@@ -25,16 +25,18 @@ export function sanitizeSessionTitle(
   summary: string | null | undefined, sessionId: string | null | undefined, unnamedFallback: string,
 ): string {
   const text = String(summary || "")
-    .replace(/<(tool_call|function_call|thought|thinking|context|antml:function_calls|invoke)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<(tool_call|function_call|thought|thinking|context|antml:function_calls|invoke)\b[^>]*>[\s\S]*$/gi, " ")
-    .replace(/<\/?(?:tool_call|function_call|thought|thinking|a2ui|system|context)[^>]*>/gi, " ")
+    .replace(/<\s*[|\uFF5C][^>\r\n]*[|\uFF5C][^>\r\n]*>/g, " ")
+    .replace(/<(dsml|tool_call|function_calls?|thought|thinking|context|antml:function_calls|invoke)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(dsml|tool_call|function_calls?|thought|thinking|context|antml:function_calls|invoke)\b[^>]*>[\s\S]*$/gi, " ")
+    .replace(/<\/?(?:dsml|tool_call|function_calls?|thought|thinking|a2ui|system|context|invoke)[^>]*>/gi, " ")
     .replace(/```[a-zA-Z0-9_-]*/g, " ")
     .replace(/\r?\n+/g, " ")
     .replace(/^Goal\s+Continue the current coding session\.?\s*/i, "")
     .replace(/^#+\s*/g, "")
     .replace(/\s+/g, " ")
     .trim()
-  return !text || /^constraints\s*(&|and)\s*preferences/i.test(text) || (sessionId && text === sessionId)
+  const isDsmlGarbage = /dsml/i.test(text) && /[|\uFF5C<>]/.test(text)
+  return !text || isDsmlGarbage || /^constraints\s*(&|and)\s*preferences/i.test(text) || (sessionId && text === sessionId)
     ? unnamedFallback
     : text
 }

@@ -10,6 +10,7 @@ export const { zh: chatAiZh, en: chatAiEn } = expandLocalePairs({
     searchCountMeta: ["{{count}} 次联网搜索", "{{count}} web searches"],
     stepCountMeta: ["{{count}} 个步骤", "{{count}} steps"],
     toggleGroup: ["展开或收起思考与执行过程", "Toggle reasoning and tool steps"],
+    steeredTag: ["中途插话", "Steered"],
   },
   chatStream: {
     waiting: ["思考与探索中，用时 {{elapsed}}…", "Thinking & exploring {{elapsed}}…"],

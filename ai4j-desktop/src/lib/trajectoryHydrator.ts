@@ -215,6 +215,27 @@ function accumulateAssistantUsage(assistant: ChatTurn, e: TrajectoryEntry): void
   }
 }
 
+function extractSteerTextFromContextEntry(e: TrajectoryEntry, ctx: ContextInjectionItem): string {
+  const meta = isRecord(e.sourceMeta) ? e.sourceMeta : null
+  if (typeof meta?.input === "string" && meta.input.trim()) return meta.input.trim()
+  return ctx.body
+    .replace(/^(?:Mid-turn steer note queued|Queued prompt steered immediately)\s*:\s*/i, "")
+    .trim()
+}
+
+export function stripTrailingDuplicateSteer(turns: ChatTurn[], nextUserText: string): ChatTurn[] {
+  const clean = nextUserText.trim()
+  if (!clean || turns.length === 0) return turns
+  const lastIdx = turns.length - 1
+  const last = turns[lastIdx]
+  if (last.role !== "assistant" || !last.timeline?.length) return turns
+  const tail = last.timeline[last.timeline.length - 1]
+  if (tail.kind !== "steer" || tail.text.trim() !== clean) return turns
+  const next = [...turns]
+  next[lastIdx] = { ...last, timeline: last.timeline.slice(0, -1) }
+  return next
+}
+
 export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn[] {
   const turns: ChatTurn[] = []
   const state: { currentAssistant: ChatTurn | null; lastUser: ChatTurn | null; pendingContexts: ContextInjectionItem[] } = {
@@ -248,10 +269,16 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
 
     if (kind === "user" || kind === "user_message") {
       flushContexts()
-      state.currentAssistant = null
       const rawText = typeof e.rawContent === "string" ? e.rawContent : joinBlocksByType(e.blocks, "TEXT") || directText || fallbackPreview
       const { cleanText, attachments } = hydrateUserTurnInput(rawText, e.blocks)
       if (!cleanText && attachments.length === 0) continue
+      if (state.currentAssistant?.timeline?.length) {
+        const tail = state.currentAssistant.timeline[state.currentAssistant.timeline.length - 1]
+        if (tail.kind === "steer" && tail.text.trim() === cleanText.trim()) {
+          state.currentAssistant.timeline = state.currentAssistant.timeline.slice(0, -1)
+        }
+      }
+      state.currentAssistant = null
       state.lastUser = {
         id: e.turnId ? `${e.turnId}-u` : `traj-${e.id}-u`,
         role: "user",
@@ -264,6 +291,13 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
     } else if (kind === "context") {
       const ctx = extractContextBlockFromEntry(e)
       if (!ctx) continue
+      if (ctx.source.trim().toLowerCase() === "user-steer") {
+        const steerText = extractSteerTextFromContextEntry(e, ctx)
+        if (steerText && state.currentAssistant) {
+          state.currentAssistant.timeline = appendTimelineSteer(state.currentAssistant.timeline, steerText, state.currentAssistant.id, stamp)
+        }
+        continue
+      }
       if (state.currentAssistant) {
         state.currentAssistant.timeline = appendTimelineContext(state.currentAssistant.timeline, ctx, state.currentAssistant.id)
       } else if (!state.pendingContexts.some((c) => c.source === ctx.source && c.body === ctx.body)) {
