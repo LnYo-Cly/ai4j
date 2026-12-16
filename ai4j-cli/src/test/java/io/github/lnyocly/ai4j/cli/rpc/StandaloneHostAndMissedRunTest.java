@@ -82,7 +82,8 @@ public class StandaloneHostAndMissedRunTest {
 
         // Constant-time equality
         Assert.assertTrue(StandaloneDaemonAuthSupport.constantTimeEquals(token, reused));
-        Assert.assertFalse(StandaloneDaemonAuthSupport.constantTimeEquals(token, token.substring(0, 63) + "0"));
+        char flippedLast = token.charAt(63) == '0' ? '1' : '0';
+        Assert.assertFalse(StandaloneDaemonAuthSupport.constantTimeEquals(token, token.substring(0, 63) + flippedLast));
         Assert.assertFalse(StandaloneDaemonAuthSupport.constantTimeEquals(token, null));
 
         // Start real HTTP daemon with persistent token

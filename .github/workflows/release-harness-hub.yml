@@ -24,6 +24,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MAVEN_OPTS: "-Xmx2048m -Daether.connector.http.retryHandler.count=5 -Daether.connector.http.connectionMaxTtl=60 -Dmaven.wagon.http.retryHandler.count=5"
+
 concurrency:
   group: release-harness-hub-${{ github.event.pull_request.number || inputs.release_tag || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -311,15 +314,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
 
       - name: Install upstream modules for ai4j-harness-hub
         run: >
-          mvn -B -ntp -T 1C
+          mvn -B -ntp -nsu -T 1.5C
           -pl ai4j-harness-hub -am
           -DskipTests
           -Droot.publish.skip=false
@@ -331,7 +333,7 @@ jobs:
 
       - name: Test and package ai4j-harness-hub (-Psb3)
         run: >
-          mvn -B -ntp
+          mvn -B -ntp -nsu
           -pl ai4j-harness-hub -Psb3
           -DskipTests=false
           -Dspotbugs.skip=true

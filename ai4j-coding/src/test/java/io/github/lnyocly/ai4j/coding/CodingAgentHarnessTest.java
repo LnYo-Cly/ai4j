@@ -175,7 +175,7 @@ public class CodingAgentHarnessTest {
             @Override
             public AgentModelResult create(AgentPrompt prompt) {
                 try {
-                    Thread.sleep(1_500L);
+                    Thread.sleep(2_200L);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -202,7 +202,7 @@ public class CodingAgentHarnessTest {
         HarnessRunResult result = harness.run(HarnessRunRequest.builder()
                 .sessionId("coding-heartbeat")
                 .input("run a slice slower than the lease")
-                .budget(HarnessRunBudget.builder().leaseDurationMillis(300L).build())
+                .budget(HarnessRunBudget.builder().leaseDurationMillis(1_000L).build())
                 .build());
 
         assertEquals(HarnessRunStatus.COMPLETED, result.getStatus());

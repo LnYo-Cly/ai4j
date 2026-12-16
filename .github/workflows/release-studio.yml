@@ -76,11 +76,10 @@ jobs:
           ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
 
       - name: Setup JDK 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - name: Build and package ai4j-cli shaded JAR (fast path when CI already verified SHA)
         if: inputs.skip_tests == true

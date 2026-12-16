@@ -106,11 +106,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 8 (Temurin)
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '8'
-          cache: maven
 
       - name: Build and install upstream dependencies for harness & hub
         run: >
@@ -208,11 +207,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -351,11 +349,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
