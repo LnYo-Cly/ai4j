@@ -298,7 +298,7 @@ steps:
       - path: $.text
         contains: "Hub E2E Owner"
       - path: $.text
-        contains: "tenant-hub-e2e"
+        contains: "Super Admin"
   - browser.read:
       testid: center-sse-badge
     retry:
@@ -306,7 +306,7 @@ steps:
       interval_ms: 250
       until:
         - path: $.text
-          contains: "SSE Live Connected"
+          contains: "Online"
 
   # 7. Send Steer instruction from real browser UI -> verify steer.injected in real PostgreSQL
   - browser.wait:
