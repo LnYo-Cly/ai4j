@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness.auth;
 
+import io.github.lnyocly.ai4j.harness.CursorPage;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
@@ -118,13 +119,24 @@ final class ProjectDirectoryQuerySupport {
             return;
         }
         try (TenantContext.Scope ignored = TenantContext.open(tenantId)) {
-            for (WorkRecord work : gateway.listWorks()) {
-                if (work != null && !ProjectMemberService.isPrivateScopeOrMetadata(work.getScopeKey(), work.getMetadata())) {
-                    String pid = ProjectMemberService.normalizeProjectId(work.getScopeKey());
-                    if (pid != null && !"default".equalsIgnoreCase(pid) && !"global".equalsIgnoreCase(pid)) {
-                        target.add(pid);
+            String cursor = null;
+            for (int pageIdx = 0; pageIdx < 10; pageIdx++) {
+                CursorPage<WorkRecord> page = gateway.listWorksPage(null, null, cursor, 200);
+                if (page == null || page.getItems() == null) {
+                    break;
+                }
+                for (WorkRecord work : page.getItems()) {
+                    if (work != null && !ProjectMemberService.isPrivateScopeOrMetadata(work.getScopeKey(), work.getMetadata())) {
+                        String pid = ProjectMemberService.normalizeProjectId(work.getScopeKey());
+                        if (pid != null && !"default".equalsIgnoreCase(pid) && !"global".equalsIgnoreCase(pid)) {
+                            target.add(pid);
+                        }
                     }
                 }
+                if (!page.isHasMore() || page.getNextCursor() == null) {
+                    break;
+                }
+                cursor = page.getNextCursor();
             }
             for (TaskRecord task : gateway.listTasks()) {
                 if (task != null && !ProjectMemberService.isPrivateScopeOrMetadata(task.getScopeKey(), task.getMetadata())) {
