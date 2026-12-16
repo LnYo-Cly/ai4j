@@ -52,13 +52,20 @@ final class HarnessCenterEdgeHandler {
         try (AuthContext.Scope ignored = AuthContext.open(principal)) {
             String effectiveNodeId = HarnessCenterSupport.firstNonBlank(principal.getNodeId(), requestedNodeId);
             String targetTenant = HarnessCenterSupport.resolveTargetTenant(requestedTenant, principal);
-            support.authorizer.check(AuthorizationRequest.builder()
+            String requestedScope = HarnessCenterSupport.trimToNull(HarnessCenterSupport.firstNonBlank(
+                    HarnessCenterSupport.asString(payload.get("scopeKey")),
+                    HarnessCenterSupport.asString(payload.get("projectId"))));
+            String requestedProject = HarnessProjectScopeGuard.normalizeProjectId(requestedScope);
+            AuthorizationRequest.Builder claimAuth = AuthorizationRequest.builder()
                     .principal(principal)
                     .targetTenantId(targetTenant)
                     .action(AuthAction.CLAIM_EXECUTION)
                     .resourceType("execution")
-                    .targetNodeId(effectiveNodeId)
-                    .build());
+                    .targetNodeId(effectiveNodeId);
+            if (requestedProject != null) {
+                claimAuth.attribute("projectId", requestedProject);
+            }
+            support.authorizer.check(claimAuth.build());
 
             String workerId = HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(payload.get("workerId")),
                     effectiveNodeId == null ? principal.getPrincipalId() : "edge-worker:" + effectiveNodeId);
@@ -72,7 +79,7 @@ final class HarnessCenterEdgeHandler {
             ExecutionRecord claimed = support.gateway.claimNextExecution(LeaseClaimRequest.builder()
                     .workerId(workerId)
                     .nodeId(effectiveNodeId)
-                    .scopeKey(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(payload.get("scopeKey"))))
+                    .scopeKey(requestedScope)
                     .workerTags(tags)
                     .leaseDurationMillis(leaseDuration)
                     .build());

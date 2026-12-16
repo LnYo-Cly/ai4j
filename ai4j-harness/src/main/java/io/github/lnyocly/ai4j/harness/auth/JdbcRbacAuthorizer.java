@@ -137,6 +137,18 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         return projectMemberStore;
     }
 
+    /** Returns true when {@code principal} holds genuine {@link TenantRole#TENANT_ADMIN} authority in {@code targetTenant}. */
+    public boolean isTenantAdmin(String targetTenant, AuthPrincipal principal) {
+        if (principal == null) {
+            return false;
+        }
+        if (mergePrincipalRoles && principal.hasRole(TenantRole.TENANT_ADMIN)) {
+            return true;
+        }
+        String normTenant = TenantContext.normalizeTenantId(targetTenant);
+        return listRoles(normTenant, principal.getPrincipalId()).contains(TenantRole.TENANT_ADMIN);
+    }
+
     public HarnessSqlDialect getDialect() {
         return dialect;
     }
@@ -533,14 +545,14 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         if (request.getAttributes() != null) {
             Object attr = request.getAttributes().get("projectId");
             if (attr != null) {
-                String trimmed = HarnessSupport.trimToNull(String.valueOf(attr));
+                String trimmed = ProjectMemberService.normalizeProjectId(String.valueOf(attr));
                 if (trimmed != null) {
                     return trimmed;
                 }
             }
         }
         if ("project".equalsIgnoreCase(request.getResourceType())) {
-            return HarnessSupport.trimToNull(request.getResourceId());
+            return ProjectMemberService.normalizeProjectId(request.getResourceId());
         }
         return null;
     }

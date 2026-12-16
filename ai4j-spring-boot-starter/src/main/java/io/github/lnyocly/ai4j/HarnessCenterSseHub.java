@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /**
  * Strictly tenant-isolated Server-Sent Events (SSE) hub backed by Spring WebMVC
@@ -90,13 +91,25 @@ public class HarnessCenterSseHub implements DisposableBean {
     public SseEmitter subscribe(String tenantId,
                                 List<HarnessEventRecord> catchUpEvents,
                                 BiConsumer<String, Map<String, Object>> deliveryObserver) {
+        return subscribe(tenantId, catchUpEvents, deliveryObserver, null);
+    }
+
+    /**
+     * Subscribes a caller under {@code tenantId} with optional delivery observer and per-event
+     * authorization/scope filter (re-evaluated on both catch-up and live broadcasts).
+     */
+    public SseEmitter subscribe(String tenantId,
+                                List<HarnessEventRecord> catchUpEvents,
+                                BiConsumer<String, Map<String, Object>> deliveryObserver,
+                                Predicate<HarnessEventRecord> eventFilter) {
         final String normTenant = TenantContext.normalizeTenantId(tenantId);
         final SseEmitter emitter = new SseEmitter(defaultTimeoutMillis);
         final TenantSubscriber subscriber = new TenantSubscriber(
                 "sse_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
                 normTenant,
                 emitter,
-                deliveryObserver);
+                deliveryObserver,
+                eventFilter);
 
         final CopyOnWriteArrayList<TenantSubscriber> bucket = subscribersByTenant.computeIfAbsent(
                 normTenant, key -> new CopyOnWriteArrayList<TenantSubscriber>());
@@ -303,6 +316,9 @@ public class HarnessCenterSseHub implements DisposableBean {
         if (!targetTenantId.equals(subscriber.tenantId)) {
             return DeliveryOutcome.FAILED;
         }
+        if (subscriber.eventFilter != null && !subscriber.eventFilter.test(event)) {
+            return DeliveryOutcome.SKIPPED_FILTERED;
+        }
         Map<String, Object> frame = toEventEnvelope(targetTenantId, event);
         String sseEventId = event.getSeq() > 0L
                 ? String.valueOf(event.getSeq())
@@ -388,6 +404,7 @@ public class HarnessCenterSseHub implements DisposableBean {
     private enum DeliveryOutcome {
         DELIVERED,
         SKIPPED_DUPLICATE,
+        SKIPPED_FILTERED,
         FAILED
     }
 
@@ -396,17 +413,20 @@ public class HarnessCenterSseHub implements DisposableBean {
         private final String tenantId;
         private final SseEmitter emitter;
         private final BiConsumer<String, Map<String, Object>> observer;
+        private final Predicate<HarnessEventRecord> eventFilter;
         private long lastDeliveredSeq = 0L;
         private final LinkedHashSet<String> recentEventIds = new LinkedHashSet<String>();
 
         private TenantSubscriber(String id,
                                  String tenantId,
                                  SseEmitter emitter,
-                                 BiConsumer<String, Map<String, Object>> observer) {
+                                 BiConsumer<String, Map<String, Object>> observer,
+                                 Predicate<HarnessEventRecord> eventFilter) {
             this.id = id;
             this.tenantId = tenantId;
             this.emitter = emitter;
             this.observer = observer;
+            this.eventFilter = eventFilter;
         }
 
         private boolean shouldDeliver(HarnessEventRecord event) {

@@ -556,8 +556,12 @@ public class HarnessCenterController {
     public Map<String, Object> issueSseTicket(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
-            @RequestParam(value = "tenantId", required = false) String tenantParam) {
-        return governanceHandler.issueSseTicket(authorization, tenantHeader, tenantParam);
+            @RequestParam(value = "tenantId", required = false) String tenantParam,
+            @RequestParam(value = "projectId", required = false) String projectIdParam,
+            @RequestParam(value = "scope", required = false) String scopeParam,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return governanceHandler.issueSseTicket(
+                authorization, tenantHeader, tenantParam, projectIdParam, scopeParam, body);
     }
 
     @GetMapping(value = "${ai4j.harness.web.base-path:/api/harness}/events/stream",
@@ -569,10 +573,12 @@ public class HarnessCenterController {
             @RequestParam(value = "ticket", required = false) String sseTicket,
             @RequestParam(value = "token", required = false) String queryToken,
             @RequestParam(value = "tenantId", required = false) String tenantParam,
+            @RequestParam(value = "projectId", required = false) String projectIdParam,
+            @RequestParam(value = "scope", required = false) String scopeParam,
             @RequestParam(value = "afterSeq", required = false) Long afterSeqParam,
             @RequestParam(value = "limit", required = false) Integer limitParam) {
         return governanceHandler.streamEvents(authorization, lastEventIdHeader, tenantHeader,
-                sseTicket, queryToken, tenantParam, afterSeqParam, limitParam);
+                sseTicket, queryToken, tenantParam, projectIdParam, scopeParam, afterSeqParam, limitParam);
     }
 
     // ---- Uniform HTTP Exception Translation ----

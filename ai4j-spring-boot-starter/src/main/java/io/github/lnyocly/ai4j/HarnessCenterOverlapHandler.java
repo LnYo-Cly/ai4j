@@ -31,15 +31,16 @@ final class HarnessCenterOverlapHandler {
     SurfaceOverlapReport previewOverlaps(String authorization, String tenantHeader, Map<String, Object> body) {
         final Map<String, Object> payload = body == null ? Collections.<String, Object>emptyMap() : body;
         ZeroCredentialGuard.validatePayload(payload);
+        final String scope = HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(payload.get("scopeKey")),
+                HarnessCenterSupport.asString(payload.get("scope")));
+        final String projectId = HarnessProjectScopeGuard.normalizeProjectId(scope);
         return support.executeAsUser(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(payload.get("tenantId")), tenantHeader),
-                AuthAction.READ_LEDGER, "task_overlap", null, null, null,
+                AuthAction.READ_LEDGER, "task_overlap", null, null, null, projectId,
                 new HarnessCenterSupport.AuthenticatedSupplier<SurfaceOverlapReport>() {
                     @Override
                     public SurfaceOverlapReport execute(AuthPrincipal principal) {
-                        String scope = HarnessCenterSupport.firstNonBlank(
-                                HarnessCenterSupport.asString(payload.get("scopeKey")),
-                                HarnessCenterSupport.asString(payload.get("scope")));
                         return support.gateway.previewCreateTaskOverlaps(
                                 HarnessCenterSupport.trimToNull(scope),
                                 HarnessCenterSupport.asString(payload.get("title")),
@@ -54,6 +55,12 @@ final class HarnessCenterOverlapHandler {
     Map<String, Object> taskOverlaps(String authorization, String tenantHeader, String tenantParam, final String taskId) {
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
                 AuthAction.READ_LEDGER, "task_overlap", taskId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, taskId);
+                    }
+                },
                 new HarnessCenterSupport.AuthenticatedSupplier<Map<String, Object>>() {
                     @Override
                     public Map<String, Object> execute(AuthPrincipal principal) {
@@ -96,7 +103,20 @@ final class HarnessCenterOverlapHandler {
         }
         return support.executeIdempotentWrite(authorization,
                 HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
-                AuthAction.UPDATE_TASK, "relation", fromId + "->" + toId, null, null, "relations:create", idem,
+                AuthAction.UPDATE_TASK, "relation", fromId + "->" + toId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        String direct = HarnessProjectScopeGuard.normalizeProjectId(
+                                HarnessCenterSupport.asString(body.get("scopeKey")));
+                        if (direct != null) {
+                            return direct;
+                        }
+                        String fromPid = HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, fromId);
+                        return fromPid != null ? fromPid : HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, toId);
+                    }
+                },
+                "relations:create", idem,
                 new HarnessCenterSupport.IdempotentAction() {
                     @Override
                     public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {

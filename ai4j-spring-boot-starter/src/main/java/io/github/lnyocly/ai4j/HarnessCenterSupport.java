@@ -105,18 +105,59 @@ final class HarnessCenterSupport {
                         String targetNodeId,
                         String submitterPrincipalId,
                         AuthenticatedSupplier<T> supplier) {
+        return executeAsUser(authorization, requestedTenant, action, resourceType, resourceId,
+                targetNodeId, submitterPrincipalId, (ProjectIdResolver) null, supplier);
+    }
+
+    <T> T executeAsUser(String authorization,
+                        String requestedTenant,
+                        AuthAction action,
+                        String resourceType,
+                        String resourceId,
+                        String targetNodeId,
+                        String submitterPrincipalId,
+                        final String projectId,
+                        AuthenticatedSupplier<T> supplier) {
+        ProjectIdResolver resolver = HarnessProjectScopeGuard.normalizeProjectId(projectId) == null
+                ? null
+                : new ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.normalizeProjectId(projectId);
+                    }
+                };
+        return executeAsUser(authorization, requestedTenant, action, resourceType, resourceId,
+                targetNodeId, submitterPrincipalId, resolver, supplier);
+    }
+
+    <T> T executeAsUser(String authorization,
+                        String requestedTenant,
+                        AuthAction action,
+                        String resourceType,
+                        String resourceId,
+                        String targetNodeId,
+                        String submitterPrincipalId,
+                        ProjectIdResolver projectIdResolver,
+                        AuthenticatedSupplier<T> supplier) {
         VerifiedAuth verified = authenticateBearer(requireBearerToken(authorization));
         try (AuthContext.Scope ignored = AuthContext.open(verified.principal)) {
             String targetTenant = resolveTargetTenant(requestedTenant, verified.principal);
-            authorizer.check(AuthorizationRequest.builder()
+            AuthorizationRequest.Builder reqBuilder = AuthorizationRequest.builder()
                     .principal(verified.principal)
                     .targetTenantId(targetTenant)
                     .action(action)
                     .resourceType(resourceType)
                     .resourceId(resourceId)
                     .targetNodeId(targetNodeId)
-                    .submitterPrincipalId(submitterPrincipalId)
-                    .build());
+                    .submitterPrincipalId(submitterPrincipalId);
+            if (projectIdResolver != null) {
+                String resolvedProjectId = HarnessProjectScopeGuard.normalizeProjectId(
+                        projectIdResolver.resolve(verified.principal));
+                if (resolvedProjectId != null) {
+                    reqBuilder.attribute("projectId", resolvedProjectId);
+                }
+            }
+            authorizer.check(reqBuilder.build());
             return supplier.execute(verified.principal);
         }
     }
@@ -131,8 +172,23 @@ final class HarnessCenterSupport {
                                                                final String operation,
                                                                final String idempotencyKey,
                                                                final IdempotentAction mutation) {
+        return executeIdempotentWrite(authorization, requestedTenant, action, resourceType, resourceId,
+                targetNodeId, submitterPrincipalId, (ProjectIdResolver) null, operation, idempotencyKey, mutation);
+    }
+
+    ResponseEntity<Map<String, Object>> executeIdempotentWrite(String authorization,
+                                                               String requestedTenant,
+                                                               AuthAction action,
+                                                               String resourceType,
+                                                               String resourceId,
+                                                               String targetNodeId,
+                                                               String submitterPrincipalId,
+                                                               ProjectIdResolver projectIdResolver,
+                                                               final String operation,
+                                                               final String idempotencyKey,
+                                                               final IdempotentAction mutation) {
         return executeAsUser(authorization, requestedTenant, action, resourceType, resourceId, targetNodeId,
-                submitterPrincipalId, new AuthenticatedSupplier<ResponseEntity<Map<String, Object>>>() {
+                submitterPrincipalId, projectIdResolver, new AuthenticatedSupplier<ResponseEntity<Map<String, Object>>>() {
                     @Override
                     public ResponseEntity<Map<String, Object>> execute(AuthPrincipal principal) {
                         return runIdempotentInActiveContext(principal, operation, idempotencyKey, mutation);
@@ -708,6 +764,10 @@ final class HarnessCenterSupport {
 
     interface AuthenticatedSupplier<T> {
         T execute(AuthPrincipal principal);
+    }
+
+    interface ProjectIdResolver {
+        String resolve(AuthPrincipal principal);
     }
 
     interface IdempotentAction {

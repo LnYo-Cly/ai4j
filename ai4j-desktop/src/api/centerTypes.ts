@@ -207,6 +207,13 @@ export interface ProjectBindingSpec {
   privateSessionsIsolated?: boolean; updatedAtEpochMs?: number
 }
 
+export interface AuthorizedProjectListResponse {
+  tenantId: string
+  principalId?: string
+  count: number
+  projects: ProjectBindingSpec[]
+}
+
 export interface CenterSseEventFrame {
   tenantId: string; seq: number; eventId: string
   entityType?: string | null; entityId?: string | null; eventType: string

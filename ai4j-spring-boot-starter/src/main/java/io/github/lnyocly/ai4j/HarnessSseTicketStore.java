@@ -30,6 +30,10 @@ final class HarnessSseTicketStore {
     }
 
     IssuedTicket issue(AuthPrincipal principal, String tenantId) {
+        return issue(principal, tenantId, null);
+    }
+
+    IssuedTicket issue(AuthPrincipal principal, String tenantId, String projectId) {
         if (principal == null) {
             throw new HarnessAuthorizationException(
                     HarnessAuthorizationException.ERROR_UNAUTHENTICATED,
@@ -48,7 +52,9 @@ final class HarnessSseTicketStore {
         secureRandom.nextBytes(bytes);
         String token = "sse_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         long expiresAt = now + ttlMillis;
-        IssuedTicket issued = new IssuedTicket(token, principal, tenantId, expiresAt, Math.max(1L, ttlMillis / 1000L));
+        String normProject = HarnessProjectScopeGuard.normalizeProjectId(projectId);
+        IssuedTicket issued = new IssuedTicket(
+                token, principal, tenantId, normProject, expiresAt, Math.max(1L, ttlMillis / 1000L));
         tickets.put(token, issued);
         return issued;
     }
@@ -87,13 +93,20 @@ final class HarnessSseTicketStore {
         final String ticket;
         final AuthPrincipal principal;
         final String tenantId;
+        final String projectId;
         final long expiresAtEpochMs;
         final long ttlSeconds;
 
-        IssuedTicket(String ticket, AuthPrincipal principal, String tenantId, long expiresAtEpochMs, long ttlSeconds) {
+        IssuedTicket(String ticket,
+                     AuthPrincipal principal,
+                     String tenantId,
+                     String projectId,
+                     long expiresAtEpochMs,
+                     long ttlSeconds) {
             this.ticket = ticket;
             this.principal = principal;
             this.tenantId = tenantId;
+            this.projectId = projectId;
             this.expiresAtEpochMs = expiresAtEpochMs;
             this.ttlSeconds = ttlSeconds;
         }

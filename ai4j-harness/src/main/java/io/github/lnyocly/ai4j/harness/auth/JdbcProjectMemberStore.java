@@ -675,4 +675,29 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                     }
                 });
     }
+
+    @Override
+    public List<String> listProjectIds(String tenantId) {
+        final String normTenant = TenantContext.normalizeTenantId(tenantId);
+        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+                "failed to list tenant project ids", new TenantContext.TenantConnectionAction<List<String>>() {
+                    @Override
+                    public List<String> run(Connection connection, String activeTenant) throws SQLException {
+                        List<String> ids = new ArrayList<String>();
+                        try (PreparedStatement st = connection.prepareStatement(ProjectMemberSql.SQL_LIST_PROJECT_IDS)) {
+                            st.setString(1, activeTenant);
+                            st.setString(2, activeTenant);
+                            try (ResultSet rs = st.executeQuery()) {
+                                while (rs.next()) {
+                                    String pid = HarnessSupport.trimToNull(rs.getString(1));
+                                    if (pid != null) {
+                                        ids.add(pid);
+                                    }
+                                }
+                            }
+                        }
+                        return Collections.unmodifiableList(ids);
+                    }
+                });
+    }
 }
