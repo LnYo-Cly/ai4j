@@ -839,6 +839,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("config.saveProvider", body), origin);
             return;
         }
+        if ("POST".equals(method) && "/config/provider/delete".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("config.deleteProvider", body), origin); return; }
         if ("POST".equals(method) && "/config/models".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("config.fetchModels", body), origin);
             return;

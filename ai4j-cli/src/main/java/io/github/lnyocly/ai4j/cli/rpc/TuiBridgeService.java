@@ -716,6 +716,7 @@ public class TuiBridgeService implements Closeable {
         if ("config.saveProvider".equals(normalized)) {
             return handleSaveProvider(params);
         }
+        if ("config.deleteProvider".equals(normalized)) return handleDeleteProvider(params);
         if ("config.fetchModels".equals(normalized)) return handleFetchModels(params);
         if ("config.probeModel".equals(normalized)) return handleProbeModel(params);
         if ("files.search".equals(normalized)) {
@@ -997,7 +998,7 @@ public class TuiBridgeService implements Closeable {
             map.put("model", opts == null ? null : opts.getModel());
             map.put("baseUrl", opts == null ? null : opts.getBaseUrl());
             map.put("apiKeyConfigured", Boolean.valueOf(opts != null && !isBlank(opts.getApiKey())));
-            map.put("apiKeyMasked", maskApiKey(opts == null ? null : opts.getApiKey()));
+            map.put("apiKeyMasked", PromptAttachmentSupport.maskApiKey(opts == null ? null : opts.getApiKey()));
             map.put("activeProfile", firstNonBlank(
                     workspaceConfig == null ? null : workspaceConfig.getActiveProfile(),
                     providersConfig == null ? null : providersConfig.getDefaultProfile()
@@ -1018,7 +1019,8 @@ public class TuiBridgeService implements Closeable {
                     item.put("model", profile.getModel());
                     item.put("baseUrl", profile.getBaseUrl());
                     item.put("apiKeyConfigured", Boolean.valueOf(!isBlank(profile.getApiKey())));
-                    item.put("apiKeyMasked", maskApiKey(profile.getApiKey()));
+                    item.put("apiKeyMasked", PromptAttachmentSupport.maskApiKey(profile.getApiKey()));
+                    item.put("customModels", profile.getCustomModels() == null ? Collections.<String>emptyList() : new ArrayList<String>(profile.getCustomModels()));
                     profiles.add(item);
                 }
             }
@@ -1038,85 +1040,57 @@ public class TuiBridgeService implements Closeable {
         String protocolRaw = trimToNull(CliJson.getString(params, "protocol"));
         CliProtocol protocol = CliProtocol.resolveConfigured(protocolRaw, provider, baseUrl);
         String model = trimToNull(CliJson.getString(params, "model"));
-        if (isBlank(model)) {
-            throw new IllegalArgumentException("model is required");
-        }
+        List<String> requestedCustomModels = PromptAttachmentSupport.parseCustomModelsParam(params);
         String rawApiKey = trimToNull(CliJson.getString(params, "apiKey"));
         String requestedProfileName = trimToNull(CliJson.getString(params, "profileName"));
         String previousProfileName = trimToNull(CliJson.getString(params, "previousProfileName"));
         boolean createNew = params.has("createNew") && params.get("createNew").asBoolean(false);
+        boolean activate = !params.has("activate") || params.get("activate").asBoolean(true);
+        if (isBlank(model) && requestedCustomModels != null && !requestedCustomModels.isEmpty() && createNew) {
+            model = requestedCustomModels.get(0);
+        }
+        if (isBlank(model) && createNew) {
+            activate = false;
+        }
         String requestedEffort = trimToNull(CliJson.getString(params, "reasoningEffort"));
         int requestedContextWindow = CliJson.getIntValue(params, "contextWindow");
         int requestedMaxOutput = CliJson.getIntValue(params, "maxOutputTokens");
 
         boolean shouldTriggerWarmup = false;
         synchronized (stateLock) {
-            if (anySessionBusyLocked()) {
-                throw new IllegalStateException("Cannot switch model provider while a turn is running; abort first.");
-            }
             CliProvidersConfig providersConfig = providerConfigManager.loadProvidersConfig();
+            CliWorkspaceConfig workspaceConfig = providerConfigManager.loadWorkspaceConfig();
             String profileName = PromptAttachmentSupport.resolveProfileName(
                     requestedProfileName, provider.getPlatform(), baseUrl, createNew,
                     providersConfig.getProfiles() == null ? Collections.<String>emptySet() : providersConfig.getProfiles().keySet());
-            String prevBase = lastFetchedModelsBaseUrl;
-            String prevProf = lastFetchedModelsProfile;
-            boolean profileChanged = !isBlank(prevProf) && !prevProf.equalsIgnoreCase(profileName);
-            boolean baseChanged = !isBlank(baseUrl) && !isBlank(prevBase) && !baseUrl.equalsIgnoreCase(prevBase);
-            if (baseChanged || profileChanged) {
-                modelCatalog.clear();
-                lastFetchedModelsBaseUrl = null;
-                lastFetchedModelsProfile = null;
-            }
-            if (!isBlank(baseUrl)) {
-                warmedUpModelBaseUrls.remove(resolveModelsEndpoint(provider.getPlatform(), baseUrl));
-            }
-            // Auto-fill contextWindow / maxOutputTokens from discovered model catalog when not explicitly passed
-            Map<String, Object> catalogEntry = lookupModelCatalog(model);
-            if (requestedContextWindow <= 0 && catalogEntry != null) {
-                requestedContextWindow = asPositiveInt(catalogEntry.get("contextWindow"));
-            }
-            if (requestedMaxOutput <= 0 && catalogEntry != null) {
-                requestedMaxOutput = asPositiveInt(catalogEntry.get("maxOutputTokens"));
-            }
-            if (this.manualContextWindowOverride != null && this.manualContextWindowOverride.intValue() > 0) {
-                this.activeContextLimit = Math.max(1024, this.manualContextWindowOverride.intValue());
-            } else {
-                this.activeContextLimit = requestedContextWindow > 0 ? Math.max(1024, requestedContextWindow) : DEFAULT_CONTEXT_LIMIT;
-            }
-            this.activeMaxOutputTokens = requestedMaxOutput > 0 ? Integer.valueOf(requestedMaxOutput) : null;
-            if (!isBlank(requestedEffort)) {
-                this.activeReasoningEffort = RuntimeSettingsStore.sanitizeEffort(requestedEffort);
-            } else {
-                String stickyEffort = settingsStore.getStickyEffortForModel(model);
-                boolean isReasoningModel = catalogEntry != null && Boolean.TRUE.equals(catalogEntry.get("reasoning"));
-                @SuppressWarnings("unchecked")
-                List<String> levels = (catalogEntry != null && catalogEntry.get("reasoningLevels") instanceof List)
-                        ? (List<String>) catalogEntry.get("reasoningLevels")
-                        : null;
-                String defaultLevel = (catalogEntry != null && catalogEntry.get("defaultReasoningLevel") != null)
-                        ? trimToNull(String.valueOf(catalogEntry.get("defaultReasoningLevel")))
-                        : null;
-                if (isReasoningModel || (levels != null && !levels.isEmpty())) {
-                    if (!isBlank(stickyEffort) && (levels == null || levels.isEmpty() || containsIgnoreCase(levels, stickyEffort))) {
-                        this.activeReasoningEffort = stickyEffort;
-                    } else {
-                        this.activeReasoningEffort = choosePreferredReasoningLevel(levels, defaultLevel);
-                    }
-                } else {
-                    // Non-reasoning model: omit reasoning effort
-                    this.activeReasoningEffort = null;
+            String lookupName = !isBlank(previousProfileName) ? previousProfileName : profileName;
+            String existingKey = createNew ? null : PromptAttachmentSupport.resolveExistingProfileKey(providersConfig, lookupName);
+            CliProviderProfile existing = existingKey != null && providersConfig.getProfiles() != null
+                    ? providersConfig.getProfiles().get(existingKey) : null;
+            List<String> effectiveCustomModels = requestedCustomModels != null
+                    ? (requestedCustomModels.isEmpty() ? null : requestedCustomModels)
+                    : (existing == null ? null : existing.getCustomModels());
+            if (isBlank(model) && !createNew) {
+                if (existing != null && !isBlank(existing.getModel())) {
+                    model = existing.getModel();
+                } else if (effectiveCustomModels != null && !effectiveCustomModels.isEmpty()) {
+                    model = effectiveCustomModels.get(0);
+                } else if (activate) {
+                    throw new IllegalArgumentException("model is required");
                 }
             }
-            settingsStore.saveStickyModelSelection(provider.getPlatform(), model, this.activeReasoningEffort);
-            shouldTriggerWarmup = catalogEntry == null && !isBlank(baseUrl);
+            boolean editingActive = !createNew && (PromptAttachmentSupport.isProfileCurrentlyActive(providersConfig, workspaceConfig, profileName)
+                    || (!isBlank(previousProfileName) && PromptAttachmentSupport.isProfileCurrentlyActive(providersConfig, workspaceConfig, previousProfileName)));
+            boolean willActivate = activate || editingActive;
+            if (willActivate && anySessionBusyLocked()) {
+                throw new IllegalStateException("Cannot switch model provider while a turn is running; abort first.");
+            }
             // If user left apiKey blank when editing an existing profile, keep the previously stored key (never steal key when createNew=true)
             String effectiveApiKey = rawApiKey;
             if (isBlank(effectiveApiKey) && !createNew) {
-                String lookupName = !isBlank(previousProfileName) ? previousProfileName : profileName;
-                CliProviderProfile existing = providerConfigManager.getProfile(lookupName);
                 if (existing != null && !isBlank(existing.getApiKey())) {
                     effectiveApiKey = existing.getApiKey();
-                } else if (currentOptions != null
+                } else if (editingActive && currentOptions != null
                         && currentOptions.getProvider() == provider
                         && !isBlank(currentOptions.getApiKey())) {
                     effectiveApiKey = currentOptions.getApiKey();
@@ -1129,28 +1103,66 @@ public class TuiBridgeService implements Closeable {
                     .model(model)
                     .baseUrl(baseUrl)
                     .apiKey(effectiveApiKey)
+                    .customModels(effectiveCustomModels)
                     .build();
             if (!createNew && !isBlank(previousProfileName) && !previousProfileName.equals(profileName)) {
                 providersConfig.getProfiles().remove(previousProfileName);
             }
             providersConfig.getProfiles().put(profileName, profile);
-            providersConfig.setDefaultProfile(profileName);
-            providerConfigManager.saveProvidersConfig(providersConfig);
-
-            CliWorkspaceConfig workspaceConfig = providerConfigManager.loadWorkspaceConfig();
-            workspaceConfig.setActiveProfile(profileName);
-            workspaceConfig.setModelOverride(null);
-            providerConfigManager.saveWorkspaceConfig(workspaceConfig);
-
-            // Clear one-shot CLI overrides so saved config takes effect immediately
-            this.providerOverride = null;
-            this.protocolOverride = null;
-            this.modelOverride = null;
-            this.apiKeyOverride = null;
-            this.baseUrlOverride = null;
-
-            refreshCurrentOptions();
-            resetPreparedRuntimeLocked();
+            if (willActivate) {
+                String prevBase = lastFetchedModelsBaseUrl;
+                String prevProf = lastFetchedModelsProfile;
+                boolean profileChanged = !isBlank(prevProf) && !prevProf.equalsIgnoreCase(profileName);
+                boolean baseChanged = !isBlank(baseUrl) && !isBlank(prevBase) && !baseUrl.equalsIgnoreCase(prevBase);
+                if (baseChanged || profileChanged) {
+                    modelCatalog.clear();
+                    lastFetchedModelsBaseUrl = null;
+                    lastFetchedModelsProfile = null;
+                }
+                if (!isBlank(baseUrl)) {
+                    warmedUpModelBaseUrls.remove(resolveModelsEndpoint(provider.getPlatform(), baseUrl));
+                }
+                Map<String, Object> catalogEntry = isBlank(model) ? null : lookupModelCatalog(model);
+                if (requestedContextWindow <= 0 && catalogEntry != null) requestedContextWindow = asPositiveInt(catalogEntry.get("contextWindow"));
+                if (requestedMaxOutput <= 0 && catalogEntry != null) requestedMaxOutput = asPositiveInt(catalogEntry.get("maxOutputTokens"));
+                this.activeContextLimit = (this.manualContextWindowOverride != null && this.manualContextWindowOverride.intValue() > 0)
+                        ? Math.max(1024, this.manualContextWindowOverride.intValue())
+                        : (requestedContextWindow > 0 ? Math.max(1024, requestedContextWindow) : DEFAULT_CONTEXT_LIMIT);
+                this.activeMaxOutputTokens = requestedMaxOutput > 0 ? Integer.valueOf(requestedMaxOutput) : null;
+                if (!isBlank(requestedEffort)) {
+                    this.activeReasoningEffort = RuntimeSettingsStore.sanitizeEffort(requestedEffort);
+                } else if (!isBlank(model)) {
+                    String stickyEffort = settingsStore.getStickyEffortForModel(model);
+                    boolean isReasoningModel = catalogEntry != null && Boolean.TRUE.equals(catalogEntry.get("reasoning"));
+                    @SuppressWarnings("unchecked")
+                    List<String> levels = (catalogEntry != null && catalogEntry.get("reasoningLevels") instanceof List)
+                            ? (List<String>) catalogEntry.get("reasoningLevels") : null;
+                    String defaultLevel = (catalogEntry != null && catalogEntry.get("defaultReasoningLevel") != null)
+                            ? trimToNull(String.valueOf(catalogEntry.get("defaultReasoningLevel"))) : null;
+                    if (isReasoningModel || (levels != null && !levels.isEmpty())) {
+                        this.activeReasoningEffort = (!isBlank(stickyEffort) && (levels == null || levels.isEmpty() || containsIgnoreCase(levels, stickyEffort)))
+                                ? stickyEffort : choosePreferredReasoningLevel(levels, defaultLevel);
+                    } else {
+                        this.activeReasoningEffort = null;
+                    }
+                }
+                if (!isBlank(model)) settingsStore.saveStickyModelSelection(provider.getPlatform(), model, this.activeReasoningEffort);
+                shouldTriggerWarmup = catalogEntry == null && !isBlank(baseUrl);
+                providersConfig.setDefaultProfile(profileName);
+                providerConfigManager.saveProvidersConfig(providersConfig);
+                workspaceConfig.setActiveProfile(profileName);
+                workspaceConfig.setModelOverride(null);
+                providerConfigManager.saveWorkspaceConfig(workspaceConfig);
+                this.providerOverride = null;
+                this.protocolOverride = null;
+                this.modelOverride = null;
+                this.apiKeyOverride = null;
+                this.baseUrlOverride = null;
+                refreshCurrentOptions();
+                resetPreparedRuntimeLocked();
+            } else {
+                providerConfigManager.saveProvidersConfig(providersConfig);
+            }
         }
         if (shouldTriggerWarmup) {
             triggerBackgroundModelCatalogWarmup();
@@ -1173,6 +1185,53 @@ public class TuiBridgeService implements Closeable {
         return result;
     }
 
+    private Map<String, Object> handleDeleteProvider(ObjectNode params) throws Exception {
+        String requested = params == null ? null : firstNonBlank(CliJson.getString(params, "profileName"), CliJson.getString(params, "name"));
+        if (isBlank(requested)) throw new IllegalArgumentException("profileName is required");
+        String deletedKey;
+        synchronized (stateLock) {
+            CliProvidersConfig providersConfig = providerConfigManager.loadProvidersConfig();
+            CliWorkspaceConfig workspaceConfig = providerConfigManager.loadWorkspaceConfig();
+            deletedKey = PromptAttachmentSupport.resolveExistingProfileKey(providersConfig, requested);
+            if (deletedKey == null) throw new IllegalArgumentException("provider profile not found: " + requested);
+            boolean deletingActive = PromptAttachmentSupport.isProfileCurrentlyActive(providersConfig, workspaceConfig, deletedKey);
+            if (deletingActive && anySessionBusyLocked()) {
+                throw new IllegalStateException("Cannot delete active model provider while a turn is running; abort first.");
+            }
+            boolean activeChanged = PromptAttachmentSupport.removeProfileAndReassignActive(
+                    providerConfigManager, providersConfig, workspaceConfig, deletedKey);
+            if (activeChanged || (lastFetchedModelsProfile != null && lastFetchedModelsProfile.equalsIgnoreCase(deletedKey))) {
+                modelCatalog.clear();
+                lastFetchedModelsBaseUrl = null;
+                lastFetchedModelsProfile = null;
+            }
+            if (activeChanged) {
+                this.providerOverride = null;
+                this.protocolOverride = null;
+                this.modelOverride = null;
+                this.apiKeyOverride = null;
+                this.baseUrlOverride = null;
+                refreshCurrentOptions();
+                resetPreparedRuntimeLocked();
+            }
+        }
+        Map<String, Object> configSnapshot = buildConfigSnapshot();
+        Map<String, Object> sessionSnapshot = buildSessionSnapshot();
+        Map<String, Object> eventData = new LinkedHashMap<String, Object>();
+        eventData.put("configured", Boolean.valueOf(isConfigured()));
+        eventData.put("config", configSnapshot);
+        eventData.put("session", sessionSnapshot);
+        emitEvent("config.updated", eventData);
+        emitEvent("session.status", sessionSnapshot);
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("deleted", Boolean.TRUE);
+        result.put("deletedProfile", deletedKey);
+        result.put("configured", Boolean.valueOf(isConfigured()));
+        result.put("config", configSnapshot);
+        result.put("session", sessionSnapshot);
+        return result;
+    }
+
     private Map<String, Object> handleFetchModels(ObjectNode params) throws Exception {
         CodeCommandOptions snapOpts;
         String activeProfileName;
@@ -1183,7 +1242,7 @@ public class TuiBridgeService implements Closeable {
             activeProfileName = firstNonBlank(wsCfg == null ? null : wsCfg.getActiveProfile(), provCfg == null ? null : provCfg.getDefaultProfile());
         }
         String requestedProfile = params == null ? null : trimToNull(CliJson.getString(params, "profileName"));
-        String[] resolved = RuntimeConnectivityProbeSupport.resolveProviderCredentialsForFetch(params, harnessOrchestrator, snapOpts);
+        String[] resolved = RuntimeConnectivityProbeSupport.resolveProviderCredentialsForFetch(params, providerConfigManager, harnessOrchestrator, snapOpts);
         String providerRaw = resolved[0], rawBaseUrl = resolved[1], apiKey = resolved[2];
         if (isBlank(rawBaseUrl)) throw new IllegalArgumentException("baseUrl is required to fetch models");
         String modelsUrl = resolveModelsEndpoint(providerRaw, rawBaseUrl);
@@ -1218,7 +1277,7 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> handleProbeModel(ObjectNode params) {
         CodeCommandOptions snapOpts;
         synchronized (stateLock) { snapOpts = currentOptions; }
-        return RuntimeConnectivityProbeSupport.probeConfiguredProviderModel(params, harnessOrchestrator, snapOpts);
+        return RuntimeConnectivityProbeSupport.probeConfiguredProviderModel(params, providerConfigManager, harnessOrchestrator, snapOpts);
     }
 
     void triggerBackgroundModelCatalogWarmup() {
@@ -7437,17 +7496,6 @@ public class TuiBridgeService implements Closeable {
                 return hostExecutor == null ? null : hostExecutor.execute(call);
             }
         };
-    }
-
-    private static String maskApiKey(String apiKey) {
-        if (isBlank(apiKey)) {
-            return "";
-        }
-        String trimmed = apiKey.trim();
-        if (trimmed.length() <= 6) {
-            return "******";
-        }
-        return trimmed.substring(0, 3) + "****" + trimmed.substring(trimmed.length() - 4);
     }
 
     private static String shortenPath(String rawPath) {

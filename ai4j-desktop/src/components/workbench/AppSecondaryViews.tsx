@@ -4,6 +4,7 @@ import type { TFunction } from "i18next"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
+import { handleSettingsDeleteProvider, handleSettingsFetchModels, handleSettingsSaveProvider } from "@/components/models/providerSettingsHandlers"
 import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/settingsIds"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
@@ -16,7 +17,6 @@ import type { useSessionActions } from "@/hooks/useSessionActions"
 import type { useShellChrome } from "@/hooks/useShellChrome"
 import type { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { extractRagModelsSettings } from "@/lib/knowledgeUtils"
-import { findModelDescriptor } from "@/lib/trajectoryHydrator"
 import { mergeInboxItems, type AsyncSyncConflictItem, type ConflictResolutionOptions, type SyncConflictResolution, type SyncConflictResolutionResult } from "@/lib/workbenchOverview"
 import { PaneManager, type IsolatedPaneRenderContext } from "@/panes/PaneManager"
 import { PanePropsBus, usePanePropsSelector } from "@/panes/panePropsBus"
@@ -216,22 +216,10 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
         modelsPanel={(
           <ModelsAndRuntimesPanel
             client={cur.client} connected={cur.daemon.connected} config={cur.session.config} activeModel={cur.session.model} activeProtocol={cur.session.protocol}
-            activeEffort={cur.session.reasoningEffort} onPoolChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onToast={cur.showToast}
-            onFetchModels={async (inp) => {
-              const latestP = latestRef.current.p
-              const res = await latestP.client.fetchModels(inp)
-              if (Array.isArray(res.items) && res.items.length > 0) latestP.session.set.setModelCatalog(res.items)
-              return res
-            }}
-            onSelectModel={async (inp) => {
-              const { p: latestP, t: latestT } = latestRef.current
-              const res = await latestP.client.saveProvider(inp)
-              latestP.session.set.setConfig(res.config)
-              latestP.session.applySnapshot(res.session, { syncBusy: false })
-              const matched = findModelDescriptor(latestP.session.modelCatalog, inp.model)
-              if (matched) latestP.session.set.setActiveModelMeta(matched)
-              latestP.showToast(latestT("appWave3.modelSwitched", { model: inp.model }))
-            }}
+            activeEffort={cur.session.reasoningEffort} modelCatalog={cur.session.modelCatalog} onPoolChanged={() => void latestRef.current.p.daemon.refreshHarnessOverview()} onToast={cur.showToast}
+            onFetchModels={(inp) => handleSettingsFetchModels({ ...latestRef.current.p, t: latestRef.current.t }, inp)}
+            onSelectModel={(inp) => handleSettingsSaveProvider({ ...latestRef.current.p, t: latestRef.current.t }, inp)}
+            onDeleteProvider={(name) => handleSettingsDeleteProvider({ ...latestRef.current.p, t: latestRef.current.t }, name)}
             ragModelsSection={(
               <RagModelsSection
                 value={curRag} kbV3Client={cur.knowledge.kbV3Client} onRefreshDatasets={cur.knowledge.refreshDatasets} onRefreshSettings={cur.onRefreshSettings} onToast={cur.showToast}

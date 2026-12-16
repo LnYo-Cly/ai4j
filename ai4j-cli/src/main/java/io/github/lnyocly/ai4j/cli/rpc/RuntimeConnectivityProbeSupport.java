@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.cli.command.CodeCommandOptions;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager;
 import io.github.lnyocly.ai4j.cli.provider.CliProviderProfile;
+import io.github.lnyocly.ai4j.cli.provider.CliProvidersConfig;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -468,21 +470,36 @@ final class RuntimeConnectivityProbeSupport {
     static String[] resolveProviderCredentialsForFetch(ObjectNode params,
                                                        HarnessRuntimeOrchestrator orchestrator,
                                                        CodeCommandOptions currentOptions) {
+        return resolveProviderCredentialsForFetch(params, null, orchestrator, currentOptions);
+    }
+
+    static String[] resolveProviderCredentialsForFetch(ObjectNode params,
+                                                       CliProviderConfigManager configManager,
+                                                       HarnessRuntimeOrchestrator orchestrator,
+                                                       CodeCommandOptions currentOptions) {
         String profileName = params == null ? null : trimToNull(CliJson.getString(params, "profileName"));
         String providerRaw = params == null ? null : trimToNull(CliJson.getString(params, "provider"));
         String rawBaseUrl = params == null ? null : trimToNull(CliJson.getString(params, "baseUrl"));
         String apiKey = params == null ? null : trimToNull(CliJson.getString(params, "apiKey"));
-        if (profileName != null && orchestrator != null) {
-            CliProviderProfile prof = orchestrator.getProfileResolver().findProfile(profileName);
+        boolean explicitBaseUrl = rawBaseUrl != null;
+        boolean profileMatched = false;
+        if (profileName != null) {
+            CliProviderProfile prof = lookupProfile(profileName, configManager, orchestrator);
             if (prof != null) {
+                profileMatched = true;
                 if (providerRaw == null) providerRaw = trimToNull(prof.getProvider());
                 if (rawBaseUrl == null) rawBaseUrl = trimToNull(prof.getBaseUrl());
                 if (apiKey == null) apiKey = trimToNull(prof.getApiKey());
             }
         }
         if (currentOptions != null) {
-            if (rawBaseUrl == null) rawBaseUrl = trimToNull(currentOptions.getBaseUrl());
-            if (apiKey == null) apiKey = trimToNull(currentOptions.getApiKey());
+            String currentBase = trimToNull(currentOptions.getBaseUrl());
+            if (rawBaseUrl == null) rawBaseUrl = currentBase;
+            boolean sameEndpoint = !explicitBaseUrl
+                    || (currentBase != null && currentBase.equalsIgnoreCase(rawBaseUrl));
+            if (apiKey == null && !profileMatched && sameEndpoint) {
+                apiKey = trimToNull(currentOptions.getApiKey());
+            }
             if (providerRaw == null && currentOptions.getProvider() != null) {
                 providerRaw = trimToNull(currentOptions.getProvider().getPlatform());
             }
@@ -493,15 +510,25 @@ final class RuntimeConnectivityProbeSupport {
     static Map<String, Object> probeConfiguredProviderModel(ObjectNode params,
                                                             HarnessRuntimeOrchestrator orchestrator,
                                                             CodeCommandOptions currentOptions) {
+        return probeConfiguredProviderModel(params, null, orchestrator, currentOptions);
+    }
+
+    static Map<String, Object> probeConfiguredProviderModel(ObjectNode params,
+                                                            CliProviderConfigManager configManager,
+                                                            HarnessRuntimeOrchestrator orchestrator,
+                                                            CodeCommandOptions currentOptions) {
         String profileName = params == null ? null : trimToNull(CliJson.getString(params, "profileName"));
         String providerRaw = params == null ? null : trimToNull(CliJson.getString(params, "provider"));
         String protocolRaw = params == null ? null : trimToNull(CliJson.getString(params, "protocol"));
         String rawBaseUrl = params == null ? null : trimToNull(CliJson.getString(params, "baseUrl"));
         String apiKey = params == null ? null : trimToNull(CliJson.getString(params, "apiKey"));
         String model = params == null ? null : trimToNull(CliJson.getString(params, "model"));
-        if (profileName != null && orchestrator != null) {
-            CliProviderProfile prof = orchestrator.getProfileResolver().findProfile(profileName);
+        boolean explicitBaseUrl = rawBaseUrl != null;
+        boolean profileMatched = false;
+        if (profileName != null) {
+            CliProviderProfile prof = lookupProfile(profileName, configManager, orchestrator);
             if (prof != null) {
+                profileMatched = true;
                 if (providerRaw == null) providerRaw = trimToNull(prof.getProvider());
                 if (protocolRaw == null) protocolRaw = trimToNull(prof.getProtocol());
                 if (rawBaseUrl == null) rawBaseUrl = trimToNull(prof.getBaseUrl());
@@ -510,8 +537,13 @@ final class RuntimeConnectivityProbeSupport {
             }
         }
         if (currentOptions != null) {
-            if (rawBaseUrl == null) rawBaseUrl = trimToNull(currentOptions.getBaseUrl());
-            if (apiKey == null) apiKey = trimToNull(currentOptions.getApiKey());
+            String currentBase = trimToNull(currentOptions.getBaseUrl());
+            if (rawBaseUrl == null) rawBaseUrl = currentBase;
+            boolean sameEndpoint = !explicitBaseUrl
+                    || (currentBase != null && currentBase.equalsIgnoreCase(rawBaseUrl));
+            if (apiKey == null && !profileMatched && sameEndpoint) {
+                apiKey = trimToNull(currentOptions.getApiKey());
+            }
             if (providerRaw == null && currentOptions.getProvider() != null) {
                 providerRaw = trimToNull(currentOptions.getProvider().getPlatform());
             }
@@ -530,6 +562,19 @@ final class RuntimeConnectivityProbeSupport {
                 ? orchestrator.getSdkClientFactory()
                 : new RuntimeSdkClientFactory();
         return factory.testModelConnectivity(hydrated, model);
+    }
+
+    private static CliProviderProfile lookupProfile(String profileName,
+                                                    CliProviderConfigManager configManager,
+                                                    HarnessRuntimeOrchestrator orchestrator) {
+        if (configManager != null) {
+            CliProvidersConfig cfg = configManager.loadProvidersConfig();
+            String key = PromptAttachmentSupport.resolveExistingProfileKey(cfg, profileName);
+            if (key != null && cfg.getProfiles() != null) {
+                return cfg.getProfiles().get(key);
+            }
+        }
+        return orchestrator != null ? orchestrator.getProfileResolver().findProfile(profileName) : null;
     }
 
     private static Thread startWatchdog(final AcpChatSessionBridge bridge,

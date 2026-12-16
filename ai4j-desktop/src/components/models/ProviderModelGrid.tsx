@@ -1,4 +1,4 @@
-import { Activity, Check, ChevronDown, ChevronRight, Loader2, Pencil, RefreshCw, Search } from "lucide-react"
+import { Activity, Check, ChevronDown, ChevronRight, Loader2, Pencil, RefreshCw, Search, Trash2, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { DataGridTags, type DataGridTagItem } from "@/components/ui/data-grid"
 import { HighlightText } from "@/components/ui/marker"
@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import type { ModelDescriptor } from "@/types"
 
 export interface ProviderGroup {
-  id: string; title: string; provider: string; protocol: string; baseUrl: string; apiKeyMasked?: string; active: boolean; models: ModelDescriptor[]
+  id: string; title: string; provider: string; protocol: string; baseUrl: string; apiKeyMasked?: string; active: boolean; customModelIds?: string[]; models: ModelDescriptor[]
 }
 
 export interface ProviderProbeFeedback {
@@ -39,7 +39,8 @@ export interface ProviderModelGridProps {
   connectionState?: ModelConnectionState
   probeFeedback?: ProviderProbeFeedback | null
   onChangeModelQuery: (q: string) => void; onChangeCapabilityFilter: (filter: "all" | "reasoning" | "multimodal" | "large") => void
-  onToggleExpand: () => void; onRefresh: () => void; onTest?: () => void; onEdit: () => void
+  onToggleExpand: () => void; onRefresh: () => void; onTest?: () => void; onEdit: () => void; onDelete?: () => void
+  onRemoveCustomModel?: (modelId: string) => void
   onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; profileName?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
 }
 
@@ -59,10 +60,11 @@ function groupDotClass(active: boolean, connectionState?: ModelConnectionState, 
 
 export function ProviderModelGrid({
   group, activeModel, currentEffort, modelQuery, capabilityFilter, expanded, fetching, testing = false, saving, connectionState, probeFeedback,
-  onChangeModelQuery, onChangeCapabilityFilter, onToggleExpand, onRefresh, onTest, onEdit, onSelectModel,
+  onChangeModelQuery, onChangeCapabilityFilter, onToggleExpand, onRefresh, onTest, onEdit, onDelete, onRemoveCustomModel, onSelectModel,
 }: ProviderModelGridProps) {
   const { t } = useTranslation()
   const q = modelQuery.trim().toLowerCase()
+  const customSet = new Set(group.customModelIds ?? [])
   const filteredModels = group.models.filter((m) => {
     if (q && !m.id.toLowerCase().includes(q) && !(m.displayName || "").toLowerCase().includes(q)) return false
     if (capabilityFilter === "reasoning" && !hasReasoning(m)) return false
@@ -82,7 +84,14 @@ export function ProviderModelGrid({
             <span className="truncate text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{group.title}</span>
             <span className="shrink-0 rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">{protocolLabel(group.protocol)}</span>
             {group.baseUrl && <span className="hidden truncate font-mono text-[12px] text-[var(--ai4j-text-muted)] sm:inline">{formatHost(group.baseUrl)}</span>}
-            {group.apiKeyMasked && <span data-testid={`provider-key-mask-${group.id}`} className="hidden shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)] md:inline">{group.apiKeyMasked}</span>}
+            {group.apiKeyMasked && (
+              <Tip content={t("modelsView.apiKeyMaskedTooltip")}>
+                <span data-testid={`provider-key-mask-${group.id}`} className="hidden shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)] md:inline">{group.apiKeyMasked}</span>
+              </Tip>
+            )}
+            {group.models.length > 1 && (
+              <span className="hidden shrink-0 text-[11px] tabular-nums text-[var(--ai4j-text-dim)] lg:inline">{t("modelsView.modelsCount", { count: group.models.length })}</span>
+            )}
             {probeFeedback?.status === "ok" && typeof probeFeedback.latencyMs === "number" && (
               <span data-testid={`provider-probe-ok-${group.id}`} className="shrink-0 rounded-full bg-[var(--ai4j-success-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ai4j-success)]">
                 {t("modelsView.testPassedInline", { ms: probeFeedback.latencyMs })}
@@ -142,6 +151,20 @@ export function ProviderModelGrid({
                 <span>{t("modelsView.edit")}</span>
               </button>
             </Tip>
+            {onDelete && (
+              <Tip content={t("modelsView.deleteProviderTooltip")}>
+                <button
+                  type="button"
+                  data-testid={`provider-delete-${group.id}`}
+                  disabled={saving}
+                  onClick={onDelete}
+                  aria-label={t("modelsView.delete")}
+                  className={cn(TOOLBAR_BTN_CLS, "hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)]")}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </Tip>
+            )}
           </div>
         </div>
 
@@ -153,10 +176,13 @@ export function ProviderModelGrid({
 
         <div className="divide-y divide-[var(--ai4j-border-subtle)]">
           {visibleModels.length === 0 ? (
-            <div className="px-4 py-6 text-center text-[12px] text-[var(--ai4j-text-muted)]">{t("modelsView.noMatchingModels")}</div>
+            <div className="px-4 py-6 text-center text-[12px] text-[var(--ai4j-text-muted)]">
+              {group.models.length === 0 ? t("modelsView.noModelsFetchedYet") : t("modelsView.noMatchingModels")}
+            </div>
           ) : (
             visibleModels.map((m) => {
               const isRowActive = group.active && activeModel === m.id
+              const isCustom = customSet.has(m.id)
               const tags: DataGridTagItem[] = []
               if (hasReasoning(m)) tags.push({ label: (m.reasoningLevels?.length ?? 0) > 0 ? t("modelsView.tagReasoningLevels", { count: m.reasoningLevels!.length }) : t("modelsView.tagReasoning"), tone: "violet" })
               if ((m.inputModalities || []).includes("image")) tags.push({ label: t("modelsView.tagVision"), tone: "blue" })
@@ -174,6 +200,11 @@ export function ProviderModelGrid({
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                     <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isRowActive ? groupDotClass(true, connectionState, probeFeedback) : "bg-[var(--ai4j-border-strong)]")} />
                     <span className="truncate font-mono text-[13px] font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={m.id} query={modelQuery} /></span>
+                    {isCustom && (
+                      <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+                        {t("modelsView.customModelBadge")}
+                      </span>
+                    )}
                     {tags.length > 0 && <DataGridTags items={tags} maxVisible={2} />}
                     {(m.contextWindow ?? 0) > 0 && (
                       <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-muted)]">
@@ -182,7 +213,20 @@ export function ProviderModelGrid({
                       </span>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isCustom && !isRowActive && onRemoveCustomModel && (
+                      <Tip content={t("modelsView.removeCustomModelTooltip")}>
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => onRemoveCustomModel(m.id)}
+                          aria-label={`${t("modelsView.removeCustomModelTooltip")}: ${m.id}`}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] disabled:opacity-40 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </Tip>
+                    )}
                     {isRowActive ? (
                       <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-success)]"><Check className="h-3.5 w-3.5" />{t("modelsView.inUse")}</span>
                     ) : (

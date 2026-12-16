@@ -3,6 +3,14 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.CliProtocol;
+import io.github.lnyocly.ai4j.cli.CliUiMode;
+import io.github.lnyocly.ai4j.cli.command.CodeCommandOptions;
+import io.github.lnyocly.ai4j.cli.config.CliWorkspaceConfig;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderProfile;
+import io.github.lnyocly.ai4j.cli.provider.CliProvidersConfig;
+import io.github.lnyocly.ai4j.service.PlatformType;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -20,6 +28,7 @@ import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class PromptAttachmentSupportTest {
@@ -119,5 +128,90 @@ public class PromptAttachmentSupportTest {
         assertTrue(formatted.contains("<attachments>"));
         assertTrue(formatted.contains("localPath="));
         assertTrue(String.valueOf(img.get("savedPath")).startsWith(ws.resolve(".ai4j").resolve("attachments").toAbsolutePath().normalize().toString()));
+    }
+
+    @Test
+    public void maskApiKeyDistinguishesShortAndLongTokensWithoutLeakingMiddle() {
+        assertEquals("", PromptAttachmentSupport.maskApiKey(null));
+        assertEquals("", PromptAttachmentSupport.maskApiKey("   "));
+        assertEquals("**", PromptAttachmentSupport.maskApiKey("ab"));
+        assertEquals("k***1", PromptAttachmentSupport.maskApiKey("key1"));
+        assertEquals("k***2", PromptAttachmentSupport.maskApiKey("key2"));
+        assertEquals("sk***34", PromptAttachmentSupport.maskApiKey("sk-1234"));
+        assertEquals("sk-****9a4f", PromptAttachmentSupport.maskApiKey("sk-proj-abcdef12349a4f"));
+    }
+
+    @Test
+    public void deleteProfileReassignsActiveFallbackAndHandlesChineseNames() throws Exception {
+        String prevHome = System.getProperty("user.home");
+        Path fakeHome = tempFolder.newFolder("fake-home").toPath();
+        Path ws = tempFolder.newFolder("del-ws").toPath();
+        System.setProperty("user.home", fakeHome.toString());
+        try {
+            CliProviderConfigManager mgr = new CliProviderConfigManager(ws);
+            CliProvidersConfig prov = new CliProvidersConfig();
+            prov.getProfiles().put("magpie-local", CliProviderProfile.builder().provider("openai").protocol("chat").baseUrl("http://127.0.0.1:3425/v1").model("m1").apiKey("key-aaa1").build());
+            prov.getProfiles().put("发算法", CliProviderProfile.builder().provider("openai").protocol("chat").baseUrl("https://api.example.com/v1").model("m2").apiKey("key-bbb2").build());
+            prov.setDefaultProfile("magpie-local");
+            mgr.saveProvidersConfig(prov);
+
+            CliWorkspaceConfig wsCfg = new CliWorkspaceConfig();
+            wsCfg.setActiveProfile("magpie-local");
+            mgr.saveWorkspaceConfig(wsCfg);
+
+            // Deleting inactive profile preserves active profile
+            String inactiveKey = PromptAttachmentSupport.resolveExistingProfileKey(prov, "发算法");
+            assertEquals("发算法", inactiveKey);
+            assertFalse(PromptAttachmentSupport.isProfileCurrentlyActive(prov, wsCfg, inactiveKey));
+            boolean changed1 = PromptAttachmentSupport.removeProfileAndReassignActive(mgr, prov, wsCfg, inactiveKey);
+            assertFalse(changed1);
+            assertEquals("magpie-local", mgr.loadWorkspaceConfig().getActiveProfile());
+            assertEquals(1, mgr.loadProvidersConfig().getProfiles().size());
+
+            // Deleting the last active profile clears active/default to null
+            CliProvidersConfig reloaded = mgr.loadProvidersConfig();
+            CliWorkspaceConfig reloadedWs = mgr.loadWorkspaceConfig();
+            assertTrue(PromptAttachmentSupport.isProfileCurrentlyActive(reloaded, reloadedWs, "magpie-local"));
+            boolean changed2 = PromptAttachmentSupport.removeProfileAndReassignActive(mgr, reloaded, reloadedWs, "magpie-local");
+            assertTrue(changed2);
+            assertNull(mgr.loadProvidersConfig().getDefaultProfile());
+            assertNull(mgr.loadWorkspaceConfig().getActiveProfile());
+            assertTrue(mgr.loadProvidersConfig().getProfiles().isEmpty());
+        } finally {
+            if (prevHome != null) System.setProperty("user.home", prevHome);
+        }
+    }
+
+    @Test
+    public void resolveProviderCredentialsForFetchNeverLeaksActiveApiKeyToOtherEndpoint() {
+        CodeCommandOptions current = new CodeCommandOptions(
+                false, CliUiMode.TUI, PlatformType.OPENAI, CliProtocol.CHAT,
+                "gpt-4o", "sk-secret-active-key", "https://active.example.com/v1",
+                ".", null, null, null, null, 0, null, null, null, Boolean.FALSE, false,
+                null, null, null, ".", null, null, false, true, false, 128000, 16000, 20000, 8192, false);
+
+        ObjectNode otherEndpoint = CliJson.newObject();
+        otherEndpoint.put("provider", "openai");
+        otherEndpoint.put("baseUrl", "http://127.0.0.1:3425/v1");
+        String[] resolvedOther = RuntimeConnectivityProbeSupport.resolveProviderCredentialsForFetch(otherEndpoint, null, null, current);
+        assertEquals("http://127.0.0.1:3425/v1", resolvedOther[1]);
+        assertNull(resolvedOther[2]);
+
+        ObjectNode sameEndpoint = CliJson.newObject();
+        sameEndpoint.put("provider", "openai");
+        sameEndpoint.put("baseUrl", "https://active.example.com/v1");
+        String[] resolvedSame = RuntimeConnectivityProbeSupport.resolveProviderCredentialsForFetch(sameEndpoint, null, null, current);
+        assertEquals("sk-secret-active-key", resolvedSame[2]);
+
+        // parseCustomModelsParam distinguishes omitted vs explicit empty vs deduplicated IDs
+        assertNull(PromptAttachmentSupport.parseCustomModelsParam(CliJson.newObject()));
+        ObjectNode withCustom = CliJson.newObject();
+        ArrayNode customArr = withCustom.putArray("customModels");
+        customArr.add("  sub2api-61/deepseek-v4.1-flash ");
+        customArr.add("");
+        customArr.add("sub2api-61/deepseek-v4.1-flash");
+        customArr.add("my-private-model");
+        assertEquals(Arrays.asList("sub2api-61/deepseek-v4.1-flash", "my-private-model"),
+                PromptAttachmentSupport.parseCustomModelsParam(withCustom));
     }
 }
