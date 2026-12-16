@@ -1,7 +1,7 @@
 import { Check, ChevronUp, Loader2, Search, Settings2 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { formatWindow, protocolLabel } from "@/components/models/ProviderModelGrid"
+import { formatHost, formatWindow, protocolLabel } from "@/components/models/ProviderModelGrid"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
@@ -18,11 +18,18 @@ interface ModelConfigPopoverProps {
   onCatalogSynced?: (items: ModelDescriptor[]) => void; teamCollaborationEnabled?: boolean
   onToggleTeamCollaboration?: (next: boolean) => void; onSetReasoning: (effort: string) => void
   onSelectModel: (input: { provider: string; protocol?: string; model: string; baseUrl?: string; profileName?: string }) => Promise<void>
-  onFetchModels: (input: { provider?: string; baseUrl: string }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
+  onFetchModels: (input: { profileName?: string; provider?: string; baseUrl: string }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
   onOpenModelsPage: () => void
 }
 
-interface ModelOpt { key: string; group: string; displayName: string; sourceLabel: string; provider: string; protocol: string; model: string; baseUrl?: string; profileName?: string; contextWindow?: number }
+interface ModelOpt {
+  key: string; displayName: string; provider: string; protocol: string; model: string
+  baseUrl?: string; profileName?: string; contextWindow?: number
+}
+interface ProviderSection {
+  id: string; name: string; provider: string; protocol: string; baseUrl?: string
+  host: string; apiKeyMasked?: string; isActive: boolean; models: ModelOpt[]
+}
 
 const KNOWN_EFFORTS = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
 const DEFAULT_EFFORTS = ["low", "medium", "high", "max"] as const
@@ -35,11 +42,7 @@ const formatEffort = (e: string | null) => {
   const c = (e || "").trim().toLowerCase()
   return !c || c === "default" ? "Medium" : c === "off" || c === "none" ? "Off" : c.charAt(0).toUpperCase() + c.slice(1)
 }
-const groupTitle = (provider: string, protocol?: string) => {
-  const p = (provider || "openai").trim()
-  const proto = (protocol || "chat").trim().toLowerCase()
-  return `${p.charAt(0).toUpperCase() + p.slice(1)} ${proto === "anthropic" ? "Anthropic" : protocolLabel(proto)}`
-}
+const cacheKeyFor = (name: string, baseUrl?: string | null) => `${name}::${(baseUrl || "").trim().toLowerCase()}`
 
 export function ModelConfigPopover({
   open, onToggle, onClose, model, protocol, reasoningEffort, config, activeModelMeta,
@@ -49,19 +52,32 @@ export function ModelConfigPopover({
 }: ModelConfigPopoverProps) {
   const { t } = useTranslation()
   const searchInputRef = useRef<HTMLInputElement | null>(null)
-  const fetchedBaseRef = useRef<string | null>(null)
+  const fetchedKeysRef = useRef<Set<string>>(new Set())
   const [search, setSearch] = useState("")
-  const [localCatalog, setLocalCatalog] = useState<ModelDescriptor[]>([])
+  const [catalogByProfile, setCatalogByProfile] = useState<Record<string, ModelDescriptor[]>>({})
   const [loadingCatalog, setLoadingCatalog] = useState(false)
   const [switchingKey, setSwitchingKey] = useState<string | null>(null)
 
-  const { effectiveCatalog, lookupMeta } = useMemo(() => {
+  const activeProfileName = (config?.activeProfile || "").trim()
+  const activeProv = (config?.provider || "openai").trim()
+  const activeBaseUrl = (config?.baseUrl || "").trim()
+  const activeProfileKey = activeProfileName || `${activeProv}-default`
+
+  const { effectiveActiveCatalog, lookupMeta } = useMemo(() => {
     const map = new Map<string, ModelDescriptor>((externalCatalog ?? []).map((i) => [i.id, i]))
-    for (const item of localCatalog) if (!map.has(item.id) || (item.contextWindow && !map.get(item.id)?.contextWindow)) map.set(item.id, item)
+    const activeLocal = catalogByProfile[cacheKeyFor(activeProfileKey, activeBaseUrl)] ?? []
+    for (const item of activeLocal) if (!map.has(item.id) || (item.contextWindow && !map.get(item.id)?.contextWindow)) map.set(item.id, item)
     const list = Array.from(map.values())
-    const byKey = new Map<string, ModelDescriptor>(list.flatMap((i) => [[i.id, i], [i.id.toLowerCase(), i]]))
-    return { effectiveCatalog: list, lookupMeta: (id: string) => byKey.get(id) ?? byKey.get(id.toLowerCase()) }
-  }, [externalCatalog, localCatalog])
+    const byKey = new Map<string, ModelDescriptor>()
+    for (const item of list) { byKey.set(item.id, item); byKey.set(item.id.toLowerCase(), item) }
+    for (const items of Object.values(catalogByProfile)) {
+      for (const item of items) {
+        if (!byKey.has(item.id)) byKey.set(item.id, item)
+        if (!byKey.has(item.id.toLowerCase())) byKey.set(item.id.toLowerCase(), item)
+      }
+    }
+    return { effectiveActiveCatalog: list, lookupMeta: (id: string) => byKey.get(id) ?? byKey.get(id.toLowerCase()) }
+  }, [externalCatalog, catalogByProfile, activeProfileKey, activeBaseUrl])
 
   const resolvedMeta = (activeModelMeta && (!model || activeModelMeta.id.toLowerCase() === model.toLowerCase())) ? activeModelMeta : (model ? lookupMeta(model) : undefined) ?? activeModelMeta ?? null
   const reasoningUnsupported = Boolean(resolvedMeta && resolvedMeta.reasoning === false && !resolvedMeta.reasoningLevels?.length)
@@ -83,53 +99,127 @@ export function ModelConfigPopover({
   const cleanEffort = (reasoningEffort || "").trim().toLowerCase()
   const effectiveEffort = !cleanEffort || cleanEffort === "default" || cleanEffort === "auto" ? "medium" : cleanEffort
 
-  useEffect(() => {
-    if (!open) return setSearch("")
-    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 25)
-    const baseUrl = config?.baseUrl?.trim()
-    if (baseUrl && !(fetchedBaseRef.current === baseUrl && effectiveCatalog.length > 0)) {
-      fetchedBaseRef.current = baseUrl
-      setLoadingCatalog(true)
-      void onFetchModels({ provider: config?.provider, baseUrl }).then((res) => {
-        const items: ModelDescriptor[] | null = res.items?.length ? res.items : Array.isArray(res.models) ? res.models.map((id) => ({ id, displayName: id, group: groupTitle(config?.provider || "openai", config?.protocol || protocol), reasoning: false, reasoningLevels: [], inputModalities: ["text"], toolCall: true, recommendedProtocol: config?.protocol || protocol || "chat" })) : null
-        if (items) {
-          setLocalCatalog(items)
-          onCatalogSynced?.(items)
-        }
-      }).catch(() => {}).finally(() => setLoadingCatalog(false))
-    }
-    return () => window.clearTimeout(timer)
-  }, [open, config?.baseUrl, config?.provider, config?.protocol, protocol, effectiveCatalog.length, onFetchModels, onCatalogSynced])
-
   const isExternalAcp = Boolean(activeRuntimeId && activeRuntimeId !== "sdk-default" && activeRuntimeType === "acp")
   const isUnconfigured = Boolean(config && config.configured !== true) || isPlaceholderModelId(model)
 
-  const groupedOptions = useMemo(() => {
-    const items: ModelOpt[] = []
-    const seen = new Set<string>()
-    const activeProv = config?.provider || "openai"
-    const activeLabel = config?.activeProfile || config?.provider || protocol || "chat"
-    const curGroup = groupTitle(activeProv, protocol)
-    for (const p of config?.profiles ?? []) {
-      const key = `profile:${p.name}:${p.model}`
-      if (p.model && !isPlaceholderModelId(p.model) && !seen.has(key)) {
-        seen.add(key)
-        items.push({ key, group: groupTitle(p.provider, p.protocol), displayName: p.model, sourceLabel: p.name, provider: p.provider, protocol: p.protocol || "chat", model: p.model, baseUrl: p.baseUrl, profileName: p.name, contextWindow: lookupMeta(p.model)?.contextWindow })
-      }
+  const rawProfiles = useMemo(() => {
+    const list = config?.profiles ?? []
+    if (list.length > 0) {
+      return list.map((p) => ({
+        name: p.name,
+        provider: p.provider || activeProv,
+        protocol: (p.protocol || protocol || "chat").toLowerCase(),
+        baseUrl: (p.baseUrl || "").trim() || undefined,
+        model: p.model,
+        apiKeyMasked: p.apiKeyMasked,
+        isActive: activeProfileName ? p.name === activeProfileName : p.provider === activeProv && (!p.baseUrl || p.baseUrl === activeBaseUrl),
+      }))
     }
-    if (!isUnconfigured && model && !isPlaceholderModelId(model) && !items.some((i) => i.model === model && i.protocol === protocol)) {
-      items.push({ key: `active:${activeProv}:${model}`, group: curGroup, displayName: model, sourceLabel: activeLabel, provider: activeProv, protocol: protocol || "chat", model, baseUrl: config?.baseUrl || undefined, profileName: config?.activeProfile || undefined, contextWindow: (resolvedMeta ?? lookupMeta(model))?.contextWindow })
+    if (isUnconfigured && isPlaceholderModelId(model)) return []
+    return [{
+      name: activeProfileKey,
+      provider: activeProv,
+      protocol: (protocol || config?.protocol || "chat").toLowerCase(),
+      baseUrl: activeBaseUrl || undefined,
+      model: isPlaceholderModelId(model) ? undefined : model,
+      apiKeyMasked: config?.apiKeyMasked,
+      isActive: true,
+    }]
+  }, [config, activeProv, activeBaseUrl, activeProfileName, activeProfileKey, protocol, model, isUnconfigured])
+
+  useEffect(() => {
+    if (!open) return setSearch("")
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 25)
+    const targets = rawProfiles.filter((p) => p.baseUrl && !fetchedKeysRef.current.has(cacheKeyFor(p.name, p.baseUrl)))
+    if (targets.length > 0) {
+      setLoadingCatalog(true)
+      void Promise.all(targets.map(async (p) => {
+        const key = cacheKeyFor(p.name, p.baseUrl)
+        fetchedKeysRef.current.add(key)
+        try {
+          const res = await onFetchModels({ profileName: p.name, provider: p.provider, baseUrl: p.baseUrl! })
+          const items: ModelDescriptor[] | null = res.items?.length
+            ? res.items
+            : Array.isArray(res.models)
+              ? res.models.map((id) => ({ id, displayName: id, group: p.name, reasoning: false, reasoningLevels: [], inputModalities: ["text"], toolCall: true, recommendedProtocol: p.protocol || "chat" }))
+              : null
+          if (items && items.length > 0) {
+            setCatalogByProfile((prev) => ({ ...prev, [key]: items }))
+            if (p.isActive) onCatalogSynced?.(items)
+          }
+        } catch {
+          fetchedKeysRef.current.delete(key)
+        }
+      })).finally(() => setLoadingCatalog(false))
     }
-    for (const m of effectiveCatalog) {
-      if (!isPlaceholderModelId(m.id) && !items.some((i) => i.model === m.id && i.provider === activeProv)) {
-        items.push({ key: `cat:${m.id}`, group: m.group?.trim() || curGroup, displayName: m.displayName || m.id, sourceLabel: m.ownedBy || activeLabel, provider: activeProv, protocol: m.recommendedProtocol || protocol || "chat", model: m.id, baseUrl: config?.baseUrl || undefined, profileName: config?.activeProfile || undefined, contextWindow: m.contextWindow })
-      }
+    return () => window.clearTimeout(timer)
+  }, [open, rawProfiles, onFetchModels, onCatalogSynced])
+
+  const hostCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const p of rawProfiles) {
+      const h = formatHost(p.baseUrl).toLowerCase()
+      if (h) counts.set(h, (counts.get(h) ?? 0) + 1)
     }
+    return counts
+  }, [rawProfiles])
+
+  const providerSections = useMemo<ProviderSection[]>(() => {
     const q = search.trim().toLowerCase()
-    const map = new Map<string, ModelOpt[]>()
-    for (const item of q ? items.filter((i) => `${i.displayName} ${i.model} ${i.sourceLabel} ${i.group}`.toLowerCase().includes(q)) : items) (map.get(item.group) ?? map.set(item.group, []).get(item.group)!).push(item)
-    return Array.from(map.entries())
-  }, [config, model, protocol, effectiveCatalog, isUnconfigured, lookupMeta, resolvedMeta, search])
+    const sorted = [...rawProfiles].sort((a, b) => Number(b.isActive) - Number(a.isActive))
+    const sections: ProviderSection[] = []
+
+    for (const p of sorted) {
+      const key = cacheKeyFor(p.name, p.baseUrl)
+      const fetched = p.isActive
+        ? (catalogByProfile[key]?.length ? catalogByProfile[key] : effectiveActiveCatalog)
+        : (catalogByProfile[key] ?? [])
+      const seenIds = new Set<string>()
+      const opts: ModelOpt[] = []
+      const pushModel = (id: string, displayName: string, optProto: string, ctxWin?: number) => {
+        if (!id || isPlaceholderModelId(id) || seenIds.has(id)) return
+        seenIds.add(id)
+        opts.push({
+          key: `${p.name}::${optProto}::${id}`,
+          displayName: displayName || id,
+          provider: p.provider,
+          protocol: optProto || p.protocol || "chat",
+          model: id,
+          baseUrl: p.baseUrl,
+          profileName: p.name,
+          contextWindow: ctxWin ?? lookupMeta(id)?.contextWindow,
+        })
+      }
+      if (p.isActive && !isUnconfigured && model && !isPlaceholderModelId(model)) {
+        pushModel(model, model, protocol || p.protocol || "chat", (resolvedMeta ?? lookupMeta(model))?.contextWindow)
+      }
+      if (p.model && !isPlaceholderModelId(p.model)) {
+        pushModel(p.model, p.model, p.protocol || "chat")
+      }
+      for (const m of fetched) {
+        pushModel(m.id, m.displayName || m.id, m.recommendedProtocol || p.protocol || "chat", m.contextWindow)
+      }
+      const host = formatHost(p.baseUrl)
+      const sectionMatchesQuery = !q || `${p.name} ${p.provider} ${protocolLabel(p.protocol)} ${host} ${p.apiKeyMasked || ""}`.toLowerCase().includes(q)
+      const filteredOpts = q && !sectionMatchesQuery
+        ? opts.filter((o) => `${o.displayName} ${o.model}`.toLowerCase().includes(q))
+        : opts
+      if (filteredOpts.length > 0) {
+        sections.push({
+          id: p.name,
+          name: p.name,
+          provider: p.provider,
+          protocol: p.protocol,
+          baseUrl: p.baseUrl,
+          host,
+          apiKeyMasked: p.apiKeyMasked,
+          isActive: p.isActive,
+          models: filteredOpts,
+        })
+      }
+    }
+    return sections
+  }, [rawProfiles, catalogByProfile, effectiveActiveCatalog, isUnconfigured, model, protocol, resolvedMeta, lookupMeta, search])
 
   const handlePickModel = async (opt: ModelOpt) => {
     setSwitchingKey(opt.key)
@@ -145,20 +235,25 @@ export function ModelConfigPopover({
   }
 
   const triggerLabel = isUnconfigured ? t("modelsView.unconfiguredModel") : model
+  const hasMultipleProviders = rawProfiles.length > 1
+  const activeSectionName = rawProfiles.find((p) => p.isActive)?.name || activeProfileName
 
   return (
     <div className="relative flex min-w-0 items-center">
       <Popover open={open} onOpenChange={(next) => (next && !open ? onToggle() : !next && open ? onClose() : undefined)}>
-        <Tip content={t("modelConfig.triggerTooltip")}>
+        <Tip content={activeSectionName && !isUnconfigured ? `${activeSectionName} · ${triggerLabel}` : t("modelConfig.triggerTooltip")}>
           <PopoverTrigger asChild>
             <button type="button" data-testid="model-config-trigger" data-configured={isUnconfigured ? "false" : "true"} data-runtime-type="ai4j-sdk" aria-label={`${t("modelConfig.triggerTooltip")}: ${triggerLabel}`} className={cn("inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer", open ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]" : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}>
+              {!isUnconfigured && hasMultipleProviders && activeSectionName && (
+                <span data-model-selector-provider="true" className="hidden max-w-[90px] truncate text-[12px] font-normal text-[var(--ai4j-text-dim)] sm:inline">{activeSectionName} /</span>
+              )}
               <span data-model-selector-label="true" className={cn("max-w-[160px] truncate font-medium sm:max-w-[210px]", isUnconfigured ? "text-[var(--ai4j-text-muted)]" : "text-[var(--ai4j-text-primary)]")}>{triggerLabel}</span>
               {!isUnconfigured && !reasoningUnsupported && effectiveEffort !== "off" && <span data-model-selector-effort="true" className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] font-medium text-[var(--ai4j-text-muted)]">{formatEffort(effectiveEffort)}</span>}
               <ChevronUp className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)] transition-transform", !open && "rotate-180")} />
             </button>
           </PopoverTrigger>
         </Tip>
-        <PopoverContent side="top" align="end" sideOffset={8} className="w-[348px] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
+        <PopoverContent side="top" align="end" sideOffset={8} className="w-[368px] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
           <div className="flex max-h-[420px] flex-col">
             <div className="flex items-center gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
@@ -167,7 +262,7 @@ export function ModelConfigPopover({
               <Tip content={t("modelConfig.manageModelsAndKeys")}><button type="button" aria-label={t("modelConfig.manageModelsAndKeys")} onClick={openModelsSettings} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"><Settings2 className="h-3.5 w-3.5" /></button></Tip>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-              {groupedOptions.length === 0 ? (
+              {providerSections.length === 0 ? (
                 <div className="flex flex-col items-center gap-2.5 px-3 py-5 text-center text-xs text-[var(--ai4j-text-dim)]">
                   <span>{isUnconfigured ? t("modelsView.unconfiguredModel") : t("modelConfig.noMatchingModels")}</span>
                   <button
@@ -180,24 +275,37 @@ export function ModelConfigPopover({
                     <span>{t("modelConfig.configureProviderCta")}</span>
                   </button>
                 </div>
-              ) : groupedOptions.map(([group, opts]) => (
-                <div key={group} className="mb-1.5 last:mb-0">
-                  <div className="px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-text-dim)]">{group}</div>
-                  <div className="space-y-0.5">
-                    {opts.map((opt) => {
-                      const isActive = !isExternalAcp && opt.model === model && opt.protocol === protocol
-                      const ctxBadge = formatCtx(opt.contextWindow)
-                      return (
-                        <button key={opt.key} type="button" disabled={switchingKey !== null} onClick={() => void handlePickModel(opt)} className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer", isActive ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
-                          <span className="min-w-0 flex-1 truncate"><span>{opt.displayName}</span>{opt.sourceLabel && <span className="ml-1.5 text-[12px] font-normal text-[var(--ai4j-text-dim)]">{opt.sourceLabel}</span>}</span>
-                          <span className="flex shrink-0 items-center gap-1">{ctxBadge && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] font-medium tabular-nums text-[var(--ai4j-text-muted)]">{ctxBadge}</span>}{switchingKey === opt.key ? <Loader2 className="ml-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : isActive ? <Check className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /> : null}</span>
-                        </button>
-                      )
-                    })}
+              ) : providerSections.map((section, sectionIdx) => {
+                const sameHostMultiple = section.host ? (hostCounts.get(section.host.toLowerCase()) ?? 0) > 1 : false
+                return (
+                  <div key={section.id} data-testid={`model-provider-group-${section.id}`} className={cn(sectionIdx > 0 && "mt-2 border-t border-[var(--ai4j-border-subtle)] pt-2")}>
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", section.isActive ? "bg-[var(--ai4j-accent)]" : "bg-[var(--ai4j-border-strong)]")} />
+                        <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{section.name}</span>
+                        <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[11px] font-medium text-[var(--ai4j-text-muted)]">{protocolLabel(section.protocol)}</span>
+                      </div>
+                      <div className="flex min-w-0 shrink-0 items-center gap-1.5 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+                        {section.host && <span className="max-w-[120px] truncate">{section.host}</span>}
+                        {sameHostMultiple && section.apiKeyMasked && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1 py-[1px]">{section.apiKeyMasked}</span>}
+                      </div>
+                    </div>
+                    <div className="space-y-0.5">
+                      {section.models.map((opt) => {
+                        const isActive = !isExternalAcp && section.isActive && opt.model === model && opt.protocol === protocol
+                        const ctxBadge = formatCtx(opt.contextWindow)
+                        return (
+                          <button key={opt.key} type="button" disabled={switchingKey !== null} onClick={() => void handlePickModel(opt)} className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer", isActive ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
+                            <span className="min-w-0 flex-1 truncate">{opt.displayName}</span>
+                            <span className="flex shrink-0 items-center gap-1">{ctxBadge && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--ai4j-text-muted)]">{ctxBadge}</span>}{switchingKey === opt.key ? <Loader2 className="ml-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : isActive ? <Check className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /> : null}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-              {isUnconfigured && groupedOptions.length > 0 && (
+                )
+              })}
+              {isUnconfigured && providerSections.length > 0 && (
                 <div className="mt-1 border-t border-[var(--ai4j-border-subtle)] pt-1.5">
                   <button
                     type="button"

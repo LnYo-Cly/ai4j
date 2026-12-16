@@ -346,7 +346,7 @@ export class DesktopDaemonClient {
   probeModel(input: { profileName?: string; provider?: string; protocol?: string; baseUrl?: string; apiKey?: string; model?: string }): Promise<{ ok: boolean; model?: string; testedModel?: string; latencyMs?: number; reply?: string; error?: string }> { return this.post("/config/probe", input) }
   saveProvider(input: {
     provider: string; protocol?: string; model: string; baseUrl?: string; apiKey?: string
-    profileName?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number
+    profileName?: string; previousProfileName?: string; createNew?: boolean; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number
   }): Promise<{ configured: boolean; config: T.ProviderConfigSnapshot; session: T.SessionSnapshot }> {
     return this.post("/config/provider", input)
   }

@@ -450,6 +450,89 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
     expect(openedModels).toBe(1)
   })
 
+  test("ModelConfigPopover groups strictly by provider profile, distinguishes multiple keys on same host, and marks only the active profile model", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const { doc, root } = installTestDom(cleanups)
+    const fetchedProfiles: string[] = []
+    const picked: Array<Record<string, unknown>> = []
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelConfigPopover
+              open
+              onToggle={() => {}}
+              onClose={() => {}}
+              model="deepseek-v4.1-flash"
+              protocol="chat"
+              reasoningEffort="medium"
+              config={{
+                configured: true,
+                workspace: "/ws/demo",
+                provider: "openai",
+                protocol: "chat",
+                model: "deepseek-v4.1-flash",
+                baseUrl: "https://sub2api.example.com/v1",
+                apiKeyConfigured: true,
+                apiKeyMasked: "sk-aa...11",
+                activeProfile: "sub2api",
+                profiles: [
+                  { name: "sub2api", provider: "openai", protocol: "chat", model: "deepseek-v4.1-flash", baseUrl: "https://sub2api.example.com/v1", apiKeyConfigured: true, apiKeyMasked: "sk-aa...11" },
+                  { name: "sub2api-2", provider: "openai", protocol: "chat", model: "deepseek-v4.1-flash", baseUrl: "https://sub2api.example.com/v1", apiKeyConfigured: true, apiKeyMasked: "sk-bb...22" },
+                ],
+              }}
+              onSetReasoning={() => {}}
+              onSelectModel={async (inp) => { picked.push(inp) }}
+              onFetchModels={async (inp) => {
+                fetchedProfiles.push(inp.profileName || "")
+                if (inp.profileName === "sub2api") {
+                  return {
+                    models: ["deepseek-v4.1-flash", "minimax-m4"],
+                    items: [
+                      { id: "deepseek-v4.1-flash", displayName: "deepseek-v4.1-flash", group: "DeepSeek", reasoning: true, reasoningLevels: ["low", "medium", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "chat" },
+                      { id: "minimax-m4", displayName: "minimax-m4", group: "Other", reasoning: false, reasoningLevels: [], inputModalities: ["text"], toolCall: true, recommendedProtocol: "chat" },
+                    ],
+                  }
+                }
+                return {
+                  models: ["deepseek-v4.1-flash", "claude-sonnet-4-6"],
+                  items: [
+                    { id: "deepseek-v4.1-flash", displayName: "deepseek-v4.1-flash", group: "DeepSeek", reasoning: true, reasoningLevels: ["low", "medium", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "chat" },
+                    { id: "claude-sonnet-4-6", displayName: "claude-sonnet-4-6", group: "Anthropic", reasoning: true, reasoningLevels: ["low", "medium", "high"], inputModalities: ["text", "image"], toolCall: true, recommendedProtocol: "chat" },
+                  ],
+                }
+              }}
+              onOpenModelsPage={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 60))
+    })
+
+    const g1 = await waitForSelector(doc.body, '[data-testid="model-provider-group-sub2api"]')
+    const g2 = await waitForSelector(doc.body, '[data-testid="model-provider-group-sub2api-2"]')
+    expect(g1).toBeTruthy()
+    expect(g2).toBeTruthy()
+    expect(fetchedProfiles).toContain("sub2api")
+    expect(fetchedProfiles).toContain("sub2api-2")
+    // Both groups share the same host, so both display their masked API key to distinguish them
+    expect(g1!.textContent).toContain("sk-aa...11")
+    expect(g2!.textContent).toContain("sk-bb...22")
+    // Models are grouped by provider profile, never fragmented into bogus "Openai Chat" or "Other" headers
+    expect(doc.body.textContent).not.toContain("Openai Chat")
+    expect(doc.body.textContent).not.toContain("Other")
+    // Trigger shows provider prefix when multiple providers exist
+    const providerPrefix = doc.body.querySelector('[data-model-selector-provider="true"]')
+    expect(providerPrefix?.textContent).toContain("sub2api")
+    // Clicking claude-sonnet-4-6 under sub2api-2 selects profileName="sub2api-2"
+    const targetBtn = Array.from(g2!.querySelectorAll("button")).find((b) => b.textContent?.includes("claude-sonnet-4-6"))
+    expect(targetBtn).toBeTruthy()
+    await act(async () => { targetBtn!.click() })
+    expect(picked[0]).toMatchObject({ profileName: "sub2api-2", model: "claude-sonnet-4-6" })
+  })
+
   test("PaneManager embedded views suppress Tauri window-chrome drag regions and insets; Settings CenterMeshCard, polish & perf guards hold", () => {
     const prevWin = Object.getOwnPropertyDescriptor(globalThis, "window")
     const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator")

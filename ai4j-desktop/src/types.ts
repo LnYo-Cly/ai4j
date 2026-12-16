@@ -212,7 +212,7 @@ export interface ModelDescriptor {
 }
 
 export interface ProviderProfileItem {
-  name: string; provider: string; protocol?: string; model?: string; baseUrl?: string; apiKeyConfigured: boolean
+  name: string; provider: string; protocol?: string; model?: string; baseUrl?: string; apiKeyConfigured: boolean; apiKeyMasked?: string
 }
 
 export interface ProviderConfigSnapshot {
