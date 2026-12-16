@@ -60,7 +60,7 @@ export function CenterConflictBanners({ conflicts, onRefresh, onDismiss }: { con
 
 export interface CenterLedgerPaneProps {
   blockerTree: WorkBlockerTreeNode[], loadedTaskCount: number, loadedPages: number, hasMoreTasks: boolean, loadingPage: boolean
-  projectKey?: string | null, scopeFilter: string, statusFilter: string
+  projectKey?: string | null, scopeFilter: string, statusFilter: string, hideScopeInput?: boolean
   activeScopeTuple?: ProjectScopeTuple | null
   centerConnectivity?: CenterConnectivityStatus
   accessRevoked?: { code: string; message?: string; purgedCount?: number } | null
@@ -75,7 +75,7 @@ export interface CenterLedgerPaneProps {
 
 export function CenterLedgerPane({
   blockerTree, loadedTaskCount, loadedPages, hasMoreTasks, loadingPage, projectKey = null,
-  scopeFilter, statusFilter, activeScopeTuple = null, centerConnectivity, accessRevoked = null, onRetryConnect,
+  scopeFilter, statusFilter, hideScopeInput = false, activeScopeTuple = null, centerConnectivity, accessRevoked = null, onRetryConnect,
   selectedTask, selectedTaskExecs, agenda, busyAction,
   onScopeChange, onStatusChange, onApplyFilters, onSelectTask, onLoadMoreTasks,
   onSendSteer, onApproveSubmission, onRequestChanges, onAnswerEscalation, onAddDependsOn,
@@ -181,10 +181,12 @@ export function CenterLedgerPane({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div style={{ width: leftPane.size }} className="flex min-h-0 shrink-0 flex-col border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]">
-        <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] p-3">
-          <Input value={scopeFilter} onChange={(e) => onScopeChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onApplyFilters()} placeholder={boundScope || t("center.ledger.scopePlaceholder")} className="h-7 text-[12px]" />
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] p-3">
+          {!hideScopeInput && (
+            <Input value={scopeFilter} onChange={(e) => onScopeChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onApplyFilters()} placeholder={boundScope || t("center.ledger.scopePlaceholder")} className="h-8 text-xs" />
+          )}
           {boundScope && <Badge variant="blue" data-testid="center-bound-project-badge" className="shrink-0 font-mono">{boundScope}</Badge>}
-          <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-7 px-2 text-[12px]" />
+          <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-8 min-w-[132px] px-2.5 text-xs" />
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           <SurfaceOverlapAdvisoryStrip overlaps={agenda?.surfaceOverlaps ?? []} truncated={agenda?.surfaceOverlapsTruncated} onAddDependsOn={onAddDependsOn} onSelectTask={onSelectTask} busyKey={busyAction} testId="center-surface-overlap-strip" />
@@ -226,13 +228,15 @@ export function CenterLedgerPane({
               </div>
             )
           })}
-          <div className="pt-1 text-center">
-            {hasMoreTasks ? (
-              <Button size="sm" variant="outline" data-testid="center-ledger-load-more" disabled={loadingPage} onClick={onLoadMoreTasks} className="w-full">
-                {loadingPage && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<span>{loadingPage ? t("center.ledger.loadingMore") : t("center.ledger.loadMore")}</span>
-              </Button>
-            ) : <span data-testid="center-ledger-end" className="text-[12px] text-zinc-400">{t("center.ledger.noMorePages")}</span>}
-          </div>
+          {(hasMoreTasks || visibleTree.length > 0) && (
+            <div className="pt-1 text-center">
+              {hasMoreTasks ? (
+                <Button size="sm" variant="outline" data-testid="center-ledger-load-more" disabled={loadingPage} onClick={onLoadMoreTasks} className="w-full">
+                  {loadingPage && <Loader2 className="h-3.5 w-3.5 animate-spin" />}<span>{loadingPage ? t("center.ledger.loadingMore") : t("center.ledger.loadMore")}</span>
+                </Button>
+              ) : <span data-testid="center-ledger-end" className="text-xs text-[var(--ai4j-text-dim)]">{t("center.ledger.noMorePages")}</span>}
+            </div>
+          )}
         </div>
       </div>
       <ResizeHandle edge="grow-right" currentSize={leftPane.size} minSize={280} maxSize={680} onResize={leftPane.setSize} onReset={leftPane.resetSize} />
@@ -276,7 +280,7 @@ export function CenterLedgerPane({
 
         <div data-testid="center-agenda-card" className={`${CP_CARD_CLASS} p-4`}>
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-            <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{t("center.ledger.agendaTitle")}</h3>
+            <h3 className="whitespace-nowrap text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("center.ledger.agendaTitle")}</h3>
             <div className="flex items-center gap-1.5">
               <Badge variant="amber">{t("center.ledger.awaitingRulingCount", { count: visibleAgenda?.awaitingRuling?.length ?? 0 })}</Badge>
               <Badge variant="blue">{t("center.ledger.pendingFollowUpCount", { count: visibleAgenda?.answeredPendingFollowUp?.length ?? 0 })}</Badge>

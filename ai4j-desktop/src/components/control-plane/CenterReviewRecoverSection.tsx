@@ -11,6 +11,7 @@ import { VersionedSubmissionWorkbench } from "@/components/control-plane/review/
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 
 export interface CenterReviewRecoverSectionProps {
   m2Client: HarnessCenterM2Client
@@ -105,23 +106,24 @@ export function CenterReviewRecoverSection({
             <ShieldCheck className="h-4 w-4 text-[var(--radix-green-11)]" />
             <span>{t("centerDispatch.review.title")}</span>
           </h3>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <Input
               data-testid="dispatch-reviewer-input"
               value={rev.agentId}
               onChange={(e) => setRev((p) => ({ ...p, agentId: e.target.value }))}
               placeholder={t("centerDispatch.review.reviewerPlaceholder")}
-              className="h-8 flex-1 font-mono text-[12px]"
+              className="h-8 flex-1 font-mono text-xs"
             />
-            <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-secondary)]">
-              <input
-                type="checkbox"
+            <div className="inline-flex items-center gap-2 text-xs text-[var(--ai4j-text-secondary)]">
+              <Switch
+                size="sm"
                 data-testid="dispatch-review-strict-checkbox"
                 checked={rev.strict}
-                onChange={(e) => setRev((p) => ({ ...p, strict: e.target.checked }))}
+                onCheckedChange={(checked) => setRev((p) => ({ ...p, strict: checked }))}
+                aria-label={t("centerDispatch.review.strictIsolation")}
               />
               <span>{t("centerDispatch.review.strictIsolation")}</span>
-            </label>
+            </div>
           </div>
           <div className="flex flex-col gap-2">
             {inReviewTasks.length === 0 ? (
@@ -174,31 +176,41 @@ export function CenterReviewRecoverSection({
               <span>{busyKey === "recover-stale" ? t("centerDispatch.recover.recovering") : t("centerDispatch.recover.recoverStaleBtn")}</span>
             </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SelectBox
-              testId="dispatch-recover-mode-select"
-              value={rec.mode}
-              onChange={(v) => setRec((p) => ({ ...p, mode: v as RecoverMode }))}
-              options={[
-                { value: "REQUEUE", label: t("centerDispatch.recover.modeRequeue") },
-                { value: "MARK_UNKNOWN", label: t("centerDispatch.recover.modeMarkUnknown") },
-              ]}
-            />
-            <Input
-              data-testid="dispatch-recover-threshold-input"
-              type="number"
-              min={1000}
-              value={rec.threshold}
-              onChange={(e) => setRec((p) => ({ ...p, threshold: e.target.value }))}
-              className="h-8 w-28 font-mono text-[12px]"
-            />
-            <Input
-              data-testid="dispatch-recover-reason-input"
-              value={rec.reason}
-              onChange={(e) => setRec((p) => ({ ...p, reason: e.target.value }))}
-              placeholder={t("centerDispatch.recover.reasonPlaceholder")}
-              className="h-8 min-w-[160px] flex-1 text-[12px]"
-            />
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="flex flex-col gap-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerDispatch.recover.modeLabel")}</label>
+              <SelectBox
+                testId="dispatch-recover-mode-select"
+                value={rec.mode}
+                onChange={(v) => setRec((p) => ({ ...p, mode: v as RecoverMode }))}
+                className="h-8 w-full text-xs"
+                options={[
+                  { value: "REQUEUE", label: t("centerDispatch.recover.modeRequeue") },
+                  { value: "MARK_UNKNOWN", label: t("centerDispatch.recover.modeMarkUnknown") },
+                ]}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerDispatch.recover.thresholdLabel")}</label>
+              <Input
+                data-testid="dispatch-recover-threshold-input"
+                type="number"
+                min={1000}
+                value={rec.threshold}
+                onChange={(e) => setRec((p) => ({ ...p, threshold: e.target.value }))}
+                className="h-8 w-full font-mono text-xs tabular-nums"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t("centerDispatch.recover.reasonLabel")}</label>
+              <Input
+                data-testid="dispatch-recover-reason-input"
+                value={rec.reason}
+                onChange={(e) => setRec((p) => ({ ...p, reason: e.target.value }))}
+                placeholder={t("centerDispatch.recover.reasonPlaceholder")}
+                className="h-8 w-full text-xs"
+              />
+            </div>
           </div>
           <div className="flex flex-col gap-2">
             {recoverableExecs.length === 0 ? (

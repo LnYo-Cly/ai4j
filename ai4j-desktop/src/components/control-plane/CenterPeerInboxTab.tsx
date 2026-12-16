@@ -9,6 +9,7 @@ import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 
 export interface CenterPeerInboxTabProps {
   m2Client: HarnessCenterM2Client, defaultActorId?: string, recentEvents?: CenterSseEventFrame[]
@@ -21,9 +22,9 @@ const STATUS_KEYS = [
   ["ACKNOWLEDGED", "centerPeers.filters.statusAcknowledged"], ["REPLIED", "centerPeers.filters.statusReplied"], ["EXPIRED", "centerPeers.filters.statusExpired"],
 ] as const
 const COMPOSE_FIELDS = [
-  ["recipient", "peers-send-recipient", "centerPeers.compose.recipientPlaceholder", true],
-  ["topic", "peers-send-topic", "centerPeers.compose.topicPlaceholder", false],
-  ["correlation", "peers-send-correlation", "centerPeers.compose.correlationPlaceholder", true],
+  ["recipient", "peers-send-recipient", "centerPeers.compose.recipientLabel", "centerPeers.compose.recipientPlaceholder", true],
+  ["topic", "peers-send-topic", "centerPeers.compose.topicLabel", "centerPeers.compose.topicPlaceholder", false],
+  ["correlation", "peers-send-correlation", "centerPeers.compose.correlationLabel", "centerPeers.compose.correlationPlaceholder", true],
 ] as const
 
 export interface PeerThreadGroup {
@@ -141,29 +142,36 @@ export function CenterPeerInboxTab({ m2Client, defaultActorId = "", recentEvents
   const threadGroups = useMemo(() => groupPeerInboxThreads(inbox.items), [inbox.items])
 
   return (
-    <div data-testid="center-peers-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
-      <div className="rounded-2xl bg-[var(--ai4j-surface-1)]/85 p-4">
+    <div data-testid="center-peers-tab" className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="mx-auto w-full max-w-5xl space-y-5">
+      <div className="rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/85 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ai4j-text-primary)]"><Inbox className="h-4 w-4 text-[var(--ai4j-text-muted)]" /><span>{t("centerPeers.compose.title")}</span></h3>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--ai4j-text-primary)]"><Inbox className="h-4 w-4 text-[var(--ai4j-text-muted)]" /><span>{t("centerPeers.compose.title")}</span></h3>
           {inbox.sseSynced && <Badge data-testid="peers-sse-sync-badge" variant="emerald">{t("centerPeers.list.sseRefreshHint")}</Badge>}
         </div>
-        <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-3">
-          {COMPOSE_FIELDS.map(([key, testId, ph, mono]) => <Input key={key} data-testid={testId} value={compose[key]} onChange={(e) => setCompose((c) => ({ ...c, [key]: e.target.value }))} placeholder={t(ph)} className={`h-8 bg-[var(--ai4j-surface-elevated)] text-[12px] ${mono ? "font-mono" : ""}`} />)}
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {COMPOSE_FIELDS.map(([key, testId, lbl, ph, mono]) => (
+            <div key={key} className="space-y-1">
+              <label className="block text-xs font-medium text-[var(--ai4j-text-secondary)]">{t(lbl)}</label>
+              <Input data-testid={testId} value={compose[key]} onChange={(e) => setCompose((c) => ({ ...c, [key]: e.target.value }))} placeholder={t(ph)} className={`h-8 bg-[var(--ai4j-surface-elevated)] text-xs ${mono ? "font-mono" : ""}`} />
+            </div>
+          ))}
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Input data-testid="peers-send-body" value={compose.body} onChange={(e) => setCompose((c) => ({ ...c, body: e.target.value }))} placeholder={t("centerPeers.compose.bodyPlaceholder")} className="h-8 min-w-[200px] flex-1 bg-[var(--ai4j-surface-elevated)] text-[12px]" />
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Input data-testid="peers-send-body" value={compose.body} onChange={(e) => setCompose((c) => ({ ...c, body: e.target.value }))} placeholder={t("centerPeers.compose.bodyPlaceholder")} className="h-8 min-w-[200px] flex-1 bg-[var(--ai4j-surface-elevated)] text-xs" />
           <Button size="sm" variant="primary" data-testid="peers-send-btn" disabled={busyKey === "send" || !compose.recipient.trim() || !compose.body.trim()} onClick={handleSend}><Send className="h-3.5 w-3.5" /><span>{busyKey === "send" ? t("centerPeers.compose.sending") : t("centerPeers.compose.sendBtn")}</span></Button>
         </div>
       </div>
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Input data-testid="peers-filter-recipient" value={filter.recipient} onChange={(e) => setFilter((f) => ({ ...f, recipient: e.target.value }))} placeholder={t("centerPeers.filters.recipientPlaceholder")} className="h-8 w-full font-mono text-[12px] sm:w-52" />
-          <SelectBox testId="peers-filter-status" value={filter.status} onChange={(status) => setFilter((f) => ({ ...f, status }))} options={STATUS_KEYS.map(([value, key]) => ({ value, label: t(key) }))} />
-          <Input data-testid="peers-filter-correlation" value={filter.correlation} onChange={(e) => setFilter((f) => ({ ...f, correlation: e.target.value }))} placeholder={t("centerPeers.filters.correlationPlaceholder")} className="h-8 w-full font-mono text-[12px] sm:w-44" />
-          <label className="inline-flex items-center gap-1.5 text-[12px] text-[var(--ai4j-text-secondary)]">
-            <input type="checkbox" data-testid="peers-filter-expired" checked={filter.includeExpired} onChange={(e) => setFilter((f) => ({ ...f, includeExpired: e.target.checked }))} /><span>{t("centerPeers.filters.includeExpired")}</span>
-          </label>
+          <Input data-testid="peers-filter-recipient" aria-label={t("centerPeers.compose.recipientLabel")} value={filter.recipient} onChange={(e) => setFilter((f) => ({ ...f, recipient: e.target.value }))} placeholder={t("centerPeers.filters.recipientPlaceholder")} className="h-8 w-full font-mono text-xs sm:w-52" />
+          <SelectBox testId="peers-filter-status" value={filter.status} onChange={(status) => setFilter((f) => ({ ...f, status }))} className="h-8 text-xs" options={STATUS_KEYS.map(([value, key]) => ({ value, label: t(key) }))} />
+          <Input data-testid="peers-filter-correlation" value={filter.correlation} onChange={(e) => setFilter((f) => ({ ...f, correlation: e.target.value }))} placeholder={t("centerPeers.filters.correlationPlaceholder")} className="h-8 w-full font-mono text-xs sm:w-44" />
+          <div className="inline-flex items-center gap-2 text-xs text-[var(--ai4j-text-secondary)]">
+            <Switch size="sm" data-testid="peers-filter-expired" checked={filter.includeExpired} onCheckedChange={(checked) => setFilter((f) => ({ ...f, includeExpired: checked }))} aria-label={t("centerPeers.filters.includeExpired")} />
+            <span>{t("centerPeers.filters.includeExpired")}</span>
+          </div>
           <Button size="sm" variant="outline" data-testid="peers-refresh-btn" disabled={inbox.loading} onClick={() => void loadInbox({ append: false })}><RefreshCw className={`h-3.5 w-3.5 ${inbox.loading ? "animate-spin" : ""}`} /><span>{t("centerPeers.filters.applyBtn")}</span></Button>
           <span className="ml-auto font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{t("centerPeers.list.loadedCount", { count: inbox.items.length })}</span>
         </div>
@@ -221,6 +229,7 @@ export function CenterPeerInboxTab({ m2Client, defaultActorId = "", recentEvents
         {inbox.hasMore && inbox.nextCursor && (
           <div className="mt-3 flex justify-center"><Button size="sm" variant="outline" data-testid="peers-load-more-btn" disabled={inbox.loading} onClick={() => void loadInbox({ append: true, cursor: inbox.nextCursor })}>{t("centerPeers.list.loadMore")}</Button></div>
         )}
+      </div>
       </div>
     </div>
   )
