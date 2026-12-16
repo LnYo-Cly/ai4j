@@ -440,6 +440,8 @@ final class DaemonDelegationRoutes {
             rawAction = "harness.center.unbind";
         } else if ("POST".equals(m) && "/harness/center/bindings/purge-cache".equals(path)) {
             rawAction = "harness.center.purge_cache";
+        } else if ("POST".equals(m) && "/harness/center/sso/start".equals(path)) {
+            rawAction = "harness.center.sso.start";
         } else if ("POST".equals(m) && "/harness/schedules".equals(path)) {
             rawAction = "harness.schedule.create";
         } else if ("POST".equals(m) && path.startsWith("/harness/schedules/")) {

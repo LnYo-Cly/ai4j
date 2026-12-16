@@ -63,7 +63,7 @@ LABEL org.opencontainers.image.title="ai4j-harness-hub" \
 
 RUN addgroup -g 10001 -S ai4j && \
     adduser -u 10001 -S -G ai4j -h /var/lib/ai4j ai4j && \
-    mkdir -p /opt/ai4j/ui /var/lib/ai4j/harness-hub && \
+    mkdir -p /opt/ai4j/ui /opt/ai4j/plugins /var/lib/ai4j/harness-hub && \
     chown -R ai4j:ai4j /opt/ai4j /var/lib/ai4j
 
 WORKDIR /opt/ai4j
@@ -73,6 +73,7 @@ COPY --from=ui-builder --chown=ai4j:ai4j /workspace/ai4j-desktop/dist/ /opt/ai4j
 ENV SPRING_THREADS_VIRTUAL_ENABLED=true \
     AI4J_HARNESS_HUB_PORT=8080 \
     AI4J_HARNESS_HUB_DATA_DIR=/var/lib/ai4j/harness-hub \
+    AI4J_HARNESS_HUB_PLUGINS_DIR=/opt/ai4j/plugins \
     AI4J_HARNESS_HUB_UI_DIR=/opt/ai4j/ui \
     AI4J_HARNESS_HUB_UI_ENABLED=true \
     AI4J_HARNESS_PUBLIC_BOARD_ENABLED=false \

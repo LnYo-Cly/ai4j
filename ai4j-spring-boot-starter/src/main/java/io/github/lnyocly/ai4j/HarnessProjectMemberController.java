@@ -6,8 +6,10 @@ import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.TenantContext;
+import io.github.lnyocly.ai4j.harness.auth.AuthAction;
 import io.github.lnyocly.ai4j.harness.auth.AuthContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
+import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
 import io.github.lnyocly.ai4j.harness.auth.DirectoryResolver;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
@@ -19,6 +21,7 @@ import io.github.lnyocly.ai4j.harness.auth.ProjectMemberRecord;
 import io.github.lnyocly.ai4j.harness.auth.ProjectMemberRevokeResult;
 import io.github.lnyocly.ai4j.harness.auth.ProjectMemberRole;
 import io.github.lnyocly.ai4j.harness.auth.ProjectMemberService;
+import io.github.lnyocly.ai4j.harness.auth.TenantRole;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
 import org.springframework.http.HttpHeaders;
@@ -86,6 +89,59 @@ public class HarnessProjectMemberController {
             out.put("count", Integer.valueOf(projects.size()));
             out.put("projects", projects);
             return out;
+        }
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/projects")
+    public ResponseEntity<Map<String, Object>> createProject(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody(required = false) Map<String, Object> body) {
+        final Map<String, Object> payload = body == null ? Collections.<String, Object>emptyMap() : body;
+        ZeroCredentialGuard.validatePayload(payload);
+        final String requestedTenant = HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(payload.get("tenantId")), tenantHeader);
+        final String projectId = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(payload.get("projectId")));
+        if (projectId == null) {
+            throw new HarnessValidationException("projectId is required");
+        }
+        AuthPrincipal caller = authenticateCaller(authorization, null, null, requestedTenant);
+        if (caller.isWorkerNode()) {
+            throw new HarnessAuthorizationException(ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
+                    "device credential cannot register a project");
+        }
+        try (AuthContext.Scope ignored = AuthContext.open(caller)) {
+            assertSameTenantIfExplicit(requestedTenant, caller);
+            String tenantId = caller.getTenantId();
+            support.authorizer.check(AuthorizationRequest.builder()
+                    .principal(caller)
+                    .targetTenantId(tenantId)
+                    .action(AuthAction.CREATE_WORK)
+                    .resourceType("project_registry")
+                    .resourceId(projectId)
+                    .build());
+            boolean isTenantAdmin = caller.hasRole(TenantRole.TENANT_ADMIN)
+                    || HarnessProjectScopeGuard.resolveVisibility(support.authorizer, tenantId, caller).canAccessProject(projectId);
+            if (!isTenantAdmin) {
+                throw new HarnessAuthorizationException(HarnessAuthorizationException.ERROR_FORBIDDEN,
+                        "TENANT_ADMIN role is required to register a new project ledger");
+            }
+            ProjectBindingSpec spec = memberService.configureBindingSpec(
+                    tenantId,
+                    projectId,
+                    HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(payload.get("centerId"))),
+                    HarnessCenterSupport.asStringList(payload.get("allowedRepoRemotes")),
+                    HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(payload.get("repoFingerprint"))),
+                    HarnessCenterSupport.asBoolean(payload.get("approvalRequired"), false));
+            ProjectMemberRecord owner = memberService.seedActiveMember(
+                    tenantId, projectId, caller.getPrincipalId(),
+                    caller.getDisplayName(), caller.getEmail(),
+                    ProjectMemberRole.ADMIN, caller.getPrincipalId());
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("project", memberService.getBindingSpec(caller, projectId));
+            out.put("bindingSpec", spec);
+            out.put("owner", owner);
+            return ResponseEntity.ok(out);
         }
     }
 

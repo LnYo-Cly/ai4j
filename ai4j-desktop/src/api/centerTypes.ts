@@ -214,6 +214,136 @@ export interface AuthorizedProjectListResponse {
   projects: ProjectBindingSpec[]
 }
 
+export interface HubCreateProjectPayload {
+  projectId: string
+  tenantId?: string
+  centerId?: string
+  allowedRepoRemotes?: string[]
+  repoFingerprint?: string
+  approvalRequired?: boolean
+}
+
+export interface HubCreateProjectResponse {
+  project: ProjectBindingSpec
+  bindingSpec: ProjectBindingSpec
+  owner: ProjectMemberRecord
+}
+
+export interface HubBootstrapStatus {
+  tenantId: string
+  rootActive: boolean
+  hasNonRootAdmin: boolean
+  canDeleteRoot: boolean
+  oidcEnabled: boolean
+  oidcDisplayName?: string
+  proxyEnabled: boolean
+  proxyDisplayName?: string
+}
+
+export interface HubAuthAdminConfig {
+  tenantId: string
+  oidcEnabled: boolean
+  oidcDisplayName: string
+  oidcIssuer: string
+  oidcClientId: string
+  oidcClientSecretConfigured: boolean
+  oidcAuthorizationEndpoint: string
+  oidcTokenEndpoint: string
+  oidcJwksUri: string
+  oidcScopes: string
+  oidcAdminGroups: string[]
+  proxyEnabled: boolean
+  proxyDisplayName: string
+  proxyUserHeader: string
+  proxyEmailHeader: string
+  proxyNameHeader: string
+  proxyGroupsHeader: string
+  proxyTenantHeader: string
+  proxySharedSecretConfigured: boolean
+  proxyAdminGroups: string[]
+  bootstrapAdminEmails: string[]
+  updatedAtEpochMs?: number
+}
+
+export interface HubAuthAdminConfigPatch {
+  tenantId?: string
+  oidcEnabled?: boolean
+  oidcDisplayName?: string
+  oidcIssuer?: string
+  oidcClientId?: string
+  oidcClientSecret?: string
+  clearOidcClientSecret?: boolean
+  oidcAuthorizationEndpoint?: string
+  oidcTokenEndpoint?: string
+  oidcJwksUri?: string
+  oidcScopes?: string
+  oidcAdminGroups?: string[]
+  proxyEnabled?: boolean
+  proxyDisplayName?: string
+  proxyUserHeader?: string
+  proxyEmailHeader?: string
+  proxyNameHeader?: string
+  proxyGroupsHeader?: string
+  proxyTenantHeader?: string
+  proxySharedSecret?: string
+  clearProxySharedSecret?: boolean
+  proxyAdminGroups?: string[]
+  bootstrapAdminEmails?: string[]
+}
+
+export interface HubExternalPluginSummary {
+  id: string
+  name: string
+  version: string
+  vendor?: string
+  jar: string
+  providesAuth: boolean
+  providesDirectory: boolean
+}
+
+export interface HubExternalPluginsResponse {
+  pluginsDir: string
+  plugins: HubExternalPluginSummary[]
+}
+
+export interface HubManagedAccountRecord {
+  tenantId: string
+  principalId: string
+  username: string
+  displayName: string
+  email?: string | null
+  roles: string[]
+  root: boolean
+  active: boolean
+  createdAtEpochMs?: number
+  updatedAtEpochMs?: number
+}
+
+export interface HubTenantRoleBinding {
+  principalId: string
+  role: string
+  departmentId?: string | null
+  grantedBy?: string | null
+  grantedAtEpochMs?: number
+}
+
+export interface HubAdminAccountsResponse extends HubBootstrapStatus {
+  accounts: HubManagedAccountRecord[]
+  tenantRoles: HubTenantRoleBinding[]
+}
+
+export interface HubUpsertAccountPayload {
+  tenantId?: string
+  principalId?: string
+  username: string
+  displayName?: string
+  email?: string
+  password?: string
+  roles?: string[]
+  role?: string
+  active?: boolean
+}
+
 export interface CenterSseEventFrame {
   tenantId: string; seq: number; eventId: string
   entityType?: string | null; entityId?: string | null; eventType: string
@@ -232,6 +362,7 @@ export type CenterConflictCode =
   | "NODE_PENDING_APPROVAL" | "NODE_DRAINING" | "MEMBER_NOT_ACTIVE"
   | "MEMBER_REVOKED_REINVITE_REQUIRED" | "INVITE_EXPIRED" | "INVITE_USED"
   | "INVITE_PRINCIPAL_MISMATCH" | "LOCAL_LEDGER_CHOICE_REQUIRED" | "CENTER_UNREACHABLE"
+  | "ROOT_HANDOVER_REQUIRED" | "LAST_ADMIN_PROTECTED"
   | string
 
 export interface CenterApiErrorPayload {

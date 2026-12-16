@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * JDBC-backed multi-tenant RBAC {@link HarnessAuthorizer} operating through
@@ -100,9 +101,13 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
             "SELECT tenant_id, principal_id, role_name, department_id, granted_by, granted_at, updated_at "
                     + "FROM ai4j_harness_tenant_roles WHERE tenant_id = ? ORDER BY principal_id, role_name";
 
+    private static final long ROLE_CACHE_TTL_MILLIS = 2_000L;
+    private static final int ROLE_CACHE_MAX_ENTRIES = 16_384;
+
     private final DataSource dataSource;
     private final HarnessSqlDialect dialect;
     private final boolean mergePrincipalRoles;
+    private final ConcurrentHashMap<String, CachedRoleSet> roleCache = new ConcurrentHashMap<String, CachedRoleSet>();
     private volatile ProjectMemberStore projectMemberStore;
 
     public JdbcRbacAuthorizer(DataSource dataSource) {
@@ -221,7 +226,7 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         final String normDept = HarnessSupport.trimToNull(departmentId);
         final String normGranter = HarnessSupport.trimToNull(grantedBy);
         final long now = HarnessSupport.now();
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        TenantRoleBinding binding = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to grant tenant role", new TenantContext.TenantConnectionAction<TenantRoleBinding>() {
                     @Override
                     public TenantRoleBinding run(Connection connection, String activeTenant) throws SQLException {
@@ -263,6 +268,8 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
                         return new TenantRoleBinding(activeTenant, normPrincipal, role, normDept, normGranter, now, now);
                     }
                 });
+        invalidateRoleCache(normTenant, normPrincipal);
+        return binding;
     }
 
     /**
@@ -290,7 +297,7 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
         if (role == null) {
             throw new IllegalArgumentException("role is required");
         }
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        boolean revoked = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to revoke tenant role", new TenantContext.TenantConnectionAction<Boolean>() {
                     @Override
                     public Boolean run(Connection connection, String activeTenant) throws SQLException {
@@ -302,6 +309,8 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
                         }
                     }
                 }).booleanValue();
+        invalidateRoleCache(normTenant, normPrincipal);
+        return revoked;
     }
 
     /** Operator-authorized role revocation enforcing {@link AuthAction#MANAGE_TENANT_ROLES}. */
@@ -323,7 +332,13 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
     public Set<TenantRole> listRoles(String tenantId, String principalId) {
         final String normTenant = TenantContext.normalizeTenantId(tenantId);
         final String normPrincipal = HarnessSupport.requireText(principalId, "principalId");
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+        final String cacheKey = normTenant + '\0' + normPrincipal;
+        long now = System.currentTimeMillis();
+        CachedRoleSet cached = roleCache.get(cacheKey);
+        if (cached != null && now < cached.expiresAtEpochMs) {
+            return cached.roles;
+        }
+        Set<TenantRole> loaded = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
                 "failed to query tenant roles", new TenantContext.TenantConnectionAction<Set<TenantRole>>() {
                     @Override
                     public Set<TenantRole> run(Connection connection, String activeTenant) throws SQLException {
@@ -343,6 +358,25 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
                         return Collections.unmodifiableSet(roles);
                     }
                 });
+        if (roleCache.size() >= ROLE_CACHE_MAX_ENTRIES) {
+            roleCache.clear();
+        }
+        roleCache.put(cacheKey, new CachedRoleSet(loaded, now + ROLE_CACHE_TTL_MILLIS));
+        return loaded;
+    }
+
+    private void invalidateRoleCache(String tenantId, String principalId) {
+        roleCache.remove(tenantId + '\0' + principalId);
+    }
+
+    private static final class CachedRoleSet {
+        final Set<TenantRole> roles;
+        final long expiresAtEpochMs;
+
+        CachedRoleSet(Set<TenantRole> roles, long expiresAtEpochMs) {
+            this.roles = roles;
+            this.expiresAtEpochMs = expiresAtEpochMs;
+        }
     }
 
     /** Lists all role bindings within {@code tenantId}. */

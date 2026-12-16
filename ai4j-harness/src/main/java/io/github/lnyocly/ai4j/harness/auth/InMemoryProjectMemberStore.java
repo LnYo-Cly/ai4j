@@ -331,11 +331,19 @@ public final class InMemoryProjectMemberStore implements ProjectMemberStore {
         String normProject = HarnessSupport.trimToNull(projectId);
         if (normProject != null) {
             ProjectDeviceBindingRecord binding = devicesByKey.get(key(normTenant, normProject, normNode));
-            if (binding == null || binding.isBlocked()) {
+            if (binding != null) {
+                if (binding.isBlocked()) {
+                    return true;
+                }
+                ProjectMemberRecord owner = membersByKey.get(key(normTenant, normProject, binding.getOwnerPrincipalId()));
+                return owner == null || owner.getStatus() != ProjectMemberStatus.ACTIVE;
+            }
+            boolean hasProjectAcl = !listMembers(normTenant, normProject).isEmpty()
+                    || findBindingSpec(normTenant, normProject) != null;
+            if (hasProjectAcl || !listDeviceBindingsForNode(normTenant, normNode).isEmpty()) {
                 return true;
             }
-            ProjectMemberRecord owner = membersByKey.get(key(normTenant, normProject, binding.getOwnerPrincipalId()));
-            return owner == null || owner.getStatus() != ProjectMemberStatus.ACTIVE;
+            return false;
         }
         List<ProjectDeviceBindingRecord> bindings = listDeviceBindingsForNode(normTenant, normNode);
         if (bindings.isEmpty()) {

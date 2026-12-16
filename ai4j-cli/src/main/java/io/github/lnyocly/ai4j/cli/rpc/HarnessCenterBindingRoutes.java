@@ -36,12 +36,18 @@ final class HarnessCenterBindingRoutes {
     }
 
     private final CenterBindingRegistryStore store;
+    private final CenterSsoLoopbackService ssoLoopbackService;
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store) {
+        this(store, new CenterSsoLoopbackService());
+    }
+
+    HarnessCenterBindingRoutes(CenterBindingRegistryStore store, CenterSsoLoopbackService ssoLoopbackService) {
         if (store == null) {
             throw new IllegalArgumentException("CenterBindingRegistryStore is required");
         }
         this.store = store;
+        this.ssoLoopbackService = ssoLoopbackService == null ? new CenterSsoLoopbackService() : ssoLoopbackService;
     }
 
     static HarnessCenterBindingRoutes createDefault(Path daemonInfoFile, Path ai4jHome) {
@@ -135,6 +141,18 @@ final class HarnessCenterBindingRoutes {
                     return methodNotAllowed(m, path);
                 }
                 return handlePurgeCache(body);
+            }
+            if ("/harness/center/sso/start".equals(path)) {
+                if (!"POST".equals(m)) {
+                    return methodNotAllowed(m, path);
+                }
+                return handleSsoStart(body);
+            }
+            if ("/harness/center/sso/poll".equals(path)) {
+                if (!"GET".equals(m)) {
+                    return methodNotAllowed(m, path);
+                }
+                return handleSsoPoll(q);
             }
             return error(404, "Not Found", "ROUTE_NOT_FOUND", "Unknown center binding route: " + m + " " + path);
         } catch (CenterBindingRegistryStore.LocalLedgerChoiceRequiredException ex) {
@@ -410,6 +428,23 @@ final class HarnessCenterBindingRoutes {
                 optStr(body, "reason"));
         res.put("ok", Boolean.TRUE);
         return new Response(200, "OK", res);
+    }
+
+    private Response handleSsoStart(ObjectNode body) throws IOException {
+        if (body == null) {
+            return error(400, "Bad Request", "INVALID_SSO_REQUEST", "Request body is required");
+        }
+        Map<String, Object> result = ssoLoopbackService.startFlow(
+                optStr(body, "centerUrl"),
+                optStr(body, "basePath"),
+                optStr(body, "tenantId"),
+                optStr(body, "providerId"));
+        return new Response(200, "OK", result);
+    }
+
+    private Response handleSsoPoll(Map<String, String> query) {
+        Map<String, Object> result = ssoLoopbackService.pollFlow(query.get("flowId"));
+        return new Response(200, "OK", result);
     }
 
     private String resolveScopeKey(String explicitScopeKey,
