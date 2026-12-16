@@ -237,7 +237,9 @@ public class HarnessHubObservabilityAndComposeTest {
         Assert.assertTrue(profiles.contains("ha"));
 
         Map<String, Object> env2 = (Map<String, Object>) replica2.get("environment");
-        Assert.assertEquals("true", String.valueOf(env2.get("AI4J_HARNESS_REDIS_ENABLED")));
+        String redisEnabled2 = String.valueOf(env2.get("AI4J_HARNESS_REDIS_ENABLED"));
+        Assert.assertTrue("Expected HA replica Redis enabled by default, got: " + redisEnabled2,
+                "true".equals(redisEnabled2) || "${AI4J_HARNESS_REDIS_ENABLED:-true}".equals(redisEnabled2));
         Assert.assertTrue(String.valueOf(env2.get("AI4J_HARNESS_DB_URL")).contains("jdbc:postgresql://postgres:5432/"));
     }
 

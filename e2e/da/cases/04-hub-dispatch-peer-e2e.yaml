@@ -342,7 +342,7 @@ steps:
       interval_ms: 250
       until:
         - path: $.text
-          contains: "SSE Live Connected"
+          contains: "Online"
 
   # 2A. Open Dispatch tab -> Validate & Install agent.json (reviewer-pro) and squad.json (core-delivery-squad)
   - browser.click:

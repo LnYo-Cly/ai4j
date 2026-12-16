@@ -2,8 +2,8 @@ import { expandDotNamespaces } from "./pairs"
 
 export const { zh: localHubZh, en: localHubEn } = expandDotNamespaces({
   localHub: {
-    title: ["本机 Harness Hub 托管（场景 2 主力机）", "Local Harness Hub Launcher (Scenario 2 Primary)"],
-    subtitle: ["一键启停本机 ai4j-harness-hub，自动作为主力执行节点并生成 B/C 笔记本接入指引", "One-click start/stop for local ai4j-harness-hub with primary node registration and B/C laptop onboarding"],
+    title: ["本机独立协作中心", "Local Harness Hub"],
+    subtitle: ["可选：在本机启动一个独立 Hub 服务，供局域网或其他设备接入", "Optional: run a standalone Hub on this machine for LAN or multi-device collaboration"],
     startAction: ["一键启动本机 Hub", "Start Local Hub"],
     stopAction: ["停止本机 Hub", "Stop Local Hub"],
     starting: ["启动中…", "Starting…"],
@@ -20,7 +20,7 @@ export const { zh: localHubZh, en: localHubEn } = expandDotNamespaces({
     loadFailed: ["无法读取本机 Hub 托管状态", "Failed to load local Hub status"],
     copyUrl: ["复制地址", "Copy URL"],
     copyCommand: ["复制命令", "Copy Command"],
-    "state.UNAVAILABLE": ["未安装 JAR", "JAR Missing"],
+    "state.UNAVAILABLE": ["未安装", "Not Installed"],
     "state.STOPPED": ["已停止", "Stopped"],
     "state.STARTING": ["启动中", "Starting"],
     "state.RUNNING": ["运行中", "Running"],
@@ -41,13 +41,13 @@ export const { zh: localHubZh, en: localHubEn } = expandDotNamespaces({
     "form.autoRegisterEdge": ["启动后自动将本机注册为高优先执行节点（primary, local）", "Auto-register this machine as high-priority local edge node (primary, local)"],
     unavailableTitle: ["尚未检测到 ai4j-harness-hub.jar", "ai4j-harness-hub.jar not detected on this machine"],
     unavailableDefaultGuidance: ["请设置环境变量 AI4J_HARNESS_HUB_JAR=/path/to/ai4j-harness-hub.jar，或将 ai4j-harness-hub.jar 放置在 ai4j-cli.jar 同级目录或 ~/.ai4j/hub/ 下。", "Set AI4J_HARNESS_HUB_JAR=/path/to/ai4j-harness-hub.jar, or place ai4j-harness-hub.jar next to ai4j-cli.jar or under ~/.ai4j/hub/."],
-    peerGuideTitle: ["B / C 笔记本接入指引（局域网 / EasyTier）", "B / C Laptop Onboarding Guide (LAN / EasyTier)"],
-    peerGuideHint: ["先在上方控制面签发一次性节点凭据，然后在 B/C 笔记本运行以下命令即可接入协同：", "Issue a one-time node token in the Fleet tab, then run this command on laptop B or C to join:"],
+    peerGuideTitle: ["其它设备接入指引（局域网 / EasyTier）", "Other Device Onboarding Guide (LAN / EasyTier)"],
+    peerGuideHint: ["先在边缘节点页签发一次性节点凭据，然后在其它设备运行以下命令即可接入：", "Issue a one-time node token in the Fleet tab, then run this command on another device to join:"],
     hubUrlLabel: ["本机 Hub 地址", "Local Hub URL"],
     lanUrlLabel: ["局域网接入地址", "LAN / Peer URL"],
   },
   publicBoard: {
-    badge: ["公开只读看板（场景 4）", "Public Read-Only Board (Scenario 4)"],
+    badge: ["公开只读看板", "Public Read-Only Board"],
     defaultTitle: ["AI4J Harness 公开进度看板", "AI4J Harness Public Progress Board"],
     subtitle: ["零凭据只读视图：仅展示脱敏的 Work 与 Task 进度摘要，不含私密节点或审批数据", "Zero-credential read-only view showing sanitized Work & Task progress with no private node or ruling data"],
     signInToConsole: ["登录进入完整控制台", "Sign In to Full Console"],

@@ -17,6 +17,7 @@ export interface CenterAuthShellProps {
   discovering?: boolean; signingIn?: boolean; principal: CenterAuthPrincipal | null; departments?: CenterDepartmentInfo[]
   connectivityByCenter?: Record<string, CenterConnectivityStatus>
   webHostedMode?: boolean
+  embedded?: boolean
   bootstrapStatus?: HubBootstrapStatus | null
   onOpenBindDialog?: () => void
   onSelectProfile: (profileId: string) => void; onSaveProfile: (profile: CenterProfile) => void; onRemoveProfile?: (profileId: string) => void
@@ -46,7 +47,7 @@ export function inferCredentialsType(
 
 export function CenterAuthShell({
   profiles, activeProfile, discovery, discovering = false, signingIn = false, principal,
-  departments = [], connectivityByCenter = {}, webHostedMode = false, bootstrapStatus = null, onOpenBindDialog,
+  departments = [], connectivityByCenter = {}, webHostedMode = false, embedded = false, bootstrapStatus = null, onOpenBindDialog,
   onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
   onBrowserSso, onExchangeSsoCode,
 }: CenterAuthShellProps) {
@@ -116,9 +117,11 @@ export function CenterAuthShell({
       className={
         principal
           ? "space-y-2 rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2"
-          : webHostedMode
-            ? "mx-auto my-10 w-full max-w-[400px] space-y-5 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-7 shadow-[var(--ai4j-shadow-md)]"
-            : `${CP_CARD_CLASS} space-y-2.5 p-4`
+          : embedded
+            ? "space-y-3"
+            : webHostedMode
+              ? "mx-auto my-10 w-full max-w-[400px] space-y-5 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-7 shadow-[var(--ai4j-shadow-md)]"
+              : `${CP_CARD_CLASS} space-y-3 p-4`
       }
     >
       {showMultiBar && (
@@ -160,7 +163,7 @@ export function CenterAuthShell({
             {onLogout && <Button size="sm" variant="ghost" onClick={() => void onLogout()}><LogOut className="h-3.5 w-3.5" /><span>{t("center.auth.signOutAction")}</span></Button>}
           </div>
         </div>
-      ) : webHostedMode ? (
+      ) : embedded ? null : webHostedMode ? (
         <div className="space-y-2 text-center">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] shadow-2xs">
             <img src="/logo.svg" alt="AI4J" className="h-6 w-6" />
@@ -179,12 +182,10 @@ export function CenterAuthShell({
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ai4j-text-primary)]">
               {activeProfile.isSameOrigin ? <Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /> : <Server className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}<span>{t("center.profile.selectorLabel")}</span>
             </span>
-            <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-1)] px-2" />
-            <Badge variant="default">{activeProfile.isSameOrigin ? t("center.sameOriginBadge") : t("center.remoteCenterBadge")}</Badge>
-            {discovery && <Badge variant="outline">{discovery.multiTenant ? t("center.multiTenantBadge") : t("center.singleTenantBadge")}</Badge>}
+            <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-1)] px-2 text-xs" />
           </div>
           <div className="flex items-center gap-1.5">
             <Button size="sm" variant="ghost" onClick={() => void onDiscover()} disabled={discovering}><RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} /><span>{t("center.profile.discoverMethods")}</span></Button>
@@ -195,10 +196,10 @@ export function CenterAuthShell({
       )}
 
       {adding && (
-        <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-xl bg-[var(--ai4j-surface-0)] p-2.5 sm:grid-cols-4">
-          {draftInputs.map(([key, ph, mono]) => <Input key={key} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} placeholder={ph} className={`h-8 text-[12px] ${mono ? "font-mono" : ""}`} />)}
+        <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3 sm:grid-cols-4">
+          {draftInputs.map(([key, ph, mono]) => <Input key={key} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} placeholder={ph} className={`h-8 bg-[var(--ai4j-surface-0)] text-xs ${mono ? "font-mono" : ""}`} />)}
           <div className="flex items-center gap-1.5">
-            <Input value={draft.tenant} onChange={(e) => setDraft((d) => ({ ...d, tenant: e.target.value }))} placeholder={t("center.profile.tenantPlaceholder")} className="h-8 font-mono text-[12px]" />
+            <Input value={draft.tenant} onChange={(e) => setDraft((d) => ({ ...d, tenant: e.target.value }))} placeholder={t("center.profile.tenantPlaceholder")} className="h-8 bg-[var(--ai4j-surface-0)] font-mono text-xs" />
             <Button size="sm" variant="primary" onClick={handleSaveProfile}>{t("common.save")}</Button>
           </div>
         </div>
@@ -207,9 +208,9 @@ export function CenterAuthShell({
       {!principal && (
         <div className={webHostedMode ? "space-y-3" : "mt-3 space-y-3"}>
           {!webHostedMode && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ai4j-text-primary)]"><KeyRound className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("center.auth.signInTitle")}</span></div>
-              <span className="inline-flex items-center gap-1 text-xs text-[var(--ai4j-text-muted)]"><Shield className="h-3 w-3 text-[var(--ai4j-text-muted)]" /><span>{t("center.zeroCredentialNotice")}</span></span>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ai4j-text-primary)]">
+              <KeyRound className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
+              <span>{t("center.auth.signInTitle")}</span>
             </div>
           )}
           {discovering ? <div className="py-4 text-center text-xs text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (

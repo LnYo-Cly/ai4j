@@ -2,6 +2,7 @@ import {
   DEFAULT_CENTER_BASE_PATH, normalizeBasePath, resolveCenterBaseUrl, type BrowserLocationLike,
 } from "@/api/centerClient"
 import type { CenterAuthPrincipal, CenterProfile } from "@/api/centerTypes"
+import { isTauriRuntime } from "@/lib/tauriBridge"
 
 export const CENTER_PROFILES_STORAGE_KEY = "ai4j:center:profiles:v1"
 export const CENTER_ACTIVE_PROFILE_STORAGE_KEY = "ai4j:center:activeProfileId:v1"
@@ -49,7 +50,36 @@ export function sanitizeCenterProfileForStorage(raw: CenterProfile): CenterProfi
   }
 }
 
+function isDesktopShellLocation(loc?: BrowserLocationLike | null): boolean {
+  const effectiveLoc = loc !== undefined ? loc : typeof window !== "undefined" ? window.location : null
+  const proto = (effectiveLoc?.protocol || "").toLowerCase()
+  const host = (effectiveLoc?.hostname || "").toLowerCase()
+  const origin = (effectiveLoc?.origin || "").toLowerCase()
+  if (
+    proto === "tauri:" ||
+    proto === "file:" ||
+    proto === "asset:" ||
+    host === "tauri.localhost" ||
+    host.endsWith(".tauri.localhost") ||
+    origin.includes("tauri.localhost")
+  ) {
+    return true
+  }
+  if (loc === undefined && isTauriRuntime()) {
+    return true
+  }
+  return false
+}
+
+export function isStaleDesktopFakeProfile(profile: CenterProfile): boolean {
+  if (!profile.isSameOrigin && profile.id !== "same-origin") return false
+  const name = (profile.name || "").toLowerCase()
+  const baseUrl = (profile.baseUrl || "").toLowerCase()
+  return name.includes("tauri.localhost") || baseUrl.includes("tauri.localhost")
+}
+
 export function detectSameOriginCenterProfile(loc?: BrowserLocationLike | null): CenterProfile | null {
+  if (isDesktopShellLocation(loc)) return null
   const resolved = resolveCenterBaseUrl("", DEFAULT_CENTER_BASE_PATH, loc)
   if (!resolved.isSameOrigin || !resolved.origin) return null
   return {
@@ -71,7 +101,10 @@ export function loadCenterProfiles(
       const raw = store.getItem(CENTER_PROFILES_STORAGE_KEY)
       const parsed = raw ? JSON.parse(raw) : null
       if (Array.isArray(parsed)) {
-        profiles = parsed.filter((p): p is CenterProfile => Boolean(p && typeof p === "object")).map(sanitizeCenterProfileForStorage)
+        profiles = parsed
+          .filter((p): p is CenterProfile => Boolean(p && typeof p === "object"))
+          .map(sanitizeCenterProfileForStorage)
+          .filter((p) => !isStaleDesktopFakeProfile(p))
       }
       activeProfileId = store.getItem(CENTER_ACTIVE_PROFILE_STORAGE_KEY) || ""
     } catch {

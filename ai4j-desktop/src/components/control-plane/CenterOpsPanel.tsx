@@ -1,4 +1,4 @@
-import { ArrowLeft, Radio, RefreshCw } from "lucide-react"
+import { ArrowLeft, ChevronDown, ChevronRight, Radio, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
@@ -77,6 +77,7 @@ export function CenterOpsPanel({
   const [activeOrgSection, setActiveOrgSection] = useState<HubOrgSection | null>(null)
   const [createProjectOpen, setCreateProjectOpen] = useState(false)
   const [orgRefreshTick, setOrgRefreshTick] = useState(0)
+  const [localHubOpen, setLocalHubOpen] = useState(false)
   const bodyCacheRef = useRef(new CenterScopedBodyCache())
   const connectivityRef = useRef<Record<string, CenterConnectivityStatus>>({ ...(initialConnectivityByCenter ?? {}) })
   const boundCenterIdByProfileRef = useRef<Record<string, string>>({})
@@ -186,9 +187,10 @@ export function CenterOpsPanel({
     try { await fn() } catch (err) { handleCenterError(err) } finally { patchUi({ [flag]: false }) }
   }, [handleCenterError, patchUi])
   const discoverAuth = useCallback(() => withFlag("discovering", () => client.discoverAuthMethods().then((authDiscovery) => {
-    markConnectivity(activeProfile.id, "connected")
+    const hasMethods = Array.isArray(authDiscovery?.methods) && authDiscovery.methods.length > 0
+    markConnectivity(activeProfile.id, hasMethods ? "connected" : "disconnected", hasMethods ? undefined : "No auth methods returned")
     setState((p) => ({ ...p, authDiscovery }))
-    if (webHostedMode) void client.getBootstrapStatus().then(setBootstrapStatus).catch(() => undefined)
+    if (webHostedMode && hasMethods) void client.getBootstrapStatus().then(setBootstrapStatus).catch(() => undefined)
   })), [activeProfile.id, client, markConnectivity, webHostedMode, withFlag])
   const refreshPublicBoard = useCallback(async () => {
     patchUi({ loadingPublicBoard: true })
@@ -464,7 +466,16 @@ export function CenterOpsPanel({
               <CenterConflictBanners conflicts={state.conflicts} onRefresh={() => void discoverAuth()} onDismiss={(id) => setState((p) => dismissCenterConflict(p, id))} />
             </div>
           ) : (
-            <><LocalHubCard transport={daemonClient} onConnectLocalHub={handleConnectLocalHub} onToast={onToast} /><CenterMeshCard transport={daemonClient} onToast={onToast} /></>
+            <div className="mx-auto w-full max-w-4xl space-y-4">
+              <CenterMeshCard transport={daemonClient} onToast={onToast} />
+              <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/60 p-3">
+                <button type="button" data-testid="center-local-hub-toggle" onClick={() => setLocalHubOpen((v) => !v)} className="flex w-full items-center gap-1.5 text-left text-xs font-medium text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+                  {localHubOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  <span>{t("center.settingsSync.localHubToggle")}</span>
+                </button>
+                {localHubOpen && <div className="mt-3"><LocalHubCard transport={daemonClient} onConnectLocalHub={handleConnectLocalHub} onToast={onToast} /></div>}
+              </div>
+            </div>
           )}
         </div>
       ) : (

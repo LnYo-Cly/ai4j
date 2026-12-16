@@ -156,7 +156,7 @@ steps:
       - path: $.text
         contains: "Hub E2E Owner"
       - path: $.text
-        contains: "tenant-hub-ha-e2e"
+        contains: "Super Admin"
   - browser.read:
       testid: center-sse-badge
     retry:
@@ -164,7 +164,7 @@ steps:
       interval_ms: 250
       until:
         - path: $.text
-          contains: "SSE Live Connected"
+          contains: "Online"
 
   # Proof of replica isolation: hub-a has 0 SSE subscribers, hub-b holds the live Chromium SSE stream
   - http.request:

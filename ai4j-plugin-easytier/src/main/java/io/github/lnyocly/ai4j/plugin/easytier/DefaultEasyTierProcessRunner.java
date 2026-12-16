@@ -116,12 +116,25 @@ public final class DefaultEasyTierProcessRunner implements EasyTierProcessRunner
         if (defaultExecutableName == null || defaultExecutableName.trim().isEmpty()) {
             return null;
         }
+        List<String> candidates = candidateNames(defaultExecutableName.trim());
+        if (pathEnvOverride == null) {
+            Path managedDir = EasyTierInstaller.defaultInstallDir();
+            for (String candidate : candidates) {
+                try {
+                    Path p = managedDir.resolve(candidate);
+                    if (isExecutableFile(p)) {
+                        return p.toAbsolutePath().normalize().toString();
+                    }
+                } catch (InvalidPathException ignored) {
+                    // ignore invalid path
+                }
+            }
+        }
         String pathEnv = pathEnvOverride != null ? pathEnvOverride : System.getenv("PATH");
         if (pathEnv == null || pathEnv.trim().isEmpty()) {
             return null;
         }
         String[] dirs = pathEnv.split(File.pathSeparator);
-        List<String> candidates = candidateNames(defaultExecutableName.trim());
         for (String dir : dirs) {
             if (dir == null || dir.trim().isEmpty()) {
                 continue;

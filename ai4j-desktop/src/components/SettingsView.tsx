@@ -11,6 +11,7 @@ import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
 import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSettingsPanel"
 import { HostLifecyclePanel } from "@/components/settings/HostLifecyclePanel"
 import { NetworkProxySettingsPanel } from "@/components/settings/NetworkProxySettingsPanel"
+import { SettingsCenterSyncPanel } from "@/components/settings/SettingsCenterSyncPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
 import {
   getSettingsSectionLabel,
@@ -276,15 +277,12 @@ export function SettingsView({
               )}
             </div>
           ) : nav.section === SETTINGS_CENTER_ID ? (
-            <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-5">
-              <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} />
-              <CenterMeshCard transport={client} onToast={onToast} />
-              {(onOpenCenterControlPlane || onOpenControlPlane) && (
-                <div className={SETTINGS_DIVIDE_CARD_CLS}>
-                  <SettingsRow title={t("settings6.centerConsoleTitle")} control={<Button variant="outline" size="sm" data-testid="settings-open-center-ops" onClick={onOpenCenterControlPlane ?? onOpenControlPlane}><span>{t("settings6.openControlPlaneBtn")}</span><ChevronRight className="h-3.5 w-3.5" /></Button>} />
-                </div>
-              )}
-            </div>
+            <SettingsCenterSyncPanel
+              client={client}
+              meshCard={<CenterMeshCard transport={client} onToast={onToast} />}
+              onOpenControlPlane={onOpenCenterControlPlane ?? onOpenControlPlane}
+              onToast={onToast}
+            />
           ) : nav.section === SETTINGS_REMOTE_ID ? (
             <div className="mx-auto max-w-3xl"><RemoteAccessPanel client={client} connected={connected} onStatusChange={setRemoteStatus} onToast={onToast} /></div>
           ) : isSystemSettingsSection(nav.section) ? (
