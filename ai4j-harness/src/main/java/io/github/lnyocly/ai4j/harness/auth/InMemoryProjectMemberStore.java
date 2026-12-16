@@ -339,7 +339,7 @@ public final class InMemoryProjectMemberStore implements ProjectMemberStore {
                 return owner == null || owner.getStatus() != ProjectMemberStatus.ACTIVE;
             }
             boolean hasProjectAcl = !listMembers(normTenant, normProject).isEmpty()
-                    || bindingSpecsByKey.containsKey(specKey(normTenant, normProject));
+                    || findBindingSpec(normTenant, normProject) != null;
             if (hasProjectAcl || !listDeviceBindingsForNode(normTenant, normNode).isEmpty()) {
                 return true;
             }
