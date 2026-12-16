@@ -70,19 +70,30 @@ ai4j doctor
 
 `ai4j-harness-hub` 是面向多机与千人团队/Agent 协同的独立纯中心控制面（内置 Web 控制台、跨项目权限治理、无状态多副本高可用与毫秒级热路径，支持临时 `root` 移交、OIDC PKCE / Beyond 零信任网关 SSO 与外置认证插件）：
 
-### Docker 快速体验（公开双架构镜像 `linux/amd64`, `linux/arm64`）
+### 场景 1：干净环境（零依赖试用 / 全套一键拉起）
 
 ```bash
+# 1A. 极速试用（单条命令，内置单文件 H2 + 本地存储，公开双架构镜像 linux/amd64, linux/arm64）
 docker run -d --name ai4j-hub -p 8080:8080 \
+  -v ai4j_hub_data:/var/lib/ai4j/harness-hub \
   ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0
+
+# 1B. 干净服务器一键拉起全套生产栈（内置 PostgreSQL 17 FORCE RLS + Redis 7 + MinIO）
+cd deploy/harness-hub && cp .env.example .env
+docker compose up -d                 # 单副本
+docker compose --profile ha up -d    # 双副本无状态高可用
 ```
 
-### 生产 / 高可用一键部署（PostgreSQL 17 `FORCE RLS` + Redis 7 + MinIO）
+### 场景 2：复用已有中间件（已有 PG/RDS、自研兼容 Redis、RustFS / S3 / OSS）
+
+使用模块化编排 `docker-compose.external.yml`（默认仅启动 Hub，支持通过 `--profile` 按需补齐缺失中间件：`with-pg` / `with-redis` / `with-rustfs` / `with-minio` / `ha`）：
 
 ```bash
-cd deploy/harness-hub
-cp .env.example .env   # 填写数据库 / Redis / MinIO 密码与企业 SSO 配置
-docker compose up -d   # 单实例；加 --profile ha 启动双副本无状态高可用
+cd deploy/harness-hub && cp .env.example .env
+# 在 .env 填写已有 PG / 兼容 Redis / RustFS（标准 S3 SigV4）或 local 本地盘配置
+docker compose -f docker-compose.external.yml up -d
+# 例：复用公司已有 PostgreSQL，仅额外补起 Redis + RustFS
+docker compose -f docker-compose.external.yml --profile with-redis --profile with-rustfs up -d
 ```
 
 ### 无 Docker（可执行 Fat JAR）

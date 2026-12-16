@@ -78,23 +78,62 @@ java -jar ai4j-harness-hub-0.1.0.jar migrate \
 
 Add `--dry-run` to validate counts and rollback without committing changes. Re-running `migrate` is idempotent (`ON CONFLICT ... DO UPDATE`).
 
-## 4. Enterprise Team / Public Deployment (Docker Compose & `--profile ha`)
+## 4. Enterprise Team / Public Deployment (Clean Host vs. Existing Middleware)
 
-Provide all credentials via environment variables (never hardcode secrets in compose files). Compose defaults to pulling `ghcr.io/lnyo-cly/ai4j-harness-hub:latest` (override via `AI4J_HARNESS_HUB_IMAGE` or build locally with `--build`):
+Choose the Compose file that matches your server environment (start from `deploy/harness-hub/.env.example`; never hardcode secrets in compose files):
+
+### 4.1 Clean Host (No Middleware Pre-Installed — Bundled PG 17 + Redis 7 + MinIO)
 
 ```bash
-export POSTGRES_PASSWORD="<strong-postgres-password>"
-export REDIS_PASSWORD="<strong-redis-password>"
-export MINIO_ROOT_PASSWORD="<strong-minio-password>"
+cd deploy/harness-hub
+cp .env.example .env   # Fill POSTGRES_PASSWORD, REDIS_PASSWORD, MINIO_ROOT_PASSWORD
 
 # Single replica (port 8080)
-docker compose -f deploy/harness-hub/docker-compose.yml up -d
+docker compose up -d
 
 # Multi-replica stateless HA (ai4j-harness-hub:8080 + harness-hub-2:8081)
-docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d
+docker compose --profile ha up -d
 ```
 
 Append `--build` when building from local source (`deploy/harness-hub/Dockerfile`).
+
+### 4.2 Reuse Existing / Heterogeneous Middleware (`docker-compose.external.yml`)
+
+When your environment already provides some or all middleware — e.g. corporate PostgreSQL/RDS, custom RESP-compatible Redis (Valkey / Dragonfly / Tair / internal proxy), or **RustFS** / Ceph RGW / AWS S3 / Aliyun OSS / Tencent COS — use `docker-compose.external.yml`. By default it launches **only** `ai4j-harness-hub` (with `host.docker.internal` enabled for Linux hosts) and lets you pull in only missing pieces via profiles:
+
+| Profile | Bundled Service Added |
+| :--- | :--- |
+| *(none)* | Hub only — connects to external PG/RDS, external/custom Redis (or `AI4J_HARNESS_REDIS_ENABLED=false`), and external S3/RustFS or `local` disk blobs |
+| `--profile with-pg` | PostgreSQL 17 Alpine |
+| `--profile with-redis` | Redis 7 Alpine |
+| `--profile with-rustfs` | **RustFS** (`rustfs/rustfs:latest`, S3 API `:9000` + Console `:9001`) |
+| `--profile with-minio` | MinIO (`minio/minio:latest`, S3 API `:9000` + Console `:9001`) |
+| `--profile ha` | 2nd stateless Hub replica (`:8081`) |
+
+Common combinations:
+
+```bash
+cd deploy/harness-hub
+cp .env.example .env
+
+# Example A: Reuse existing PostgreSQL + existing/custom Redis + external RustFS/S3 (Hub only)
+# Set AI4J_HARNESS_DB_URL/USER/PASSWORD, AI4J_HARNESS_REDIS_ENABLED=true + HOST/PORT/PASSWORD,
+# AI4J_HARNESS_BLOB_TYPE=s3 + ENDPOINT=http://rustfs.internal:9000 + ACCESS_KEY/SECRET_KEY
+docker compose -f docker-compose.external.yml up -d
+
+# Example B: Reuse existing PostgreSQL, add bundled Redis + RustFS
+# Set AI4J_HARNESS_DB_URL=jdbc:postgresql://host.docker.internal:5432/ai4j_harness,
+# AI4J_HARNESS_REDIS_ENABLED=true, AI4J_HARNESS_BLOB_TYPE=s3, AI4J_HARNESS_BLOB_ENDPOINT=http://rustfs:9000
+docker compose -f docker-compose.external.yml --profile with-redis --profile with-rustfs up -d
+
+# Example C: Reuse existing PostgreSQL only (single replica, no Redis, local disk blobs)
+# Set AI4J_HARNESS_DB_URL=..., AI4J_HARNESS_REDIS_ENABLED=false, AI4J_HARNESS_BLOB_TYPE=local
+docker compose -f docker-compose.external.yml up -d
+```
+
+> **S3 / RustFS & Custom Redis Compatibility**:
+> - **Blob storage (`AI4J_HARNESS_BLOB_TYPE=s3`)** uses zero-dependency standard **AWS SigV4** (`HEAD`/`PUT`/`GET`/`DELETE`), so **RustFS**, MinIO, Ceph RGW, Garage, AWS S3, Aliyun OSS, and Tencent COS all work out of the box. Use `AI4J_HARNESS_BLOB_TYPE=local` to store artifacts on the Hub volume with zero external object storage.
+> - **Redis (`AI4J_HARNESS_REDIS_ENABLED=true`)** uses standard RESP `PUBLISH`/`PSUBSCRIBE`, compatible with Redis 7+, Valkey, Dragonfly, Tair, and RESP-compatible corporate Redis proxies. For single-replica deployments (or when a custom cache does not expose Pub/Sub), set `AI4J_HARNESS_REDIS_ENABLED=false` to run cleanly in `LOCAL_ONLY` mode; embedded Spring Boot hosts can also replace `RedisClientAdapter`, `HarnessSseFanoutBridge`, or `HarnessBlobStore` via `@Bean` overrides.
 
 ### PostgreSQL Non-Superuser `FORCE RLS` Recommendation
 

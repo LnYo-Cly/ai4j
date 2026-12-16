@@ -70,19 +70,30 @@ See the [Install and Release Guide](https://lnyo-cly.github.io/ai4j/en/docs/prod
 
 `ai4j-harness-hub` is the standalone pure-center control plane for multi-machine and team-scale human + agent collaboration (built-in Web Console, project-level ACLs, stateless multi-replica HA, Day-0 temporary `root` handover, OIDC PKCE / Beyond Zero-Trust SSO, and external auth plugin loading):
 
-### Quickstart with Docker (Public Multi-Arch `linux/amd64`, `linux/arm64`)
+### Scenario 1: Clean Host (Zero-Dependency Trial or All-in-One Stack)
 
 ```bash
+# 1A. Instant trial (single container, embedded H2 + local blobs; public linux/amd64 & linux/arm64)
 docker run -d --name ai4j-hub -p 8080:8080 \
+  -v ai4j_hub_data:/var/lib/ai4j/harness-hub \
   ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0
+
+# 1B. All-in-one production stack (bundled PostgreSQL 17 FORCE RLS + Redis 7 + MinIO)
+cd deploy/harness-hub && cp .env.example .env
+docker compose up -d                 # Single replica
+docker compose --profile ha up -d    # Dual-replica stateless HA
 ```
 
-### Production / Stateless HA with Docker Compose (PostgreSQL 17 `FORCE RLS` + Redis 7 + MinIO)
+### Scenario 2: Reuse Existing Middleware (External PG/RDS, Custom Redis, RustFS / S3 / OSS)
+
+Use the modular `docker-compose.external.yml` (starts only the Hub by default; pull in only missing middleware via `--profile`: `with-pg`, `with-redis`, `with-rustfs`, `with-minio`, `ha`):
 
 ```bash
-cd deploy/harness-hub
-cp .env.example .env   # Configure database, Redis, MinIO, and enterprise SSO settings
-docker compose up -d   # Single replica; add --profile ha for dual-replica stateless HA
+cd deploy/harness-hub && cp .env.example .env
+# Configure external PG, RESP-compatible Redis, RustFS / S3 (AWS SigV4), or local blobs in .env
+docker compose -f docker-compose.external.yml up -d
+# Example: reuse existing PostgreSQL, add only bundled Redis + RustFS
+docker compose -f docker-compose.external.yml --profile with-redis --profile with-rustfs up -d
 ```
 
 ### Without Docker (Executable Fat JAR)

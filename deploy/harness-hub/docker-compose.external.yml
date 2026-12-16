@@ -1,0 +1,177 @@
+# Modular AI4J Harness Hub Docker Compose for Existing / Heterogeneous Middleware
+#
+# By default, starts ONLY ai4j-harness-hub so you can connect to your existing PostgreSQL/RDS,
+# existing/custom RESP-compatible Redis, RustFS / MinIO / S3 / OSS, or local disk blobs.
+# Enable only the missing middleware via Compose profiles:
+#   --profile with-pg       Add bundled PostgreSQL 17
+#   --profile with-redis    Add bundled Redis 7
+#   --profile with-rustfs   Add bundled RustFS (S3-compatible object storage)
+#   --profile with-minio    Add bundled MinIO (S3-compatible object storage)
+#   --profile ha            Add a 2nd stateless Hub replica (port 8081)
+#
+# Examples:
+#   # Reuse existing PG + Redis + RustFS/S3 (Hub only):
+#   docker compose -f docker-compose.external.yml up -d
+#
+#   # Reuse existing PG, add bundled Redis + RustFS:
+#   docker compose -f docker-compose.external.yml --profile with-redis --profile with-rustfs up -d
+#
+#   # Reuse existing PG + custom Redis, add 2nd Hub replica (stateless HA):
+#   docker compose -f docker-compose.external.yml --profile ha up -d
+
+x-hub-env: &hub-env
+  SPRING_THREADS_VIRTUAL_ENABLED: "true"
+  AI4J_HARNESS_MODE: "center"
+  AI4J_HARNESS_MULTI_TENANT: "${AI4J_HARNESS_MULTI_TENANT:-true}"
+  AI4J_HARNESS_AUTO_INITIALIZE_SCHEMA: "${AI4J_HARNESS_AUTO_INITIALIZE_SCHEMA:-true}"
+  # Database: leave AI4J_HARNESS_DB_URL empty for embedded H2, or point to external PG / bundled postgres
+  AI4J_HARNESS_DB_URL: "${AI4J_HARNESS_DB_URL:-}"
+  AI4J_HARNESS_DB_USERNAME: "${AI4J_HARNESS_DB_USERNAME:-${POSTGRES_USER:-ai4j_hub}}"
+  AI4J_HARNESS_DB_PASSWORD: "${AI4J_HARNESS_DB_PASSWORD:-${POSTGRES_PASSWORD:-}}"
+  # Redis / RESP-compatible fanout (set AI4J_HARNESS_REDIS_ENABLED=false for single-replica without Redis)
+  AI4J_HARNESS_REDIS_ENABLED: "${AI4J_HARNESS_REDIS_ENABLED:-false}"
+  AI4J_HARNESS_REDIS_HOST: "${AI4J_HARNESS_REDIS_HOST:-redis}"
+  AI4J_HARNESS_REDIS_PORT: "${AI4J_HARNESS_REDIS_PORT:-6379}"
+  AI4J_HARNESS_REDIS_PASSWORD: "${AI4J_HARNESS_REDIS_PASSWORD:-${REDIS_PASSWORD:-}}"
+  AI4J_HARNESS_REDIS_DATABASE: "${AI4J_HARNESS_REDIS_DATABASE:-0}"
+  AI4J_HARNESS_REDIS_SSL: "${AI4J_HARNESS_REDIS_SSL:-false}"
+  AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED: "${AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED:-true}"
+  AI4J_HARNESS_REDIS_SSE_KEY_PREFIX: "${AI4J_HARNESS_REDIS_SSE_KEY_PREFIX:-ai4j:harness:sse:}"
+  # Blob storage: "local" (default) or "s3" (RustFS, MinIO, Ceph RGW, Garage, AWS S3, Aliyun OSS, Tencent COS)
+  AI4J_HARNESS_BLOB_TYPE: "${AI4J_HARNESS_BLOB_TYPE:-local}"
+  AI4J_HARNESS_BLOB_ENDPOINT: "${AI4J_HARNESS_BLOB_ENDPOINT:-}"
+  AI4J_HARNESS_BLOB_BUCKET: "${AI4J_HARNESS_BLOB_BUCKET:-ai4j-harness-blobs}"
+  AI4J_HARNESS_BLOB_REGION: "${AI4J_HARNESS_BLOB_REGION:-us-east-1}"
+  AI4J_HARNESS_BLOB_ACCESS_KEY: "${AI4J_HARNESS_BLOB_ACCESS_KEY:-}"
+  AI4J_HARNESS_BLOB_SECRET_KEY: "${AI4J_HARNESS_BLOB_SECRET_KEY:-}"
+  AI4J_HARNESS_BLOB_PATH_STYLE: "${AI4J_HARNESS_BLOB_PATH_STYLE:-true}"
+  # Auth & SSO
+  AI4J_HARNESS_HUB_LOCAL_AUTH_ENABLED: "${AI4J_HARNESS_HUB_LOCAL_AUTH_ENABLED:-false}"
+  AI4J_HARNESS_BOOTSTRAP_ROOT_ENABLED: "${AI4J_HARNESS_BOOTSTRAP_ROOT_ENABLED:-true}"
+  AI4J_HARNESS_ROOT_PASSWORD: "${AI4J_HARNESS_ROOT_PASSWORD:-}"
+  AI4J_HARNESS_BOOTSTRAP_ADMINS: "${AI4J_HARNESS_BOOTSTRAP_ADMINS:-}"
+  AI4J_HARNESS_OIDC_ENABLED: "${AI4J_HARNESS_OIDC_ENABLED:-false}"
+  AI4J_HARNESS_OIDC_ISSUER: "${AI4J_HARNESS_OIDC_ISSUER:-}"
+  AI4J_HARNESS_OIDC_CLIENT_ID: "${AI4J_HARNESS_OIDC_CLIENT_ID:-}"
+  AI4J_HARNESS_OIDC_CLIENT_SECRET: "${AI4J_HARNESS_OIDC_CLIENT_SECRET:-}"
+  AI4J_HARNESS_OIDC_ADMIN_GROUPS: "${AI4J_HARNESS_OIDC_ADMIN_GROUPS:-}"
+  AI4J_HARNESS_PROXY_AUTH_ENABLED: "${AI4J_HARNESS_PROXY_AUTH_ENABLED:-false}"
+  AI4J_HARNESS_PROXY_SHARED_SECRET: "${AI4J_HARNESS_PROXY_SHARED_SECRET:-}"
+  AI4J_HARNESS_PROXY_ADMIN_GROUPS: "${AI4J_HARNESS_PROXY_ADMIN_GROUPS:-}"
+  AI4J_HARNESS_HUB_UI_ENABLED: "${AI4J_HARNESS_HUB_UI_ENABLED:-true}"
+  AI4J_HARNESS_PUBLIC_BOARD_ENABLED: "${AI4J_HARNESS_PUBLIC_BOARD_ENABLED:-false}"
+  AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID: "${AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID:-default}"
+  AI4J_HARNESS_PUBLIC_BOARD_TITLE: "${AI4J_HARNESS_PUBLIC_BOARD_TITLE:-AI4J Harness Public Board}"
+
+services:
+  ai4j-harness-hub:
+    image: ${AI4J_HARNESS_HUB_IMAGE:-ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0}
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${AI4J_HARNESS_HUB_PORT:-8080}:8080"
+    environment:
+      <<: *hub-env
+    volumes:
+      - hub_data:/var/lib/ai4j/harness-hub
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health/readiness | grep -q '\"UP\"' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 4
+
+  harness-hub-2:
+    profiles: ["ha"]
+    image: ${AI4J_HARNESS_HUB_IMAGE:-ghcr.io/lnyo-cly/ai4j-harness-hub:0.1.0}
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${AI4J_HARNESS_HUB_2_PORT:-8081}:8080"
+    environment:
+      <<: *hub-env
+    volumes:
+      - hub_data_2:/var/lib/ai4j/harness-hub
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health/readiness | grep -q '\"UP\"' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 4
+
+  postgres:
+    profiles: ["with-pg"]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai4j_harness}
+      POSTGRES_USER: ${POSTGRES_USER:-ai4j_hub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ai4j_hub} -d ${POSTGRES_DB:-ai4j_harness}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    profiles: ["with-redis"]
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: ["sh", "-c", "test -n \"$$REDIS_PASSWORD\" || { echo 'Set REDIS_PASSWORD in .env when using --profile with-redis' >&2; exit 1; }; exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rustfs:
+    profiles: ["with-rustfs"]
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    ports:
+      - "${RUSTFS_API_PORT:-9000}:9000"
+      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
+    environment:
+      RUSTFS_VOLUMES: "/data"
+      RUSTFS_ADDRESS: "0.0.0.0:9000"
+      RUSTFS_CONSOLE_ADDRESS: "0.0.0.0:9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: "${RUSTFS_ACCESS_KEY:-ai4j_rustfs}"
+      RUSTFS_SECRET_KEY: "${RUSTFS_SECRET_KEY:-}"
+    volumes:
+      - rustfs_data:/data
+
+  minio:
+    profiles: ["with-minio"]
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-ai4j_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  hub_data:
+  hub_data_2:
+  pg_data:
+  redis_data:
+  rustfs_data:
+  minio_data:
