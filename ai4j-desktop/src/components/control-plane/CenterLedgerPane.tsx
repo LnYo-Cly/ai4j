@@ -245,8 +245,22 @@ export function CenterLedgerPane({
             {selectedTaskExecs.length > 0 && (
               <div className="mt-3 space-y-1.5">
                 {selectedTaskExecs.slice(0, 4).map((ex) => (
-                  <div key={ex.executionId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 font-mono text-[12px] dark:bg-zinc-950/60">
-                    <span>{ex.executionId} [{ex.status}]</span><span className="text-zinc-500">{t("center.ledger.leaseInfo", { leaseId: ex.leaseId || "none", epoch: ex.fencingToken ?? 0 })}</span>
+                  <div key={ex.executionId} className="rounded-lg bg-zinc-50 px-2.5 py-1.5 text-xs dark:bg-zinc-950/60">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-medium text-zinc-800 dark:text-zinc-100">{ex.executionId}</span>
+                      <div className="flex items-center gap-1.5">
+                        {ex.agentId && <Badge variant="outline">{ex.agentId}</Badge>}
+                        <Badge variant={statusMeta(ex.status).variant}>{ex.status}</Badge>
+                      </div>
+                    </div>
+                    <details className="mt-1 text-[11px] text-zinc-500">
+                      <summary className="cursor-pointer select-none hover:text-zinc-700 dark:hover:text-zinc-300">
+                        {t("center.ledger.technicalDetails")}
+                      </summary>
+                      <div className="mt-1 font-mono opacity-85">
+                        {t("center.ledger.leaseInfo", { leaseId: ex.leaseId || "none", epoch: ex.fencingToken ?? 0 })}
+                      </div>
+                    </details>
                   </div>
                 ))}
               </div>

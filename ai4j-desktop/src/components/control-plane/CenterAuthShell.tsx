@@ -2,7 +2,7 @@ import { Building2, ExternalLink, Globe, KeyRound, LogOut, Plus, RefreshCw, Serv
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH } from "@/api/centerClient"
-import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterAuthPrincipal, CenterDepartmentInfo, CenterLoginPayload, CenterProfile } from "@/api/centerTypes"
+import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterAuthPrincipal, CenterDepartmentInfo, CenterLoginPayload, CenterProfile, HubBootstrapStatus } from "@/api/centerTypes"
 import { AlertBanner, SelectBox } from "@/components/control-plane/centerPrimitives"
 import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
 import { MultiCenterProfileBar } from "@/components/control-plane/members/MultiCenterProfileBar"
@@ -16,6 +16,8 @@ export interface CenterAuthShellProps {
   profiles: CenterProfile[]; activeProfile: CenterProfile; discovery: AuthMethodsDiscoveryResponse | null
   discovering?: boolean; signingIn?: boolean; principal: CenterAuthPrincipal | null; departments?: CenterDepartmentInfo[]
   connectivityByCenter?: Record<string, CenterConnectivityStatus>
+  webHostedMode?: boolean
+  bootstrapStatus?: HubBootstrapStatus | null
   onOpenBindDialog?: () => void
   onSelectProfile: (profileId: string) => void; onSaveProfile: (profile: CenterProfile) => void; onRemoveProfile?: (profileId: string) => void
   onDiscover: () => Promise<void> | void; onLogin: (payload: CenterLoginPayload) => Promise<void> | void; onLogout?: () => Promise<void> | void
@@ -44,7 +46,7 @@ export function inferCredentialsType(
 
 export function CenterAuthShell({
   profiles, activeProfile, discovery, discovering = false, signingIn = false, principal,
-  departments = [], connectivityByCenter = {}, onOpenBindDialog,
+  departments = [], connectivityByCenter = {}, webHostedMode = false, bootstrapStatus = null, onOpenBindDialog,
   onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
   onBrowserSso, onExchangeSsoCode,
 }: CenterAuthShellProps) {
@@ -99,10 +101,21 @@ export function CenterAuthShell({
     ["basePath", DEFAULT_CENTER_BASE_PATH, true],
   ] as const
 
-  const showMultiBar = profiles.length > 1 || Boolean(onOpenBindDialog) || Object.keys(connectivityByCenter).length > 0
+  const showMultiBar = !webHostedMode && (profiles.length > 1 || Boolean(onOpenBindDialog) || Object.keys(connectivityByCenter).length > 0)
+  const webConn = connectivityByCenter[activeProfile.id] ?? "unknown"
+  const webConnDot = webConn === "connected" ? "bg-[var(--radix-green-9)]" : webConn === "disconnected" ? "bg-[var(--radix-red-9)]" : "bg-[var(--radix-gray-8)]"
 
   return (
-    <div data-testid="center-auth-shell" className={principal ? "space-y-2 rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2" : `${CP_CARD_CLASS} space-y-2.5 p-4`}>
+    <div
+      data-testid="center-auth-shell"
+      className={
+        principal
+          ? "space-y-2 rounded-xl bg-[var(--ai4j-surface-1)]/85 px-3.5 py-2"
+          : webHostedMode
+            ? `${CP_CARD_CLASS} mx-auto my-8 w-full max-w-md space-y-4 p-6 shadow-[var(--ai4j-shadow-md)]`
+            : `${CP_CARD_CLASS} space-y-2.5 p-4`
+      }
+    >
       {showMultiBar && (
         <MultiCenterProfileBar
           profiles={profiles}
@@ -115,25 +128,46 @@ export function CenterAuthShell({
       {principal ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ai4j-text-muted)]">
               {activeProfile.isSameOrigin ? <Globe className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /> : <Server className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />}
             </span>
-            {!showMultiBar && (
+            {!webHostedMode && !showMultiBar && (
               <SelectBox ariaLabel={t("center.profile.selectorLabel")} value={activeProfile.id} onChange={onSelectProfile} options={profiles.map((p) => ({ value: p.id, label: p.name }))} className="h-7 bg-[var(--ai4j-surface-elevated)] px-2" />
             )}
-            <div data-testid="center-auth-principal" className="flex flex-wrap items-center gap-1.5 text-[12px]">
+            <div data-testid="center-auth-principal" className="flex flex-wrap items-center gap-1.5 text-xs">
               <UserCheck className="h-3.5 w-3.5 text-[var(--radix-green-11)]" />
               <span className="font-medium text-[var(--ai4j-text-primary)]">{principal.displayName || principal.principalId}</span>
-              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{principal.tenantId}</span>
-              {departments.length > 0 && <span className="hidden items-center gap-1 text-[12px] text-[var(--ai4j-text-dim)] md:inline-flex"><Building2 className="h-3 w-3" /><span>{departments.map((d) => d.name).join(" / ")}</span></span>}
+              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-muted)]">{principal.tenantId}</span>
+              {webHostedMode && (
+                <span data-testid={`multi-center-pill-${activeProfile.id}`} data-connectivity={webConn} className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[11px] text-[var(--ai4j-text-muted)]">
+                  <span className={`h-1.5 w-1.5 rounded-full ${webConnDot}`} />
+                  <span>{activeProfile.name}</span>
+                </span>
+              )}
+              {webHostedMode && principal.roles?.includes("TENANT_ADMIN") && <Badge variant="blue">ADMIN</Badge>}
+              {departments.length > 0 && <span className="hidden items-center gap-1 text-xs text-[var(--ai4j-text-dim)] md:inline-flex"><Building2 className="h-3 w-3" /><span>{departments.map((d) => d.name).join(" / ")}</span></span>}
             </div>
           </div>
           <div className="flex items-center gap-1">
             <Button size="icon-sm" variant="ghost" title={t("center.profile.discoverMethods")} aria-label={t("center.profile.discoverMethods")} onClick={() => void onDiscover()} disabled={discovering}><RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} /></Button>
-            <Button size="sm" variant="ghost" onClick={() => setAdding((v) => !v)}><Plus className="h-3.5 w-3.5" /><span>{t("center.profile.addProfile")}</span></Button>
-            {onRemoveProfile && profiles.length > 1 && !activeProfile.isSameOrigin && <Button size="icon-sm" variant="destructive" aria-label={t("center.profile.removeProfile")} onClick={() => onRemoveProfile(activeProfile.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
+            {!webHostedMode && <Button size="sm" variant="ghost" onClick={() => setAdding((v) => !v)}><Plus className="h-3.5 w-3.5" /><span>{t("center.profile.addProfile")}</span></Button>}
+            {!webHostedMode && onRemoveProfile && profiles.length > 1 && !activeProfile.isSameOrigin && <Button size="icon-sm" variant="destructive" aria-label={t("center.profile.removeProfile")} onClick={() => onRemoveProfile(activeProfile.id)}><Trash2 className="h-3.5 w-3.5" /></Button>}
             {onLogout && <Button size="sm" variant="ghost" onClick={() => void onLogout()}><LogOut className="h-3.5 w-3.5" /><span>{t("center.auth.signOutAction")}</span></Button>}
           </div>
+        </div>
+      ) : webHostedMode ? (
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-[var(--ai4j-accent)]" />
+            <span className="text-sm font-semibold text-[var(--ai4j-text-primary)]">{t("center.auth.signInTitle")}</span>
+            <span data-testid={`multi-center-pill-${activeProfile.id}`} data-connectivity={webConn} className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[11px] text-[var(--ai4j-text-muted)]">
+              <span className={`h-1.5 w-1.5 rounded-full ${webConnDot}`} />
+              <span>{discovery?.multiTenant ? t("center.multiTenantBadge") : t("center.singleTenantBadge")}</span>
+            </span>
+          </div>
+          <Button size="icon-sm" variant="ghost" title={t("center.profile.discoverMethods")} aria-label={t("center.profile.discoverMethods")} onClick={() => void onDiscover()} disabled={discovering}>
+            <RefreshCw className={`h-3.5 w-3.5 ${discovering ? "animate-spin" : ""}`} />
+          </Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-3">
@@ -164,11 +198,18 @@ export function CenterAuthShell({
       )}
 
       {!principal && (
-        <div className="mt-3 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]"><KeyRound className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("center.auth.signInTitle")}</span></div>
-            <span className="inline-flex items-center gap-1 text-[12px] text-[var(--ai4j-text-muted)]"><Shield className="h-3 w-3 text-[var(--ai4j-text-muted)]" /><span>{t("center.zeroCredentialNotice")}</span></span>
-          </div>
+        <div className={webHostedMode ? "space-y-3" : "mt-3 space-y-3"}>
+          {!webHostedMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ai4j-text-primary)]"><KeyRound className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("center.auth.signInTitle")}</span></div>
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--ai4j-text-muted)]"><Shield className="h-3 w-3 text-[var(--ai4j-text-muted)]" /><span>{t("center.zeroCredentialNotice")}</span></span>
+            </div>
+          )}
+          {webHostedMode && bootstrapStatus?.rootActive && (
+            <AlertBanner tone="amber" className="text-xs">
+              {t("center.hubConsole.rootActiveBadge")}
+            </AlertBanner>
+          )}
           {discovering ? <div className="text-[12px] text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
             <div className="space-y-3">
               <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("center.auth.providerLabel")}>
@@ -248,7 +289,7 @@ export function CenterAuthShell({
                     </div>
                   )}
                   {activeFields.length > 0 && (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className={webHostedMode ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-1 gap-2 sm:grid-cols-3"}>
                       {activeFields.map((field) => {
                         const label = KNOWN_FIELDS.has(field.trim()) ? t(`center.auth.fields.${field.trim()}`) : field
                         return (
