@@ -67,8 +67,25 @@ export function normalizeMeshStatus(raw: Partial<EasyTierMeshStatus> | null | un
   }
 }
 
+export interface EasyTierMeshInstallPayload {
+  downloadUrl?: string
+  mirrorPrefix?: string
+}
+
 export const fetchMeshStatus = (transport: MeshHttpTransport): Promise<EasyTierMeshStatus> =>
   transport.request<EasyTierMeshStatus>("GET", "/mesh/status").then(normalizeMeshStatus)
 
 export const toggleMesh = (transport: MeshHttpTransport, payload: EasyTierMeshTogglePayload): Promise<EasyTierMeshStatus> =>
   transport.request<EasyTierMeshStatus>("POST", "/mesh/toggle", payload).then(normalizeMeshStatus)
+
+export const installMesh = (
+  transport: MeshHttpTransport,
+  payload: EasyTierMeshInstallPayload = {},
+): Promise<EasyTierMeshStatus & { installedVersion?: string; installDir?: string }> =>
+  transport
+    .request<EasyTierMeshStatus & { installedVersion?: string; installDir?: string }>("POST", "/mesh/install", payload)
+    .then((raw) => ({
+      ...normalizeMeshStatus(raw),
+      installedVersion: raw?.installedVersion,
+      installDir: raw?.installDir,
+    }))

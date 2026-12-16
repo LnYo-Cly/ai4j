@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.peer.A2aPayloadIntegrityGuard;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierConfig;
+import io.github.lnyocly.ai4j.plugin.easytier.EasyTierInstaller;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierMeshService;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierPeerInfo;
 import io.github.lnyocly.ai4j.plugin.easytier.EasyTierStatus;
@@ -27,6 +28,7 @@ final class HarnessMeshRoutes implements Closeable {
 
     static final String PATH_STATUS = "/mesh/status";
     static final String PATH_TOGGLE = "/mesh/toggle";
+    static final String PATH_INSTALL = "/mesh/install";
     static final String PATH_PEERS = "/mesh/peers";
     static final String PATH_A2A_ROUTE_POLICY = "/mesh/a2a/route-policy";
     static final String ERROR_DIRECT_A2A_EXPOSURE_FORBIDDEN = "DIRECT_A2A_EXPOSURE_FORBIDDEN";
@@ -109,6 +111,12 @@ final class HarnessMeshRoutes implements Closeable {
                 return error(405, "Method Not Allowed", "Method " + normalizedMethod + " not allowed for " + path);
             }
             return handleToggle(body);
+        }
+        if (PATH_INSTALL.equals(path)) {
+            if (!"POST".equals(normalizedMethod)) {
+                return error(405, "Method Not Allowed", "Method " + normalizedMethod + " not allowed for " + path);
+            }
+            return handleInstall(body);
         }
         if (PATH_A2A_ROUTE_POLICY.equals(path)) {
             if (!"GET".equals(normalizedMethod) && !"POST".equals(normalizedMethod)) {
@@ -196,6 +204,26 @@ final class HarnessMeshRoutes implements Closeable {
 
         EasyTierStatus started = meshService.start(nextConfig);
         return new Response(200, "OK", buildStatusResponse(started));
+    }
+
+    private Response handleInstall(ObjectNode body) {
+        String downloadUrl = body == null ? null : CliJson.getString(body, "downloadUrl");
+        String mirrorPrefix = body == null ? null : CliJson.getString(body, "mirrorPrefix");
+        if ((downloadUrl == null || downloadUrl.trim().isEmpty()) && System.getenv("AI4J_EASYTIER_DOWNLOAD_URL") != null) {
+            downloadUrl = System.getenv("AI4J_EASYTIER_DOWNLOAD_URL");
+        }
+        try {
+            EasyTierInstaller.InstallResult installed = EasyTierInstaller.installLatest(
+                    EasyTierInstaller.defaultInstallDir(), downloadUrl, mirrorPrefix);
+            EasyTierStatus status = meshService.status();
+            Map<String, Object> payload = buildStatusResponse(status);
+            payload.put("installedVersion", installed.getVersion());
+            payload.put("installDir", installed.getInstallDir().toString());
+            return new Response(200, "OK", payload);
+        } catch (Exception ex) {
+            String msg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            return error(502, "Bad Gateway", "Failed to install EasyTier: " + msg);
+        }
     }
 
     private Map<String, Object> buildStatusResponse(EasyTierStatus status) {

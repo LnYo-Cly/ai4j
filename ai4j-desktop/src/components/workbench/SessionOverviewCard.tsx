@@ -128,7 +128,7 @@ export function SessionOverviewCard(p: SessionOverviewCardProps) {
   const surfaceCls = surfaceMode === "mobile"
     ? "max-h-[82dvh] w-full max-w-none bg-transparent"
     : surfaceMode === "overlay"
-      ? "max-h-full w-[272px] max-w-[calc(100vw-24px)] rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md dark:ring-1 dark:ring-white/[0.08]"
+      ? "max-h-full w-[272px] max-w-[calc(100vw-24px)] rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-[var(--ai4j-shadow-md)] dark:ring-1 dark:ring-white/[0.08]"
       : "max-h-full w-[264px] rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-[var(--ai4j-shadow-sm)]"
 
   return (

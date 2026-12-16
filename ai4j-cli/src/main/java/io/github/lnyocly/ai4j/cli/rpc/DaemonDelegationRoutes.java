@@ -394,6 +394,7 @@ final class DaemonDelegationRoutes {
             rawAction = "network.proxy.update";
         } else if (mutating && path.startsWith("/mesh/")) {
             if ("/mesh/toggle".equals(path)) rawAction = "mesh.toggle";
+            else if ("/mesh/install".equals(path)) rawAction = "mesh.install";
             else if ("/mesh/a2a/route-policy".equals(path)) rawAction = "mesh.a2a.route_policy";
             else rawAction = "mesh.mutate";
         } else if (mutating && path.startsWith("/hub/")) {

@@ -75,8 +75,8 @@ export function LocalHubCard({ transport, initialStatus = null, onConnectLocalHu
 
   return (
     <ServiceCardShell
-      prefix="local-hub" icon={<Server className="h-4 w-4 text-blue-500" />} title={t("localHub.title")} subtitle={t("localHub.subtitle")}
-      stateLabel={`${t(`localHub.state.${st}`)} ${st}`} stateVariant={badgeFromMap(HUB_BADGE, st)}
+      prefix="local-hub" icon={<Server className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("localHub.title")} subtitle={t("localHub.subtitle")}
+      stateLabel={t(`localHub.state.${st}`)} stateVariant={badgeFromMap(HUB_BADGE, st)}
       extraBadge={status?.localEdgeRegistered && <Badge data-testid="local-hub-edge-badge" variant="emerald">{t("localHub.meta.localEdgeRegistered")}</Badge>}
       busy={busy !== null} loading={busy === "load"} active={isRunning} configOpen={configOpen}
       refreshLabel={t("localHub.refreshAction")} configLabel={configOpen ? t("localHub.hideConfigAction") : t("localHub.configureAction")}

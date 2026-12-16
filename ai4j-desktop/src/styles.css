@@ -313,11 +313,10 @@
   transition:
     opacity 150ms cubic-bezier(0.4, 0, 1, 1),
     transform 180ms cubic-bezier(0.4, 0, 1, 1);
-  will-change: opacity, transform;
 }
 .ai4j-overview-card-motion[data-state="open"] {
   opacity: 1;
-  transform: translateX(0);
+  transform: none;
   transition:
     opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
     transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
