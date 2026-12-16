@@ -141,7 +141,7 @@ final class HubAuthModels {
             out.put("oidcDisplayName", safe(oidcDisplayName, "Enterprise SSO (OIDC)"));
             out.put("oidcIssuer", safe(oidcIssuer, ""));
             out.put("oidcClientId", safe(oidcClientId, ""));
-            out.put("oidcClientSecretSet", Boolean.valueOf(oidcClientSecret != null && !oidcClientSecret.trim().isEmpty()));
+            out.put("oidcClientSecretConfigured", Boolean.valueOf(oidcClientSecret != null && !oidcClientSecret.trim().isEmpty()));
             out.put("oidcAuthorizationEndpoint", safe(oidcAuthorizationEndpoint, ""));
             out.put("oidcTokenEndpoint", safe(oidcTokenEndpoint, ""));
             out.put("oidcJwksUri", safe(oidcJwksUri, ""));
@@ -160,7 +160,7 @@ final class HubAuthModels {
             out.put("proxyNameHeader", safe(proxyNameHeader, "X-Forwarded-Preferred-Username"));
             out.put("proxyGroupsHeader", safe(proxyGroupsHeader, "X-Forwarded-Groups"));
             out.put("proxyTenantHeader", safe(proxyTenantHeader, "X-Ai4j-Tenant-Id"));
-            out.put("proxySharedSecretSet", Boolean.valueOf(proxySharedSecret != null && !proxySharedSecret.trim().isEmpty()));
+            out.put("proxySharedSecretConfigured", Boolean.valueOf(proxySharedSecret != null && !proxySharedSecret.trim().isEmpty()));
             out.put("proxyAdminGroups", proxyAdminGroups == null ? Collections.emptyList() : proxyAdminGroups);
             out.put("bootstrapAdminEmails", bootstrapAdminEmails == null ? Collections.emptyList() : bootstrapAdminEmails);
             out.put("updatedAtEpochMs", Long.valueOf(updatedAtEpochMs));
