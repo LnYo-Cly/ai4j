@@ -13,6 +13,7 @@ JDK_HOME="${JAVA_HOME:-}"
 CLI_JAR=""
 COPY_CLI_JAR=0
 BUILD_AOT_CACHE=0
+REUSE_JRE=0
 DRY_RUN=0
 
 usage() {
@@ -27,6 +28,7 @@ Options:
   --cli-jar <path>     Copy specified ai4j-cli shaded JAR next to JRE as runtime/ai4j-cli.jar
   --copy-cli-jar       Auto-locate ai4j-cli/target/ai4j-cli-*-jar-with-dependencies.jar and copy it
   --build-aot-cache    On JDK 25+, generate runtime/ai4j-cli.aot via -XX:AOTCacheOutput for faster startup
+  --reuse-jre          Reuse existing valid JRE image at --output when present (skip jlink, still refresh AOT)
   --dry-run            Validate jlink and print planned arguments without generating output
   -h, --help           Show this help message
 EOF
@@ -53,6 +55,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --build-aot-cache)
       BUILD_AOT_CACHE=1
+      shift
+      ;;
+    --reuse-jre)
+      REUSE_JRE=1
       shift
       ;;
     --dry-run)
@@ -117,22 +123,35 @@ if (( DRY_RUN == 1 )); then
 fi
 
 mkdir -p "$(dirname "${OUTPUT_DIR}")"
-if [[ -e "${OUTPUT_DIR}" ]]; then
-  echo "==> Removing existing runtime image at ${OUTPUT_DIR}"
-  rm -rf "${OUTPUT_DIR}"
+REUSED_OK=0
+if (( REUSE_JRE == 1 )) && [[ -x "${OUTPUT_DIR}/bin/java" ]]; then
+  if "${OUTPUT_DIR}/bin/java" -version >/dev/null 2>&1; then
+    echo "==> Reusing cached slim JRE at ${OUTPUT_DIR} (skipping jlink)"
+    chmod -R u+w "${OUTPUT_DIR}"
+    REUSED_OK=1
+  else
+    echo "==> Cached JRE failed health check; rebuilding via jlink"
+  fi
 fi
 
-"${JLINK_BIN}" \
-  --add-modules "${MODULES}" \
-  --strip-debug \
-  --no-man-pages \
-  --no-header-files \
-  "${COMPRESS_FLAG}" \
-  --output "${OUTPUT_DIR}"
+if (( REUSED_OK == 0 )); then
+  if [[ -e "${OUTPUT_DIR}" ]]; then
+    echo "==> Removing existing runtime image at ${OUTPUT_DIR}"
+    rm -rf "${OUTPUT_DIR}"
+  fi
 
-# Ensure bundled JRE files are owner-writable so incremental Tauri/Cargo resource
-# copies never fail with EACCES when refreshing cached build directories on Unix.
-chmod -R u+w "${OUTPUT_DIR}"
+  "${JLINK_BIN}" \
+    --add-modules "${MODULES}" \
+    --strip-debug \
+    --no-man-pages \
+    --no-header-files \
+    "${COMPRESS_FLAG}" \
+    --output "${OUTPUT_DIR}"
+
+  # Ensure bundled JRE files are owner-writable so incremental Tauri/Cargo resource
+  # copies never fail with EACCES when refreshing cached build directories on Unix.
+  chmod -R u+w "${OUTPUT_DIR}"
+fi
 
 if [[ ! -x "${OUTPUT_DIR}/bin/java" ]]; then
   echo "ERROR: jlink succeeded but ${OUTPUT_DIR}/bin/java was not produced." >&2

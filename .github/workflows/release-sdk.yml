@@ -79,6 +79,9 @@ on:
 permissions:
   contents: write
 
+env:
+  MAVEN_OPTS: "-Xmx2048m -Daether.connector.http.retryHandler.count=5 -Daether.connector.http.connectionMaxTtl=60 -Dmaven.wagon.http.retryHandler.count=5"
+
 concurrency:
   group: release-sdk
   cancel-in-progress: false
@@ -207,11 +210,10 @@ jobs:
           fi
 
       - name: Setup JDK 17 (Temurin) for Central Publishing Plugin & Java 8 target compilation
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
 
       - name: Configure isolated GPG keyring and temporary Maven settings
         env:
@@ -277,14 +279,46 @@ jobs:
             <profiles>
               <profile>
                 <id>ci-gpg</id>
-                <activation>
-                  <activeByDefault>true</activeByDefault>
-                </activation>
                 <properties>
                   <gpg.passphrase>{gpg_pass}</gpg.passphrase>
                 </properties>
               </profile>
+              <profile>
+                <id>google-maven-central-first</id>
+                <repositories>
+                  <repository>
+                    <id>google-maven-central</id>
+                    <name>Google Maven Central Mirror</name>
+                    <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                    <releases>
+                      <enabled>true</enabled>
+                      <updatePolicy>never</updatePolicy>
+                    </releases>
+                    <snapshots>
+                      <enabled>false</enabled>
+                    </snapshots>
+                  </repository>
+                </repositories>
+                <pluginRepositories>
+                  <pluginRepository>
+                    <id>google-maven-central</id>
+                    <name>Google Maven Central Plugin Mirror</name>
+                    <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                    <releases>
+                      <enabled>true</enabled>
+                      <updatePolicy>never</updatePolicy>
+                    </releases>
+                    <snapshots>
+                      <enabled>false</enabled>
+                    </snapshots>
+                  </pluginRepository>
+                </pluginRepositories>
+              </profile>
             </profiles>
+            <activeProfiles>
+              <activeProfile>ci-gpg</activeProfile>
+              <activeProfile>google-maven-central-first</activeProfile>
+            </activeProfiles>
           </settings>
           """
           settings.write_text(xml, encoding="utf-8")
@@ -315,7 +349,7 @@ jobs:
             echo "Running in DRY_RUN mode (goal=verify; no upload to Maven Central)."
           fi
 
-          mvn -B -ntp \
+          mvn -B -ntp -nsu -T 1C \
             -s "${MAVEN_RELEASE_SETTINGS}" \
             -Prelease \
             -DskipTests \

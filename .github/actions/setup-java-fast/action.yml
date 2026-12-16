@@ -1,0 +1,78 @@
+name: Setup Java Fast (Resilient Maven Cache + GCS Mirror)
+description: Sets up Temurin JDK with restore-keys Maven cache and Google GCS Maven Central mirror (automatic fallback to Central).
+
+inputs:
+  java-version:
+    description: Java version to install (e.g. 8, 17, 21)
+    required: true
+  distribution:
+    description: JDK distribution
+    required: false
+    default: temurin
+
+runs:
+  using: composite
+  steps:
+    - name: Setup JDK ${{ inputs.java-version }} (${{ inputs.distribution }})
+      uses: actions/setup-java@v4
+      with:
+        distribution: ${{ inputs.distribution }}
+        java-version: ${{ inputs.java-version }}
+        overwrite-settings: false
+
+    - name: Cache Maven local repository (with restore-keys fallback)
+      uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: m2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: |
+          m2-${{ runner.os }}-${{ runner.arch }}-
+          setup-java-${{ runner.os }}-x64-maven-
+          setup-java-${{ runner.os }}-
+
+    - name: Configure Google GCS Maven Central mirror with automatic Central fallback
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.m2"
+        cat > "$HOME/.m2/settings.xml" <<'EOF'
+        <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+          <profiles>
+            <profile>
+              <id>google-maven-central-first</id>
+              <repositories>
+                <repository>
+                  <id>google-maven-central</id>
+                  <name>Google Maven Central Mirror</name>
+                  <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                  <releases>
+                    <enabled>true</enabled>
+                    <updatePolicy>never</updatePolicy>
+                  </releases>
+                  <snapshots>
+                    <enabled>false</enabled>
+                  </snapshots>
+                </repository>
+              </repositories>
+              <pluginRepositories>
+                <pluginRepository>
+                  <id>google-maven-central</id>
+                  <name>Google Maven Central Plugin Mirror</name>
+                  <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                  <releases>
+                    <enabled>true</enabled>
+                    <updatePolicy>never</updatePolicy>
+                  </releases>
+                  <snapshots>
+                    <enabled>false</enabled>
+                  </snapshots>
+                </pluginRepository>
+              </pluginRepositories>
+            </profile>
+          </profiles>
+          <activeProfiles>
+            <activeProfile>google-maven-central-first</activeProfile>
+          </activeProfiles>
+        </settings>
+        EOF

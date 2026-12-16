@@ -34,6 +34,7 @@ param(
     [string]$CliJar,
     [switch]$CopyCliJar,
     [switch]$BuildAotCache,
+    [switch]$ReuseJre,
     [switch]$DryRun
 )
 
@@ -133,17 +134,31 @@ if (-not [string]::IsNullOrWhiteSpace($ParentDir) -and -not (Test-Path -LiteralP
     New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
 }
 
-if (Test-Path -LiteralPath $OutputDir) {
-    Write-Host "==> Removing existing runtime image at $OutputDir"
-    Remove-Item -LiteralPath $OutputDir -Recurse -Force
-}
-
-& $JlinkBin @JlinkArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "jlink failed with exit code $LASTEXITCODE"
-}
-
 $JavaExe = Join-Path $OutputDir 'bin\java.exe'
+$ReusedOk = $false
+if ($ReuseJre -and (Test-Path -LiteralPath $JavaExe -PathType Leaf)) {
+    try {
+        & $JavaExe -version 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "==> Reusing cached slim JRE at $OutputDir (skipping jlink)"
+            $ReusedOk = $true
+        }
+    } catch {
+    }
+}
+
+if (-not $ReusedOk) {
+    if (Test-Path -LiteralPath $OutputDir) {
+        Write-Host "==> Removing existing runtime image at $OutputDir"
+        Remove-Item -LiteralPath $OutputDir -Recurse -Force
+    }
+
+    & $JlinkBin @JlinkArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "jlink failed with exit code $LASTEXITCODE"
+    }
+}
+
 if (-not (Test-Path -LiteralPath $JavaExe -PathType Leaf)) {
     throw "jlink completed but $JavaExe was not produced."
 }

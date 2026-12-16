@@ -25,6 +25,11 @@ on:
         required: false
         default: true
         type: boolean
+      skip_tests:
+        description: 'Skip redundant unit/typecheck gates when already verified on the exact same SHA by green main CI'
+        required: false
+        default: false
+        type: boolean
     secrets:
       NPM_TOKEN:
         required: false
@@ -51,6 +56,9 @@ on:
 permissions:
   contents: write
 
+env:
+  MAVEN_OPTS: "-Xmx2048m -Daether.connector.http.retryHandler.count=5 -Daether.connector.http.connectionMaxTtl=60 -Dmaven.wagon.http.retryHandler.count=5"
+
 concurrency:
   group: release-studio-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
@@ -59,7 +67,7 @@ jobs:
   build-core-cli:
     name: build-core-cli
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -68,15 +76,32 @@ jobs:
           ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
 
       - name: Setup JDK 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-java-fast
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
+
+      - name: Build and package ai4j-cli shaded JAR (fast path when CI already verified SHA)
+        if: inputs.skip_tests == true
+        run: >
+          mvn -B -ntp -nsu -T 1.5C
+          -pl ai4j-cli -am
+          -DskipTests
+          -Droot.publish.skip=false
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dspotbugs.skip=true
+          -Danimal.sniffer.skip=true
+          -Djacoco.skip=true
+          -Djapicmp.skip=true
+          -Dai4j.cli.assembly.skip=false
+          package
 
       - name: Install upstream modules for ai4j-cli (Java 8 bytecode)
+        if: inputs.skip_tests != true
         run: >
-          mvn -B -ntp -T 1C
+          mvn -B -ntp -nsu -T 1.5C
           -pl ai4j-cli -am
           -DskipTests
           -Droot.publish.skip=false
@@ -91,10 +116,12 @@ jobs:
           install
 
       - name: Run ai4j-cli unit tests
+        if: inputs.skip_tests != true
         run: >
-          mvn -B -ntp
+          mvn -B -ntp -nsu
           -pl ai4j-cli
           -DskipTests=false
+          -Djacoco.skip=true
           -Djava.version=8
           -Dmaven.compiler.source=8
           -Dmaven.compiler.target=8
@@ -102,8 +129,9 @@ jobs:
           test
 
       - name: Package ai4j-cli shaded JAR
+        if: inputs.skip_tests != true
         run: >
-          mvn -B -ntp
+          mvn -B -ntp -nsu
           -pl ai4j-cli
           -DskipTests
           -Djava.version=8
@@ -132,14 +160,82 @@ jobs:
         with:
           name: ai4j-cli-jar
           path: dist/ai4j-cli.jar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  # Build AI4J Studio web bundle ONCE in parallel with build-core-cli so all 3 OS runners skip bun install/typecheck/vite build
+  build-frontend:
+    name: build-frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
+
+      - name: Setup Python for manifest version sync
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Sync Studio manifest versions from release tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ "$RELEASE_TAG" =~ ^studio-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            python3 scripts/release/sync-studio-version.py --version "$RELEASE_TAG"
+          else
+            echo "Keeping checked-in Studio manifest versions for non-semver ref: ${RELEASE_TAG}"
+          fi
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-desktop-${{ runner.os }}-${{ hashFiles('ai4j-desktop/package.json', 'ai4j-desktop/bun.lock*') }}
+          restore-keys: |
+            bun-desktop-${{ runner.os }}-
+
+      - name: Install AI4J Studio frontend dependencies
+        working-directory: ai4j-desktop
+        run: bun install --frozen-lockfile
+
+      - name: Run code-health guard & TypeScript check (manual/tag builds)
+        if: inputs.skip_tests != true
+        working-directory: ai4j-desktop
+        run: |
+          bun run guard
+          bun run typecheck
+
+      - name: Build AI4J Studio production frontend bundle
+        working-directory: ai4j-desktop
+        run: bun run build
+
+      - name: Upload prebuilt Studio frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-frontend-dist
+          path: ai4j-desktop/dist
+          retention-days: 1
           if-no-files-found: error
 
   build-studio-desktop:
     name: build-studio-desktop (${{ matrix.platform }})
     needs:
       - build-core-cli
+      - build-frontend
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -184,7 +280,7 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             librsvg2-dev \
             patchelf \
@@ -192,13 +288,14 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev
 
-      - name: Setup JDK 25 LTS for jlink
+      - name: Setup JDK 25 LTS for jlink & Leyden AOT
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
 
-      - name: Setup Bun
+      - name: Setup Bun (Windows signer fallback)
+        if: runner.os == 'Windows'
         uses: oven-sh/setup-bun@v2
 
       - name: Setup Rust stable
@@ -209,47 +306,55 @@ jobs:
         with:
           workspaces: ai4j-desktop/src-tauri
 
+      - name: Cache slim jlink JRE image
+        uses: actions/cache@v4
+        with:
+          path: ai4j-desktop/src-tauri/runtime/jre
+          key: jlink-jre-${{ matrix.platform }}-jdk25-${{ hashFiles('scripts/build-jlink-jre.sh', 'scripts/build-jlink-jre.ps1') }}
+
+      - name: Cache bundled ripgrep binary
+        uses: actions/cache@v4
+        with:
+          path: ai4j-desktop/src-tauri/runtime/bin
+          key: ripgrep-${{ matrix.platform }}-15.1.0-${{ hashFiles('scripts/fetch-ripgrep.sh', 'scripts/fetch-ripgrep.ps1') }}
+
+      - name: Download prebuilt Studio frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: studio-frontend-dist
+          path: ai4j-desktop/dist
+
       - name: Download ai4j-cli.jar into Tauri runtime resources
         uses: actions/download-artifact@v4
         with:
           name: ai4j-cli-jar
           path: ai4j-desktop/src-tauri/runtime
 
-      - name: Build slim jlink JRE & Leyden AOT cache (Unix)
+      - name: Build or reuse slim jlink JRE & refresh Leyden AOT cache (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/build-jlink-jre.sh --output ai4j-desktop/src-tauri/runtime/jre --build-aot-cache
+          bash scripts/build-jlink-jre.sh --output ai4j-desktop/src-tauri/runtime/jre --reuse-jre --build-aot-cache
 
-      - name: Build slim jlink JRE & Leyden AOT cache (Windows)
+      - name: Build or reuse slim jlink JRE & refresh Leyden AOT cache (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre -BuildAotCache
+          ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre -ReuseJre -BuildAotCache
 
-      - name: Fetch bundled ripgrep binary (Unix)
+      - name: Fetch or reuse bundled ripgrep binary (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           bash scripts/fetch-ripgrep.sh --output ai4j-desktop/src-tauri/runtime/bin --platform "${{ matrix.platform }}"
 
-      - name: Fetch bundled ripgrep binary (Windows)
+      - name: Fetch or reuse bundled ripgrep binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           ./scripts/fetch-ripgrep.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/bin -Arch x64
-
-      - name: Install AI4J Studio frontend dependencies
-        working-directory: ai4j-desktop
-        run: bun install
-
-      - name: Run code-health guard & TypeScript check
-        working-directory: ai4j-desktop
-        run: |
-          bun run guard
-          bun run typecheck
 
       - name: Enable signed Tauri v2 updater artifacts when keys are configured
         shell: bash
@@ -259,7 +364,7 @@ jobs:
         run: |
           python scripts/release/generate-updater-manifest.py prepare-config --tauri-conf ai4j-desktop/src-tauri/tauri.conf.json
 
-      - name: Build AI4J Studio desktop installers with Tauri
+      - name: Build AI4J Studio desktop installers with Tauri (using prebuilt frontend dist)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -269,7 +374,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         with:
           projectPath: ai4j-desktop
-          args: ${{ matrix.tauri_args }}
+          args: --config src-tauri/tauri.prebuilt.conf.json ${{ matrix.tauri_args }}
           includeUpdaterJson: false
 
       - name: Verify the macOS app signature inside the DMG
@@ -329,7 +434,11 @@ jobs:
               $resolvedArchive = (Resolve-Path -LiteralPath $seamlessArchive).Path
               Push-Location ai4j-desktop
               try {
-                bunx @tauri-apps/cli signer sign --app-version $studioVer $resolvedArchive
+                if (Get-Command tauri -ErrorAction SilentlyContinue) {
+                  tauri signer sign --app-version $studioVer $resolvedArchive
+                } else {
+                  bunx @tauri-apps/cli signer sign --app-version $studioVer $resolvedArchive
+                }
                 if ($LASTEXITCODE -ne 0) {
                   throw "Failed to sign Windows seamless update archive (exit $LASTEXITCODE)."
                 }
@@ -355,6 +464,8 @@ jobs:
         with:
           name: studio-desktop-${{ matrix.platform }}
           path: dist-studio/*
+          retention-days: 1
+          compression-level: 0
           if-no-files-found: warn
 
   publish-release:
@@ -436,11 +547,13 @@ jobs:
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Upload consolidated release bundle artifact
+      - name: Upload consolidated release bundle artifact (dry-run / non-publish builds only)
+        if: steps.release_meta.outputs.publish != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ai4j-studio-release-assets
           path: release-artifacts/*
+          compression-level: 0
 
       - name: Ensure Studio release tag exists (only after all builds succeeded)
         if: steps.release_meta.outputs.publish == 'true'
