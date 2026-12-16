@@ -282,7 +282,7 @@ final class PromptAttachmentSupport {
         if (len <= 10) {
             return trimmed.substring(0, 2) + "***" + trimmed.substring(len - 2);
         }
-        return trimmed.substring(0, 3) + "..." + trimmed.substring(len - 4);
+        return trimmed.substring(0, 3) + "****" + trimmed.substring(len - 4);
     }
 
     static String resolveExistingProfileKey(CliProvidersConfig providersConfig, String requestedName) {

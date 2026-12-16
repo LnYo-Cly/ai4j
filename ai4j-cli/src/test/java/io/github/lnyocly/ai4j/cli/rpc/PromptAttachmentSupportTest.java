@@ -138,7 +138,7 @@ public class PromptAttachmentSupportTest {
         assertEquals("k***1", PromptAttachmentSupport.maskApiKey("key1"));
         assertEquals("k***2", PromptAttachmentSupport.maskApiKey("key2"));
         assertEquals("sk***34", PromptAttachmentSupport.maskApiKey("sk-1234"));
-        assertEquals("sk-...9a4f", PromptAttachmentSupport.maskApiKey("sk-proj-abcdef12349a4f"));
+        assertEquals("sk-****9a4f", PromptAttachmentSupport.maskApiKey("sk-proj-abcdef12349a4f"));
     }
 
     @Test
