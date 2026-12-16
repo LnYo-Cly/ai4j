@@ -13,6 +13,8 @@ import io.github.lnyocly.ai4j.plugin.auth.oidc.OidcAuthConfig;
 import io.github.lnyocly.ai4j.plugin.auth.oidc.OidcHttpFetcher;
 import io.github.lnyocly.ai4j.plugin.auth.oidc.OidcJwtVerifier;
 
+import org.springframework.beans.factory.DisposableBean;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,17 +34,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
  * Orchestrates browser OIDC Authorization Code + PKCE (S256), Beyond / Zero-Trust Trusted Proxy
  * header exchange, and short-lived single-use {@code sso_*} handoff codes for both Web GUI and Desktop.
  */
-final class HubSsoFlowService {
+final class HubSsoFlowService implements DisposableBean {
 
     static final long PENDING_STATE_TTL_MILLIS = 5L * 60L * 1000L;
     static final long ONE_TIME_CODE_TTL_MILLIS = 120_000L;
     private static final long DISCOVERY_CACHE_TTL_MILLIS = 5L * 60L * 1000L;
+    private static final long SSO_PRUNE_INTERVAL_MILLIS = 5L * 60L * 1000L;
     private static final String FLOW_KIND_OIDC_STATE = "OIDC_STATE";
     private static final String FLOW_KIND_SSO_GRANT = "SSO_GRANT";
 
@@ -68,6 +75,15 @@ final class HubSsoFlowService {
 
     private final ConcurrentHashMap<String, CachedDiscovery> discoveryCache =
             new ConcurrentHashMap<String, CachedDiscovery>();
+    private final AtomicLong lastPruneEpochMs = new AtomicLong(0L);
+    private final ExecutorService pruneExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "ai4j-hub-sso-prune");
+            t.setDaemon(true);
+            return t;
+        }
+    });
 
     HubSsoFlowService(JdbcHubAuthStore authStore,
                       HubAuthSettingsResolver settingsResolver,
@@ -122,7 +138,7 @@ final class HubSsoFlowService {
         String codeVerifier = HubPasswordCrypto.generateOpaqueSecret("", 32);
         String codeChallenge = HubPasswordCrypto.pkceS256Challenge(codeVerifier);
         long now = clock.getAsLong();
-        authStore.pruneExpiredSsoFlows(now);
+        schedulePruneExpiredSsoFlows(now);
         PendingAuthState pending = new PendingAuthState(
                 normTenant, codeVerifier, serverCallbackUri, desktop, validatedLoopback,
                 HarnessSupport.trimToNull(desktopState), now + PENDING_STATE_TTL_MILLIS);
@@ -333,7 +349,7 @@ final class HubSsoFlowService {
 
     private String issueOneTimeGrant(AuthSession session) {
         long now = clock.getAsLong();
-        authStore.pruneExpiredSsoFlows(now);
+        schedulePruneExpiredSsoFlows(now);
         String code = HubPasswordCrypto.generateOpaqueSecret("sso_", 24);
         long expiresAt = now + ONE_TIME_CODE_TTL_MILLIS;
         OneTimeSsoGrant grant = new OneTimeSsoGrant(session, expiresAt);
@@ -342,6 +358,38 @@ final class HubSsoFlowService {
                 HubPasswordCrypto.sha256Hex(code), FLOW_KIND_SSO_GRANT, tenantId,
                 HarnessJson.toJson(grant), expiresAt);
         return code;
+    }
+
+    private void schedulePruneExpiredSsoFlows(final long now) {
+        long prev = lastPruneEpochMs.get();
+        if (prev > 0L && now - prev < SSO_PRUNE_INTERVAL_MILLIS) {
+            return;
+        }
+        if (!lastPruneEpochMs.compareAndSet(prev, now)) {
+            return;
+        }
+        if (pruneExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            pruneExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        authStore.pruneExpiredSsoFlows(now);
+                    } catch (RuntimeException ignored) {
+                        // Best-effort background expiry cleanup; never disrupts login hot path.
+                    }
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // Best-effort background expiry cleanup.
+        }
+    }
+
+    @Override
+    public void destroy() {
+        pruneExecutor.shutdownNow();
     }
 
     private OidcJwtVerifier buildVerifier(HubAuthModels.HubAuthSettings s, String tenantId) {

@@ -28,8 +28,10 @@ import java.util.concurrent.ConcurrentHashMap;
 final class HarnessCenterIdempotencyStore {
 
     private static final int MAX_RAW_KEY_LENGTH = 180;
+    private static final int MAX_RECEIPT_CACHE_ENTRIES = 8_192;
 
     private final HarnessStore store;
+    private final ConcurrentHashMap<String, StoredReceipt> receiptCache = new ConcurrentHashMap<String, StoredReceipt>();
     private final Map<String, StoredReceipt> fallbackReceipts = new ConcurrentHashMap<String, StoredReceipt>();
 
     HarnessCenterIdempotencyStore(HarnessStore store) {
@@ -45,25 +47,82 @@ final class HarnessCenterIdempotencyStore {
     }
 
     StoredReceipt find(String tenantId, String operation, String idempotencyKey) {
-        String normTenant = TenantContext.normalizeTenantId(tenantId);
-        String storageKey = storageKey(operation, idempotencyKey);
-        if (supportsDurableEntityReceipts()) {
-            HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
-            HarnessEntityRecord entity = inc.getEntity(
-                    HarnessControlPlaneProtocol.ENTITY_TYPE_IDEMPOTENCY, storageKey);
-            if (entity == null || entity.getPayloadJson() == null) {
-                return null;
-            }
-            StoredReceipt receipt = HarnessJson.fromJson(entity.getPayloadJson(), StoredReceipt.class);
-            if (receipt == null) {
-                return null;
-            }
-            if (receipt.getTenantId() != null && !normTenant.equals(receipt.getTenantId())) {
-                return null;
-            }
-            return receipt;
+        return findWithHeadSeq(tenantId, operation, idempotencyKey, false).receipt;
+    }
+
+    /**
+     * Checks the immutable L1 receipt cache first, then in a single read transaction looks up any
+     * durable idempotency receipt and (only when absent and {@code needHeadSeq} is true) fetches
+     * {@code currentHeadSeq()} to save a full DB roundtrip on every mutating write hot path.
+     */
+    FindWithHeadSeqResult findWithHeadSeq(String tenantId,
+                                          String operation,
+                                          String idempotencyKey,
+                                          final boolean needHeadSeq) {
+        final String normTenant = TenantContext.normalizeTenantId(tenantId);
+        final String storageKey = storageKey(operation, idempotencyKey);
+        final String cacheKey = fallbackKey(normTenant, storageKey);
+        StoredReceipt l1 = receiptCache.get(cacheKey);
+        if (l1 != null) {
+            return new FindWithHeadSeqResult(l1, -1L);
         }
-        return fallbackReceipts.get(fallbackKey(normTenant, storageKey));
+        if (supportsDurableEntityReceipts()) {
+            final HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
+            FindWithHeadSeqResult result = inc.inReadTransaction(
+                    new HarnessIncrementalStore.ReadTransactionAction<FindWithHeadSeqResult>() {
+                        @Override
+                        public FindWithHeadSeqResult execute(HarnessIncrementalStore.ReadContext ctx) {
+                            HarnessEntityRecord entity = ctx.getEntity(
+                                    HarnessControlPlaneProtocol.ENTITY_TYPE_IDEMPOTENCY, storageKey);
+                            StoredReceipt receipt = decodeStoredReceipt(entity, normTenant);
+                            if (receipt != null) {
+                                return new FindWithHeadSeqResult(receipt, -1L);
+                            }
+                            long headSeq = needHeadSeq ? ctx.currentHeadSeq() : -1L;
+                            return new FindWithHeadSeqResult(null, headSeq);
+                        }
+                    });
+            if (result.receipt != null) {
+                cacheReceipt(cacheKey, result.receipt);
+            }
+            return result;
+        }
+        StoredReceipt fallback = fallbackReceipts.get(cacheKey);
+        if (fallback != null) {
+            return new FindWithHeadSeqResult(fallback, -1L);
+        }
+        long headSeq = -1L;
+        if (needHeadSeq && store instanceof HarnessIncrementalStore) {
+            headSeq = ((HarnessIncrementalStore) store).inReadTransaction(
+                    new HarnessIncrementalStore.ReadTransactionAction<Long>() {
+                        @Override
+                        public Long execute(HarnessIncrementalStore.ReadContext ctx) {
+                            return Long.valueOf(ctx.currentHeadSeq());
+                        }
+                    }).longValue();
+        }
+        return new FindWithHeadSeqResult(null, headSeq);
+    }
+
+    private static StoredReceipt decodeStoredReceipt(HarnessEntityRecord entity, String normTenant) {
+        if (entity == null || entity.getPayloadJson() == null) {
+            return null;
+        }
+        StoredReceipt receipt = HarnessJson.fromJson(entity.getPayloadJson(), StoredReceipt.class);
+        if (receipt == null) {
+            return null;
+        }
+        if (receipt.getTenantId() != null && !normTenant.equals(receipt.getTenantId())) {
+            return null;
+        }
+        return receipt;
+    }
+
+    private void cacheReceipt(String cacheKey, StoredReceipt receipt) {
+        if (receiptCache.size() >= MAX_RECEIPT_CACHE_ENTRIES) {
+            receiptCache.clear();
+        }
+        receiptCache.put(cacheKey, receipt);
     }
 
     void save(final String tenantId,
@@ -105,9 +164,12 @@ final class HarnessCenterIdempotencyStore {
                     return null;
                 }
             });
+            cacheReceipt(fallbackKey(normTenant, storageKey), receipt);
             return;
         }
-        fallbackReceipts.put(fallbackKey(normTenant, storageKey), receipt);
+        String key = fallbackKey(normTenant, storageKey);
+        fallbackReceipts.put(key, receipt);
+        cacheReceipt(key, receipt);
     }
 
     static Map<String, Object> decodeMapResponse(StoredReceipt receipt) {
@@ -130,6 +192,16 @@ final class HarnessCenterIdempotencyStore {
 
     private static String fallbackKey(String tenantId, String storageKey) {
         return tenantId + "\0" + storageKey;
+    }
+
+    static final class FindWithHeadSeqResult {
+        final StoredReceipt receipt;
+        final long headSeq;
+
+        FindWithHeadSeqResult(StoredReceipt receipt, long headSeq) {
+            this.receipt = receipt;
+            this.headSeq = headSeq;
+        }
     }
 
     @Data

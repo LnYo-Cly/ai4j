@@ -75,7 +75,8 @@ final class HarnessCenterEdgeHandler {
             long leaseDuration = HarnessCenterSupport.asLong(
                     payload.get("leaseDurationMillis"), HarnessCenterSupport.DEFAULT_EDGE_LEASE_MILLIS);
 
-            long seqBefore = support.currentHeadSeq();
+            boolean needEvents = support.sseHub.hasEventConsumers(principal.getTenantId());
+            long seqBefore = needEvents ? support.currentHeadSeq() : -1L;
             ExecutionRecord claimed = support.gateway.claimNextExecution(LeaseClaimRequest.builder()
                     .workerId(workerId)
                     .nodeId(effectiveNodeId)
@@ -83,7 +84,7 @@ final class HarnessCenterEdgeHandler {
                     .workerTags(tags)
                     .leaseDurationMillis(leaseDuration)
                     .build());
-            if (claimed != null) {
+            if (claimed != null && needEvents) {
                 support.publishNewTenantEvents(principal.getTenantId(), seqBefore);
             }
 
@@ -184,27 +185,30 @@ final class HarnessCenterEdgeHandler {
 
             // Durable idempotency check BEFORE lease verification so post-commit replays across
             // center restarts return 200 OK instead of false EPOCH_FENCED or duplicate events.
-            HarnessCenterIdempotencyStore.StoredReceipt cached =
-                    support.idempotencyStore.find(principal.getTenantId(), "edge:outcome", idempotencyKey);
-            if (cached != null) {
-                if (cached.getTargetId() != null && !outcome.getExecutionId().equals(cached.getTargetId())) {
+            boolean needEvents = support.sseHub.hasEventConsumers(principal.getTenantId());
+            HarnessCenterIdempotencyStore.FindWithHeadSeqResult lookup =
+                    support.idempotencyStore.findWithHeadSeq(
+                            principal.getTenantId(), "edge:outcome", idempotencyKey, needEvents);
+            if (lookup.receipt != null) {
+                if (lookup.receipt.getTargetId() != null && !outcome.getExecutionId().equals(lookup.receipt.getTargetId())) {
                     throw new HarnessConflictException(
                             HarnessControlPlaneProtocol.ERROR_IDEMPOTENCY_KEY_CONFLICT,
-                            "Idempotency-Key already bound to execution " + cached.getTargetId());
+                            "Idempotency-Key already bound to execution " + lookup.receipt.getTargetId());
                 }
-                Map<String, Object> replay = HarnessCenterIdempotencyStore.decodeMapResponse(cached);
+                Map<String, Object> replay = HarnessCenterIdempotencyStore.decodeMapResponse(lookup.receipt);
                 replay.put("idempotentReplay", Boolean.TRUE);
-                return ResponseEntity.status(cached.getStatusCode()).body(replay);
+                return ResponseEntity.status(lookup.receipt.getStatusCode()).body(replay);
             }
 
-            long seqBefore = support.currentHeadSeq();
             ExecutionRecord updated = support.gateway.persistExecutionOutcome(outcome);
             Map<String, Object> response = new LinkedHashMap<String, Object>();
             response.put("execution", updated);
             response.put("idempotentReplay", Boolean.FALSE);
             support.idempotencyStore.save(principal.getTenantId(), "edge:outcome", idempotencyKey,
                     updated.getExecutionId(), 200, response);
-            support.publishNewTenantEvents(principal.getTenantId(), seqBefore);
+            if (needEvents) {
+                support.publishNewTenantEvents(principal.getTenantId(), lookup.headSeq);
+            }
             return ResponseEntity.ok(response);
         }
     }

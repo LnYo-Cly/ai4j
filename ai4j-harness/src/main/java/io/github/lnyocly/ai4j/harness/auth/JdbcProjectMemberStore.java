@@ -45,6 +45,7 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
 
     private final DataSource dataSource;
     private final HarnessSqlDialect dialect;
+    private final ProjectMemberReadCache readCache = new ProjectMemberReadCache();
 
     public JdbcProjectMemberStore(DataSource dataSource) {
         this(dataSource, HarnessSqlDialect.detect(dataSource), true);
@@ -68,6 +69,11 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
 
     public HarnessSqlDialect getDialect() {
         return dialect;
+    }
+
+    /** Evicts all cached project-membership and device-binding reads for {@code tenantId}. */
+    public void invalidateTenantCache(String tenantId) {
+        readCache.invalidateTenant(tenantId);
     }
 
     /** Returns the idempotent DDL statements for the given {@link HarnessSqlDialect}. */
@@ -215,7 +221,7 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         final String normHash = HarnessSupport.requireText(tokenHash, "tokenHash");
         final String normPrincipal = HarnessSupport.requireText(principalId, "principalId");
 
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        ProjectMemberRecord accepted = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to accept project invite", new TenantContext.TenantConnectionAction<ProjectMemberRecord>() {
                     @Override
                     public ProjectMemberRecord run(Connection connection, String activeTenant) throws SQLException {
@@ -312,6 +318,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return member;
                     }
                 });
+        readCache.invalidateTenant(normTenant);
+        return accepted;
     }
 
     @Override
@@ -348,7 +356,7 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         HarnessSupport.requireText(copy.getProjectId(), "projectId");
         HarnessSupport.requireText(copy.getPrincipalId(), "principalId");
 
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        ProjectMemberRecord saved = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to save project member", new TenantContext.TenantConnectionAction<ProjectMemberRecord>() {
                     @Override
                     public ProjectMemberRecord run(Connection connection, String activeTenant) throws SQLException {
@@ -358,6 +366,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return copy.copy();
                     }
                 });
+        readCache.invalidateTenant(normTenant);
+        return saved;
     }
 
     @Override
@@ -368,7 +378,13 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         if (normProject == null || normPrincipal == null) {
             return null;
         }
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+        long now = System.currentTimeMillis();
+        ProjectMemberReadCache.CacheHit<ProjectMemberRecord> cached =
+                readCache.getMember(normTenant, normProject, normPrincipal, now);
+        if (cached != null) {
+            return cached.value;
+        }
+        ProjectMemberRecord loaded = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
                 "failed to find project member", new TenantContext.TenantConnectionAction<ProjectMemberRecord>() {
                     @Override
                     public ProjectMemberRecord run(Connection connection, String activeTenant) throws SQLException {
@@ -380,6 +396,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return found;
                     }
                 });
+        readCache.putMember(normTenant, normProject, normPrincipal, loaded, now);
+        return loaded;
     }
 
     @Override
@@ -412,7 +430,12 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
     public List<ProjectMemberRecord> listMembershipsForPrincipal(String tenantId, final String principalId) {
         final String normTenant = TenantContext.normalizeTenantId(tenantId);
         final String normPrincipal = HarnessSupport.requireText(principalId, "principalId");
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+        long now = System.currentTimeMillis();
+        List<ProjectMemberRecord> cached = readCache.getPrincipalMemberships(normTenant, normPrincipal, now);
+        if (cached != null) {
+            return cached;
+        }
+        List<ProjectMemberRecord> loaded = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
                 "failed to list principal project memberships",
                 new TenantContext.TenantConnectionAction<List<ProjectMemberRecord>>() {
                     @Override
@@ -434,6 +457,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return Collections.unmodifiableList(result);
                     }
                 });
+        readCache.putPrincipalMemberships(normTenant, normPrincipal, loaded, now);
+        return loaded;
     }
 
     @Override
@@ -448,7 +473,7 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         HarnessSupport.requireText(copy.getNodeId(), "nodeId");
         HarnessSupport.requireText(copy.getOwnerPrincipalId(), "ownerPrincipalId");
 
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        ProjectDeviceBindingRecord saved = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to bind device to project member",
                 new TenantContext.TenantConnectionAction<ProjectDeviceBindingRecord>() {
                     @Override
@@ -457,6 +482,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return copy.copy();
                     }
                 });
+        readCache.invalidateTenant(normTenant);
+        return saved;
     }
 
     @Override
@@ -498,7 +525,12 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
     public List<ProjectDeviceBindingRecord> listDeviceBindingsForNode(String tenantId, final String nodeId) {
         final String normTenant = TenantContext.normalizeTenantId(tenantId);
         final String normNode = HarnessSupport.requireText(nodeId, "nodeId");
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+        long now = System.currentTimeMillis();
+        List<ProjectDeviceBindingRecord> cached = readCache.getNodeDevices(normTenant, normNode, now);
+        if (cached != null) {
+            return cached;
+        }
+        List<ProjectDeviceBindingRecord> loaded = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
                 "failed to list device bindings for node",
                 new TenantContext.TenantConnectionAction<List<ProjectDeviceBindingRecord>>() {
                     @Override
@@ -506,6 +538,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return selectDevicesByNode(connection, activeTenant, normNode);
                     }
                 });
+        readCache.putNodeDevices(normTenant, normNode, loaded, now);
+        return loaded;
     }
 
     @Override
@@ -517,7 +551,7 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         final String normTenant = TenantContext.normalizeTenantId(tenantId);
         final String normProject = HarnessSupport.requireText(projectId, "projectId");
         final String normPrincipal = HarnessSupport.requireText(principalId, "principalId");
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        List<String> blocked = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to block project member devices", new TenantContext.TenantConnectionAction<List<String>>() {
                     @Override
                     public List<String> run(Connection connection, String activeTenant) throws SQLException {
@@ -539,6 +573,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return Collections.unmodifiableList(blocked);
                     }
                 });
+        readCache.invalidateTenant(normTenant);
+        return blocked;
     }
 
     @Override
@@ -549,7 +585,12 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
             return false;
         }
         final String normProject = HarnessSupport.trimToNull(projectId);
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
+        long now = System.currentTimeMillis();
+        ProjectMemberReadCache.CacheHit<Boolean> cached = readCache.getDeviceBlocked(normTenant, normNode, normProject, now);
+        if (cached != null) {
+            return Boolean.TRUE.equals(cached.value);
+        }
+        boolean blocked = TenantContext.executeInTransaction(dataSource, dialect, normTenant, true,
                 "failed to check device claim eligibility", new TenantContext.TenantConnectionAction<Boolean>() {
                     @Override
                     public Boolean run(Connection connection, String activeTenant) throws SQLException {
@@ -593,6 +634,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return Boolean.valueOf(!hasActiveUnblocked);
                     }
                 }).booleanValue();
+        readCache.putDeviceBlocked(normTenant, normNode, normProject, blocked, now);
+        return blocked;
     }
 
     @Override
@@ -607,7 +650,7 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
         final String remotesJson = HarnessJson.toJson(copy.getAllowedRepoRemotes() == null
                 ? Collections.<String>emptyList() : copy.getAllowedRepoRemotes());
 
-        return TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
+        ProjectBindingSpec saved = TenantContext.executeInTransaction(dataSource, dialect, normTenant, false,
                 "failed to save project binding spec", new TenantContext.TenantConnectionAction<ProjectBindingSpec>() {
                     @Override
                     public ProjectBindingSpec run(Connection connection, String activeTenant) throws SQLException {
@@ -650,6 +693,8 @@ public final class JdbcProjectMemberStore implements ProjectMemberStore {
                         return copy.copy();
                     }
                 });
+        readCache.invalidateTenant(normTenant);
+        return saved;
     }
 
     @Override

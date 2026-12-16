@@ -16,8 +16,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
@@ -37,11 +42,15 @@ public class HarnessCenterSseHub implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(HarnessCenterSseHub.class);
     private static final int MAX_RECENT_EVENT_IDS = 512;
+    private static final int FANOUT_QUEUE_CAPACITY = 4096;
 
     private final long defaultTimeoutMillis;
     private final HarnessSseFanoutBridge fanoutBridge;
+    private final ExecutorService fanoutExecutor;
     private final String replicaId;
     private final AtomicReference<AutoCloseable> fanoutSubscription = new AtomicReference<AutoCloseable>();
+    private final CopyOnWriteArrayList<BiConsumer<String, List<HarnessEventRecord>>> remoteEventListeners =
+            new CopyOnWriteArrayList<BiConsumer<String, List<HarnessEventRecord>>>();
     private final Map<String, CopyOnWriteArrayList<TenantSubscriber>> subscribersByTenant =
             new ConcurrentHashMap<String, CopyOnWriteArrayList<TenantSubscriber>>();
 
@@ -54,12 +63,19 @@ public class HarnessCenterSseHub implements DisposableBean {
     }
 
     public HarnessCenterSseHub(long defaultTimeoutMillis, HarnessSseFanoutBridge fanoutBridge) {
+        this(defaultTimeoutMillis, fanoutBridge, false);
+    }
+
+    public HarnessCenterSseHub(long defaultTimeoutMillis,
+                               HarnessSseFanoutBridge fanoutBridge,
+                               boolean asyncFanout) {
         this.defaultTimeoutMillis = Math.max(0L, defaultTimeoutMillis);
         this.fanoutBridge = fanoutBridge;
         String bridgeReplicaId = fanoutBridge == null ? null : fanoutBridge.getReplicaId();
         this.replicaId = hasText(bridgeReplicaId)
                 ? bridgeReplicaId.trim()
                 : "hub_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        this.fanoutExecutor = (fanoutBridge != null && asyncFanout) ? createFanoutExecutor(this.replicaId) : null;
         if (fanoutBridge != null) {
             try {
                 AutoCloseable handle = fanoutBridge.subscribe(new BiConsumer<String, List<HarnessEventRecord>>() {
@@ -170,23 +186,59 @@ public class HarnessCenterSseHub implements DisposableBean {
     }
 
     /**
+     * Registers a listener invoked whenever remote events arrive from a peer replica via
+     * {@link #deliverRemoteEvents(String, List)} (used for instant cross-replica L1 cache invalidation).
+     */
+    public void addRemoteEventListener(BiConsumer<String, List<HarnessEventRecord>> listener) {
+        if (listener != null) {
+            remoteEventListeners.addIfAbsent(listener);
+        }
+    }
+
+    /**
+     * Returns {@code true} when either a cross-replica fanout bridge is active or at least one
+     * local SSE subscriber is listening for {@code tenantId}. Callers can skip post-write
+     * {@code eventsSince} reads when no consumer exists.
+     */
+    public boolean hasEventConsumers(String tenantId) {
+        return fanoutBridge != null || subscriberCount(tenantId) > 0;
+    }
+
+    /**
      * Broadcasts incremental ledger events exclusively to subscribers bound to {@code tenantId},
-     * then best-effort fans them out to peer replicas via the optional {@link HarnessSseFanoutBridge}.
+     * then asynchronously fans them out to peer replicas via the optional {@link HarnessSseFanoutBridge}
+     * so Redis network RTT never stalls HTTP write latency.
      *
      * @return number of successful local subscriber deliveries
      */
     public int publishEvents(String tenantId, List<HarnessEventRecord> events) {
-        String normTenant = TenantContext.normalizeTenantId(tenantId);
+        final String normTenant = TenantContext.normalizeTenantId(tenantId);
         if (events == null || events.isEmpty()) {
             return 0;
         }
         int delivered = deliverLocalEvents(normTenant, events);
         if (fanoutBridge != null) {
-            try {
-                fanoutBridge.publish(normTenant, events);
-            } catch (RuntimeException ex) {
-                log.warn("Harness SSE fanout publish failed for tenant '{}' (local delivery unaffected): {}",
-                        normTenant, ex.getMessage());
+            final List<HarnessEventRecord> snapshot = Collections.unmodifiableList(
+                    new java.util.ArrayList<HarnessEventRecord>(events));
+            Runnable task = new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        fanoutBridge.publish(normTenant, snapshot);
+                    } catch (RuntimeException ex) {
+                        log.warn("Harness SSE fanout publish failed for tenant '{}' (local delivery unaffected): {}",
+                                normTenant, ex.getMessage());
+                    }
+                }
+            };
+            if (fanoutExecutor != null && !fanoutExecutor.isShutdown()) {
+                try {
+                    fanoutExecutor.execute(task);
+                } catch (RuntimeException ex) {
+                    task.run();
+                }
+            } else {
+                task.run();
             }
         }
         return delivered;
@@ -194,8 +246,8 @@ public class HarnessCenterSseHub implements DisposableBean {
 
     /**
      * Delivers remote events received from a peer Hub replica strictly to local subscribers
-     * bound to {@code tenantId}. Never re-publishes to {@link HarnessSseFanoutBridge} to
-     * prevent cross-replica broadcast storms.
+     * bound to {@code tenantId}. Notifies remote listeners (e.g., L1 cache invalidation) first,
+     * and never re-publishes to {@link HarnessSseFanoutBridge}.
      *
      * @return number of successful local subscriber deliveries
      */
@@ -203,6 +255,13 @@ public class HarnessCenterSseHub implements DisposableBean {
         String normTenant = TenantContext.normalizeTenantId(tenantId);
         if (events == null || events.isEmpty()) {
             return 0;
+        }
+        for (BiConsumer<String, List<HarnessEventRecord>> listener : remoteEventListeners) {
+            try {
+                listener.accept(normTenant, events);
+            } catch (RuntimeException ex) {
+                log.warn("Harness SSE remote event listener failed for tenant '{}': {}", normTenant, ex.getMessage());
+            }
         }
         return deliverLocalEvents(normTenant, events);
     }
@@ -276,6 +335,17 @@ public class HarnessCenterSseHub implements DisposableBean {
                 handle.close();
             } catch (Exception ex) {
                 log.debug("Error closing Harness SSE fanout subscription on shutdown: {}", ex.getMessage());
+            }
+        }
+        if (fanoutExecutor != null) {
+            fanoutExecutor.shutdown();
+            try {
+                if (!fanoutExecutor.awaitTermination(2L, TimeUnit.SECONDS)) {
+                    fanoutExecutor.shutdownNow();
+                }
+            } catch (InterruptedException interrupted) {
+                fanoutExecutor.shutdownNow();
+                Thread.currentThread().interrupt();
             }
         }
         for (Map.Entry<String, CopyOnWriteArrayList<TenantSubscriber>> entry : subscribersByTenant.entrySet()) {
@@ -395,6 +465,21 @@ public class HarnessCenterSseHub implements DisposableBean {
             return "harness.event";
         }
         return eventType.trim();
+    }
+
+    private static ExecutorService createFanoutExecutor(final String replicaId) {
+        return new ThreadPoolExecutor(
+                1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(FANOUT_QUEUE_CAPACITY),
+                new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "ai4j-sse-fanout-" + replicaId);
+                        t.setDaemon(true);
+                        return t;
+                    }
+                },
+                new ThreadPoolExecutor.CallerRunsPolicy());
     }
 
     private static boolean hasText(String value) {
