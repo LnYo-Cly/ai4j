@@ -92,8 +92,6 @@ const wave3Base = expandLocalePairs({
     navPlugins: ["能力 / 插件与技能", "Capabilities / Plugins & Skills"],
     navAutomation: ["能力 / 自动化与定时", "Capabilities / Automation & Schedules"],
     navAutomationSub: ["定时任务、后台巡逻与值守计划", "Scheduled checks, background patrol & cron"],
-    navIdentities: ["能力 / 专家身份", "Capabilities / Specialist Identities"],
-    navIdentitiesSub: ["专家身份包与智能体小队", "Specialist identity packs & squad templates"],
     navModels: ["设置 / 模型与供应商", "Settings / Models & Providers"],
     navModelsSub: ["模型供应商、API Key 与算力调度", "Model providers, API keys & scheduling"],
     modeItemTitle: ["切换 {{label}} 模式", "Mode: {{label}}"],

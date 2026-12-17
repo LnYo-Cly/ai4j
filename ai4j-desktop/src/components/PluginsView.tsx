@@ -1,17 +1,8 @@
-import { Bot, Clock, Download, Lock, Play, Plus, RefreshCw, Users, WifiOff, Wrench } from "lucide-react"
+import { Clock, Download, Lock, Play, Plus, RefreshCw, WifiOff, Wrench } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type {
-  A2aExpertGrantRecord,
-  A2aExpertServiceRecord,
-  A2aRevokeGrantResponse,
-  CreateA2aGrantRequest,
-  PublishA2aServiceRequest,
-} from "@/api/a2aDirectoryClient"
 import type { DesktopDaemonClient } from "@/api/client"
 import { createScheduleAutomationClientFromDaemon } from "@/api/scheduleAutomationClient"
-import { ExpertSharePanel } from "@/components/a2a/ExpertSharePanel"
-import { useLiveA2aExpertDirectory } from "@/components/a2a/useLiveA2aExpertDirectory"
 import { CreateScheduleModal } from "@/components/control-plane/CreateScheduleModal"
 import { CrossChannelEscalationPanel } from "@/components/control-plane/CrossChannelEscalationPanel"
 import { ScheduleProposalCard } from "@/components/control-plane/ScheduleProposalCard"
@@ -28,7 +19,7 @@ import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import type { HarnessOverview, MarketplaceItem, McpGatewayServerItem, McpGatewaySnapshot, PluginCatalogItem, PluginItem, PluginRegistrySource, SkillItem } from "@/types"
 
-export type CapabilitiesTabId = "plugins" | "mcp" | "automation" | "identities"
+export type CapabilitiesTabId = "plugins" | "mcp" | "automation"
 type PluginsSubTab = "installed" | "market" | "registries" | "skills"
 export interface PluginsViewProps {
   client?: DesktopDaemonClient; connected?: boolean; permissionDenied?: boolean
@@ -45,25 +36,16 @@ export interface PluginsViewProps {
   onSaveMcpServer?: (payload: { name?: string; type?: "stdio" | "sse" | "streamable_http"; url?: string; command?: string; args?: string[]; enabled?: boolean; json?: string }) => Promise<void>
   onDeleteMcpServer?: (server: string) => Promise<void>; onRefreshMcpGateway?: () => Promise<void>
   onDispatchPrompt?: (prompt: string) => void; onEnterCreatorMode: () => void; onToast?: (msg: string) => void
-  expertServices?: A2aExpertServiceRecord[]
-  expertGrantsByService?: Record<string, A2aExpertGrantRecord[]>
-  onPublishExpertService?: (req: PublishA2aServiceRequest) => Promise<void>
-  onPauseExpertService?: (serviceId: string) => Promise<void>
-  onOfflineExpertService?: (serviceId: string) => Promise<void>
-  onResumeExpertService?: (serviceId: string) => Promise<void>
-  onCreateExpertGrant?: (serviceId: string, req: CreateA2aGrantRequest) => Promise<void>
-  onRevokeExpertGrant?: (serviceId: string, grantId: string, reason?: string) => Promise<A2aRevokeGrantResponse | void>
 }
 
 const EMPTY_MCP = { open: false, editing: null as string | null, input: "", customOpen: false, overrideName: "", overrideTransport: "auto" as "auto" | "stdio" | "streamable_http" | "sse", error: null as string | null }
-const SEARCH_KEY = { mcp: "pluginsView.search.mcpPlaceholder", automation: "capabilities.automationSearchPlaceholder", identities: "capabilities.identitiesSearchPlaceholder", market: "pluginsView.search.marketPlaceholder", registries: "pluginsView.search.registriesPlaceholder", installed: "pluginsView.search.installedPlaceholder", skills: "pluginsView.search.installedPlaceholder" } as const
+const SEARCH_KEY = { mcp: "pluginsView.search.mcpPlaceholder", automation: "capabilities.automationSearchPlaceholder", market: "pluginsView.search.marketPlaceholder", registries: "pluginsView.search.registriesPlaceholder", installed: "pluginsView.search.installedPlaceholder", skills: "pluginsView.search.installedPlaceholder" } as const
 
 export function PluginsView(props: PluginsViewProps) {
-  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast, expertServices, expertGrantsByService, onPublishExpertService, onPauseExpertService, onOfflineExpertService, onResumeExpertService, onCreateExpertGrant, onRevokeExpertGrant } = props
+  const { client, connected = true, permissionDenied = false, onReconnect, onRequestPermission, plugins, marketplace, pluginsDir, skills = [], harnessOverview = null, mcpGateway, registrySources = [], registryCatalog = [], initialTab = "plugins", onAddRegistry, onRemoveRegistry, onRefreshRegistries, onRefreshHarnessOverview, onToggle, onInstall, onUpdate, onRemove, onReload, onToggleMcp, onResetMcpGateway, onChangeMcpMode, onSaveMcpServer, onDeleteMcpServer, onRefreshMcpGateway, onDispatchPrompt, onEnterCreatorMode, onToast } = props
   const { t } = useTranslation()
   const [tab, setTab] = useState<CapabilitiesTabId>(initialTab)
   useEffect(() => { setTab(initialTab) }, [initialTab])
-  const liveA2a = useLiveA2aExpertDirectory(tab === "identities", expertServices !== undefined)
   const [pluginsSub, setPluginsSub] = useState<PluginsSubTab>("installed")
   const [searchQuery, setSearchQuery] = useState("")
   const [busy, setBusy] = useState({ main: null as string | null, mcp: null as string | null, reg: null as string | null })
@@ -75,8 +57,6 @@ export function PluginsView(props: PluginsViewProps) {
   const [clock, setClock] = useState(() => ({ fetchedAt: Date.now(), now: Date.now() }))
   const servers = mcpGateway?.servers ?? []
   const schedules = harnessOverview?.schedules ?? []
-  const blueprints = harnessOverview?.agentBlueprints ?? []
-  const squads = harnessOverview?.squadRuns ?? []
   const ambient = harnessOverview?.ambient ?? null
 
   useEffect(() => {
@@ -109,10 +89,8 @@ export function PluginsView(props: PluginsViewProps) {
       skills: skills.filter((s) => has([s.name, s.description, s.source])),
       servers: servers.filter((s) => has([s.name, s.transport, s.url, s.command, ...(s.args || []), ...(s.tools || [])])),
       schedules: schedules.filter((s) => has([s.name, s.mode, s.cronExpression, s.lastRunSummary])),
-      blueprints: blueprints.filter((b) => has([b.name, b.description, ...(b.capabilities || [])])),
-      squads: squads.filter((sq) => has([sq.objective, sq.squadRunId, sq.leaderId, ...(sq.memberIds || [])])),
     }
-  }, [q, plugins, marketplace, registryCatalog, skills, servers, schedules, blueprints, squads])
+  }, [q, plugins, marketplace, registryCatalog, skills, servers, schedules])
   const installedIds = useMemo(() => new Set(plugins.map((p) => p.id)), [plugins])
   const patchMcp = (p: Partial<typeof EMPTY_MCP>) => setMcpForm((prev) => ({ ...prev, ...p }))
   const runBusy = async (slot: keyof typeof busy, key: string, fn: () => Promise<void>, onErr?: (msg: string) => void) => {
@@ -165,7 +143,7 @@ export function PluginsView(props: PluginsViewProps) {
         <div data-testid="capabilities-header-row" className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-3">
           <PillTabBar variant="flat" role="tablist" testIdPrefix="capabilities-tab-" value={tab} onChange={setTab} btnCls="px-2.5 py-1.5 text-[14px]" activeCls="bg-[var(--ai4j-alpha-subtle)] font-semibold text-[var(--ai4j-text-primary)]" items={[
             { id: "plugins", label: t("capabilities.tabPlugins"), count: plugins.length + skills.length }, { id: "mcp", label: t("capabilities.tabMcp"), count: servers.length },
-            { id: "automation", label: t("capabilities.tabAutomation"), count: schedules.length }, { id: "identities", label: t("capabilities.tabIdentities"), count: blueprints.length + squads.length },
+            { id: "automation", label: t("capabilities.tabAutomation"), count: schedules.length },
           ]} />
           <div className="flex items-center gap-2">
             {tab === "mcp" && <>
@@ -182,10 +160,7 @@ export function PluginsView(props: PluginsViewProps) {
                 <Button variant="default" size="sm" className="rounded-full px-3" data-testid="capabilities-new-schedule-btn" onClick={() => setSchedModalOpen(true)}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newSchedule")}</span></Button>
               </>
             ) : (
-              <>
-                {tab === "identities" && onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button>}
-                <Button variant="default" size="sm" className="rounded-full px-3" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
-              </>
+              <Button variant="default" size="sm" className="rounded-full px-3" data-testid="capabilities-creator-mode-btn" onClick={onEnterCreatorMode}><Plus className="h-3.5 w-3.5" /><span>{t("pluginsView.actions.creatorMode")}</span></Button>
             )}
           </div>
         </div>
@@ -213,8 +188,8 @@ export function PluginsView(props: PluginsViewProps) {
             </div>
           ) : (
             <div className="flex items-center gap-2 text-xs font-medium text-[var(--ai4j-text-muted)]">
-              <span>{t(tab === "automation" ? "capabilities.schedulesTitle" : "capabilities.identitiesTitle")}</span>
-              <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{tab === "automation" ? filtered.schedules.length : filtered.blueprints.length}</span>
+              <span>{t("capabilities.schedulesTitle")}</span>
+              <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{filtered.schedules.length}</span>
             </div>
           )}
           <SearchBox variant="compact" value={searchQuery} onChange={setSearchQuery} placeholder={t(SEARCH_KEY[tab === "plugins" ? pluginsSub : tab])} clearAriaLabel={t("pluginsView.search.clearAria")} className="w-full sm:ml-auto sm:w-64" />
@@ -330,58 +305,6 @@ export function PluginsView(props: PluginsViewProps) {
               onOpenDeepLink={(link) => onToast?.(`${t("harness.system.deepLinkOpenedToast")}：${link}`)}
               onLifecycleApplied={async () => { await onRefreshHarnessOverview?.() }}
               onToast={onToast}
-            />
-          </div>
-        )}
-        {tab === "identities" && (
-          <div data-testid="capabilities-identities-panel" className="space-y-4">
-            <SectionList
-              variant="flat"
-              count={filtered.blueprints.length}
-              emptyIcon={<Bot className="h-5 w-5" />}
-              emptyText={t("capabilities.identitiesEmpty")}
-              emptyDescription={t("capabilities.emptyIdentitiesDesc")}
-              emptyTestId="capabilities-empty-identities"
-              emptyAction={q ? <Button variant="primary" size="sm" onClick={() => setSearchQuery("")}>{t("pluginsView.search.clearFilter")}</Button> : onDispatchPrompt ? <Button variant="primary" size="sm" onClick={() => onDispatchPrompt(t("capabilities.newIdentityPrompt"))}><Plus className="h-3.5 w-3.5" /><span>{t("capabilities.newIdentity")}</span></Button> : undefined}
-            >
-              {filtered.blueprints.map((bp) => (
-                <ListRow
-                  key={bp.name}
-                  className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
-                  leading={<div className={ROW_ICON_CLS}><Bot className="h-4 w-4" /></div>}
-                  title={<><span className="text-[14px] font-medium text-[var(--ai4j-text-primary)]">{bp.name}</span><span className="font-mono text-xs text-[var(--ai4j-text-dim)]">v{bp.version}</span>{(bp.capabilities || []).slice(0, 3).map((cap) => <Badge key={cap} variant="outline">{cap.replace(/^runtime:/i, "")}</Badge>)}</>}
-                  sub={bp.description && <p className="mt-0.5 truncate text-xs text-[var(--ai4j-text-muted)]">{bp.description}</p>}
-                  right={onDispatchPrompt && <Button variant="outline" size="sm" onClick={() => onDispatchPrompt(t("capabilities.dispatchIdentityPrompt", { name: bp.name }))}><Play className="h-3 w-3" /><span>{t("capabilities.dispatchIdentity")}</span></Button>}
-                />
-              ))}
-            </SectionList>
-            {filtered.squads.length > 0 && (
-              <SectionList variant="flat" title={t("capabilities.squadsTitle")} count={filtered.squads.length} emptyText="">
-                {filtered.squads.map((sq) => (
-                  <ListRow
-                    key={sq.squadRunId}
-                    className="px-3 py-3.5 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]"
-                    leading={<div className={ROW_ICON_CLS}><Users className="h-4 w-4" /></div>}
-                    title={<span className="truncate text-[14px] font-medium text-[var(--ai4j-text-primary)]">{sq.objective}</span>}
-                    sub={<p className="mt-0.5 truncate font-mono text-xs text-[var(--ai4j-text-muted)]">{[sq.leaderId, ...(sq.memberIds || [])].filter(Boolean).join(" / ")}</p>}
-                  />
-                ))}
-              </SectionList>
-            )}
-            <ExpertSharePanel
-              services={expertServices ?? liveA2a.services}
-              grantsByService={expertGrantsByService ?? liveA2a.grantsByService}
-              busyAction={busy.main ?? liveA2a.busyAction}
-              invocationBanner={liveA2a.banner}
-              onPublishService={onPublishExpertService ?? liveA2a.publishService}
-              onPauseService={onPauseExpertService ?? liveA2a.pauseService}
-              onOfflineService={onOfflineExpertService ?? liveA2a.offlineService}
-              onResumeService={onResumeExpertService ?? liveA2a.resumeService}
-              onCreateGrant={onCreateExpertGrant ?? liveA2a.createGrant}
-              onRevokeGrant={onRevokeExpertGrant ?? liveA2a.revokeGrant}
-              onInvokeService={liveA2a.invokeFrozenService}
-              onQueryRemoteStatus={liveA2a.queryRemoteStatus}
-              onCancelInvocation={liveA2a.cancelInvocation}
             />
           </div>
         )}

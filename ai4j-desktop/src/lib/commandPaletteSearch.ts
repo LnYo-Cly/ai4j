@@ -13,10 +13,6 @@ export const PALETTE_SYNONYMS: readonly PaletteSynonymEntry[] = [
     aliases: ["自动化", "automation", "定时", "定时任务", "巡逻", "值班", "schedule", "schedules", "cron", "patrol"],
   },
   {
-    canonicalTargetId: "nav:identities",
-    aliases: ["squad", "squads", "小队", "智能体", "智能体小队", "专家", "专家身份", "agent", "agents", "specialist", "identities"],
-  },
-  {
     canonicalTargetId: "nav:models",
     aliases: ["runtime", "runtimes", "运行实例", "模型与运行实例", "模型", "model", "models", "provider", "算力", "compute"],
   },
@@ -26,7 +22,7 @@ export const PALETTE_SYNONYMS: readonly PaletteSynonymEntry[] = [
   },
   {
     canonicalTargetId: "nav:harness",
-    aliases: ["高级控制台", "控制台", "control plane", "harness", "治理", "决策", "事实", "关系图谱", "ledger", "relations", "topology", "docsync", "duty"],
+    aliases: ["高级控制台", "控制台", "control plane", "harness", "治理", "决策", "事实", "关系图谱", "ledger", "relations", "topology", "docsync", "duty", "squad", "squads", "小队", "智能体", "智能体小队", "专家", "专家身份", "agent", "agents", "specialist", "identities", "a2a"],
   },
   {
     canonicalTargetId: "quick:open-file",

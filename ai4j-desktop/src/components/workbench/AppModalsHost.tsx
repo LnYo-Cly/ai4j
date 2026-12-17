@@ -51,7 +51,7 @@ export interface AppModalsHostProps {
   editingWorkspace: SessionSnapshot | null; setEditingWorkspace: Dispatch<SetStateAction<SessionSnapshot | null>>
   secretVaultOpen?: boolean; onOpenSecretVault: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
   onOpenPreview: () => void; workspaceName?: string; onOpenFile?: (path: string) => void; onOpenFilesPanel?: () => void
-  onOpenCapabilitiesTab?: (tab: "plugins" | "mcp" | "automation" | "identities") => void
+  onOpenCapabilitiesTab?: (tab: "plugins" | "mcp" | "automation") => void
   onToggleSplitPane?: () => void
   onNavigate: (page: NavPage, tab?: WorkbenchTab) => void; showToast: (msg: string) => void
 }

@@ -1,5 +1,5 @@
 import {
-  BarChart3, Bot, Brain, Check, Clock, Columns2, Cpu, Database, Download, FileCode, Folder, FolderOpen, FolderX,
+  BarChart3, Brain, Check, Clock, Columns2, Cpu, Database, Download, FileCode, Folder, FolderOpen, FolderX,
   GitBranch, Globe, Inbox, KeyRound, Keyboard, Languages, MessageSquare, Minimize2, Moon, PanelLeft,
   PanelRight, Plus, Puzzle, Search, Settings, ShieldCheck, Sun, Undo2,
 } from "lucide-react"
@@ -23,7 +23,7 @@ export interface CommandPaletteModalProps {
   onSelectWorkspace?: (workspacePath: string) => void
   models?: string[]; activeModel?: string; onSelectModel?: (model: string) => void
   client?: DesktopDaemonClient; onOpenFile?: (path: string) => void; onOpenFilesPanel?: () => void
-  onOpenCapabilitiesTab?: (tab: "plugins" | "mcp" | "automation" | "identities") => void
+  onOpenCapabilitiesTab?: (tab: "plugins" | "mcp" | "automation") => void
   onNewSession: () => void; onCompact: () => void; onUndo: () => void; onExportMarkdown: () => void
   onOpenDistillKnowledge?: () => void; onOpenSecretVault?: () => void
   onToggleTheme: () => void; onToggleSidebar: () => void; onToggleRightDock: () => void
@@ -110,7 +110,7 @@ export function CommandPaletteModal({
       shortcut, badge: badgeKey ? t(badgeKey) : undefined, scopeLabel, icon, run,
     })
 
-    const openCapabilities = (tab: "plugins" | "mcp" | "automation" | "identities") => {
+    const openCapabilities = (tab: "plugins" | "mcp" | "automation") => {
       if (onOpenCapabilitiesTab) onOpenCapabilitiesTab(tab)
       else onNavigate("plugins")
     }
@@ -132,7 +132,6 @@ export function CommandPaletteModal({
       mk("quick:shortcuts", "quick", "paletteWave3.shortcutsTitle", onOpenShortcuts, ic(Keyboard), "paletteWave3.shortcutsSub", "shortcuts keys help", formatPlatformShortcut(isMac, ["MOD", "/"])),
       { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: `${getSynonymsForItem("nav:inbox")} needs you`, scopeLabel: globalScopeLabel, icon: ic(Inbox), run: () => onNavigate("inbox") },
       mk("nav:automation", "nav", "paletteWave3.navAutomation", () => openCapabilities("automation"), ic(Clock), "paletteWave3.navAutomationSub"),
-      mk("nav:identities", "nav", "paletteWave3.navIdentities", () => openCapabilities("identities"), ic(Bot), "paletteWave3.navIdentitiesSub"),
       mk("nav:models", "nav", "paletteWave3.navModels", () => onNavigate("models"), ic(Cpu), "paletteWave3.navModelsSub"),
       mk("nav:chat", "nav", "paletteWave3.navChat", () => onNavigate("workbench", "chat"), ic(MessageSquare), undefined, "chat workbench conversation", undefined, undefined, activeWsDisplay),
       mk("nav:trajectory", "nav", "header.trajectoryTitle", () => onNavigate("workbench", "trajectory"), ic(GitBranch), "paletteWave3.navTrajectorySub", "trajectory trace timeline", undefined, undefined, activeWsDisplay),

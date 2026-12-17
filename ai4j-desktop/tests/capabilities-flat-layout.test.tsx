@@ -103,7 +103,7 @@ describe("Capabilities / Plugins Codex-Style Flat Layout", () => {
       expect(html).toContain('data-testid="capabilities-tab-plugins"')
       expect(html).toContain('data-testid="capabilities-tab-mcp"')
       expect(html).toContain('data-testid="capabilities-tab-automation"')
-      expect(html).toContain('data-testid="capabilities-tab-identities"')
+      expect(html).not.toContain('data-testid="capabilities-tab-identities"')
       expect(html).toContain('data-testid="capabilities-creator-mode-btn"')
 
       // Row 2: inline flat sub-filter tabs + compact search input on the SAME row
@@ -138,7 +138,7 @@ describe("Capabilities / Plugins Codex-Style Flat Layout", () => {
     }
   })
 
-  test("renders flat hairline rows across MCP, Automation, Identities, Marketplace, and Registries tabs", async () => {
+  test("renders flat hairline rows across MCP, Automation, Marketplace, and Registries tabs", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -172,12 +172,6 @@ describe("Capabilities / Plugins Codex-Style Flat Layout", () => {
       expect(emptyAutoHtml).toContain('data-testid="capabilities-empty-schedules"')
       expect(emptyAutoHtml).not.toContain("py-10 text-center")
       expect(emptyAutoHtml).not.toContain("bg-[var(--ai4j-surface-elevated)] p-4")
-
-      const idHtml = renderCapabilities({ initialTab: "identities" })
-      expect(idHtml).toContain('data-testid="capabilities-identities-panel"')
-      expect(idHtml).toContain("reviewer")
-      expect(idHtml).toContain(FLAT_LIST_CLS)
-      expect(idHtml).toContain(ROW_ICON_CLS)
 
       const marketHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
