@@ -5,6 +5,7 @@ import { applyHarnessOverview, useLatestRef } from "@/hooks/hookUtils"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import { applyInlineA2uiToTurns, extractInlineA2uiSurfaceMeta, extractStreamingA2uiMeta, removeInlineA2uiFromTurns } from "@/lib/a2uiTimeline"
 import { hasPartialAssistantOutput } from "@/lib/promptRecovery"
+import { reconcileSessionRowRuntime } from "@/lib/sessionAttention"
 import { shouldIgnoreSessionScopedSseEvent } from "@/lib/sessionEventGuard"
 import { refreshPostCompactTelemetry, refreshPostTurnTelemetry } from "@/lib/sessionSync"
 import {
@@ -44,7 +45,19 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
     const cur = latest.current
     const { client, t, session, showToast, sendDesktopNotification } = cur
     const { streamingStore, refs, set, patchState, applyPlugins, applySnapshot, upsertTrajectoryEntry, clearTurnRetryIfActive } = session
-    if (shouldIgnoreSessionScopedSseEvent(event, data, refs.activeSessionIdRef.current)) return
+    if (shouldIgnoreSessionScopedSseEvent(event, data, refs.activeSessionIdRef.current)) {
+      const bgSid = typeof data.sessionId === "string" ? data.sessionId.trim() : ""
+      if (bgSid) {
+        if ((event === "session.status" || event === "session.updated") && data.busy === false) {
+          const apCount = Array.isArray(data.pendingApprovals) ? data.pendingApprovals.length : 0
+          const qCount = Array.isArray(data.pendingQuestions) ? data.pendingQuestions.length : 0
+          set.setSessions((prev) => reconcileSessionRowRuntime(prev, bgSid, false, apCount, qCount))
+        } else if (event === "turn.completed" || event === "turn.failed" || event === "error") {
+          set.setSessions((prev) => reconcileSessionRowRuntime(prev, bgSid, false))
+        }
+      }
+      return
+    }
 
     const drainMap = (id: string) => (id ? new Map([[id, streamingStore.drainTurn(id)]]) : streamingStore.drainAll())
     const makeEpochCheck = () => {
@@ -97,16 +110,40 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       const id = `${String(d.turnId || "")}-a`
       set.setTurns((prev) => applyToolUpdateToTurns(prev, id, streamingStore.drainTurn(id), d, event === "tool.finished"))
     }
+    const settleOrphanStreamingTurns = () => {
+      const drained = streamingStore.drainAll()
+      set.setTurns((prev) => {
+        const base = drained.size > 0 ? applyDrainedOverlaysToTurns(prev, drained) : prev
+        if (!base.some((item) => item.role === "assistant" && item.streaming)) return base
+        return base.map((item) => (item.role === "assistant" && item.streaming ? { ...item, streaming: false } : item))
+      })
+    }
     const onSessionSnap = (d: SseData) => {
       refs.liveStatusSeqRef.current += 1
       applySnapshot(d as unknown as SessionSnapshot)
+      const snapSid = typeof d.sessionId === "string" && d.sessionId.trim() ? d.sessionId.trim() : refs.activeSessionIdRef.current
+      const apCount = Array.isArray(d.pendingApprovals) ? d.pendingApprovals.length : 0
+      const qCount = Array.isArray(d.pendingQuestions) ? d.pendingQuestions.length : 0
+      if (d.busy === false) {
+        refs.pendingOptRef.current = null
+        clearTurnRetryIfActive()
+        settleOrphanStreamingTurns()
+        if (cur.paneStore?.getPanePayload(PRIMARY_CHAT_PANE_ID).status === "streaming") {
+          cur.paneStore.setPanePayload(PRIMARY_CHAT_PANE_ID, { status: "done", sessionId: snapSid })
+        }
+        if (snapSid) set.setSessions((prev) => reconcileSessionRowRuntime(prev, snapSid, false, apCount, qCount))
+      } else if (d.busy === true && snapSid) {
+        set.setSessions((prev) => reconcileSessionRowRuntime(prev, snapSid, true, apCount, qCount))
+      }
     }
     const onTurnFail = (d: SseData) => {
       const [id, msg] = [d.turnId ? `${String(d.turnId)}-a` : "", String(d.message || "执行失败")]
+      const failSid = typeof d.sessionId === "string" && d.sessionId.trim() ? d.sessionId.trim() : refs.activeSessionIdRef.current
       cur.handleKnowledgeTurnFinished(id || null)
       refs.pendingOptRef.current = null
       refs.liveStatusSeqRef.current += 1
       set.setBusy(false)
+      if (failSid) set.setSessions((prev) => reconcileSessionRowRuntime(prev, failSid, false))
       clearTurnRetryIfActive()
       cur.paneStore?.setPanePayload(PRIMARY_CHAT_PANE_ID, { status: "error", sessionId: refs.activeSessionIdRef.current })
       set.setTurns((prev) => applyDrainedOverlaysToTurns(prev, drainMap(id)).map((item) => {
@@ -205,17 +242,27 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       },
       "tool.updated": onToolUpdate, "tool.phase": onToolUpdate, "tool.finished": onToolUpdate,
       "turn.completed": (d) => {
-        const id = `${String(d.turnId || "")}-a`
-        cur.handleKnowledgeTurnFinished(id)
-        const [drained, finalOutput, startSnap] = [streamingStore.drainTurn(id), typeof d.output === "string" ? d.output : "", refs.turnStartStatsRef.current]
+        const rawTurnId = String(d.turnId || "").trim()
+        const id = rawTurnId ? `${rawTurnId}-a` : ""
+        const doneSid = typeof d.sessionId === "string" && d.sessionId.trim() ? d.sessionId.trim() : refs.activeSessionIdRef.current
+        cur.handleKnowledgeTurnFinished(id || null)
+        const [drained, finalOutput, startSnap] = [id ? streamingStore.drainTurn(id) : [], typeof d.output === "string" ? d.output : "", refs.turnStartStatsRef.current]
         refs.turnStartStatsRef.current = null
+        refs.pendingOptRef.current = null
         const { directTurnUsage, usageModel, usageProvider, usageDuration } = extractDirectTurnUsage(d, startSnap, session.model, session.config?.activeProfile || session.config?.provider || undefined)
         refs.liveStatusSeqRef.current += 1
         set.setBusy(false)
+        if (doneSid) set.setSessions((prev) => reconcileSessionRowRuntime(prev, doneSid, false))
         clearTurnRetryIfActive()
-        cur.paneStore?.setPanePayload(PRIMARY_CHAT_PANE_ID, { status: "done", sessionId: refs.activeSessionIdRef.current })
+        cur.paneStore?.setPanePayload(PRIMARY_CHAT_PANE_ID, { status: "done", sessionId: doneSid })
         sendDesktopNotification("AI4J Studio 回复已完成", finalOutput ? stripMarkdownPreview(finalOutput).slice(0, 120) : `${cur.workspaceName} 回合执行完成`)
-        set.setTurns((prev) => applyTurnCompletedToTurns(prev, id, drained, finalOutput, directTurnUsage))
+        set.setTurns((prev) => {
+          const base = id ? applyTurnCompletedToTurns(prev, id, drained, finalOutput, directTurnUsage) : applyDrainedOverlaysToTurns(prev, streamingStore.drainAll())
+          if (!d.cancelled && id && base.some((t) => t.id === id)) return base
+          return base.some((t) => t.role === "assistant" && t.streaming)
+            ? base.map((t) => (t.role === "assistant" && t.streaming ? { ...t, streaming: false, text: t.text || finalOutput, turnUsage: directTurnUsage ?? t.turnUsage } : t))
+            : base
+        })
         void refreshPostTurnTelemetry(client, {
           isStale: makeEpochCheck(), assistantTurnId: id, hasDirectTurnUsage: Boolean(directTurnUsage),
           startSnap, usageModel, usageProvider, usageDuration, setTrajectory: set.setTrajectory, setStats: set.setStats, setTurns: set.setTurns,

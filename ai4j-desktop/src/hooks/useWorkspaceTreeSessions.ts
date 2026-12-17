@@ -13,6 +13,10 @@ export function normalizeTreeWorkspaceKey(workspacePath?: string | null): string
   return raw.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 }
 
+export function hasRunningCachedSession(list: SessionListItem[] | undefined): boolean {
+  return Boolean(list?.some((s) => Boolean(s.running) || String(s.status || "").toLowerCase() === "running"))
+}
+
 function readStoredExpandedMap(): Record<string, boolean> {
   if (typeof window === "undefined") return {}
   try {
@@ -65,6 +69,14 @@ export function useWorkspaceTreeSessions({
   const fetchedKeysRef = useRef<Set<string>>(new Set())
   const inFlightKeysRef = useRef<Set<string>>(new Set())
   const prevActiveKeyRef = useRef<string>(activeKey)
+  const sessionsByKeyRef = useRef(sessionsByKey)
+  sessionsByKeyRef.current = sessionsByKey
+  const rawPathByKeyRef = useRef<Record<string, string>>({ [NO_PROJECT_WORKSPACE_ID]: NO_PROJECT_WORKSPACE_ID })
+  if (activeKey && activeWorkspacePath) rawPathByKeyRef.current[activeKey] = activeWorkspacePath
+  for (const wsPath of workspacePaths) {
+    const k = normalizeTreeWorkspaceKey(wsPath)
+    if (k) rawPathByKeyRef.current[k] = wsPath
+  }
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -81,27 +93,12 @@ export function useWorkspaceTreeSessions({
     setSessionsByKey((prev) => (prev[activeKey] === activeSessions ? prev : { ...prev, [activeKey]: activeSessions }))
   }, [activeKey, activeSessions])
 
-  // Auto-expand a newly activated workspace when activeWorkspacePath changes (without closing others)
-  useEffect(() => {
-    if (!activeKey || activeKey === prevActiveKeyRef.current) return
-    prevActiveKeyRef.current = activeKey
-    if (activeKey === NO_PROJECT_WORKSPACE_ID) {
-      setGeneralExpanded(true)
-      return
-    }
-    setExpandedMap((prev) => {
-      if (prev[activeKey] === true) return prev
-      const next = { ...prev, [activeKey]: true }
-      writeStoredExpandedMap(next)
-      return next
-    })
-  }, [activeKey])
-
   const fetchWorkspaceSessions = useCallback(
     async (rawWorkspacePath: string, force = false) => {
       if (!daemonClient || !connected) return
       const key = normalizeTreeWorkspaceKey(rawWorkspacePath)
       if (!key) return
+      rawPathByKeyRef.current[key] = rawWorkspacePath
       if (!force && (fetchedKeysRef.current.has(key) || inFlightKeysRef.current.has(key))) return
       inFlightKeysRef.current.add(key)
       setLoadingByKey((prev) => (prev[key] ? prev : { ...prev, [key]: true }))
@@ -121,6 +118,28 @@ export function useWorkspaceTreeSessions({
     },
     [connected, daemonClient],
   )
+
+  // Auto-expand a newly activated workspace when activeWorkspacePath changes (without closing others),
+  // and immediately reconcile any previously active workspace that still cached running sessions.
+  useEffect(() => {
+    const prevKey = prevActiveKeyRef.current
+    if (!activeKey || activeKey === prevKey) return
+    prevActiveKeyRef.current = activeKey
+    if (prevKey && hasRunningCachedSession(sessionsByKeyRef.current[prevKey])) {
+      const prevRawPath = rawPathByKeyRef.current[prevKey]
+      if (prevRawPath) void fetchWorkspaceSessions(prevRawPath, true)
+    }
+    if (activeKey === NO_PROJECT_WORKSPACE_ID) {
+      setGeneralExpanded(true)
+      return
+    }
+    setExpandedMap((prev) => {
+      if (prev[activeKey] === true) return prev
+      const next = { ...prev, [activeKey]: true }
+      writeStoredExpandedMap(next)
+      return next
+    })
+  }, [activeKey, fetchWorkspaceSessions])
 
   const isExpanded = useCallback(
     (rawWorkspacePath?: string | null): boolean => {
@@ -144,11 +163,30 @@ export function useWorkspaceTreeSessions({
         return next
       })
       if (nextExpanded && key !== activeKey) {
-        void fetchWorkspaceSessions(rawWorkspacePath)
+        void fetchWorkspaceSessions(rawWorkspacePath, hasRunningCachedSession(sessionsByKeyRef.current[key]))
       }
     },
     [activeKey, expandedMap, fetchWorkspaceSessions],
   )
+
+  // Reconcile stale running: true rows cached on non-active workspaces until daemon reports idle
+  const staleRunningNonActiveKeys = Object.entries(sessionsByKey)
+    .filter(([key, list]) => key !== activeKey && hasRunningCachedSession(list))
+    .map(([key]) => key)
+    .sort()
+    .join("|")
+
+  useEffect(() => {
+    if (!connected || !daemonClient || !staleRunningNonActiveKeys) return
+    const keys = staleRunningNonActiveKeys.split("|").filter(Boolean)
+    const timer = window.setInterval(() => {
+      for (const key of keys) {
+        const rawPath = rawPathByKeyRef.current[key]
+        if (rawPath) void fetchWorkspaceSessions(rawPath, true)
+      }
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [connected, daemonClient, fetchWorkspaceSessions, staleRunningNonActiveKeys])
 
   // Hydrate persisted expanded non-active workspaces and general chats once connected
   useEffect(() => {

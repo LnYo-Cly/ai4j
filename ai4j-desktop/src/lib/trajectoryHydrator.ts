@@ -22,11 +22,26 @@ function joinBlocksByType(blocks: TypedBlock[] | undefined, blockType: string, t
 
 export function parseUsageCounts(meta: Record<string, unknown> | null, fallbackTotal?: unknown) {
   const u = isRecord(meta?.usage) ? meta.usage : null
-  const totalTokens = Number(u?.totalTokens ?? u?.total_tokens ?? fallbackTotal ?? 0) || 0
-  const inputTokens = Number(u?.inputTokens ?? u?.prompt_tokens ?? meta?.inputTokens ?? 0) || 0
-  const cacheReadTokens = Number(u?.cacheReadTokens ?? u?.cached_tokens ?? meta?.cacheReadTokens ?? 0) || 0
-  const uncachedInputTokens = Number(u?.uncachedInputTokens ?? meta?.uncachedInputTokens ?? Math.max(0, inputTokens - cacheReadTokens)) || 0
-  const outputTokens = Number(u?.outputTokens ?? u?.completion_tokens ?? meta?.outputTokens ?? 0) || 0
+  const inputTokens =
+    Number(
+      u?.inputTokens ?? u?.prompt_tokens ?? u?.input_tokens ?? meta?.inputTokens ?? meta?.prompt_tokens ?? meta?.input_tokens ?? 0,
+    ) || 0
+  const cacheReadTokens =
+    Number(
+      u?.cacheReadTokens ?? u?.cacheReadInputTokens ?? u?.cache_read_input_tokens ?? u?.cached_tokens ?? meta?.cacheReadTokens ?? 0,
+    ) || 0
+  const uncachedInputTokens =
+    Number(u?.uncachedInputTokens ?? meta?.uncachedInputTokens ?? Math.max(0, inputTokens - cacheReadTokens)) || 0
+  let outputTokens =
+    Number(
+      u?.outputTokens ?? u?.completion_tokens ?? u?.output_tokens ?? meta?.outputTokens ?? meta?.completion_tokens ?? meta?.output_tokens ?? 0,
+    ) || 0
+  const rawTotal = Number(u?.totalTokens ?? u?.total_tokens ?? fallbackTotal ?? 0) || 0
+  const hasExplicitBreakdown = Boolean(u) || inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0
+  if (!hasExplicitBreakdown && rawTotal > 0) {
+    outputTokens = rawTotal
+  }
+  const totalTokens = rawTotal > 0 ? rawTotal : inputTokens + outputTokens
   return { totalTokens, inputTokens, cacheReadTokens, uncachedInputTokens, outputTokens }
 }
 
@@ -186,23 +201,89 @@ function pushAssistantSection(assistant: ChatTurn, kind: "thinking" | "text", te
   else assistant.text = assistant.text ? `${assistant.text}\n\n${text}` : text
 }
 
-function accumulateAssistantUsage(assistant: ChatTurn, e: TrajectoryEntry): void {
+function hasStructuredUsageRecord(meta: Record<string, unknown> | null): boolean {
+  if (!meta) return false
+  if (isRecord(meta.usage)) return true
+  return (
+    meta.inputTokens != null ||
+    meta.outputTokens != null ||
+    meta.prompt_tokens != null ||
+    meta.completion_tokens != null ||
+    meta.input_tokens != null ||
+    meta.output_tokens != null
+  )
+}
+
+function accumulateAssistantUsage(assistant: ChatTurn, e: TrajectoryEntry, usageState: { hasStructured: boolean }): void {
   const meta = isRecord(e.sourceMeta) ? e.sourceMeta : null
-  const c = parseUsageCounts(meta, e.tokenCount)
+  const rawObj = isRecord(e.rawContent) ? e.rawContent : null
+  const usageMeta = hasStructuredUsageRecord(meta) ? meta : hasStructuredUsageRecord(rawObj) ? rawObj : meta
+  const hasStructured = hasStructuredUsageRecord(usageMeta)
+  const usageScope = typeof meta?.usageScope === "string" ? meta.usageScope : ""
+  const turnDur = Number(meta?.turnDurationMs ?? rawObj?.turnDurationMs ?? 0) || 0
   const dur = Number(meta?.durationMs ?? e.durationMs ?? 0) || 0
-  let provider = typeof meta?.provider === "string" ? meta.provider : undefined
-  let model = typeof meta?.model === "string" ? meta.model : undefined
+  let provider =
+    (typeof meta?.provider === "string" && meta.provider.trim()) ||
+    (typeof rawObj?.provider === "string" && rawObj.provider.trim()) ||
+    undefined
+  const rawModel =
+    (typeof meta?.model === "string" && meta.model.trim()) ||
+    (typeof rawObj?.model === "string" && rawObj.model.trim()) ||
+    ""
+  let model = rawModel && rawModel !== "unknown" ? rawModel : undefined
   if (!model && typeof e.source === "string" && e.source.startsWith("model:")) {
-    const rest = e.source.slice(6)
-    const slash = rest.indexOf("/")
-    if (slash > 0) {
-      provider ||= rest.slice(0, slash)
-      model = rest.slice(slash + 1)
-    } else if (rest) model = rest
+    const rest = e.source.slice(6).trim()
+    if (rest && rest !== "history" && rest !== "thinking") {
+      const slash = rest.indexOf("/")
+      if (slash > 0) {
+        provider ||= rest.slice(0, slash)
+        model = rest.slice(slash + 1)
+      } else model = rest
+    }
   }
-  if (c.totalTokens <= 0 && c.inputTokens <= 0 && c.outputTokens <= 0 && dur <= 0) return
   const prev = assistant.turnUsage
   const add = (a?: number, b = 0) => (a ?? 0) + b || undefined
+
+  if (hasStructured) {
+    const c = parseUsageCounts(usageMeta)
+    const total = c.totalTokens || c.inputTokens + c.outputTokens
+    if (total <= 0 && c.inputTokens <= 0 && c.outputTokens <= 0 && dur <= 0 && turnDur <= 0) return
+    const replacePrevious = !usageState.hasStructured || usageScope === "turn"
+    const nextDuration = turnDur > 0 ? turnDur : replacePrevious && usageState.hasStructured ? Math.max(prev?.durationMs ?? 0, dur) : add(prev?.durationMs, dur)
+    usageState.hasStructured = true
+    assistant.turnUsage = replacePrevious
+      ? {
+          totalTokens: total || undefined,
+          inputTokens: c.inputTokens || undefined,
+          uncachedInputTokens: c.uncachedInputTokens || undefined,
+          cacheReadTokens: c.cacheReadTokens || undefined,
+          outputTokens: c.outputTokens || undefined,
+          model: model || prev?.model,
+          provider: provider || prev?.provider,
+          durationMs: nextDuration || undefined,
+        }
+      : {
+          totalTokens: add(prev?.totalTokens, total),
+          inputTokens: add(prev?.inputTokens, c.inputTokens),
+          uncachedInputTokens: add(prev?.uncachedInputTokens, c.uncachedInputTokens),
+          cacheReadTokens: add(prev?.cacheReadTokens, c.cacheReadTokens),
+          outputTokens: add(prev?.outputTokens, c.outputTokens),
+          model: model || prev?.model,
+          provider: provider || prev?.provider,
+          durationMs: nextDuration || undefined,
+        }
+    return
+  }
+
+  if (usageState.hasStructured) {
+    if (prev && ((provider && !prev.provider) || (model && !prev.model))) {
+      assistant.turnUsage = { ...prev, provider: prev.provider || provider, model: prev.model || model }
+    }
+    return
+  }
+
+  const c = parseUsageCounts(meta, e.tokenCount)
+  if (c.totalTokens <= 0 && c.inputTokens <= 0 && c.outputTokens <= 0 && dur <= 0) return
   assistant.turnUsage = {
     totalTokens: add(prev?.totalTokens, c.totalTokens || c.inputTokens + c.outputTokens),
     inputTokens: add(prev?.inputTokens, c.inputTokens),
@@ -238,8 +319,8 @@ export function stripTrailingDuplicateSteer(turns: ChatTurn[], nextUserText: str
 
 export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn[] {
   const turns: ChatTurn[] = []
-  const state: { currentAssistant: ChatTurn | null; lastUser: ChatTurn | null; pendingContexts: ContextInjectionItem[] } = {
-    currentAssistant: null, lastUser: null, pendingContexts: [],
+  const state: { currentAssistant: ChatTurn | null; assistantUsageState: { hasStructured: boolean }; lastUser: ChatTurn | null; pendingContexts: ContextInjectionItem[] } = {
+    currentAssistant: null, assistantUsageState: { hasStructured: false }, lastUser: null, pendingContexts: [],
   }
 
   const flushContexts = () => {
@@ -253,6 +334,7 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
       const id = e.turnId ? `${e.turnId}-a` : `traj-${e.id}-a`
       const timeline: ChatTimelineItem[] = state.pendingContexts.map((context, i) => ({ id: `${id}-ctx-${i}`, kind: "context", context }))
       state.pendingContexts = []
+      state.assistantUsageState = { hasStructured: false }
       state.currentAssistant = { id, role: "assistant", text: "", thinking: "", tools: [], timeline, streaming: false, timestamp: stamp }
       turns.push(state.currentAssistant)
     }
@@ -356,7 +438,7 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
       pushAssistantSection(assistant, "thinking", thinkingText)
       if (content) pushAssistantSection(assistant, "text", stripRawA2uiTags(content))
       if (e.status === "error" || e.failed) assistant.error = e.summary || "执行失败"
-      accumulateAssistantUsage(assistant, e)
+      accumulateAssistantUsage(assistant, e, state.assistantUsageState)
       assistant.streaming = e.status === "running"
     } else if (e.kind === "a2ui" && !e.blocking && e.surfaceId) {
       const assistant = ensureAssistant(e, stamp)

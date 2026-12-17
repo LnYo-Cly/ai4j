@@ -1263,6 +1263,30 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
       })
       expect(idleActiveMap["sess-idle-active"]).toBeUndefined()
 
+      // Negative control: stale polled workspaceSummaries.runningSessionIds must NOT override live empty harnessOverview/agents
+      const staleSummaryMap = computeSessionRoutingMap({
+        workspacePath: "/ws/ai4j-sdk",
+        harnessOverview: {
+          ...makeHarnessOverviewFixture(),
+          tasks: [{ taskId: "task_done_1", title: "Finished task", status: "COMPLETED", primarySessionId: "sess-origin-alpha" }],
+          executions: [{ executionId: "exec_done_1", taskId: "task_done_1", sessionId: "sess-origin-alpha", status: "SUCCEEDED", version: 2 }],
+          agents: { subagentTotal: 0, subagentRunning: 0, teamTotal: 0, teamRunning: 0, workerTotal: 1, workerRunning: 0, activities: [] },
+        },
+        agents: { subagentTotal: 0, subagentRunning: 0, teamTotal: 0, teamRunning: 0, workerTotal: 1, workerRunning: 0, activities: [] },
+        pendingDecisions: [],
+        workspaceSummaries: [
+          {
+            workspacePath: "/ws/ai4j-sdk",
+            workspaceName: "ai4j-sdk",
+            runningSessionIds: ["sess-origin-alpha"],
+            pendingSessionIds: [],
+            runningTaskCount: 1,
+            pendingItemCount: 0,
+          },
+        ],
+      })
+      expect(staleSummaryMap["sess-origin-alpha"]?.hasRunningWorker).not.toBe(true)
+
       // 2) Mounted LeftSidebar renders ● and ◐ strictly on originating session rows
       const nowMs = Date.now()
       const sessions: SessionListItem[] = [

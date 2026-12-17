@@ -442,7 +442,9 @@ final class TrajectoryLedger {
                     compactEntry.put("rawContent", new LinkedHashMap<String, Object>(meta));
                     appendEntryLocked(compactEntry);
                 } else if (ev.getType() == SessionEventType.TASK_UPDATED) {
-                    A2uiTrajectorySupport.replaySessionEventIntoLedger(this, ev);
+                    if (!TurnUsageTelemetrySupport.replayTurnUsageEvent(entries, this, ev)) {
+                        A2uiTrajectorySupport.replaySessionEventIntoLedger(this, ev);
+                    }
                 } else if (ev.getType() == SessionEventType.CONTEXT_INJECTION) {
                     String src = payload != null && payload.get("source") != null ? String.valueOf(payload.get("source")) : "context";
                     String text = ev.getSummary() == null ? "" : ev.getSummary();
@@ -950,16 +952,11 @@ final class TrajectoryLedger {
         return entry;
     }
 
-    List<Map<String, Object>> recordAssistantStepEntries(int turnNumber,
-                                                         int stepNumber,
-                                                         int requestNumber,
-                                                         String turnId,
-                                                         String model,
-                                                         String thinking,
-                                                         String stepText,
-                                                         long startedAtMs,
-                                                         long ttftMs,
-                                                         long durationMs) {
+    List<Map<String, Object>> recordAssistantStepEntries(int turnNumber, int stepNumber, int requestNumber, String turnId, String model, String thinking, String stepText, long startedAtMs, long ttftMs, long durationMs) {
+        return recordAssistantStepEntries(turnNumber, stepNumber, requestNumber, turnId, null, model, thinking, stepText, startedAtMs, ttftMs, durationMs);
+    }
+
+    List<Map<String, Object>> recordAssistantStepEntries(int turnNumber, int stepNumber, int requestNumber, String turnId, String provider, String model, String thinking, String stepText, long startedAtMs, long ttftMs, long durationMs) {
         boolean hasThinking = thinking != null && !thinking.trim().isEmpty();
         boolean hasStepText = stepText != null && !stepText.trim().isEmpty();
         List<Map<String, Object>> created = new ArrayList<Map<String, Object>>(2);
@@ -987,29 +984,10 @@ final class TrajectoryLedger {
                     ? Math.round((estTokens * 10000.0) / Math.max(50L, genMs)) / 10.0
                     : 0.0;
 
-            Map<String, Object> sourceMeta = new LinkedHashMap<String, Object>();
-            sourceMeta.put("kind", "model-request");
-            sourceMeta.put("requestNumber", Integer.valueOf(requestNumber));
-            sourceMeta.put("model", model == null ? "unknown" : model);
-            sourceMeta.put("toolCallOnly", Boolean.valueOf(toolCallOnly));
-            sourceMeta.put("startedAtMs", Long.valueOf(startedAtMs));
-            sourceMeta.put("durationMs", Long.valueOf(durationMs));
-            if (ttftMs >= 0L) {
-                sourceMeta.put("ttftMs", Long.valueOf(ttftMs));
-                sourceMeta.put("generationMs", Long.valueOf(genMs));
-            }
-
-            Map<String, Object> raw = new LinkedHashMap<String, Object>();
-            raw.put("requestNumber", Integer.valueOf(requestNumber));
-            raw.put("model", model);
-            if (hasStepText) {
-                raw.put("output", stepText);
-            }
-            raw.put("toolCallOnly", Boolean.valueOf(toolCallOnly));
-            raw.put("startedAtMs", Long.valueOf(startedAtMs));
-            raw.put("ttftMs", Long.valueOf(ttftMs));
-            raw.put("generationMs", Long.valueOf(genMs));
-            raw.put("durationMs", Long.valueOf(durationMs));
+            Map<String, Object> sourceMeta = TurnUsageTelemetrySupport.buildAssistantStepSourceMeta(
+                    requestNumber, provider, model, toolCallOnly, startedAtMs, ttftMs, genMs, durationMs);
+            Map<String, Object> raw = TurnUsageTelemetrySupport.buildAssistantStepRaw(
+                    requestNumber, provider, model, stepText, hasStepText, toolCallOnly, startedAtMs, ttftMs, genMs, durationMs);
 
             String source = hasStepText ? ("回复 · 请求 #" + requestNumber) : ("请求 #" + requestNumber);
             Map<String, Object> entry = newEntry(
@@ -1141,18 +1119,11 @@ final class TrajectoryLedger {
         );
     }
 
-    List<Map<String, Object>> recordAssistantCompletedEntries(int turnNumber,
-                                                              int requestNumber,
-                                                              String turnId,
-                                                              String model,
-                                                              String thinking,
-                                                              String output,
-                                                              long startedAtMs,
-                                                              long ttftMs,
-                                                              long durationMs,
-                                                              long exactTokens,
-                                                              boolean cancelled,
-                                                              boolean toolCallOnly) {
+    List<Map<String, Object>> recordAssistantCompletedEntries(int turnNumber, int requestNumber, String turnId, String model, String thinking, String output, long startedAtMs, long ttftMs, long durationMs, long exactTokens, boolean cancelled, boolean toolCallOnly) {
+        return recordAssistantCompletedEntries(turnNumber, requestNumber, turnId, null, model, thinking, output, startedAtMs, ttftMs, durationMs, 0L, exactTokens, null, cancelled, toolCallOnly);
+    }
+
+    List<Map<String, Object>> recordAssistantCompletedEntries(int turnNumber, int requestNumber, String turnId, String provider, String model, String thinking, String output, long startedAtMs, long ttftMs, long durationMs, long turnDurationMs, long exactTokens, Map<String, Object> usage, boolean cancelled, boolean toolCallOnly) {
         boolean hasThinking = thinking != null && !thinking.trim().isEmpty();
         boolean hasOutput = output != null && !output.trim().isEmpty();
         long genMs = ttftMs >= 0L ? Math.max(0L, durationMs - ttftMs) : durationMs;
@@ -1183,35 +1154,16 @@ final class TrajectoryLedger {
                     ? "(仅工具调用)"
                     : (cancelled ? "(aborted)" : "(empty)"));
             long estTokens = ((output == null ? 0L : output.length()) + (thinking == null ? 0L : thinking.length())) / 4L;
-            long tokenCount = exactTokens > 0L ? exactTokens : estTokens;
+            long usageOut = usage == null ? 0L : TurnUsageTelemetrySupport.asLong(usage.get("outputTokens"));
+            long tokenCount = exactTokens > 0L ? exactTokens : (usageOut > 0L ? usageOut : estTokens);
             double tps = genMs > 0L && tokenCount > 0L
                     ? Math.round((tokenCount * 10000.0) / Math.max(50L, genMs)) / 10.0
                     : 0.0;
 
-            Map<String, Object> sourceMeta = new LinkedHashMap<String, Object>();
-            sourceMeta.put("kind", "model-request");
-            sourceMeta.put("requestNumber", Integer.valueOf(requestNumber));
-            sourceMeta.put("model", model == null ? "unknown" : model);
-            sourceMeta.put("startedAtMs", Long.valueOf(startedAtMs));
-            sourceMeta.put("durationMs", Long.valueOf(durationMs));
-            if (ttftMs >= 0L) {
-                sourceMeta.put("ttftMs", Long.valueOf(ttftMs));
-                sourceMeta.put("generationMs", Long.valueOf(genMs));
-            }
-            sourceMeta.put("tokenCount", Long.valueOf(tokenCount));
-            sourceMeta.put("tokensPerSec", Double.valueOf(tps));
-
-            Map<String, Object> raw = new LinkedHashMap<String, Object>();
-            raw.put("requestNumber", Integer.valueOf(requestNumber));
-            raw.put("model", model);
-            raw.put("output", output);
-            raw.put("cancelled", Boolean.valueOf(cancelled));
-            raw.put("startedAtMs", Long.valueOf(startedAtMs));
-            raw.put("ttftMs", Long.valueOf(ttftMs));
-            raw.put("generationMs", Long.valueOf(genMs));
-            raw.put("durationMs", Long.valueOf(durationMs));
-            raw.put("tokenCount", Long.valueOf(tokenCount));
-            raw.put("tokensPerSec", Double.valueOf(tps));
+            Map<String, Object> sourceMeta = TurnUsageTelemetrySupport.buildAssistantCompletedSourceMeta(
+                    requestNumber, provider, model, startedAtMs, ttftMs, genMs, durationMs, turnDurationMs, tokenCount, tps, usage);
+            Map<String, Object> raw = TurnUsageTelemetrySupport.buildAssistantCompletedRaw(
+                    requestNumber, provider, model, output, cancelled, startedAtMs, ttftMs, genMs, durationMs, turnDurationMs, tokenCount, tps, usage);
 
             String source = hasOutput ? ("回复 · 请求 #" + requestNumber) : ("请求 #" + requestNumber);
             Map<String, Object> entry = newEntry(
@@ -1266,6 +1218,12 @@ final class TrajectoryLedger {
             }
         }
         return created;
+    }
+
+    Map<String, Object> attachTurnUsage(String turnId, String provider, String model, long turnDurationMs, Map<String, Object> usage) {
+        synchronized (lock) {
+            return TurnUsageTelemetrySupport.attachTurnUsageToEntries(entries, turnId, provider, model, turnDurationMs, usage);
+        }
     }
 
     Map<String, Object> recordAssistantCompleted(int turnNumber,
