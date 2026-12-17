@@ -68,6 +68,7 @@ export const { zh: modernUiZh, en: modernUiEn } = expandDotNamespaces({
     copied: ["已复制", "Copied"],
     escTwiceAbort: ["双击 Esc 中止", "Press Esc twice to stop"],
     compactingNow: ["正在压缩上下文…", "Compacting context…"],
+    codeLineCount: ["{{count}} 行", "{{count}} lines"],
     expandLines: ["展开全部 {{count}} 行", "Expand all {{count}} lines"],
     collapseLines: ["收起代码", "Collapse code"],
     previewHtml: ["实时预览", "Live Preview"],
@@ -79,6 +80,11 @@ export const { zh: modernUiZh, en: modernUiEn } = expandDotNamespaces({
     reconnectingTitle: ["Reconnecting 模型自动重试中 ({{attempt}}/{{max}})", "Reconnecting retrying model ({{attempt}}/{{max}})"],
     reconnectingWait: ["等待 {{sec}}s", "Waiting {{sec}}s"],
     reconnectingResetPartial: ["断流重连", "Stream reset"],
+  },
+  sessionTodo: {
+    title: ["任务清单", "Tasks"],
+    allDone: ["全部已完成", "All completed"],
+    toggleLabel: ["展开或收起任务清单", "Toggle task checklist"],
   },
   tools: {
     exploredGroup: ["探索了 {{parts}}", "Explored {{parts}}"],

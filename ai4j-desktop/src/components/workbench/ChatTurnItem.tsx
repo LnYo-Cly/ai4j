@@ -197,6 +197,10 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
     for (let i = segments.length - 1; i >= 0; i--) if (segments[i].kind === "segment") return i
     return -1
   })()
+  const foldSegmentCount = segments.reduce(
+    (count, seg) => count + (seg.kind === "segment" && seg.loopSteps.length > 0 ? 1 : 0),
+    0,
+  )
   const renderPluginTool = (tool: ChatToolCall) => {
     const entry = p.slotRegistry.getKeyed("chat.toolRenderer", tool.verb.toLowerCase())
     return entry ? <SlotKeyedView entry={entry} slotId="chat.toolRenderer" props={{ ...p.sharedSlotProps, tool }} onDisablePlugin={p.onDisablePlugin} fallback={isWebToolVerb(tool.verb) ? <WebSearchToolCard tool={tool} processMode={p.chatProcessMode} /> : <ToolCallCard tool={tool} processMode={p.chatProcessMode} onOpenFile={p.onOpenWorkspaceFile} />} /> : null
@@ -231,7 +235,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
         const segLoopRunning = Boolean(
           turn.streaming &&
           isFinalSeg &&
-          (seg.loopSteps.some((s) => s.kind === "tool" && s.tool.status === "running") || !seg.replyItems.some((it) => it.kind === "text" && it.text.trim())),
+          (seg.loopSteps.some((s) => s.kind === "tool" && s.tool.status === "running") || seg.replyItems.length === 0),
         )
         const segShowFold = seg.loopSteps.length > 0 || (Boolean(turn.streaming) && isFinalSeg && seg.replyItems.length === 0)
         return (
@@ -241,10 +245,11 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
                 steps={seg.loopSteps}
                 running={segLoopRunning}
                 elapsedSec={turn.streaming && isFinalSeg ? p.busyElapsedSec : undefined}
-                totalDurationMs={!turn.streaming && isFinalSeg ? tu?.durationMs : undefined}
+                totalDurationMs={!turn.streaming && isFinalSeg && foldSegmentCount === 1 ? tu?.durationMs : undefined}
                 processMode={p.chatProcessMode}
                 renderPluginTool={renderPluginTool}
                 onOpenFile={p.onOpenWorkspaceFile}
+                className={segIdx > 0 ? "mt-3" : undefined}
               />
             )}
             {seg.replyItems.map((item, idx) => {
@@ -254,7 +259,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
                 const s = a2ui.byId[item.surfaceId]
                 return s && p.a2uiCallbacks ? <div key={item.id} className={gap}><A2uiSurfaceRenderer surface={s} defaultCollapsed={s.state !== "active" && s.state !== "streaming"} {...p.a2uiCallbacks} onOpenFile={(fp) => p.onOpenWorkspaceFile(fp)} /></div> : null
               }
-              return item.kind === "text" ? <div key={item.id} className={cn(gap, "min-w-0")}><MarkdownRenderer content={item.text} sources={sources} knowledgeCitations={p.knowledgeCitations} resolveKnowledgeMediaUrl={p.resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={p.onOpenKnowledgeCitation} streaming={Boolean(turn.streaming && isFinalSeg && idx === seg.replyItems.length - 1)} resolveImageUrl={(src) => p.resolveRawFileUrl(src, false)} onOpenFile={p.onOpenWorkspaceFile} onImageClick={(info) => p.onZoomImage({ ...info, downloadUrl: info.path ? p.resolveRawFileUrl(info.path, true) : undefined })} /></div> : null
+              return item.kind === "text" ? <div key={item.id} data-testid="assistant-reply-block" className={cn(gap, "min-w-0")}><MarkdownRenderer content={item.text} sources={sources} knowledgeCitations={p.knowledgeCitations} resolveKnowledgeMediaUrl={p.resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={p.onOpenKnowledgeCitation} streaming={Boolean(turn.streaming && isFinalSeg && idx === seg.replyItems.length - 1)} resolveImageUrl={(src) => p.resolveRawFileUrl(src, false)} onOpenFile={p.onOpenWorkspaceFile} onImageClick={(info) => p.onZoomImage({ ...info, downloadUrl: info.path ? p.resolveRawFileUrl(info.path, true) : undefined })} /></div> : null
             })}
           </React.Fragment>
         )

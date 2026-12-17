@@ -9,6 +9,7 @@ import type { MinimapTurnPair } from "@/components/ai/ConversationMinimap"
 import type { ChatMessageStreamProps } from "@/components/workbench/ChatMessageStream"
 import type { ComposerInteractionCardsProps } from "@/components/workbench/ComposerInteractionCards"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
+import { SessionTodoChecklist } from "@/components/workbench/SessionTodoChecklist"
 import type { useA2uiSurfaces } from "@/hooks/useA2uiSurfaces"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerController } from "@/hooks/useComposerController"
@@ -133,6 +134,17 @@ export const PrimaryChatPane = React.memo(function PrimaryChatPane(p: PrimaryCha
             <div className="shrink-0 px-2.5 pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-3.5">
               <div className="ai4j-overview-shift">
                 <div style={{ maxWidth: `${p.readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
+                  {session.todos.length > 0 && (
+                    <SessionTodoChecklist
+                      sessionId={session.activeSessionId}
+                      todos={session.todos}
+                      open={session.taskTrayOpen}
+                      onToggleOpen={() => {
+                        session.refs.todoTrayUserToggledRef.current = true
+                        session.set.setTaskTrayOpen((v) => !v)
+                      }}
+                    />
+                  )}
                   {(session.queuedPrompts.length > 0 || p.activeApproval || p.activeQuestion || a2ui.activeBlockingSurface || session.canRedo) && (
                     <Suspense fallback={null}>
                       <ComposerInteractionCards
