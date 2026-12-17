@@ -11,21 +11,27 @@ public class CliProviderProfile {
     private String baseUrl;
     private String apiKey;
     private List<String> customModels;
+    private List<String> enabledModels;
 
     public CliProviderProfile() {
     }
 
     public CliProviderProfile(String provider, String protocol, String model, String baseUrl, String apiKey) {
-        this(provider, protocol, model, baseUrl, apiKey, null);
+        this(provider, protocol, model, baseUrl, apiKey, null, null);
     }
 
     public CliProviderProfile(String provider, String protocol, String model, String baseUrl, String apiKey, List<String> customModels) {
+        this(provider, protocol, model, baseUrl, apiKey, customModels, null);
+    }
+
+    public CliProviderProfile(String provider, String protocol, String model, String baseUrl, String apiKey, List<String> customModels, List<String> enabledModels) {
         this.provider = provider;
         this.protocol = protocol;
         this.model = model;
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
         this.customModels = customModels == null ? null : new ArrayList<String>(customModels);
+        this.enabledModels = enabledModels == null ? null : new ArrayList<String>(enabledModels);
     }
 
     public static Builder builder() {
@@ -39,7 +45,8 @@ public class CliProviderProfile {
                 .model(model)
                 .baseUrl(baseUrl)
                 .apiKey(apiKey)
-                .customModels(customModels);
+                .customModels(customModels)
+                .enabledModels(enabledModels);
     }
 
     public String getProvider() {
@@ -90,6 +97,14 @@ public class CliProviderProfile {
         this.customModels = customModels == null ? null : new ArrayList<String>(customModels);
     }
 
+    public List<String> getEnabledModels() {
+        return enabledModels == null ? null : new ArrayList<String>(enabledModels);
+    }
+
+    public void setEnabledModels(List<String> enabledModels) {
+        this.enabledModels = enabledModels == null ? null : new ArrayList<String>(enabledModels);
+    }
+
     public static final class Builder {
 
         private String provider;
@@ -98,6 +113,7 @@ public class CliProviderProfile {
         private String baseUrl;
         private String apiKey;
         private List<String> customModels;
+        private List<String> enabledModels;
 
         private Builder() {
         }
@@ -132,8 +148,13 @@ public class CliProviderProfile {
             return this;
         }
 
+        public Builder enabledModels(List<String> enabledModels) {
+            this.enabledModels = enabledModels == null ? null : new ArrayList<String>(enabledModels);
+            return this;
+        }
+
         public CliProviderProfile build() {
-            return new CliProviderProfile(provider, protocol, model, baseUrl, apiKey, customModels);
+            return new CliProviderProfile(provider, protocol, model, baseUrl, apiKey, customModels, enabledModels);
         }
     }
 }

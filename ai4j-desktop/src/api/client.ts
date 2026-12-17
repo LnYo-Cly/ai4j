@@ -345,7 +345,7 @@ export class DesktopDaemonClient {
   fetchModels(input: { profileName?: string; provider?: string; baseUrl: string; apiKey?: string }): Promise<{ url: string; count: number; models: string[]; items?: T.ModelDescriptor[] }> { return this.post("/config/models", input) }
   probeModel(input: { profileName?: string; provider?: string; protocol?: string; baseUrl?: string; apiKey?: string; model?: string }): Promise<{ ok: boolean; model?: string; testedModel?: string; latencyMs?: number; reply?: string; error?: string }> { return this.post("/config/probe", input) }
   saveProvider(input: {
-    provider: string; protocol?: string; model?: string; baseUrl?: string; apiKey?: string; customModels?: string[]
+    provider: string; protocol?: string; model?: string; baseUrl?: string; apiKey?: string; customModels?: string[]; enabledModels?: string[]
     profileName?: string; previousProfileName?: string; createNew?: boolean; activate?: boolean; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number
   }): Promise<{ configured: boolean; config: T.ProviderConfigSnapshot; session: T.SessionSnapshot }> {
     return this.post("/config/provider", input)

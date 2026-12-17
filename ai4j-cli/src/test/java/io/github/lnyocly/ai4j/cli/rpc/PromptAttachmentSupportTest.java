@@ -218,5 +218,41 @@ public class PromptAttachmentSupportTest {
         customArr.add("my-private-model");
         assertEquals(Arrays.asList("sub2api-61/deepseek-v4.1-flash", "my-private-model"),
                 PromptAttachmentSupport.parseCustomModelsParam(withCustom));
+
+        // parseEnabledModelsParam preserves explicit empty list vs omitted null vs deduplicated allowlist
+        assertNull(PromptAttachmentSupport.parseEnabledModelsParam(CliJson.newObject()));
+        ObjectNode emptyEnabled = CliJson.newObject();
+        emptyEnabled.putArray("enabledModels");
+        assertEquals(Collections.<String>emptyList(), PromptAttachmentSupport.parseEnabledModelsParam(emptyEnabled));
+        ObjectNode withEnabled = CliJson.newObject();
+        ArrayNode enabledArr = withEnabled.putArray("enabledModels");
+        enabledArr.add(" deepseek-v4.1-flash ");
+        enabledArr.add("deepseek-v4-pro");
+        enabledArr.add("deepseek-v4.1-flash");
+        assertEquals(Arrays.asList("deepseek-v4.1-flash", "deepseek-v4-pro"),
+                PromptAttachmentSupport.parseEnabledModelsParam(withEnabled));
+    }
+
+    @Test
+    public void enabledModelsRoundTripsDistinguishingNullEmptyAndAllowlist() throws Exception {
+        String prevHome = System.getProperty("user.home");
+        Path fakeHome = tempFolder.newFolder("enabled-home").toPath();
+        Path ws = tempFolder.newFolder("enabled-ws").toPath();
+        System.setProperty("user.home", fakeHome.toString());
+        try {
+            CliProviderConfigManager mgr = new CliProviderConfigManager(ws);
+            CliProvidersConfig prov = new CliProvidersConfig();
+            prov.getProfiles().put("legacy", CliProviderProfile.builder().provider("openai").protocol("chat").baseUrl("https://a.example.com/v1").model("m1").build());
+            prov.getProfiles().put("none-enabled", CliProviderProfile.builder().provider("openai").protocol("chat").baseUrl("https://b.example.com/v1").enabledModels(Collections.<String>emptyList()).build());
+            prov.getProfiles().put("curated", CliProviderProfile.builder().provider("openai").protocol("chat").baseUrl("https://c.example.com/v1").model("deepseek-v4.1-flash").enabledModels(Arrays.asList("deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4.1-flash")).build());
+            mgr.saveProvidersConfig(prov);
+
+            CliProvidersConfig reloaded = mgr.loadProvidersConfig();
+            assertNull(reloaded.getProfiles().get("legacy").getEnabledModels());
+            assertEquals(Collections.<String>emptyList(), reloaded.getProfiles().get("none-enabled").getEnabledModels());
+            assertEquals(Arrays.asList("deepseek-v4.1-flash", "deepseek-v4-pro"), reloaded.getProfiles().get("curated").getEnabledModels());
+        } finally {
+            if (prevHome != null) System.setProperty("user.home", prevHome);
+        }
     }
 }

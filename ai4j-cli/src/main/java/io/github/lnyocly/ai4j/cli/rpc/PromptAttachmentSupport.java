@@ -246,10 +246,18 @@ final class PromptAttachmentSupport {
     }
 
     static List<String> parseCustomModelsParam(ObjectNode params) {
-        if (params == null || !params.has("customModels")) {
+        return parseStringListParam(params, "customModels");
+    }
+
+    static List<String> parseEnabledModelsParam(ObjectNode params) {
+        return parseStringListParam(params, "enabledModels");
+    }
+
+    private static List<String> parseStringListParam(ObjectNode params, String fieldName) {
+        if (params == null || !params.has(fieldName) || params.get(fieldName).isNull()) {
             return null;
         }
-        ArrayNode arr = CliJson.getArray(params, "customModels");
+        ArrayNode arr = CliJson.getArray(params, fieldName);
         List<String> list = new ArrayList<String>();
         if (arr == null) {
             return list;

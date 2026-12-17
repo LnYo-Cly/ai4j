@@ -2,14 +2,18 @@ import { Activity, Check, ChevronDown, ChevronRight, Loader2, Pencil, RefreshCw,
 import { useTranslation } from "react-i18next"
 import { DataGridTags, type DataGridTagItem } from "@/components/ui/data-grid"
 import { HighlightText } from "@/components/ui/marker"
+import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
 import type { ModelConnectionState } from "@/lib/modelConnectionState"
 import { cn } from "@/lib/utils"
 import type { ModelDescriptor } from "@/types"
 
 export interface ProviderGroup {
-  id: string; title: string; provider: string; protocol: string; baseUrl: string; apiKeyMasked?: string; active: boolean; customModelIds?: string[]; models: ModelDescriptor[]
+  id: string; title: string; provider: string; protocol: string; baseUrl: string; apiKeyMasked?: string; active: boolean; customModelIds?: string[]; enabledModels?: string[] | null; models: ModelDescriptor[]
 }
+
+export const isProviderModelEnabled = (enabledModels: string[] | null | undefined, modelId: string): boolean =>
+  !Array.isArray(enabledModels) || enabledModels.includes(modelId)
 
 export interface ProviderProbeFeedback {
   status: "ok" | "error"
@@ -41,6 +45,7 @@ export interface ProviderModelGridProps {
   onChangeModelQuery: (q: string) => void; onChangeCapabilityFilter: (filter: "all" | "reasoning" | "multimodal" | "large") => void
   onToggleExpand: () => void; onRefresh: () => void; onTest?: () => void; onEdit: () => void; onDelete?: () => void
   onRemoveCustomModel?: (modelId: string) => void
+  onToggleModelEnabled?: (modelId: string, enabled: boolean) => void
   onSelectModel: (input: { provider: string; protocol: string; model: string; baseUrl?: string; profileName?: string; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
 }
 
@@ -60,11 +65,13 @@ function groupDotClass(active: boolean, connectionState?: ModelConnectionState, 
 
 export function ProviderModelGrid({
   group, activeModel, currentEffort, modelQuery, capabilityFilter, expanded, fetching, testing = false, saving, connectionState, probeFeedback,
-  onChangeModelQuery, onChangeCapabilityFilter, onToggleExpand, onRefresh, onTest, onEdit, onDelete, onRemoveCustomModel, onSelectModel,
+  onChangeModelQuery, onChangeCapabilityFilter, onToggleExpand, onRefresh, onTest, onEdit, onDelete, onRemoveCustomModel, onToggleModelEnabled, onSelectModel,
 }: ProviderModelGridProps) {
   const { t } = useTranslation()
   const q = modelQuery.trim().toLowerCase()
   const customSet = new Set(group.customModelIds ?? [])
+  const enabledCount = group.models.reduce((acc, m) => acc + (isProviderModelEnabled(group.enabledModels, m.id) ? 1 : 0), 0)
+  const probeModelId = group.models.find((m) => isProviderModelEnabled(group.enabledModels, m.id))?.id ?? group.models[0]?.id ?? ""
   const filteredModels = group.models.filter((m) => {
     if (q && !m.id.toLowerCase().includes(q) && !(m.displayName || "").toLowerCase().includes(q)) return false
     if (capabilityFilter === "reasoning" && !hasReasoning(m)) return false
@@ -89,9 +96,13 @@ export function ProviderModelGrid({
                 <span data-testid={`provider-key-mask-${group.id}`} className="hidden shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-dim)] md:inline">{group.apiKeyMasked}</span>
               </Tip>
             )}
-            {group.models.length > 1 && (
+            {Array.isArray(group.enabledModels) && group.models.length > 0 ? (
+              <span data-testid={`provider-enabled-count-${group.id}`} className="hidden shrink-0 text-[11px] tabular-nums text-[var(--ai4j-text-dim)] lg:inline">
+                {t("modelsView.enabledCountBadge", { enabled: enabledCount, total: group.models.length })}
+              </span>
+            ) : group.models.length > 1 ? (
               <span className="hidden shrink-0 text-[11px] tabular-nums text-[var(--ai4j-text-dim)] lg:inline">{t("modelsView.modelsCount", { count: group.models.length })}</span>
-            )}
+            ) : null}
             {probeFeedback?.status === "ok" && typeof probeFeedback.latencyMs === "number" && (
               <span data-testid={`provider-probe-ok-${group.id}`} className="shrink-0 rounded-full bg-[var(--ai4j-success-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--ai4j-success)]">
                 {t("modelsView.testPassedInline", { ms: probeFeedback.latencyMs })}
@@ -138,7 +149,7 @@ export function ProviderModelGrid({
               </button>
             </Tip>
             {onTest && (
-              <Tip content={t("modelsView.testProviderTooltip", { model: group.models[0]?.id ?? "" })}>
+              <Tip content={t("modelsView.testProviderTooltip", { model: probeModelId })}>
                 <button type="button" data-testid={`provider-test-${group.id}`} disabled={testing || group.models.length === 0} onClick={onTest} aria-label={t("modelsView.testProvider")} className={TOOLBAR_BTN_CLS}>
                   {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
                   <span>{t(testing ? "modelsView.verifyingConnection" : "modelsView.testProvider")}</span>
@@ -183,6 +194,7 @@ export function ProviderModelGrid({
             visibleModels.map((m) => {
               const isRowActive = group.active && activeModel === m.id
               const isCustom = customSet.has(m.id)
+              const isEnabled = isProviderModelEnabled(group.enabledModels, m.id)
               const tags: DataGridTagItem[] = []
               if (hasReasoning(m)) tags.push({ label: (m.reasoningLevels?.length ?? 0) > 0 ? t("modelsView.tagReasoningLevels", { count: m.reasoningLevels!.length }) : t("modelsView.tagReasoning"), tone: "violet" })
               if ((m.inputModalities || []).includes("image")) tags.push({ label: t("modelsView.tagVision"), tone: "blue" })
@@ -192,14 +204,15 @@ export function ProviderModelGrid({
                 <div
                   key={m.id}
                   data-active={isRowActive ? "true" : undefined}
+                  data-enabled={isEnabled ? "true" : "false"}
                   className={cn(
                     "flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-2.5 transition-colors",
                     isRowActive ? "bg-[var(--ai4j-alpha-subtle)]" : "bg-[var(--ai4j-surface-elevated)] hover:bg-[var(--ai4j-alpha-subtle)]",
                   )}
                 >
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isRowActive ? groupDotClass(true, connectionState, probeFeedback) : "bg-[var(--ai4j-border-strong)]")} />
-                    <span className="truncate font-mono text-[13px] font-medium text-[var(--ai4j-text-primary)]"><HighlightText text={m.id} query={modelQuery} /></span>
+                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isRowActive ? groupDotClass(true, connectionState, probeFeedback) : isEnabled ? "bg-[var(--ai4j-border-strong)]" : "bg-[var(--ai4j-border-subtle)]")} />
+                    <span className={cn("truncate font-mono text-[13px] font-medium", isEnabled ? "text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)]")}><HighlightText text={m.id} query={modelQuery} /></span>
                     {isCustom && (
                       <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-muted)]">
                         {t("modelsView.customModelBadge")}
@@ -213,7 +226,7 @@ export function ProviderModelGrid({
                       </span>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-2">
                     {isCustom && !isRowActive && onRemoveCustomModel && (
                       <Tip content={t("modelsView.removeCustomModelTooltip")}>
                         <button
@@ -229,7 +242,7 @@ export function ProviderModelGrid({
                     )}
                     {isRowActive ? (
                       <span className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--ai4j-success)]"><Check className="h-3.5 w-3.5" />{t("modelsView.inUse")}</span>
-                    ) : (
+                    ) : isEnabled ? (
                       <button
                         type="button"
                         disabled={saving}
@@ -238,6 +251,18 @@ export function ProviderModelGrid({
                       >
                         {t("modelsView.switchModel")}
                       </button>
+                    ) : null}
+                    {onToggleModelEnabled && (
+                      <Tip content={t(isEnabled ? "modelsView.disableModelTooltip" : "modelsView.enableModelTooltip")}>
+                        <Switch
+                          size="sm"
+                          checked={isEnabled}
+                          disabled={saving}
+                          data-testid={`model-enable-switch-${group.id}-${m.id}`}
+                          aria-label={`${t(isEnabled ? "modelsView.disableModelTooltip" : "modelsView.enableModelTooltip")}: ${m.id}`}
+                          onCheckedChange={(next) => onToggleModelEnabled(m.id, next)}
+                        />
+                      </Tip>
                     )}
                   </div>
                 </div>

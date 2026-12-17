@@ -1021,6 +1021,9 @@ public class TuiBridgeService implements Closeable {
                     item.put("apiKeyConfigured", Boolean.valueOf(!isBlank(profile.getApiKey())));
                     item.put("apiKeyMasked", PromptAttachmentSupport.maskApiKey(profile.getApiKey()));
                     item.put("customModels", profile.getCustomModels() == null ? Collections.<String>emptyList() : new ArrayList<String>(profile.getCustomModels()));
+                    if (profile.getEnabledModels() != null) {
+                        item.put("enabledModels", new ArrayList<String>(profile.getEnabledModels()));
+                    }
                     profiles.add(item);
                 }
             }
@@ -1041,13 +1044,18 @@ public class TuiBridgeService implements Closeable {
         CliProtocol protocol = CliProtocol.resolveConfigured(protocolRaw, provider, baseUrl);
         String model = trimToNull(CliJson.getString(params, "model"));
         List<String> requestedCustomModels = PromptAttachmentSupport.parseCustomModelsParam(params);
+        List<String> requestedEnabledModels = PromptAttachmentSupport.parseEnabledModelsParam(params);
         String rawApiKey = trimToNull(CliJson.getString(params, "apiKey"));
         String requestedProfileName = trimToNull(CliJson.getString(params, "profileName"));
         String previousProfileName = trimToNull(CliJson.getString(params, "previousProfileName"));
         boolean createNew = params.has("createNew") && params.get("createNew").asBoolean(false);
         boolean activate = !params.has("activate") || params.get("activate").asBoolean(true);
-        if (isBlank(model) && requestedCustomModels != null && !requestedCustomModels.isEmpty() && createNew) {
-            model = requestedCustomModels.get(0);
+        if (isBlank(model) && createNew) {
+            if (requestedEnabledModels != null && !requestedEnabledModels.isEmpty()) {
+                model = requestedEnabledModels.get(0);
+            } else if (requestedCustomModels != null && !requestedCustomModels.isEmpty()) {
+                model = requestedCustomModels.get(0);
+            }
         }
         if (isBlank(model) && createNew) {
             activate = false;
@@ -1070,6 +1078,12 @@ public class TuiBridgeService implements Closeable {
             List<String> effectiveCustomModels = requestedCustomModels != null
                     ? (requestedCustomModels.isEmpty() ? null : requestedCustomModels)
                     : (existing == null ? null : existing.getCustomModels());
+            List<String> effectiveEnabledModels = requestedEnabledModels != null
+                    ? new ArrayList<String>(requestedEnabledModels)
+                    : (existing == null ? null : existing.getEnabledModels());
+            if (requestedEnabledModels == null && effectiveEnabledModels != null && !isBlank(model) && !effectiveEnabledModels.contains(model)) {
+                effectiveEnabledModels.add(model);
+            }
             if (isBlank(model) && !createNew) {
                 if (existing != null && !isBlank(existing.getModel())) {
                     model = existing.getModel();
@@ -1104,6 +1118,7 @@ public class TuiBridgeService implements Closeable {
                     .baseUrl(baseUrl)
                     .apiKey(effectiveApiKey)
                     .customModels(effectiveCustomModels)
+                    .enabledModels(effectiveEnabledModels)
                     .build();
             if (!createNew && !isBlank(previousProfileName) && !previousProfileName.equals(profileName)) {
                 providersConfig.getProfiles().remove(previousProfileName);

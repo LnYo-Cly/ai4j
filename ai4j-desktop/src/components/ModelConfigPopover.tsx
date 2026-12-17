@@ -117,6 +117,7 @@ export function ModelConfigPopover({
         baseUrl: (p.baseUrl || "").trim() || undefined,
         model: p.model,
         customModels: Array.isArray(p.customModels) ? p.customModels : [],
+        enabledModels: Array.isArray(p.enabledModels) ? p.enabledModels : null,
         apiKeyMasked: p.apiKeyMasked,
         isActive: activeProfileName ? p.name === activeProfileName : p.provider === activeProv && (!p.baseUrl || p.baseUrl === activeBaseUrl),
       })).sort((a, b) => Number(b.isActive) - Number(a.isActive))
@@ -129,6 +130,7 @@ export function ModelConfigPopover({
       baseUrl: activeBaseUrl || undefined,
       model: isPlaceholderModelId(model) ? undefined : model,
       customModels: [] as string[],
+      enabledModels: null as string[] | null,
       apiKeyMasked: config?.apiKeyMasked,
       isActive: true,
     }]
@@ -212,9 +214,10 @@ export function ModelConfigPopover({
         ? (catalogByProfile[key]?.length ? catalogByProfile[key] : effectiveActiveCatalog)
         : (catalogByProfile[key] ?? [])
       const seenIds = new Set<string>()
+      const enabledSet = Array.isArray(p.enabledModels) ? new Set(p.enabledModels) : null
       const opts: ModelOpt[] = []
       const pushModel = (id: string, displayName: string, optProto: string, ctxWin?: number) => {
-        if (!id || isPlaceholderModelId(id) || seenIds.has(id)) return
+        if (!id || isPlaceholderModelId(id) || seenIds.has(id) || (enabledSet && !enabledSet.has(id))) return
         seenIds.add(id)
         opts.push({
           key: `${p.name}::${optProto}::${id}`,
@@ -238,6 +241,9 @@ export function ModelConfigPopover({
       }
       for (const m of fetched) {
         pushModel(m.id, m.displayName || m.id, p.protocol || m.recommendedProtocol || "chat", m.contextWindow)
+      }
+      for (const enabledId of p.enabledModels ?? []) {
+        pushModel(enabledId, enabledId, p.protocol || "chat")
       }
       const host = formatHost(p.baseUrl)
       const sectionMatchesQuery = !q || `${p.name} ${p.provider} ${protocolLabel(p.protocol)} ${host} ${p.apiKeyMasked || ""}`.toLowerCase().includes(q)
@@ -361,7 +367,7 @@ export function ModelConfigPopover({
             <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {providerSections.length === 0 ? (
                 <div className="flex flex-col items-center gap-2.5 px-3 py-5 text-center text-xs text-[var(--ai4j-text-dim)]">
-                  <span>{isUnconfigured ? t("modelsView.unconfiguredModel") : t("modelConfig.noMatchingModels")}</span>
+                  <span>{isUnconfigured ? t("modelsView.unconfiguredModel") : !search.trim() && rawProfiles.length > 0 ? t("modelConfig.noEnabledModels") : t("modelConfig.noMatchingModels")}</span>
                   <button
                     type="button"
                     data-testid="model-config-configure-provider-btn"
@@ -369,7 +375,7 @@ export function ModelConfigPopover({
                     className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3 text-xs font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-colors hover:bg-[var(--ai4j-accent-hover)]"
                   >
                     <Settings2 className="h-3.5 w-3.5" />
-                    <span>{t("modelConfig.configureProviderCta")}</span>
+                    <span>{!isUnconfigured && rawProfiles.length > 0 ? t("modelConfig.manageModelsAndKeys") : t("modelConfig.configureProviderCta")}</span>
                   </button>
                 </div>
               ) : providerSections.map((section, sectionIdx) => {
@@ -392,10 +398,9 @@ export function ModelConfigPopover({
                         <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{section.name}</span>
                         <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[11px] font-medium text-[var(--ai4j-text-muted)]">{protocolLabel(section.protocol)}</span>
                       </div>
-                      <div className="flex min-w-0 shrink-0 items-center gap-1.5 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
-                        {section.host && <span className="max-w-[115px] truncate">{section.host}</span>}
-                        {showDistinctMask && <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1 py-[1px]">{section.apiKeyMasked}</span>}
-                      </div>
+                      {showDistinctMask && (
+                        <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1 py-[1px] font-mono text-[11px] text-[var(--ai4j-text-dim)]">{section.apiKeyMasked}</span>
+                      )}
                     </div>
                     <div className="space-y-0.5">
                       {visibleModels.map((opt) => {
