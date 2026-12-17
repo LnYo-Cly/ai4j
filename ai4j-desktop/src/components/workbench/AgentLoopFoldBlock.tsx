@@ -9,6 +9,7 @@ import { Shimmer } from "@/components/ai/Shimmer"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { useLiveElapsedSec } from "@/hooks/useLiveElapsedSec"
 import { isInternalHiddenContextSource } from "@/lib/studioGuards"
+import { isTodoToolVerb } from "@/lib/todoHelpers"
 import { classifyToolArchetype } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
@@ -49,74 +50,73 @@ export type AssistantTimelineSegment =
   | { kind: "segment"; id: string; loopSteps: AgentLoopStep[]; replyItems: ChatTimelineItem[] }
   | { kind: "steer"; id: string; text: string; timestamp?: string }
 
+const isHiddenContextItem = (it: ChatTimelineItem): boolean =>
+  it.kind === "context" && isInternalHiddenContextSource(it.context.source)
+
+const isTodoToolItem = (it: ChatTimelineItem): boolean =>
+  it.kind === "tool" && (isTodoToolVerb(it.tool.verb) || isTodoToolVerb(it.tool.rawName))
+
+function toProcessStep(it: ChatTimelineItem): AgentLoopStep | null {
+  if (it.kind === "context" && !isHiddenContextItem(it)) return { id: it.id, kind: "context", context: it.context }
+  if (it.kind === "thinking" && it.text.trim()) return { id: it.id, kind: "thinking", text: it.text }
+  if (it.kind === "tool" && !isTodoToolItem(it)) return { id: it.id, kind: "tool", tool: it.tool }
+  return null
+}
+
+function isVisibleReplyItem(it: ChatTimelineItem): boolean {
+  if (it.kind === "a2ui" || it.kind === "media") return true
+  return it.kind === "text" && it.text.trim().length > 0
+}
+
 export function partitionAssistantTimeline(
   timeline: ChatTimelineItem[],
-  options?: { promoteLastNoteIfNoReply?: boolean },
+  _options?: { promoteLastNoteIfNoReply?: boolean },
 ): { loopSteps: AgentLoopStep[]; replyItems: ChatTimelineItem[] } {
-  const hiddenCtx = (it: ChatTimelineItem) => it.kind === "context" && isInternalHiddenContextSource(it.context.source)
-  const isProc = (it: ChatTimelineItem) =>
-    it.kind === "tool" ||
-    (it.kind === "thinking" && it.text.trim().length > 0) ||
-    (it.kind === "context" && !hiddenCtx(it))
-  let lastProc = -1
-  timeline.forEach((it, i) => { if (isProc(it)) lastProc = i })
-  if (lastProc < 0) {
-    return {
-      loopSteps: [],
-      replyItems: timeline.filter((it) => !hiddenCtx(it) && it.kind !== "steer"),
-    }
-  }
   const loopSteps: AgentLoopStep[] = []
   const replyItems: ChatTimelineItem[] = []
-  timeline.forEach((it, i) => {
-    if (it.kind === "context" && !hiddenCtx(it)) loopSteps.push({ id: it.id, kind: "context", context: it.context })
-    else if (it.kind === "thinking" && it.text.trim()) loopSteps.push({ id: it.id, kind: "thinking", text: it.text })
-    else if (it.kind === "tool") loopSteps.push({ id: it.id, kind: "tool", tool: it.tool })
-    else if (it.kind === "steer") { /* handled as top-level conversation boundary by segmentAssistantTimeline */ }
-    else if (it.kind === "a2ui" || it.kind === "media" || (it.kind === "text" && i >= lastProc)) replyItems.push(it)
-    else if (it.kind === "text" && it.text.trim()) loopSteps.push({ id: it.id, kind: "note", text: it.text })
-  })
-  if (options?.promoteLastNoteIfNoReply && !replyItems.some((it) => it.kind === "text" && it.text.trim().length > 0)) {
-    for (let i = loopSteps.length - 1; i >= 0; i--) {
-      const step = loopSteps[i]
-      if (step.kind === "note" && step.text.trim().length > 0) {
-        loopSteps.splice(i, 1)
-        replyItems.push({ id: step.id, kind: "text", text: step.text })
-        break
-      }
-    }
+  for (const it of timeline) {
+    const step = toProcessStep(it)
+    if (step) loopSteps.push(step)
+    else if (isVisibleReplyItem(it)) replyItems.push(it)
   }
   return { loopSteps, replyItems }
 }
 
 export function segmentAssistantTimeline(
   timeline: ChatTimelineItem[],
-  options?: { streaming?: boolean },
+  _options?: { streaming?: boolean },
 ): AssistantTimelineSegment[] {
   const segments: AssistantTimelineSegment[] = []
-  let buf: ChatTimelineItem[] = []
+  let loopSteps: AgentLoopStep[] = []
+  let replyItems: ChatTimelineItem[] = []
   let segIdx = 0
-  const flush = (isFinalChunk: boolean) => {
-    if (buf.length === 0) return
-    const { loopSteps, replyItems } = partitionAssistantTimeline(buf, {
-      promoteLastNoteIfNoReply: !(options?.streaming && isFinalChunk),
-    })
-    if (loopSteps.length > 0 || replyItems.length > 0) {
-      segments.push({ kind: "segment", id: `seg-${segIdx++}`, loopSteps, replyItems })
-    }
-    buf = []
+
+  const flush = () => {
+    if (loopSteps.length === 0 && replyItems.length === 0) return
+    segments.push({ kind: "segment", id: `seg-${segIdx++}`, loopSteps, replyItems })
+    loopSteps = []
+    replyItems = []
   }
+
   for (const item of timeline) {
     if (item.kind === "steer") {
-      flush(false)
+      flush()
       if (item.text.trim()) {
         segments.push({ kind: "steer", id: item.id, text: item.text.trim(), timestamp: item.timestamp })
       }
-    } else {
-      buf.push(item)
+      continue
+    }
+    const step = toProcessStep(item)
+    if (step) {
+      if (replyItems.length > 0) flush()
+      loopSteps.push(step)
+      continue
+    }
+    if (isVisibleReplyItem(item)) {
+      replyItems.push(item)
     }
   }
-  flush(true)
+  flush()
   return segments
 }
 

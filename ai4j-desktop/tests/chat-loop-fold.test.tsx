@@ -17,6 +17,7 @@ import {
 } from "../src/components/workbench/AgentLoopFoldBlock"
 import { ChatMessageStream } from "../src/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "../src/components/workbench/ComposerInteractionCards"
+import { SessionTodoChecklist } from "../src/components/workbench/SessionTodoChecklist"
 import i18n from "../src/i18n"
 import { sanitizeSessionTitle } from "../src/lib/sessionTitle"
 import { createStreamingDeltaStore } from "../src/lib/streamingDeltaBuffer"
@@ -405,7 +406,7 @@ function listTsFilesRecursive(dir: string): string[] {
 
 function build100PlusStepTimeline(options: { runningLastTool?: boolean; includeFinalReply?: boolean } = {}): ChatTimelineItem[] {
   const items: ChatTimelineItem[] = []
-  // 105 distinct execution steps: thinking + read/grep exploration + bash/edit/search + notes + steer
+  // 105 distinct execution steps: thinking + read/grep exploration + bash/search (no intermediate assistant text)
   for (let i = 1; i <= 105; i++) {
     if (i === 105) {
       const isLastRunning = Boolean(options.runningLastTool)
@@ -426,18 +427,6 @@ function build100PlusStepTimeline(options: { runningLastTool?: boolean; includeF
         id: `think-${i}`,
         kind: "thinking",
         text: `**Step ${i} planning**\nAnalyzing module boundaries for batch ${i}.`,
-      })
-    } else if (i % 15 === 0) {
-      items.push({
-        id: `note-${i}`,
-        kind: "text",
-        text: `INTERMEDIATE_PREAMBLE_${i}: checking next file cluster.`,
-      })
-    } else if (i === 52) {
-      items.push({
-        id: "note-52",
-        kind: "text",
-        text: "Focus strictly on chat stream slimming",
       })
     } else if (i % 10 === 2 || i % 10 === 3 || i % 10 === 4) {
       const tool: ChatToolCall = {
@@ -651,10 +640,10 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       expect(doneTitle!.querySelector(".ai4j-shimmer")).toBeNull()
 
       // Final assistant reply + DeliverableCard render expanded in full OUTSIDE fold block,
-      // while intermediate preamble notes remain hidden inside the collapsed fold block
+      // while raw thinking & tool outputs remain hidden inside the collapsed fold block
       expect(container.textContent).toContain("FINAL_ASSISTANT_ANSWER: All 105 loop steps completed")
       expect(container.textContent).toContain("TP-M1-02 Verification Report")
-      expect(container.textContent).not.toContain("INTERMEDIATE_PREAMBLE_15")
+      expect(container.textContent).not.toContain("Step 1 planning")
       expect(container.textContent).not.toContain("STEP_MARKER_105_OK")
 
       // Phase 3: Click fold toggle to expand all 105 structured steps
@@ -665,8 +654,6 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       const foldBody = container.querySelector('[data-testid="agent-loop-fold-body"]')
       expect(foldBody).not.toBeNull()
       expect(foldBody!.textContent).toContain("Step 1 planning")
-      expect(foldBody!.textContent).toContain("INTERMEDIATE_PREAMBLE_15")
-      expect(foldBody!.textContent).toContain("Focus strictly on chat stream slimming")
       expect(foldBody!.textContent).toContain("bun test step-105")
 
       // Consecutive read-only exploration steps cluster cleanly and expand on click
@@ -774,15 +761,16 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       })
       expect(expandedChanges).toEqual([false])
 
-      // Verify partitionAssistantTimeline separates intermediate notes from final reply and preserves inline A2UI
+      // Verify partitionAssistantTimeline excludes todo_write from loopSteps, never swallows assistant text as note, and preserves inline A2UI
       const partitioned = partitionAssistantTimeline([
         { id: "n1", kind: "text", text: "Scanning workspace first." },
+        { id: "td1", kind: "tool", tool: { id: "td1", verb: "Todo", rawName: "todo_write", target: "1/2", status: "success", summary: "ok", durationMs: 5 } },
         { id: "t1", kind: "tool", tool: { id: "t1", verb: "read_file", target: "pom.xml", status: "success", summary: "ok", durationMs: 10 } },
         { id: "a1", kind: "a2ui", surfaceId: "surf_1" },
         { id: "r1", kind: "text", text: "Final concise answer." },
       ])
-      expect(partitioned.loopSteps.map((s) => s.kind)).toEqual(["note", "tool"])
-      expect(partitioned.replyItems.map((i) => i.kind)).toEqual(["a2ui", "text"])
+      expect(partitioned.loopSteps.map((s) => s.kind)).toEqual(["tool"])
+      expect(partitioned.replyItems.map((i) => i.kind)).toEqual(["text", "a2ui", "text"])
     } finally {
       while (cleanups.length > 0) await cleanups.pop()?.()
       await i18n.changeLanguage(prevLang)
@@ -996,7 +984,7 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       expect(secondSeg.loopSteps.some((s) => s.kind === "context")).toBe(false)
       expect(secondSeg.replyItems.map((it) => it.kind)).toEqual(["text"])
 
-      // Turn ending on trailing thinking still promotes previous assistant reply so it never disappears
+      // Turn ending on trailing thinking preserves earlier assistant reply outside the fold block chronologically
       const trailingThinkingSegments = segmentAssistantTimeline(
         [
           { id: "th-a", kind: "thinking", text: "Initial reasoning" },
@@ -1005,9 +993,12 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
         ],
         { streaming: false },
       )
-      expect(trailingThinkingSegments).toHaveLength(1)
-      const onlySeg = trailingThinkingSegments[0] as Extract<(typeof trailingThinkingSegments)[number], { kind: "segment" }>
-      expect(onlySeg.replyItems.some((it) => it.kind === "text" && it.text.includes("最终答复正文不应被折叠吞没"))).toBe(true)
+      expect(trailingThinkingSegments).toHaveLength(2)
+      const firstTrailingSeg = trailingThinkingSegments[0] as Extract<(typeof trailingThinkingSegments)[number], { kind: "segment" }>
+      const secondTrailingSeg = trailingThinkingSegments[1] as Extract<(typeof trailingThinkingSegments)[number], { kind: "segment" }>
+      expect(firstTrailingSeg.replyItems.some((it) => it.kind === "text" && it.text.includes("最终答复正文不应被折叠吞没"))).toBe(true)
+      expect(secondTrailingSeg.loopSteps.map((s) => s.kind)).toEqual(["thinking"])
+      expect(secondTrailingSeg.replyItems).toEqual([])
 
       // Mounted ChatMessageStream renders steer as a first-class right-aligned bubble outside AgentLoopFoldBlock
       const turn: ChatTurn = {
@@ -1053,6 +1044,290 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       expect(sanitizeSessionTitle("<\uFF5CDSML\uFF5Cfunction_calls>", "sess-1", "未命名会话")).toBe("未命名会话")
       expect(sanitizeSessionTitle("ModelHarbor 架构介绍", "sess-1", "未命名会话")).toBe("ModelHarbor 架构介绍")
     } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("Antigravity-style interleaved timeline renders intermediate assistant replies outside collapsed fold blocks and excludes todo_write from agent-loop-fold-body", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("zh-CN")
+    try {
+      const todoTool: ChatToolCall = {
+        id: "tool-todo-1",
+        verb: "Todo",
+        rawName: "todo_write",
+        target: "1/3 · Reading routes",
+        status: "success",
+        summary: "Updated checklist",
+        durationMs: 8,
+        arguments: JSON.stringify({
+          todos: [
+            { id: "1", label: "Scan workspace", status: "done" },
+            { id: "2", label: "Read HTTP routes", activeForm: "Reading HTTP routes", status: "active" },
+            { id: "3", label: "Summarize architecture", status: "pending" },
+          ],
+        }),
+      }
+      const multiStepTimeline: ChatTimelineItem[] = [
+        { id: "th-1", kind: "thinking", text: "PLAN_THOUGHT_ALPHA: Inspect workspace first." },
+        { id: "tl-todo", kind: "tool", tool: todoTool },
+        { id: "txt-1", kind: "text", text: "Step 1 done: Bash 输出被截断，我直接读取完整扫描结果文件。" },
+        {
+          id: "tl-read",
+          kind: "tool",
+          tool: { id: "read-1", verb: "read_file", rawName: "read_file", target: "src/routes.ts", status: "success", summary: "ok", durationMs: 320 },
+        },
+        { id: "th-2", kind: "thinking", text: "PLAN_THOUGHT_BETA: Cross-check handlers and frontend." },
+        {
+          id: "tl-bash",
+          kind: "tool",
+          tool: { id: "bash-1", verb: "bash", rawName: "bash", target: "bun test", status: "success", summary: "PASS", durationMs: 680 },
+        },
+        { id: "txt-2", kind: "text", text: "Final answer: 所有模块与路由已核对完成。" },
+      ]
+
+      // Pure segmentation check
+      const segs = segmentAssistantTimeline(multiStepTimeline, { streaming: false })
+      expect(segs).toHaveLength(2)
+      const s0 = segs[0] as Extract<(typeof segs)[number], { kind: "segment" }>
+      const s1 = segs[1] as Extract<(typeof segs)[number], { kind: "segment" }>
+      expect(s0.loopSteps.map((s) => s.kind)).toEqual(["thinking"])
+      expect(s0.replyItems.map((i) => i.kind)).toEqual(["text"])
+      expect(s1.loopSteps.map((s) => s.kind)).toEqual(["tool", "thinking", "tool"])
+      expect(s1.replyItems.map((i) => i.kind)).toEqual(["text"])
+      // Zero todo_write tools or swallowed note steps in either segment
+      for (const seg of [s0, s1]) {
+        expect(seg.loopSteps.some((s) => s.kind === "note")).toBe(false)
+        expect(seg.loopSteps.some((s) => s.kind === "tool" && s.tool.rawName === "todo_write")).toBe(false)
+      }
+
+      // Live DOM check: both intermediate and final replies are visible while every fold block is collapsed
+      const { container, root } = installDom()
+      const turn: ChatTurn = {
+        id: "t-interleaved-a",
+        role: "assistant",
+        text: "Step 1 done: Bash 输出被截断，我直接读取完整扫描结果文件。\n\nFinal answer: 所有模块与路由已核对完成。",
+        streaming: false,
+        timeline: multiStepTimeline,
+        timestamp: "18:10",
+        turnUsage: { totalTokens: 3200, inputTokens: 2000, outputTokens: 1200, durationMs: 9500 },
+      }
+
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <ChatMessageStream {...makeStreamProps([turn])} />
+          </I18nextProvider>,
+        )
+      })
+
+      const foldBlocks = container.querySelectorAll('[data-testid="agent-loop-fold-block"]')
+      expect(foldBlocks).toHaveLength(2)
+      // Multi-segment completed turns use per-segment durations instead of repeating the whole-turn 9.5s duration
+      expect(foldBlocks[0].textContent).not.toContain("9.5")
+      expect(foldBlocks[1].textContent).not.toContain("9.5")
+      expect(foldBlocks[1].textContent).toContain("1.0")
+
+      const replyBlocks = container.querySelectorAll('[data-testid="assistant-reply-block"]')
+      expect(replyBlocks).toHaveLength(2)
+      expect(replyBlocks[0].textContent).toContain("Step 1 done: Bash 输出被截断")
+      expect(replyBlocks[1].textContent).toContain("Final answer: 所有模块与路由已核对完成")
+      // Neither reply block is nested inside any fold block
+      for (const rb of replyBlocks) {
+        for (const fb of foldBlocks) {
+          expect(fb.contains(rb)).toBe(false)
+        }
+      }
+      // Every fold block starts collapsed, hiding raw thinking/tools while replies stay visible
+      expect(container.querySelectorAll('[data-testid="agent-loop-fold-body"]')).toHaveLength(0)
+      expect(container.textContent).not.toContain("PLAN_THOUGHT_ALPHA")
+      expect(container.textContent).not.toContain("PLAN_THOUGHT_BETA")
+      expect(container.textContent).not.toContain("routes.ts")
+      // Strict chronological DOM order: Fold 0 -> Reply 0 -> Fold 1 -> Reply 1
+      const renderedHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ChatMessageStream {...makeStreamProps([turn])} />
+        </I18nextProvider>,
+      )
+      const iFold0 = renderedHtml.indexOf('data-testid="agent-loop-fold-block"')
+      const iRep0 = renderedHtml.indexOf("Step 1 done: Bash 输出被截断")
+      const iFold1 = renderedHtml.indexOf('data-testid="agent-loop-fold-block"', iFold0 + 1)
+      const iRep1 = renderedHtml.indexOf("Final answer: 所有模块与路由已核对完成")
+      expect(iFold0).toBeGreaterThan(-1)
+      expect(iRep0).toBeGreaterThan(iFold0)
+      expect(iFold1).toBeGreaterThan(iRep0)
+      expect(iRep1).toBeGreaterThan(iFold1)
+
+      // Expand BOTH fold blocks and verify ZERO todo_write cards appear inside any agent-loop-fold-body
+      const toggles = container.querySelectorAll('[data-testid="agent-loop-fold-toggle"]')
+      expect(toggles).toHaveLength(2)
+      for (const btn of toggles) {
+        await act(async () => {
+          btn.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+        })
+      }
+      const bodies = container.querySelectorAll('[data-testid="agent-loop-fold-body"]')
+      expect(bodies).toHaveLength(2)
+      expect(bodies[0].textContent).toContain("PLAN_THOUGHT_ALPHA")
+      expect(bodies[1].textContent).toContain("routes.ts")
+      expect(bodies[1].textContent).toContain("PLAN_THOUGHT_BETA")
+      expect(bodies[1].textContent).toContain("bun test")
+      for (const body of bodies) {
+        expect(body.querySelector('[data-testid="todo-tool-card"]')).toBeNull()
+        expect(body.textContent).not.toContain("todo_write")
+        expect(body.textContent).not.toContain("更新任务清单")
+      }
+
+      // Live streaming transition: segment 0 settles as soon as intermediate text streams, and segment 1 becomes live
+      const streamingMidTurn: ChatTurn = {
+        id: "t-interleaved-a",
+        role: "assistant",
+        text: "Step 1 done: Bash 输出被截断",
+        streaming: true,
+        timeline: [
+          { id: "th-1", kind: "thinking", text: "Initial thinking" },
+          { id: "txt-1", kind: "text", text: "Step 1 done: Bash 输出被截断" },
+          { id: "tl-run", kind: "tool", tool: { id: "run-2", verb: "bash", target: "npm run build", status: "running", summary: "", durationMs: 0 } },
+        ],
+        timestamp: "18:11",
+      }
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <ChatMessageStream {...makeStreamProps([streamingMidTurn], { busy: true, busyElapsedSec: 12 })} />
+          </I18nextProvider>,
+        )
+      })
+      const liveFolds = container.querySelectorAll('[data-testid="agent-loop-fold-block"]')
+      expect(liveFolds).toHaveLength(2)
+      expect(liveFolds[0].getAttribute("data-running")).toBe("false")
+      expect(liveFolds[1].getAttribute("data-running")).toBe("true")
+      expect(liveFolds[1].textContent).toContain("npm run build")
+      expect(container.textContent).toContain("Step 1 done: Bash 输出被截断")
+    } finally {
+      while (cleanups.length > 0) await cleanups.pop()?.()
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("SessionTodoChecklist stays strictly session-scoped, supports toggle without cross-session bleed, and obeys honest-status and token rules", async () => {
+    const prevLang = i18n.language
+    try {
+      const { container, root } = installDom()
+      const todosSessionA = [
+        { id: "a1", label: "Inspect AgentLoopFoldBlock", status: "done" as const },
+        { id: "a2", label: "Lift session todo checklist", activeForm: "Lifting session todo checklist", status: "active" as const },
+        { id: "a3", label: "Verify E2E in browser", status: "pending" as const },
+      ]
+      const todosSessionB = [
+        { id: "b1", label: "Session B isolated task", status: "pending" as const },
+      ]
+
+      // 1. Empty todos renders nothing (zero chrome when session has no todos)
+      await i18n.changeLanguage("zh-CN")
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SessionTodoChecklist sessionId="sess-empty" todos={[]} open={true} onToggleOpen={() => {}} />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="session-todo-checklist"]')).toBeNull()
+
+      // 2. Session A renders expanded checklist with honest 1/3 counter (no progressbar, no %)
+      let toggleClicks = 0
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SessionTodoChecklist
+              sessionId="sess-A"
+              todos={todosSessionA}
+              open={true}
+              onToggleOpen={() => { toggleClicks += 1 }}
+            />
+          </I18nextProvider>,
+        )
+      })
+      const cardA = container.querySelector('[data-testid="session-todo-checklist"]')
+      expect(cardA).not.toBeNull()
+      expect(cardA!.getAttribute("data-session-id")).toBe("sess-A")
+      expect(container.querySelector('[data-testid="session-todo-counter"]')?.textContent).toBe("1/3")
+      expect(container.querySelectorAll('[data-testid="session-todo-item"]')).toHaveLength(3)
+      expect(cardA!.textContent).toContain("Lifting session todo checklist")
+      expect(cardA!.textContent).not.toMatch(/\b\d{1,3}%/)
+      expect(container.querySelector('[role="progressbar"]')).toBeNull()
+
+      // Clicking toggle fires callback cleanly
+      await act(async () => {
+        container.querySelector('[data-testid="session-todo-toggle"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      })
+      expect(toggleClicks).toBe(1)
+
+      // Collapsed view hides full list and surfaces current active focus label cleanly
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SessionTodoChecklist sessionId="sess-A" todos={todosSessionA} open={false} onToggleOpen={() => {}} />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="session-todo-list"]')).toBeNull()
+      expect(container.textContent).toContain("Lifting session todo checklist")
+
+      // 3. Switching to Session B swaps strictly to Session B todos (zero Session A bleed)
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SessionTodoChecklist sessionId="sess-B" todos={todosSessionB} open={true} onToggleOpen={() => {}} />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="session-todo-checklist"]')?.getAttribute("data-session-id")).toBe("sess-B")
+      expect(container.textContent).toContain("Session B isolated task")
+      expect(container.textContent).not.toContain("Inspect AgentLoopFoldBlock")
+      expect(container.textContent).not.toContain("Lifting session todo checklist")
+
+      // 4. Switching to Session C with empty todos clears the checklist completely
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SessionTodoChecklist sessionId="sess-C" todos={[]} open={false} onToggleOpen={() => {}} />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="session-todo-checklist"]')).toBeNull()
+
+      // 5. English localization has zero CJK leak
+      await act(async () => {
+        await i18n.changeLanguage("en")
+      })
+      const enHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SessionTodoChecklist
+            sessionId="sess-en"
+            todos={[{ id: "e1", label: "Ship fix", status: "done" }]}
+            open={false}
+            onToggleOpen={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(enHtml).toContain("Tasks")
+      expect(enHtml).toContain("1/1")
+      expect(enHtml).toContain("All completed")
+      expect(/[\u4e00-\u9fff]/.test(enHtml)).toBe(false)
+
+      // 6. Source audit on SessionTodoChecklist.tsx and PrimaryChatPane.tsx
+      const checklistSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/SessionTodoChecklist.tsx"), "utf8")
+      expect(/[\u4e00-\u9fff]/.test(checklistSrc)).toBe(false)
+      expect(/\b(bg|text|border)-zinc-\d{2,3}\b/.test(checklistSrc)).toBe(false)
+      expect(/#[0-9a-fA-F]{6}\b/.test(checklistSrc)).toBe(false)
+      expect(checklistSrc).not.toContain('role="progressbar"')
+      expect(checklistSrc).not.toContain("text-[12px]")
+      const primaryPaneSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/PrimaryChatPane.tsx"), "utf8")
+      expect(primaryPaneSrc).toContain("<SessionTodoChecklist")
+      expect(primaryPaneSrc).toContain("session.todos")
+    } finally {
+      while (cleanups.length > 0) await cleanups.pop()?.()
       await i18n.changeLanguage(prevLang)
     }
   })

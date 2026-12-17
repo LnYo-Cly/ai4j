@@ -328,18 +328,20 @@ final class PromptAttachmentSupport {
         String fallbackKey = (profiles == null || profiles.isEmpty()) ? null : profiles.keySet().iterator().next();
         boolean defaultMatched = !str(providersConfig.getDefaultProfile()).isEmpty()
                 && str(providersConfig.getDefaultProfile()).equalsIgnoreCase(profileKey);
-        if (defaultMatched) {
+        if (defaultMatched || fallbackKey == null) {
             providersConfig.setDefaultProfile(fallbackKey);
         }
         configManager.saveProvidersConfig(providersConfig);
 
-        boolean activeChanged = defaultMatched && str(workspaceConfig == null ? null : workspaceConfig.getActiveProfile()).isEmpty();
-        if (workspaceConfig != null && !str(workspaceConfig.getActiveProfile()).isEmpty()
-                && str(workspaceConfig.getActiveProfile()).equalsIgnoreCase(profileKey)) {
+        String wsActive = workspaceConfig == null ? "" : str(workspaceConfig.getActiveProfile());
+        boolean wsProfileMatched = !wsActive.isEmpty() && wsActive.equalsIgnoreCase(profileKey);
+        boolean activeChanged = wsProfileMatched
+                || (defaultMatched && wsActive.isEmpty())
+                || fallbackKey == null;
+        if (workspaceConfig != null && activeChanged) {
             workspaceConfig.setActiveProfile(fallbackKey);
             workspaceConfig.setModelOverride(null);
             configManager.saveWorkspaceConfig(workspaceConfig);
-            activeChanged = true;
         }
         return activeChanged;
     }

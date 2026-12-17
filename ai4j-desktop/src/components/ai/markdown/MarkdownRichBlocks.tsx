@@ -92,8 +92,9 @@ export function MarkdownCodeBlock({
         <Suspense
           fallback={
             <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-              <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">
-                mermaid {lineCount} lines
+              <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-xs text-[var(--ai4j-text-muted)]">
+                <span className="font-mono lowercase">mermaid</span>
+                {lineCount > 1 && <span className="normal-case tabular-nums text-[var(--ai4j-text-dim)]">{t("chatModern.codeLineCount", { count: lineCount })}</span>}
               </div>
               <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{rawCode}</pre>
             </div>
@@ -105,10 +106,11 @@ export function MarkdownCodeBlock({
     }
     return (
       <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-        <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
-          <span className="inline-flex items-center gap-1.5 font-mono lowercase">
+        <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-xs text-[var(--ai4j-text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" />
-            <span>mermaid {lineCount} lines</span>
+            <span className="font-mono lowercase">mermaid</span>
+            {lineCount > 1 && <span className="normal-case tabular-nums text-[var(--ai4j-text-dim)]">{t("chatModern.codeLineCount", { count: lineCount })}</span>}
           </span>
         </div>
         <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">{rawCode}</pre>
@@ -129,11 +131,18 @@ export function MarkdownCodeBlock({
   return (
     <>
       <div className="my-2.5 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-2xs">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-muted)]">
-          <span className="inline-flex items-center gap-1.5 font-mono lowercase">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-xs text-[var(--ai4j-text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
             {isStreaming ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" /> : <WorkspaceFileIcon lang={lowerLang || "text"} className="h-3.5 w-3.5" />}
-            <span>{lang || "code"}</span>
-            {lineCount > 1 && <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{lineCount}L</span>}
+            <span data-testid="code-block-lang" className="font-mono lowercase">{lang || "code"}</span>
+            {lineCount > 1 && (
+              <span
+                data-testid="code-block-line-count"
+                className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] font-sans text-xs normal-case tabular-nums text-[var(--ai4j-text-dim)]"
+              >
+                {t("chatModern.codeLineCount", { count: lineCount })}
+              </span>
+            )}
           </span>
           <div className="flex items-center gap-1">
             {isPreviewable && (

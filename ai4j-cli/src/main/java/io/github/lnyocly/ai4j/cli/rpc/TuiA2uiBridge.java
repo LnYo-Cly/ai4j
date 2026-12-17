@@ -117,7 +117,7 @@ final class TuiA2uiBridge {
         String base = catalogRegistry.buildStaticExpressPrompt(catalogRegistry.registeredCatalogIds());
         String studioAddendum = "<studio_a2ui_rules>\n"
                 + "- Blocking multi-field input that materially blocks correctness (not routine reversible choices): call `ask_user(question, fields=[...])`; the host renders an interactive form automatically.\n"
-                + "- Non-blocking visual summaries, metrics, citations, or follow-up actions alongside your reply: emit an inline `<a2ui>...</a2ui>` block.\n"
+                + "- Non-blocking structured overviews (architecture/module breakdowns, API route or gate matrices, KPI dashboards, charts, citations, or follow-up actions): proactively emit an inline `<a2ui title=\"...\">...</a2ui>` block alongside concise Markdown prose.\n"
                 + "- Read-only Studio RPCs callable via `@call(name, ..., mode=\"rpc\")`: "
                 + "`studio.validatePath(path)`, `studio.validateForm(required, field, regex)`, `studio.searchFiles(query)`.\n"
                 + "- Keep permission approvals, workspace trust, and credential/secret prompts on the host's native approval flow rather than `<a2ui>`.\n"

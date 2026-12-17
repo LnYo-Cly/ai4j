@@ -20,7 +20,7 @@ import type { PaneStore } from "@/panes/paneStore"
 import { PRIMARY_CHAT_PANE_ID } from "@/panes/paneTypes"
 import type {
   AgentsSnapshot, DeliverableItem, HarnessOverview, JobsSnapshot, McpGatewaySnapshot, PendingApproval,
-  PendingQuestion, PluginsPayload, RightDockTab, SessionListItem, SessionSnapshot, SessionStats,
+  PendingQuestion, PluginsPayload, ProviderConfigSnapshot, RightDockTab, SessionListItem, SessionSnapshot, SessionStats,
   SettingsSnapshot, TeamBoardSnapshot, TrajectoryEntry, TurnMediaItem,
 } from "@/types"
 import type { KnowledgeCitationsEventPayload } from "@/types/knowledge"
@@ -265,6 +265,11 @@ export function useDaemonSseHandler(p: UseDaemonSseHandlerParams) {
       "sessions.updated": (d) => { if (Array.isArray(d.sessions)) set.setSessions(d.sessions as SessionListItem[]) },
       "jobs.updated": (d) => set.setJobs(d as unknown as JobsSnapshot),
       "settings.updated": (d) => set.setSettings(d as unknown as SettingsSnapshot),
+      "config.updated": (d) => {
+        const nextCfg = d.config as ProviderConfigSnapshot | undefined
+        if (nextCfg) { set.setConfig(nextCfg); if (nextCfg.configured === false || !nextCfg.profiles?.length) { set.setModelCatalog([]); set.setActiveModelMeta(null) } }
+        if (d.session && typeof d.session === "object") onSessionSnap(d.session as SseData)
+      },
       "knowledge.citations": (d) => cur.recordKnowledgeCitations(d as unknown as KnowledgeCitationsEventPayload, typeof d.turnId === "string" && d.turnId ? `${d.turnId}-a` : null),
       "deliverable.presented": (d) => {
         const item = d as unknown as DeliverableItem

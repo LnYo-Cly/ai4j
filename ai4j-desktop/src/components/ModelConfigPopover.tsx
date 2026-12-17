@@ -121,7 +121,7 @@ export function ModelConfigPopover({
         isActive: activeProfileName ? p.name === activeProfileName : p.provider === activeProv && (!p.baseUrl || p.baseUrl === activeBaseUrl),
       })).sort((a, b) => Number(b.isActive) - Number(a.isActive))
     }
-    if (isUnconfigured && isPlaceholderModelId(model)) return []
+    if (isUnconfigured) return []
     return [{
       name: activeProfileKey,
       provider: activeProv,
@@ -169,6 +169,17 @@ export function ModelConfigPopover({
   }, [open, rawProfiles, fetchProfilesCatalogs])
 
   useEffect(() => {
+    const validKeys = new Set(rawProfiles.map((p) => cacheKeyFor(p.name, p.baseUrl, p.apiKeyMasked)))
+    for (const k of Array.from(fetchedKeysRef.current)) {
+      if (!validKeys.has(k)) fetchedKeysRef.current.delete(k)
+    }
+    setCatalogByProfile((prev) => {
+      const keys = Object.keys(prev)
+      if (keys.every((k) => validKeys.has(k))) return prev
+      const next: Record<string, ModelDescriptor[]> = {}
+      for (const k of keys) if (validKeys.has(k)) next[k] = prev[k]
+      return next
+    })
     if (selectedProviderTab && !rawProfiles.some((p) => p.name === selectedProviderTab)) {
       setSelectedProviderTab(null)
     }
@@ -297,20 +308,22 @@ export function ModelConfigPopover({
           className="w-[384px] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md"
         >
           <div className="flex max-h-[min(420px,calc(var(--radix-popover-content-available-height,420px)-8px))] flex-col">
-            <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
-              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
-              <input ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("modelConfig.searchModelsPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
-              <Tip content={t("modelConfig.refreshModelsTooltip")}>
-                <button type="button" aria-label={t("modelConfig.refreshModelsTooltip")} disabled={loadingCatalog} onClick={handleManualRefresh} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer">
-                  <RefreshCw className={cn("h-3.5 w-3.5", loadingCatalog && "animate-spin")} />
-                </button>
-              </Tip>
-              <Tip content={t("modelConfig.manageModelsAndKeys")}>
-                <button type="button" aria-label={t("modelConfig.manageModelsAndKeys")} onClick={openModelsSettings} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
-                  <Settings2 className="h-3.5 w-3.5" />
-                </button>
-              </Tip>
-            </div>
+            {rawProfiles.length > 0 && (
+              <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
+                <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+                <input ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("modelConfig.searchModelsPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />
+                <Tip content={t("modelConfig.refreshModelsTooltip")}>
+                  <button type="button" aria-label={t("modelConfig.refreshModelsTooltip")} disabled={loadingCatalog} onClick={handleManualRefresh} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer">
+                    <RefreshCw className={cn("h-3.5 w-3.5", loadingCatalog && "animate-spin")} />
+                  </button>
+                </Tip>
+                <Tip content={t("modelConfig.manageModelsAndKeys")}>
+                  <button type="button" aria-label={t("modelConfig.manageModelsAndKeys")} onClick={openModelsSettings} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer">
+                    <Settings2 className="h-3.5 w-3.5" />
+                  </button>
+                </Tip>
+              </div>
+            )}
             {hasMultipleProviders && (
               <div data-testid="model-provider-tabs" className="flex items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/70 px-2 py-1.5">
                 <button
@@ -439,7 +452,7 @@ export function ModelConfigPopover({
                 </div>
               )}
             </div>
-            {!reasoningUnsupported && effortOptions.length > 0 && (
+            {!isUnconfigured && !reasoningUnsupported && effortOptions.length > 0 && (
               <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
                 <div className="mb-1.5 flex items-center justify-between text-[12px] text-[var(--ai4j-text-muted)]"><span>{t("modelConfig.reasoningEffortLabel")}</span><span className="font-mono text-[12px] text-[var(--ai4j-text-dim)]">{formatEffort(effectiveEffort)}</span></div>
                 <SegmentedControl<string> size="sm" className="w-full" value={effectiveEffort} onValueChange={onSetReasoning} options={effortOptions.slice(0, 5)} />

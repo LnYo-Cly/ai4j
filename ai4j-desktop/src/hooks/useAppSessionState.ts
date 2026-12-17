@@ -65,7 +65,7 @@ type SessionSetters = { [K in Exclude<keyof SessionFields, "busyElapsedSec"> as 
 type SessionAction = { kind: "patch", patch: Partial<SessionFields> } | { kind: "field", key: keyof SessionFields, value: SetStateAction<unknown> }
 
 const TRUTHY_SNAP_KEYS: ReadonlyArray<readonly [keyof SessionSnapshot, keyof SessionFields]> = [
-  ["workspace", "activeWorkspacePath"], ["workspaceName", "rawWorkspaceName"], ["model", "model"],
+  ["workspace", "activeWorkspacePath"], ["workspaceName", "rawWorkspaceName"],
   ["protocol", "protocol"], ["stats", "stats"], ["agents", "agentsSnapshot"], ["jobs", "jobs"], ["webConfig", "webConfig"],
 ]
 const BOOL_SNAP_KEYS: ReadonlyArray<readonly [keyof SessionSnapshot, keyof SessionFields]> = [
@@ -152,10 +152,16 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
     if (nextSid !== activeSessionIdRef.current) refs.todoTrayUserToggledRef.current = false
     activeSessionIdRef.current = nextSid
     const rawEffort = normalizeEffort(snap.reasoningEffort)
-    if (snap.model) writeStorage("ai4j-studio-last-model", snap.model)
+    const patch: Record<string, unknown> = { activeWorkspaceAdditionalFolders: snap.additionalFolders ?? [], activeSessionId: nextSid, activeModelMeta: getActiveModelMeta(snap) }
+    if (typeof snap.model === "string" && snap.model.trim()) {
+      patch.model = snap.model
+      writeStorage("ai4j-studio-last-model", snap.model)
+    } else if (snap.model === null || snap.model === "" || snap.configured === false) {
+      patch.model = ""
+      writeStorage("ai4j-studio-last-model", "")
+    }
     if (rawEffort) writeStorage("ai4j-studio-last-effort", rawEffort)
     else set.setReasoningEffort((prev) => normalizeEffort(prev) ?? "medium")
-    const patch: Record<string, unknown> = { activeWorkspaceAdditionalFolders: snap.additionalFolders ?? [], activeSessionId: nextSid, activeModelMeta: getActiveModelMeta(snap) }
     for (const [sk, tk] of TRUTHY_SNAP_KEYS) if (snap[sk]) patch[tk] = snap[sk]
     for (const [sk, tk] of BOOL_SNAP_KEYS) if (snap[sk] !== undefined) patch[tk] = Boolean(snap[sk])
     for (const [sk, tk] of ARRAY_SNAP_KEYS) if (Array.isArray(snap[sk])) patch[tk] = snap[sk]
