@@ -191,16 +191,16 @@ public class AcpChatSessionBridgeTest {
         assertTrue(HarnessRuntimePoolRoutes.matchesModel(entry, "gpt-5.4"));
         assertFalse(HarnessRuntimePoolRoutes.matchesModel(entry, "unapproved-expensive-model"));
         RuntimeDispatchGuard guard = new RuntimeDispatchGuard();
-        RuntimeDispatchGuard.DispatchDecision allowed = guard.evaluate(
+        RuntimeDispatchGuard.DispatchDecision allowed = guard.evaluateDispatch(
                 RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
                         .runtimeType("acp").targetModel("gpt-5.4").build(),
                 Collections.singletonList(entry), router, null, null);
-        assertTrue(allowed.isRoutable());
-        RuntimeDispatchGuard.DispatchDecision blocked = guard.evaluate(
+        assertTrue(allowed.isDispatched());
+        RuntimeDispatchGuard.DispatchDecision blocked = guard.evaluateDispatch(
                 RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
                         .runtimeType("acp").targetModel("unapproved-expensive-model").build(),
                 Collections.singletonList(entry), router, null, null);
-        assertFalse(blocked.isRoutable());
+        assertFalse(blocked.isDispatched());
     }
 
     @Test
