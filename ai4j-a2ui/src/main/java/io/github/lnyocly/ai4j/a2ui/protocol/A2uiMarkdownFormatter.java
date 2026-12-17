@@ -1,7 +1,6 @@
 package io.github.lnyocly.ai4j.a2ui.protocol;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -247,7 +246,7 @@ public final class A2uiMarkdownFormatter {
         Object rawCols = resolveValue(comp.getProperty("columns"), dataModel);
         Object rawRows = resolveValue(comp.getProperty("rows"), dataModel);
         String caption = resolveText(comp.getProperty("caption"), dataModel);
-        List<ColumnSpec> columns = parseColumns(rawCols);
+        List<A2uiDataTableSupport.ColumnSpec> columns = A2uiDataTableSupport.parseColumns(rawCols);
         if (columns.isEmpty()) {
             return;
         }
@@ -255,14 +254,14 @@ public final class A2uiMarkdownFormatter {
             out.append("**").append(caption).append("**\n\n");
         }
         out.append('|');
-        for (ColumnSpec col : columns) {
-            out.append(' ').append(escapeCell(col.label)).append(" |");
+        for (A2uiDataTableSupport.ColumnSpec col : columns) {
+            out.append(' ').append(escapeCell(col.getLabel())).append(" |");
         }
         out.append('\n').append('|');
-        for (ColumnSpec col : columns) {
-            if ("right".equalsIgnoreCase(col.align)) {
+        for (A2uiDataTableSupport.ColumnSpec col : columns) {
+            if ("right".equalsIgnoreCase(col.getAlign())) {
                 out.append(" ---: |");
-            } else if ("center".equalsIgnoreCase(col.align)) {
+            } else if ("center".equalsIgnoreCase(col.getAlign())) {
                 out.append(" :---: |");
             } else {
                 out.append(" --- |");
@@ -272,22 +271,10 @@ public final class A2uiMarkdownFormatter {
         if (rawRows instanceof List) {
             for (Object rowObj : (List<?>) rawRows) {
                 out.append('|');
-                if (rowObj instanceof List) {
-                    List<?> cells = (List<?>) rowObj;
-                    for (int i = 0; i < columns.size(); i++) {
-                        Object cell = i < cells.size() ? resolveValue(cells.get(i), dataModel) : "";
-                        out.append(' ').append(escapeCell(stringify(cell))).append(" |");
-                    }
-                } else if (rowObj instanceof Map) {
-                    Map<?, ?> rowMap = (Map<?, ?>) rowObj;
-                    for (ColumnSpec col : columns) {
-                        Object cell = rowMap.containsKey(col.key) ? rowMap.get(col.key) : rowMap.get(col.label);
-                        out.append(' ').append(escapeCell(stringify(resolveValue(cell, dataModel)))).append(" |");
-                    }
-                } else {
-                    for (int i = 0; i < columns.size(); i++) {
-                        out.append(' ').append(i == 0 ? escapeCell(stringify(rowObj)) : "").append(" |");
-                    }
+                List<String> cells = A2uiDataTableSupport.extractRowCells(rowObj, columns, dataModel);
+                for (int i = 0; i < columns.size(); i++) {
+                    String cell = i < cells.size() ? cells.get(i) : "";
+                    out.append(' ').append(escapeCell(cell)).append(" |");
                 }
                 out.append('\n');
             }
@@ -551,32 +538,6 @@ public final class A2uiMarkdownFormatter {
         }
     }
 
-    private static List<ColumnSpec> parseColumns(Object rawCols) {
-        if (!(rawCols instanceof List)) {
-            return Collections.emptyList();
-        }
-        List<ColumnSpec> out = new ArrayList<ColumnSpec>();
-        int idx = 0;
-        for (Object item : (List<?>) rawCols) {
-            if (item instanceof Map) {
-                Map<?, ?> m = (Map<?, ?>) item;
-                String key = stringify(firstNonNull(m.get("key"), firstNonNull(m.get("id"), m.get("label"))));
-                String label = stringify(firstNonNull(m.get("label"), firstNonNull(m.get("title"), key)));
-                String align = stringify(m.get("align"));
-                if (!label.isEmpty()) {
-                    out.add(new ColumnSpec(key.isEmpty() ? label : key, label, align));
-                }
-            } else {
-                String label = stringify(item);
-                if (!label.isEmpty()) {
-                    out.add(new ColumnSpec(label, label, ""));
-                }
-            }
-            idx++;
-        }
-        return idx > 0 ? out : Collections.<ColumnSpec>emptyList();
-    }
-
     private static Object resolveValue(Object raw, Map<String, Object> dataModel) {
         if (A2uiDynamicValue.isPathBinding(raw)) {
             return A2uiJson.resolvePointer(dataModel, A2uiDynamicValue.extractPath(raw));
@@ -642,17 +603,5 @@ public final class A2uiMarkdownFormatter {
 
     private static Object firstNonNull(Object a, Object b) {
         return a != null ? a : b;
-    }
-
-    private static final class ColumnSpec {
-        private final String key;
-        private final String label;
-        private final String align;
-
-        private ColumnSpec(String key, String label, String align) {
-            this.key = key;
-            this.label = label;
-            this.align = align;
-        }
     }
 }

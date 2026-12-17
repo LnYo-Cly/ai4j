@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.a2ui.catalog;
 
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiConditionEvaluator;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiDataTableSupport;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiDynamicValue;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations;
@@ -198,6 +199,8 @@ public class A2uiValidator {
                 validateChartComponent(surfaceId, comp, errors);
             } else if ("DiffView".equals(comp.getComponent())) {
                 validateDiffViewComponent(surfaceId, comp, errors);
+            } else if ("DataTable".equals(comp.getComponent())) {
+                validateDataTableComponent(surfaceId, comp, errors);
             }
         }
 
@@ -394,6 +397,59 @@ public class A2uiValidator {
             errors.add(new A2uiOperations.A2uiErrorReport(
                     surfaceId, comp.getId(), "MISSING_DIFF_CONTENT",
                     "DiffView requires either 'patch' or 'before'/'after' content"));
+        }
+    }
+
+    private void validateDataTableComponent(String surfaceId,
+                                            A2uiComponent comp,
+                                            List<A2uiOperations.A2uiErrorReport> errors) {
+        Object columns = comp.getProperty("columns");
+        int columnCount = -1;
+        if (columns != null && !A2uiDynamicValue.isPathBinding(columns)) {
+            if (!(columns instanceof List) || ((List<?>) columns).isEmpty()) {
+                errors.add(new A2uiOperations.A2uiErrorReport(
+                        surfaceId, comp.getId(), "INVALID_TABLE_COLUMNS",
+                        "DataTable 'columns' must be a non-empty list of column labels or descriptors"));
+            } else {
+                List<?> colList = (List<?>) columns;
+                columnCount = colList.size();
+                for (Object colItem : colList) {
+                    if (!A2uiDataTableSupport.isValidColumnSpec(colItem)) {
+                        errors.add(new A2uiOperations.A2uiErrorReport(
+                                surfaceId, comp.getId(), "INVALID_TABLE_COLUMNS",
+                                "Each DataTable column must be a non-blank label string or {key, label} descriptor"));
+                        break;
+                    }
+                }
+            }
+        }
+        Object rows = comp.getProperty("rows");
+        if (rows != null && !A2uiDynamicValue.isPathBinding(rows)) {
+            if (!(rows instanceof List)) {
+                errors.add(new A2uiOperations.A2uiErrorReport(
+                        surfaceId, comp.getId(), "INVALID_TABLE_ROWS",
+                        "DataTable 'rows' must be a list of row arrays or row objects"));
+            } else {
+                for (Object rowItem : (List<?>) rows) {
+                    if (rowItem == null) {
+                        errors.add(new A2uiOperations.A2uiErrorReport(
+                                surfaceId, comp.getId(), "INVALID_TABLE_ROWS",
+                                "DataTable row entries must not be null"));
+                        break;
+                    }
+                    boolean isRowContainer = rowItem instanceof List
+                            || rowItem instanceof Map
+                            || A2uiDynamicValue.isPathBinding(rowItem);
+                    boolean isSingleColumnScalar = columnCount == 1
+                            && (rowItem instanceof String || rowItem instanceof Number || rowItem instanceof Boolean);
+                    if (!isRowContainer && !isSingleColumnScalar) {
+                        errors.add(new A2uiOperations.A2uiErrorReport(
+                                surfaceId, comp.getId(), "INVALID_TABLE_ROWS",
+                                "Each DataTable row must be an array of cells or an object keyed by column"));
+                        break;
+                    }
+                }
+            }
         }
     }
 

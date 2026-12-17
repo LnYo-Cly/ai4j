@@ -194,4 +194,133 @@ public class A2uiExpressCompilerTest {
         compiler.finish();
         Assert.assertTrue(events.contains("abort:cut_1"));
     }
+
+    @Test
+    public void shouldCompileEveryEmbeddedA2uiBlockInStaticExpressPromptWithZeroErrors() {
+        A2uiCatalogRegistry registry = A2uiCatalogRegistry.withStudioDefaults();
+        String prompt = registry.buildStaticExpressPrompt(registry.registeredCatalogIds());
+
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?is)<a2ui\\b[^>]*>.*?</a2ui>")
+                .matcher(prompt);
+        int blockCount = 0;
+        while (matcher.find()) {
+            String block = matcher.group();
+            // Skip documentation placeholders like <a2ui title="...">...</a2ui> outside <example>
+            if (block.contains("...</a2ui>")) {
+                continue;
+            }
+            blockCount++;
+            final List<A2uiEnvelope> envs = new ArrayList<A2uiEnvelope>();
+            final List<A2uiOperations.A2uiErrorReport> errs = new ArrayList<A2uiOperations.A2uiErrorReport>();
+            A2uiExpressStreamCompiler compiler = new A2uiExpressStreamCompiler(
+                    registry,
+                    new A2uiExpressStreamCompiler.Sink() {
+                        @Override
+                        public void onTextDelta(String text) {
+                        }
+
+                        @Override
+                        public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
+                            envs.add(envelope);
+                        }
+
+                        @Override
+                        public void onValidationError(A2uiOperations.A2uiErrorReport error) {
+                            errs.add(error);
+                        }
+
+                        @Override
+                        public void onFallbackText(String markdownFallback) {
+                            Assert.fail("Embedded prompt <a2ui> block fell back: " + markdownFallback);
+                        }
+                    });
+            compiler.feed(block);
+            compiler.finish();
+            Assert.assertTrue("Validation errors for prompt block #" + blockCount + ": " + errs, errs.isEmpty());
+            Assert.assertEquals("Expected 1 valid envelope for prompt block #" + blockCount, 1, envs.size());
+        }
+        Assert.assertTrue("Expected at least 2 concrete <a2ui> examples in Studio static prompt", blockCount >= 2);
+    }
+
+    @Test
+    public void shouldNormalizeLocalizedDataTableHeadersWithEnglishObjectRowKeys() {
+        String dsl = "<a2ui surface=\"arch_1\" title=\"架构总览\">\n"
+                + "root = Column(\n"
+                + "  DataTable(\n"
+                + "    [\"层\", \"包\", \"职责\"],\n"
+                + "    [\n"
+                + "      { layer: \"接入\", pkg: \"httpapi\", role: \"路由与鉴权\" },\n"
+                + "      { layer: \"核心\", pkg: \"runtime\", role: \"执行循环\" }\n"
+                + "    ],\n"
+                + "    \"核心模块\"\n"
+                + "  )\n"
+                + ")\n"
+                + "</a2ui>";
+
+        final List<A2uiSurfaceSnapshot> snapshots = new ArrayList<A2uiSurfaceSnapshot>();
+        final List<A2uiOperations.A2uiErrorReport> errs = new ArrayList<A2uiOperations.A2uiErrorReport>();
+        A2uiExpressStreamCompiler compiler = new A2uiExpressStreamCompiler(
+                A2uiCatalogRegistry.withStudioDefaults(),
+                new A2uiExpressStreamCompiler.Sink() {
+                    @Override
+                    public void onTextDelta(String text) {
+                    }
+
+                    @Override
+                    public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
+                        snapshots.add(snapshot);
+                    }
+
+                    @Override
+                    public void onValidationError(A2uiOperations.A2uiErrorReport error) {
+                        errs.add(error);
+                    }
+
+                    @Override
+                    public void onFallbackText(String markdownFallback) {
+                        Assert.fail("Unexpected fallback: " + markdownFallback);
+                    }
+                });
+        compiler.feed(dsl);
+        compiler.finish();
+
+        Assert.assertTrue("Unexpected errors: " + errs, errs.isEmpty());
+        Assert.assertEquals(1, snapshots.size());
+        String md = io.github.lnyocly.ai4j.a2ui.protocol.A2uiMarkdownFormatter.toMarkdown(snapshots.get(0));
+        Assert.assertTrue("Markdown must keep localized column headers: " + md, md.contains("| 层 | 包 | 职责 |"));
+        Assert.assertTrue("Markdown must populate row 1 values: " + md, md.contains("| 接入 | httpapi | 路由与鉴权 |"));
+        Assert.assertTrue("Markdown must populate row 2 values: " + md, md.contains("| 核心 | runtime | 执行循环 |"));
+
+        // Verify malformed DataTable (empty columns) fails validation and triggers fallback
+        final List<A2uiOperations.A2uiErrorReport> badErrs = new ArrayList<A2uiOperations.A2uiErrorReport>();
+        final StringBuilder badFallback = new StringBuilder();
+        A2uiExpressStreamCompiler badCompiler = new A2uiExpressStreamCompiler(
+                A2uiCatalogRegistry.withStudioDefaults(),
+                new A2uiExpressStreamCompiler.Sink() {
+                    @Override
+                    public void onTextDelta(String text) {
+                    }
+
+                    @Override
+                    public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
+                        Assert.fail("Malformed DataTable must not emit valid envelope");
+                    }
+
+                    @Override
+                    public void onValidationError(A2uiOperations.A2uiErrorReport error) {
+                        badErrs.add(error);
+                    }
+
+                    @Override
+                    public void onFallbackText(String markdownFallback) {
+                        badFallback.append(markdownFallback);
+                    }
+                });
+        badCompiler.feed("<a2ui>root = DataTable([], [[\"a\"]], \"Bad\")</a2ui>");
+        badCompiler.finish();
+        Assert.assertEquals(1, badErrs.size());
+        Assert.assertEquals("INVALID_TABLE_COLUMNS", badErrs.get(0).getCode());
+        Assert.assertFalse(badFallback.toString().isEmpty());
+    }
 }

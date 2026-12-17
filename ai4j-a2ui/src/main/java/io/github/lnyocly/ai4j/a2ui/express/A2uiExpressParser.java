@@ -6,6 +6,7 @@ import io.github.lnyocly.ai4j.a2ui.macro.A2uiMacro;
 import io.github.lnyocly.ai4j.a2ui.macro.A2uiMacroExpander;
 import io.github.lnyocly.ai4j.a2ui.macro.A2uiMacroRegistry;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiDataTableSupport;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiDynamicValue;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiJson;
@@ -175,6 +176,7 @@ public class A2uiExpressParser {
 
         applyPositionalArgs(comp, spec, positional);
         applyNamedArgs(comp, named);
+        A2uiDataTableSupport.normalizeComponent(comp);
         state.registerComponent(comp);
         return id;
     }

@@ -219,6 +219,123 @@ export function normalizeChartModel(comp: A2uiComponent, dataModel: Record<strin
   return { chartType, title, labels, series, referenceLine, yUnit, height: rawHeight !== null && rawHeight >= 40 && rawHeight <= 480 ? rawHeight : undefined }
 }
 
+const hasOwn = (obj: Record<string, unknown>, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(obj, key)
+
+function normalizeTableKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[\s_-]+/g, "")
+}
+
+export function normalizeTableColumns(rawCols: unknown): NormalizedTableColumn[] {
+  if (!Array.isArray(rawCols)) return []
+  const out: NormalizedTableColumn[] = []
+  for (const item of rawCols) {
+    if (isRecord(item)) {
+      const key = asString(item.key ?? item.id ?? item.label ?? item.title).trim()
+      const label = asString(item.label ?? item.title ?? item.header ?? key).trim()
+      const rawAlign = asString(item.align).trim().toLowerCase()
+      const align: "left" | "center" | "right" =
+        rawAlign === "right" ? "right" : rawAlign === "center" ? "center" : "left"
+      if (label) {
+        out.push({ key: key || label, label, align })
+      }
+    } else {
+      const label = asString(item).trim()
+      if (label) {
+        out.push({ key: label, label, align: "left" })
+      }
+    }
+  }
+  return out
+}
+
+function lookupRecordField(
+  rec: Record<string, unknown>,
+  candidates: string[],
+  lowerMap: Map<string, string>,
+  normMap: Map<string, string>,
+): { found: boolean; value: unknown } {
+  for (const candidate of candidates) {
+    if (candidate && hasOwn(rec, candidate)) {
+      return { found: true, value: rec[candidate] }
+    }
+  }
+  for (const candidate of candidates) {
+    const lower = candidate.trim().toLowerCase()
+    if (lower) {
+      const actualKey = lowerMap.get(lower)
+      if (actualKey !== undefined) {
+        return { found: true, value: rec[actualKey] }
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    const norm = normalizeTableKey(candidate)
+    if (norm) {
+      const actualKey = normMap.get(norm)
+      if (actualKey !== undefined) {
+        return { found: true, value: rec[actualKey] }
+      }
+    }
+  }
+  return { found: false, value: undefined }
+}
+
+function buildRecordKeyMaps(rec: Record<string, unknown>) {
+  const lowerMap = new Map<string, string>()
+  const normMap = new Map<string, string>()
+  for (const k of Object.keys(rec)) {
+    const lower = k.trim().toLowerCase()
+    if (lower && !lowerMap.has(lower)) lowerMap.set(lower, k)
+    const norm = normalizeTableKey(k)
+    if (norm && !normMap.has(norm)) normMap.set(norm, k)
+  }
+  return { lowerMap, normMap }
+}
+
+/**
+ * Extracts display cells for a single `DataTable` row across positional arrays, exact key/label
+ * objects, case-insensitive/normalized keys, and deterministic positional `Object.values` fallback
+ * when an object row matches zero column keys/labels (e.g. localized headers + English keys).
+ */
+export function extractTableRowCells(
+  row: unknown,
+  columns: NormalizedTableColumn[],
+  dataModel: Record<string, unknown>,
+): string[] {
+  const resolvedRow = resolveDynamicValue(row, dataModel)
+  if (Array.isArray(resolvedRow)) {
+    return columns.map((_, idx) => {
+      const cell = idx < resolvedRow.length ? resolveDynamicValue(resolvedRow[idx], dataModel) : ""
+      return asString(cell).trim()
+    })
+  }
+  if (isRecord(resolvedRow)) {
+    const { lowerMap, normMap } = buildRecordKeyMaps(resolvedRow)
+    let matchedCount = 0
+    const extracted = columns.map((col) => {
+      const hit = lookupRecordField(resolvedRow, [col.key, col.label], lowerMap, normMap)
+      if (hit.found) {
+        matchedCount += 1
+        return asString(resolveDynamicValue(hit.value, dataModel)).trim()
+      }
+      return ""
+    })
+    if (matchedCount === 0) {
+      const positionalValues = Object.values(resolvedRow)
+      if (positionalValues.length > 0) {
+        return columns.map((_, idx) =>
+          idx < positionalValues.length
+            ? asString(resolveDynamicValue(positionalValues[idx], dataModel)).trim()
+            : "",
+        )
+      }
+    }
+    return extracted
+  }
+  return columns.map((_, idx) => (idx === 0 ? asString(resolvedRow).trim() : ""))
+}
+
 export function extractRowSelectionValue(
   row: unknown,
   columns: NormalizedTableColumn[],
@@ -226,15 +343,28 @@ export function extractRowSelectionValue(
   rowIndex: number,
   dataModel: Record<string, unknown>,
 ): string {
-  if (isRecord(row)) {
-    for (const key of [selectableKey, columns[0]?.key]) {
-      if (key && key in row) {
-        const val = asString(resolveDynamicValue(row[key], dataModel)).trim()
+  const resolvedRow = resolveDynamicValue(row, dataModel)
+  if (isRecord(resolvedRow)) {
+    const { lowerMap, normMap } = buildRecordKeyMaps(resolvedRow)
+    if (selectableKey) {
+      const explicitHit = lookupRecordField(resolvedRow, [selectableKey], lowerMap, normMap)
+      if (explicitHit.found) {
+        const val = asString(resolveDynamicValue(explicitHit.value, dataModel)).trim()
         if (val) return val
       }
     }
-  } else if (Array.isArray(row) && row.length > 0) {
-    const val = asString(resolveDynamicValue(row[0], dataModel)).trim()
+    const firstCol = columns[0]
+    if (firstCol) {
+      const colHit = lookupRecordField(resolvedRow, [firstCol.key, firstCol.label], lowerMap, normMap)
+      if (colHit.found) {
+        const val = asString(resolveDynamicValue(colHit.value, dataModel)).trim()
+        if (val) return val
+      }
+      const firstCell = extractTableRowCells(resolvedRow, columns, dataModel)[0]
+      if (firstCell) return firstCell
+    }
+  } else if (Array.isArray(resolvedRow) && resolvedRow.length > 0) {
+    const val = asString(resolveDynamicValue(resolvedRow[0], dataModel)).trim()
     if (val) return val
   }
   return `row-${rowIndex}`

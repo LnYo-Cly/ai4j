@@ -35,6 +35,8 @@ public class A2uiValidatorAndCatalogTest {
         Assert.assertTrue(p1.contains("<syntax>"));
         Assert.assertTrue(p1.contains("<catalogs>"));
         Assert.assertTrue(p1.contains("<example>"));
+        Assert.assertTrue(p1.contains("Proactively emit"));
+        Assert.assertTrue(p1.contains("Architecture overviews"));
         Assert.assertTrue(p1.contains("RagCitationCard"));
         Assert.assertTrue(p1.contains("ChoicePicker"));
         Assert.assertTrue(p1.contains("DataTable(columns, rows, caption)"));
@@ -43,7 +45,7 @@ public class A2uiValidatorAndCatalogTest {
         Assert.assertTrue(p1.contains("Chart(chartType, labels, series, title)"));
         Assert.assertTrue(p1.contains("DiffView(filePath, patch, before, after)"));
 
-        // Verify the embedded <example> in the system prompt compiles cleanly with zero validation errors
+        // Verify every embedded <a2ui> block in the Studio system prompt compiles cleanly with zero errors
         int exStart = p1.indexOf("<example>") + "<example>".length();
         int exEnd = p1.indexOf("</example>");
         Assert.assertTrue("Prompt must embed a closed <example> block", exStart > 0 && exEnd > exStart);
@@ -74,8 +76,43 @@ public class A2uiValidatorAndCatalogTest {
                 });
         compiler.feed(exampleSnippet);
         compiler.finish();
-        Assert.assertEquals("Prompt example must compile cleanly with zero errors", 0, errors.size());
-        Assert.assertEquals("Prompt example must emit 1 valid createSurface envelope", 1, compiled.size());
+        Assert.assertEquals("Prompt examples must compile cleanly with zero errors: " + errors, 0, errors.size());
+        Assert.assertEquals("Studio prompt must embed 2 valid createSurface examples (overview + form)", 2, compiled.size());
+
+        // Basic-only catalog prompt must only embed Basic-catalog examples and compile cleanly
+        String basicPrompt = new A2uiCatalogRegistry()
+                .buildStaticExpressPrompt(Collections.singletonList(A2uiVersion.BASIC_CATALOG_ID));
+        int bStart = basicPrompt.indexOf("<example>") + "<example>".length();
+        int bEnd = basicPrompt.indexOf("</example>");
+        String basicExample = basicPrompt.substring(bStart, bEnd).trim();
+        final List<A2uiEnvelope> basicCompiled = new ArrayList<A2uiEnvelope>();
+        final List<A2uiOperations.A2uiErrorReport> basicErrors = new ArrayList<A2uiOperations.A2uiErrorReport>();
+        A2uiExpressStreamCompiler basicCompiler = new A2uiExpressStreamCompiler(
+                new A2uiCatalogRegistry(),
+                new A2uiExpressStreamCompiler.Sink() {
+                    @Override
+                    public void onTextDelta(String text) {
+                    }
+
+                    @Override
+                    public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
+                        basicCompiled.add(envelope);
+                    }
+
+                    @Override
+                    public void onValidationError(A2uiOperations.A2uiErrorReport error) {
+                        basicErrors.add(error);
+                    }
+
+                    @Override
+                    public void onFallbackText(String markdownFallback) {
+                        Assert.fail("Basic prompt example should not fall back: " + markdownFallback);
+                    }
+                });
+        basicCompiler.feed(basicExample);
+        basicCompiler.finish();
+        Assert.assertEquals("Basic-only prompt example must compile with zero errors: " + basicErrors, 0, basicErrors.size());
+        Assert.assertEquals(1, basicCompiled.size());
     }
 
     @Test
@@ -243,5 +280,89 @@ public class A2uiValidatorAndCatalogTest {
                 Collections.singletonList(A2uiComponent.of("b1", "StatusBadge").prop("tone", "success")),
                 null);
         Assert.assertEquals("MISSING_REQUIRED_PROP", validator.validate(missingLabel).getErrors().get(0).getCode());
+    }
+
+    @Test
+    public void dataTableValidatorShouldRejectMalformedColumnsAndRowsWhileAllowingValidShapes() {
+        A2uiValidator validator = new A2uiValidator(A2uiCatalogRegistry.withStudioDefaults());
+
+        // Non-list columns -> INVALID_TABLE_COLUMNS
+        A2uiEnvelope nonListCols = A2uiEnvelope.createSurface(
+                "s-dt-1",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", "Layer,Package")
+                        .prop("rows", Collections.emptyList())),
+                null);
+        A2uiValidator.ValidationResult r1 = validator.validate(nonListCols);
+        Assert.assertFalse(r1.isValid());
+        Assert.assertEquals("INVALID_TABLE_COLUMNS", r1.getErrors().get(0).getCode());
+
+        // Empty columns -> INVALID_TABLE_COLUMNS
+        A2uiEnvelope emptyCols = A2uiEnvelope.createSurface(
+                "s-dt-2",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", Collections.emptyList())
+                        .prop("rows", Collections.emptyList())),
+                null);
+        A2uiValidator.ValidationResult r2 = validator.validate(emptyCols);
+        Assert.assertFalse(r2.isValid());
+        Assert.assertEquals("INVALID_TABLE_COLUMNS", r2.getErrors().get(0).getCode());
+
+        // Blank column descriptor -> INVALID_TABLE_COLUMNS
+        A2uiEnvelope blankCol = A2uiEnvelope.createSurface(
+                "s-dt-3",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", Arrays.<Object>asList("Layer", Collections.emptyMap()))
+                        .prop("rows", Collections.emptyList())),
+                null);
+        A2uiValidator.ValidationResult r3 = validator.validate(blankCol);
+        Assert.assertFalse(r3.isValid());
+        Assert.assertEquals("INVALID_TABLE_COLUMNS", r3.getErrors().get(0).getCode());
+
+        // Non-list rows -> INVALID_TABLE_ROWS
+        A2uiEnvelope nonListRows = A2uiEnvelope.createSurface(
+                "s-dt-4",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", Arrays.<Object>asList("Layer", "Package"))
+                        .prop("rows", "not-a-list")),
+                null);
+        A2uiValidator.ValidationResult r4 = validator.validate(nonListRows);
+        Assert.assertFalse(r4.isValid());
+        Assert.assertEquals("INVALID_TABLE_ROWS", r4.getErrors().get(0).getCode());
+
+        // Scalar row in multi-column table -> INVALID_TABLE_ROWS
+        A2uiEnvelope scalarMultiColRow = A2uiEnvelope.createSurface(
+                "s-dt-5",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", Arrays.<Object>asList("Layer", "Package"))
+                        .prop("rows", Collections.<Object>singletonList("scalar-bad"))),
+                null);
+        A2uiValidator.ValidationResult r5 = validator.validate(scalarMultiColRow);
+        Assert.assertFalse(r5.isValid());
+        Assert.assertEquals("INVALID_TABLE_ROWS", r5.getErrors().get(0).getCode());
+
+        // Empty rows list and @path-bound columns/rows remain valid
+        A2uiEnvelope emptyRowsValid = A2uiEnvelope.createSurface(
+                "s-dt-6",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", Arrays.<Object>asList("Layer", "Package"))
+                        .prop("rows", Collections.emptyList())),
+                null);
+        Assert.assertTrue(validator.validate(emptyRowsValid).isValid());
+
+        A2uiEnvelope boundTableValid = A2uiEnvelope.createSurface(
+                "s-dt-7",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable")
+                        .prop("columns", Collections.singletonMap("@path", "/cols"))
+                        .prop("rows", Collections.singletonMap("@path", "/rows"))),
+                null);
+        Assert.assertTrue(validator.validate(boundTableValid).isValid());
     }
 }

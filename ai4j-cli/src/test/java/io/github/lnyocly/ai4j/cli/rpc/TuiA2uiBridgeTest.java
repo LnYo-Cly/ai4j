@@ -315,14 +315,63 @@ public class TuiA2uiBridgeTest {
             }
         });
         String prompt = bridge.buildStaticExpressPrompt();
+        Assert.assertEquals("Studio static Express prompt must stay byte-identical (D1 KV-cache)",
+                prompt, bridge.buildStaticExpressPrompt());
         Assert.assertTrue(prompt.contains("<a2ui_interface>"));
         Assert.assertTrue(prompt.contains("<studio_a2ui_rules>"));
+        Assert.assertTrue(prompt.contains("proactively emit"));
         Assert.assertTrue(prompt.contains("studio.validatePath"));
         Assert.assertTrue(prompt.contains("studio.validateForm"));
         Assert.assertTrue(prompt.contains("studio.searchFiles"));
         Assert.assertTrue(prompt.contains("Chart(chartType, labels, series, title)"));
         Assert.assertTrue(prompt.contains("DiffView(filePath, patch, before, after)"));
         Assert.assertTrue(prompt.contains("visibleWhen"));
+
+        // Every concrete <a2ui>...</a2ui> example embedded in TuiA2uiBridge.buildStaticExpressPrompt() MUST compile cleanly
+        java.util.regex.Matcher exampleMatcher = java.util.regex.Pattern
+                .compile("(?is)<a2ui\\b[^>]*>.*?</a2ui>")
+                .matcher(prompt);
+        int compiledExampleCount = 0;
+        while (exampleMatcher.find()) {
+            String block = exampleMatcher.group();
+            if (block.contains("...</a2ui>")) {
+                continue;
+            }
+            compiledExampleCount++;
+            final List<io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations.A2uiErrorReport> errs =
+                    new ArrayList<io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations.A2uiErrorReport>();
+            final List<A2uiEnvelope> envs = new ArrayList<A2uiEnvelope>();
+            io.github.lnyocly.ai4j.a2ui.express.A2uiExpressStreamCompiler exCompiler =
+                    new io.github.lnyocly.ai4j.a2ui.express.A2uiExpressStreamCompiler(
+                            bridge.getCatalogRegistry(),
+                            new io.github.lnyocly.ai4j.a2ui.express.A2uiExpressStreamCompiler.Sink() {
+                                @Override
+                                public void onTextDelta(String text) {
+                                }
+
+                                @Override
+                                public void onA2uiEnvelope(A2uiEnvelope envelope,
+                                                           io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot snapshot) {
+                                    envs.add(envelope);
+                                }
+
+                                @Override
+                                public void onValidationError(
+                                        io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations.A2uiErrorReport error) {
+                                    errs.add(error);
+                                }
+
+                                @Override
+                                public void onFallbackText(String markdownFallback) {
+                                    Assert.fail("Prompt example fell back: " + markdownFallback);
+                                }
+                            });
+            exCompiler.feed(block);
+            exCompiler.finish();
+            Assert.assertTrue("Prompt example errors: " + errs, errs.isEmpty());
+            Assert.assertEquals(1, envs.size());
+        }
+        Assert.assertTrue("Expected at least 2 compiled <a2ui> examples in Studio prompt", compiledExampleCount >= 2);
 
         A2uiDaemonHandler.Response promptOn = A2uiDaemonHandler.handle("GET", "/a2ui/prompt", null, bridge);
         Assert.assertEquals(200, promptOn.status);

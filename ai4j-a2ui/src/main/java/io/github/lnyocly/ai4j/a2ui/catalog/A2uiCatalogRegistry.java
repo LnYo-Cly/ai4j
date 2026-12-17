@@ -100,7 +100,8 @@ public class A2uiCatalogRegistry {
 
     /**
      * Builds a deterministic, static Express DSL prompt appendix for the given negotiated catalogs,
-     * structured with XML sections, calm positive guidance, and one parser-verified example.
+     * structured with XML sections, proactive visual guidance, explicit data schemas, and
+     * parser-verified examples.
      *
      * <p>The output contains no timestamps, random IDs, or per-turn state so appending it once at
      * session startup preserves LLM Prompt KV-Cache hits (D1).</p>
@@ -110,29 +111,6 @@ public class A2uiCatalogRegistry {
                 ? registeredCatalogIds()
                 : new ArrayList<String>(new LinkedHashSet<String>(catalogIds));
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("<a2ui_interface>\n");
-        sb.append("<when_to_use>\n");
-        sb.append("The host renders declarative A2UI 1.0 components natively alongside your Markdown reply.\n");
-        sb.append("Keep ordinary answers, explanations, short lists, and routine code edits in normal Markdown.\n");
-        sb.append("Emit an <a2ui>...</a2ui> block directly in the response (outside Markdown code fences) when visual structure or clickability saves back-and-forth typing:\n");
-        sb.append("- Multi-item or multi-environment comparisons and test/gate matrices: use DataTable.\n");
-        sb.append("- Scan, build, coverage, or health summaries: combine KeyValueMetric, ProgressBar, and StatusBadge.\n");
-        sb.append("- Trends, latency/token/metric comparisons, or sparklines: use Chart (bar, line, area, sparkline).\n");
-        sb.append("- Proposed code or config changes for review: use DiffView (unified patch or before/after) with @call actions.\n");
-        sb.append("- Source evidence or read-only snippets: use RagCitationCard or CodePreviewCard.\n");
-        sb.append("- Quick follow-up triggers or inline parameter picks: use Button / ChoicePicker (use ask_user with fields when you must block for user clarification).\n");
-        sb.append("Prefer flat Column / Row / Divider layout rhythm over nesting Card inside Card.\n");
-        sb.append("</when_to_use>\n");
-        sb.append("<syntax>\n");
-        sb.append("- Bind reactive state with `$/path = value` and reference it via `$/path`.\n");
-        sb.append("- Build component trees with `id = Component(arg1, ...)` and assign the top-level container to `root = ...`.\n");
-        sb.append("- Bind button clicks via `@call(actionName, key=$/path)` (add `mode=\"rpc\"` for live read-only host checks).\n");
-        sb.append("- Optional reactive rules: `visibleWhen`/`disabledWhen` (`{path: \"/env\", eq: \"prod\"}`), input `validateCall`, and DataTable `sortable`/`searchable`/`selectable`/`rowActions`.\n");
-        sb.append("- Compose strictly from the components listed in `<catalogs>` below; omit raw HTML or scripts.\n");
-        sb.append("</syntax>\n");
-        sb.append("<catalogs>\n");
-
         Map<String, A2uiCatalog> ordered = new LinkedHashMap<String, A2uiCatalog>();
         for (String cid : targetIds) {
             A2uiCatalog cat = get(cid);
@@ -140,6 +118,35 @@ public class A2uiCatalogRegistry {
                 ordered.put(cat.getCatalogId(), cat);
             }
         }
+        boolean hasStudioCatalog = ordered.containsKey(A2uiVersion.STUDIO_CATALOG_ID);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("<a2ui_interface>\n");
+        sb.append("<when_to_use>\n");
+        sb.append("The host renders declarative A2UI 1.0 cards natively alongside your Markdown reply.\n");
+        sb.append("Proactively emit an <a2ui title=\"...\">...</a2ui> block directly in the response (outside Markdown code fences, without waiting for the user to ask for A2UI) whenever structured visual presentation is clearer than plain prose:\n");
+        sb.append("- Architecture overviews, multi-module or package breakdowns, API route matrices, environment comparisons, and test/gate tables: combine KeyValueMetric + DataTable.\n");
+        sb.append("- Scan, build, coverage, or health dashboards: combine Row(KeyValueMetric, ...), ProgressBar, and StatusBadge.\n");
+        sb.append("- Trends, latency/token/metric comparisons, or sparklines: use Chart (bar, line, area, sparkline).\n");
+        sb.append("- Proposed code or config changes for review: use DiffView (unified patch or before/after) with @call actions.\n");
+        sb.append("- Source evidence or read-only snippets: use RagCitationCard or CodePreviewCard.\n");
+        sb.append("- Quick follow-up triggers or inline parameter picks: use Button / ChoicePicker (use ask_user with fields when you must block for user clarification).\n");
+        sb.append("Keep brief direct answers, conversational replies, short lists, and routine code edits in normal Markdown.\n");
+        sb.append("Prefer flat Column / Row / Divider layout rhythm over nesting Card inside Card.\n");
+        sb.append("</when_to_use>\n");
+        sb.append("<syntax>\n");
+        sb.append("- Bind reactive state with `$/path = value` and reference it via `$/path`.\n");
+        sb.append("- Build component trees with `root = Column(child1, child2, ...)` or `Row(a, b, ...)` (pass child components directly as positional arguments; no `children=[...]` wrapper needed).\n");
+        if (hasStudioCatalog) {
+            sb.append("- `DataTable(columns, rows, caption)`: prefer string headers with positional row arrays (`DataTable([\"Layer\", \"Package\", \"Role\"], [[\"API\", \"httpapi\", \"Routes\"]], \"Modules\")`), OR explicit `{key, label}` descriptors with matching row object keys (`[{key: \"layer\", label: \"层\"}]` + `[{layer: \"接入\"}]`); never mix localized string headers with mismatched English object keys.\n");
+            sb.append("- `KeyValueMetric(label, value, hint, tone)` (tone: `neutral|info|success|warning|error`); `Chart(chartType, labels, series, title)` where `series` is `[{name: \"P95\", data: [120, 95]}]`.\n");
+        }
+        sb.append("- Bind button clicks via `@call(actionName, key=$/path)` (add `mode=\"rpc\"` for live read-only host checks).\n");
+        sb.append("- Optional reactive rules: `visibleWhen`/`disabledWhen` (`{path: \"/env\", eq: \"prod\"}`), input `validateCall`, and DataTable `sortable`/`searchable`/`selectable`/`rowActions`.\n");
+        sb.append("- Compose strictly from the components listed in `<catalogs>` below; omit raw HTML or scripts.\n");
+        sb.append("</syntax>\n");
+        sb.append("<catalogs>\n");
+
         for (A2uiCatalog cat : ordered.values()) {
             sb.append("- ").append(cat.getName()).append(" (").append(cat.getCatalogId()).append("): ");
             boolean first = true;
@@ -164,6 +171,24 @@ public class A2uiCatalogRegistry {
         }
         sb.append("</catalogs>\n");
         sb.append("<example>\n");
+        if (hasStudioCatalog) {
+            sb.append("<a2ui title=\"Architecture Overview\">\n");
+            sb.append("root = Column(\n");
+            sb.append("  Row(\n");
+            sb.append("    KeyValueMetric(\"Modules\", \"4\", \"core + cli + desktop\", \"info\"),\n");
+            sb.append("    KeyValueMetric(\"Gates\", \"PASS\", \"unit + build\", \"success\")\n");
+            sb.append("  ),\n");
+            sb.append("  DataTable(\n");
+            sb.append("    [\"Layer\", \"Package\", \"Responsibility\"],\n");
+            sb.append("    [\n");
+            sb.append("      [\"API\", \"httpapi\", \"HTTP routes and auth\"],\n");
+            sb.append("      [\"Core\", \"runtime\", \"Execution loop and state\"]\n");
+            sb.append("    ],\n");
+            sb.append("    \"Core Modules\"\n");
+            sb.append("  )\n");
+            sb.append(")\n");
+            sb.append("</a2ui>\n");
+        }
         sb.append("<a2ui title=\"Target Selection\">\n");
         sb.append("$/choice = \"staging\"\n");
         sb.append("root = Column(\n");
