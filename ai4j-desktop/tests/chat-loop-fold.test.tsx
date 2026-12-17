@@ -635,9 +635,12 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       expect(toggleBtn!.getAttribute("aria-expanded")).toBe("false")
       expect(container.querySelector('[data-testid="agent-loop-fold-body"]')).toBeNull()
 
-      // Completed title no longer shimmers
+      // Completed title no longer shimmers and never displays `N 个步骤` / `N steps`
       const doneTitle = container.querySelector('[data-testid="agent-loop-fold-title"]')
       expect(doneTitle!.querySelector(".ai4j-shimmer")).toBeNull()
+      expect(doneTitle!.textContent).toContain("已深度思考")
+      expect(toggleBtn!.textContent).not.toContain("个步骤")
+      expect(toggleBtn!.textContent).not.toMatch(/\d+\s*(个步骤|steps)/i)
 
       // Final assistant reply + DeliverableCard render expanded in full OUTSIDE fold block,
       // while raw thinking & tool outputs remain hidden inside the collapsed fold block
@@ -655,6 +658,29 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       expect(foldBody).not.toBeNull()
       expect(foldBody!.textContent).toContain("Step 1 planning")
       expect(foldBody!.textContent).toContain("bun test step-105")
+
+      // Thinking steps inside the expanded fold start collapsed and toggle open/closed on click
+      const thinkingToggles = foldBody!.querySelectorAll('[data-testid="thinking-step-toggle"]')
+      expect(thinkingToggles.length).toBeGreaterThan(0)
+      for (const tBtn of thinkingToggles) {
+        expect(tBtn.getAttribute("aria-expanded")).toBe("false")
+      }
+      expect(foldBody!.querySelectorAll('[data-testid="thinking-step-body"]')).toHaveLength(0)
+      expect(foldBody!.textContent).not.toContain("Analyzing module boundaries for batch 1.")
+
+      await act(async () => {
+        thinkingToggles[0].dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      })
+      expect(thinkingToggles[0].getAttribute("aria-expanded")).toBe("true")
+      const thinkingBodies = foldBody!.querySelectorAll('[data-testid="thinking-step-body"]')
+      expect(thinkingBodies).toHaveLength(1)
+      expect(thinkingBodies[0].textContent).toContain("Analyzing module boundaries for batch 1.")
+
+      await act(async () => {
+        thinkingToggles[0].dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      })
+      expect(thinkingToggles[0].getAttribute("aria-expanded")).toBe("false")
+      expect(foldBody!.querySelectorAll('[data-testid="thinking-step-body"]')).toHaveLength(0)
 
       // Consecutive read-only exploration steps cluster cleanly and expand on click
       const explorationToggles = foldBody!.querySelectorAll('[data-testid="exploration-group-toggle"]')
@@ -1326,6 +1352,132 @@ describe("TP-M1-02 Chat Loop Fold Block, Pure Props Contract & Banner Slimming",
       const primaryPaneSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/PrimaryChatPane.tsx"), "utf8")
       expect(primaryPaneSrc).toContain("<SessionTodoChecklist")
       expect(primaryPaneSrc).toContain("session.todos")
+    } finally {
+      while (cleanups.length > 0) await cleanups.pop()?.()
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("AgentLoopFoldBlock hides stepCountMeta in fold header and makes thinking steps collapsed by default and toggleable", async () => {
+    const prevLang = i18n.language
+    try {
+      const longHeadline =
+        "Inspecting every workbench component layout constraint and comparing fold header metadata across desktop views"
+      const steps: AgentLoopStep[] = [
+        {
+          id: "think-a",
+          kind: "thinking",
+          text: `**${longHeadline}**\nDetailed paragraph alpha that stays hidden until toggled open.`,
+          durationMs: 1200,
+        },
+        {
+          id: "tool-web",
+          kind: "tool",
+          tool: {
+            id: "web-1",
+            verb: "web_search",
+            rawName: "web_search",
+            target: "react disclosure pattern",
+            status: "success",
+            summary: "Found 2 docs",
+            durationMs: 300,
+          },
+        },
+        {
+          id: "tool-bash",
+          kind: "tool",
+          tool: {
+            id: "bash-1",
+            verb: "bash",
+            rawName: "bash",
+            target: "bun test tests/chat-loop-fold.test.tsx",
+            status: "success",
+            summary: "PASS",
+            durationMs: 250,
+          },
+        },
+        {
+          id: "think-b",
+          kind: "thinking",
+          text: "Second reflection headline\nDetailed paragraph beta for independent toggle check.",
+          durationMs: 0,
+        },
+      ]
+
+      for (const lang of ["zh-CN", "en"] as const) {
+        await i18n.changeLanguage(lang)
+        const summary = deriveAgentLoopSummary(steps, false, i18n.t.bind(i18n))
+        expect(summary.stepCount).toBe(2)
+        expect(summary.searchCount).toBe(1)
+        expect(summary.thinkingCount).toBe(2)
+
+        const { container, root } = installDom()
+        await act(async () => {
+          root.render(
+            <I18nextProvider i18n={i18n}>
+              <AgentLoopFoldBlock steps={steps} running={false} totalDurationMs={1800} />
+            </I18nextProvider>,
+          )
+        })
+
+        const foldBlock = container.querySelector('[data-testid="agent-loop-fold-block"]')
+        expect(foldBlock).not.toBeNull()
+        expect(foldBlock!.getAttribute("data-step-count")).toBe("2")
+
+        const foldToggle = container.querySelector('[data-testid="agent-loop-fold-toggle"]')
+        expect(foldToggle).not.toBeNull()
+        const headerText = foldToggle!.textContent
+        expect(headerText).toContain(lang === "zh-CN" ? "已深度思考" : "Thought deeply")
+        expect(headerText).toContain("1.8 秒")
+        expect(headerText).toContain(lang === "zh-CN" ? "1 次联网搜索" : "1 web searches")
+        expect(headerText).not.toContain("个步骤")
+        expect(headerText).not.toMatch(/\d+\s*(个步骤|steps)/i)
+
+        // Expand the fold block: both thinking items start collapsed
+        await act(async () => {
+          foldToggle!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+        })
+        const foldBody = container.querySelector('[data-testid="agent-loop-fold-body"]')
+        expect(foldBody).not.toBeNull()
+
+        const thinkingToggles = foldBody!.querySelectorAll('[data-testid="thinking-step-toggle"]')
+        expect(thinkingToggles).toHaveLength(2)
+        expect(thinkingToggles[0].getAttribute("aria-expanded")).toBe("false")
+        expect(thinkingToggles[1].getAttribute("aria-expanded")).toBe("false")
+        expect(foldBody!.querySelectorAll('[data-testid="thinking-step-body"]')).toHaveLength(0)
+
+        const expectedLabel = lang === "zh-CN" ? "思考内容" : "Thinking"
+        expect(thinkingToggles[0].textContent).toContain(expectedLabel)
+        expect(thinkingToggles[0].textContent).toContain("…")
+        expect(thinkingToggles[0].textContent).toContain("1.2 秒")
+        expect(thinkingToggles[1].textContent).toContain("Second reflection headline")
+        expect(thinkingToggles[1].textContent).not.toMatch(/0$/)
+        expect(foldBody!.textContent).not.toContain("Detailed paragraph alpha")
+        expect(foldBody!.textContent).not.toContain("Detailed paragraph beta")
+
+        // Clicking first thinking toggle expands only the first body and hides its inline collapsed preview
+        await act(async () => {
+          thinkingToggles[0].dispatchEvent(new MouseEvent("click", { bubbles: true }))
+        })
+        expect(thinkingToggles[0].getAttribute("aria-expanded")).toBe("true")
+        expect(thinkingToggles[1].getAttribute("aria-expanded")).toBe("false")
+        expect(thinkingToggles[0].textContent).not.toContain("…")
+
+        const expandedBodies = foldBody!.querySelectorAll('[data-testid="thinking-step-body"]')
+        expect(expandedBodies).toHaveLength(1)
+        expect(expandedBodies[0].textContent).toContain("Detailed paragraph alpha")
+        expect(foldBody!.textContent).not.toContain("Detailed paragraph beta")
+
+        // Clicking first thinking toggle again collapses it cleanly
+        await act(async () => {
+          thinkingToggles[0].dispatchEvent(new MouseEvent("click", { bubbles: true }))
+        })
+        expect(thinkingToggles[0].getAttribute("aria-expanded")).toBe("false")
+        expect(foldBody!.querySelectorAll('[data-testid="thinking-step-body"]')).toHaveLength(0)
+        expect(thinkingToggles[0].textContent).toContain("…")
+
+        while (cleanups.length > 0) await cleanups.pop()?.()
+      }
     } finally {
       while (cleanups.length > 0) await cleanups.pop()?.()
       await i18n.changeLanguage(prevLang)

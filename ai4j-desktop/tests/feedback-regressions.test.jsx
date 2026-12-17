@@ -7,7 +7,7 @@ import { I18nextProvider } from "react-i18next"
 import i18n from "../src/i18n"
 import { fetchNetworkProxyStatus, normalizeNetworkProxyConfig } from "../src/api/networkProxyApi"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
-import { AgentLoopFoldBlock } from "../src/components/workbench/AgentLoopFoldBlock"
+import { AgentLoopFoldBlock, ThinkingStepItem } from "../src/components/workbench/AgentLoopFoldBlock"
 import { SettingsView } from "../src/components/SettingsView"
 import { formatSystemProxyLabel, NetworkProxySettingsPanel } from "../src/components/settings/NetworkProxySettingsPanel"
 import { computeContextBreakdown, computeLiveModelDurationMs } from "../src/lib/contextBreakdown"
@@ -205,15 +205,16 @@ describe("10+1 User Feedback Regressions", () => {
     expect(groupHtml).not.toContain("SECRET_PATCH_BODY")
   })
 
-  test("#9: thinking content renders Markdown bold instead of raw **asterisks**", () => {
-    const html = renderToStaticMarkup(
+  test("#9: thinking content collapses by default and renders Markdown bold instead of raw **asterisks** when expanded", () => {
+    const thinkingText = "**Checking chained assignment**\n\nInspecting `SCUVGridDataProvider.ts`."
+    const collapsedHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <AgentLoopFoldBlock
           steps={[
             {
               id: "think-1",
               kind: "thinking",
-              text: "**Checking chained assignment**\n\nInspecting `SCUVGridDataProvider.ts`.",
+              text: thinkingText,
             },
           ]}
           running={true}
@@ -223,9 +224,21 @@ describe("10+1 User Feedback Regressions", () => {
         />
       </I18nextProvider>,
     )
-    expect(html).toContain("<strong")
-    expect(html).toContain("Checking chained assignment")
-    expect(html).not.toContain("**Checking chained assignment**")
+    expect(collapsedHtml).toContain('data-testid="thinking-step-toggle"')
+    expect(collapsedHtml).toContain('aria-expanded="false"')
+    expect(collapsedHtml).not.toContain('data-testid="thinking-step-body"')
+    expect(collapsedHtml).toContain("Checking chained assignment")
+    expect(collapsedHtml).not.toContain("**Checking chained assignment**")
+
+    const expandedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ThinkingStepItem text={thinkingText} streaming={true} defaultOpen={true} />
+      </I18nextProvider>,
+    )
+    expect(expandedHtml).toContain('data-testid="thinking-step-body"')
+    expect(expandedHtml).toContain("<strong")
+    expect(expandedHtml).toContain("Checking chained assignment")
+    expect(expandedHtml).not.toContain("**Checking chained assignment**")
   })
 
   test("#10: knowledge search test labels replace abstract X-Ray Playground naming", () => {
