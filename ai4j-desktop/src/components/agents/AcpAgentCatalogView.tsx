@@ -8,7 +8,7 @@ import { SETTINGS_MODELS_ID } from "@/components/settings/settingsIds"
 import { useSettingsNavigate } from "@/components/settings/settingsPrimitives"
 import { Button } from "@/components/ui/button"
 import { Tip } from "@/components/ui/tooltip"
-import { buildAgentCatalog, getInstanceModels, isIsolatedAccount, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { buildAgentCatalog, getEnabledInstanceModels, isIsolatedAccount, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
 import { cn } from "@/lib/utils"
 import type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem } from "@/runtimeTypes"
 import type { ProviderConfigSnapshot, SessionSnapshot } from "@/types"
@@ -180,9 +180,9 @@ export function AcpAgentCatalogView({
       parts.push(t("agentsView.instancesBadge", { count: p.instances.length }))
     } else if (p.instances.length === 1) {
       const inst = p.instances[0]
-      const models = getInstanceModels(inst)
-      if (models.length === 1) parts.push(models[0])
-      else if (models.length > 1) parts.push(`${models[0]} +${models.length - 1}`)
+      const enabledModels = getEnabledInstanceModels(inst)
+      if (enabledModels.length === 1) parts.push(enabledModels[0])
+      else if (enabledModels.length > 1) parts.push(t("agentsView.enabledModelsSummary", { count: enabledModels.length }))
       else parts.push(isIsolatedAccount(inst) ? t("agentsView.accountIsolated") : t("agentsView.accountLocal"))
     }
     return parts.join(" · ") || p.defaultCommand
@@ -474,6 +474,10 @@ export function AcpAgentCatalogView({
         })}
         onSelectInstanceModel={(inst, model) => runOp(inst.id, async () => {
           await updatePoolRuntime(client, { id: inst.id, model })
+          onToast?.(t("agentsView.savedToast", { name: inst.name }))
+        })}
+        onUpdateInstanceModels={(inst, models, primaryModel) => runOp(inst.id, async () => {
+          await updatePoolRuntime(client, { id: inst.id, models, model: primaryModel })
           onToast?.(t("agentsView.savedToast", { name: inst.name }))
         })}
         onProbeInstance={(inst, model) => runOp(`probe-${inst.id}`, async () => {

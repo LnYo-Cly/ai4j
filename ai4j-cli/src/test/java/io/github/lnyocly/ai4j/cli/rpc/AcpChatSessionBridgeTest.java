@@ -185,6 +185,22 @@ public class AcpChatSessionBridgeTest {
         HarnessRuntimePoolRoutes.applyRuntimeUpdate(entry, updateParams, vault);
         assertEquals("gpt-5.4", entry.get("model"));
         assertEquals(Collections.singletonList("gpt-5.4"), entry.get("models"));
+
+        // Discovered availableModels MUST NOT widen allowed Worker dispatch models!
+        entry.put("availableModels", Arrays.asList("gpt-5.4", "unapproved-expensive-model"));
+        assertTrue(HarnessRuntimePoolRoutes.matchesModel(entry, "gpt-5.4"));
+        assertFalse(HarnessRuntimePoolRoutes.matchesModel(entry, "unapproved-expensive-model"));
+        RuntimeDispatchGuard guard = new RuntimeDispatchGuard();
+        RuntimeDispatchGuard.DispatchDecision allowed = guard.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .runtimeType("acp").targetModel("gpt-5.4").build(),
+                Collections.singletonList(entry), router, null, null);
+        assertTrue(allowed.isDispatched());
+        RuntimeDispatchGuard.DispatchDecision blocked = guard.evaluateDispatch(
+                RuntimeDispatchGuard.DispatchRequest.builder(RuntimeDispatchGuard.DispatchKind.WORKER)
+                        .runtimeType("acp").targetModel("unapproved-expensive-model").build(),
+                Collections.singletonList(entry), router, null, null);
+        assertFalse(blocked.isDispatched());
     }
 
     @Test

@@ -249,6 +249,18 @@ final class HarnessRuntimePoolRoutes {
             } else {
                 entry.remove("model");
             }
+            Object rawModels = entry.get("models");
+            if (rawModels instanceof List && !((List<?>) rawModels).isEmpty()) {
+                List<String> list = new ArrayList<String>();
+                for (Object item : (List<?>) rawModels) {
+                    if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                        list.add(String.valueOf(item).trim());
+                    }
+                }
+                if (!list.isEmpty() && (nextModel == null || !containsIgnoreCase(list, nextModel))) {
+                    entry.put("model", list.get(0));
+                }
+            }
         }
         updateIfPresent(entry, params, "command");
         updateIfPresent(entry, params, "clientKind");
@@ -535,6 +547,25 @@ final class HarnessRuntimePoolRoutes {
         }
         int val = params.get(key).asInt(def);
         return Math.max(min, Math.min(max, val));
+    }
+
+    static List<String> enabledModelsOf(Map<String, Object> cand) {
+        List<String> out = new ArrayList<String>();
+        if (cand == null) return out;
+        Object rawModels = cand.get("models");
+        if (rawModels instanceof List) {
+            for (Object item : (List<?>) rawModels) {
+                String m = item == null ? null : String.valueOf(item).trim();
+                if (m != null && !m.isEmpty() && !containsIgnoreCase(out, m)) {
+                    out.add(m);
+                }
+            }
+        }
+        String candModel = cand.get("model") == null ? null : String.valueOf(cand.get("model")).trim();
+        if (candModel != null && !candModel.isEmpty() && !containsIgnoreCase(out, candModel)) {
+            out.add(0, candModel);
+        }
+        return out;
     }
 
     static boolean matchesModel(Map<String, Object> cand, String requiredModel) {

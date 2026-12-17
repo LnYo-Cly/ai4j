@@ -47,6 +47,32 @@ function cmdBase(command?: string | null): string {
   return (s.split(/[\\/]/).pop() || "").replace(/\.(exe|cmd|bat|ps1|com)$/i, "").toLowerCase()
 }
 
+export function getEnabledInstanceModels(rt: Pick<RuntimeInstanceItem, "model" | "models">): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (raw?: string | null) => {
+    const clean = (raw || "").trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(clean)
+  }
+  if (Array.isArray(rt.models) && rt.models.length > 0) {
+    for (const m of rt.models) push(m)
+    if (rt.model && !seen.has(rt.model.trim().toLowerCase())) {
+      out.unshift(rt.model.trim())
+    }
+    return out
+  }
+  push(rt.model)
+  return out
+}
+
+export function getDiscoveredInstanceModels(rt: Pick<RuntimeInstanceItem, "model" | "models" | "availableModels" | "currentModelId">): string[] {
+  return getInstanceModels(rt)
+}
+
 export function getInstanceModels(rt: Pick<RuntimeInstanceItem, "model" | "models" | "availableModels" | "currentModelId">): string[] {
   const seen = new Set<string>()
   const out: string[] = []

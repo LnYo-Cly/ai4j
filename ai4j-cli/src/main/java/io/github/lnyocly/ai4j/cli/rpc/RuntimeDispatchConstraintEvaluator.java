@@ -171,14 +171,22 @@ final class RuntimeDispatchConstraintEvaluator {
             misses.add(constraintMap("PROFILE_NOT_ALLOWED", "whitelist", joinValues(eff.allowedProfiles),
                     "Runtime '" + id + "' profile '" + profile + "' is not in allowedProfiles."));
         }
-        if (!eff.allowedModels.isEmpty()
-                && (model == null || !eff.allowedModels.contains(model.toLowerCase(Locale.ROOT)))) {
-            misses.add(constraintMap("MODEL_NOT_ALLOWED", "model", joinValues(eff.allowedModels),
-                    "Runtime '" + id + "' model '" + model + "' is not in Worker allowedModels."));
+        if (!eff.allowedModels.isEmpty()) {
+            boolean anyAllowed = false;
+            for (String enabledModel : HarnessRuntimePoolRoutes.enabledModelsOf(cand)) {
+                if (eff.allowedModels.contains(enabledModel.toLowerCase(Locale.ROOT))) {
+                    anyAllowed = true;
+                    break;
+                }
+            }
+            if (!anyAllowed) {
+                misses.add(constraintMap("MODEL_NOT_ALLOWED", "model", joinValues(eff.allowedModels),
+                        "Runtime '" + id + "' enabled models do not overlap with Worker allowedModels."));
+            }
         }
-        if (req.targetModel != null && (model == null || !req.targetModel.equalsIgnoreCase(model))) {
+        if (req.targetModel != null && !HarnessRuntimePoolRoutes.matchesModel(cand, req.targetModel)) {
             misses.add(constraintMap("TARGET_MODEL_MISMATCH", "model", req.targetModel,
-                    "Runtime '" + id + "' serves model '" + model + "' instead of '" + req.targetModel + "'."));
+                    "Runtime '" + id + "' does not allow dispatch for model '" + req.targetModel + "'."));
         }
         if (req.poolGroup != null && !req.poolGroup.equalsIgnoreCase(poolGroupOf(cand))) {
             misses.add(constraintMap("POOL_GROUP_MISMATCH", "pool", req.poolGroup,

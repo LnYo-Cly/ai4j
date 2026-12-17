@@ -889,7 +889,7 @@ test("PC-2 (GUI-P2-1): RagModelsSection dynamically renders V3-discovered provid
   expect(resolveSelectedProviderValue("openrouter", merged, "openai")).toBe("openrouter")
   expect(resolveSelectedProviderValue("gemini", merged, "openai")).toBe("gemini")
 
-  // 2) Component rendering positive control for each non-OpenAI provider
+  // 2) Component rendering positive control for each non-OpenAI provider (progressive 3-row summary)
   for (const [providerId, expectedLabel] of [
     ["deepseek", "DeepSeek"],
     ["openrouter", "OpenRouter"],
@@ -905,16 +905,13 @@ test("PC-2 (GUI-P2-1): RagModelsSection dynamically renders V3-discovered provid
         onSave={async () => {}}
       />,
     )
-    const selectMatch = html.match(/<select[^>]*data-testid="rag-embedding-provider-select"[^>]*>([\s\S]*?)<\/select>/)
-    expect(selectMatch).not.toBeNull()
-    const selectInner = selectMatch![1]
-    // The selected option MUST be the real provider, NEVER "openai"!
-    expect(selectInner).toContain(`<option value="${providerId}" selected="">`)
-    expect(selectInner).not.toContain('<option value="openai" selected="">')
-    expect(selectInner).toContain(expectedLabel)
+    expect(html).toContain('data-testid="rag-row-embedding"')
+    expect(html).toContain(expectedLabel)
+    expect(html).toContain(`${providerId}-embed`)
+    expect(html).not.toContain("OpenAI / Compatible")
   }
 
-  // 3) Interactive 1-click discovery apply inside RagModelsSection
+  // 3) Interactive 1-click discovery apply inside focused Embedding modal
   const initialDiscovery: ModelDiscoveryResponse = {
     ollama: { reachable: true, baseUrl: "http://127.0.0.1:11434", installedModels: ["nomic-embed-text"] },
     reusableProviders: discovered,
@@ -941,19 +938,21 @@ test("PC-2 (GUI-P2-1): RagModelsSection dynamically renders V3-discovered provid
     }
   }
   const toasts: string[] = []
-  await withMinimalDom(async ({ container, mount }) => {
+  await withMinimalDom(async ({ doc, mount }) => {
     await mount(
       <RagModelsSection
         value={BASE_RAG_MODELS}
         kbV3Client={kbV3Client}
         initialDiscovery={initialDiscovery}
+        initialExpanded
+        initialModal="embedding"
         onSave={async () => {}}
         onToast={(m) => toasts.push(m)}
       />,
     )
 
-    const dsBtn = container.querySelector?.('[data-testid="rag-discovered-provider-deepseek"]')
-    const ollamaBtn = container.querySelector?.('[data-testid="rag-discovered-ollama-nomic-embed-text"]')
+    const dsBtn = doc.querySelector?.('[data-testid="rag-discovered-provider-deepseek"]')
+    const ollamaBtn = doc.querySelector?.('[data-testid="rag-discovered-ollama-nomic-embed-text"]')
     expect(dsBtn).not.toBeNull()
     expect(ollamaBtn).not.toBeNull()
 
@@ -964,7 +963,7 @@ test("PC-2 (GUI-P2-1): RagModelsSection dynamically renders V3-discovered provid
     expect((appliedPayloads[0] as { provider?: string }).provider).toBe("deepseek")
     expect(toasts.length).toBe(1)
 
-    const embSelect = container.querySelector?.('[data-testid="rag-embedding-provider-select"]')
+    const embSelect = doc.querySelector?.('[data-testid="rag-embedding-provider-select"]')
     expect(getReactProps(embSelect!).value).toBe("deepseek")
   })
 
