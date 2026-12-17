@@ -92,7 +92,7 @@ export default function App() {
   const [dockFocus, setDockFocus] = useState<{ workerId: string | null; inspectJob: BackgroundJobItem | null; decisionsScope: "workspace" | "all" }>({ workerId: null, inspectJob: null, decisionsScope: "workspace" })
   const [livePreviewRequest, setLivePreviewRequest] = useState<{ target: string; nonce: number } | null>(null)
   const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
-  const [capabilitiesInitialTab, setCapabilitiesInitialTab] = useState<"plugins" | "mcp" | "automation" | "identities">("plugins")
+  const [capabilitiesInitialTab, setCapabilitiesInitialTab] = useState<"plugins" | "mcp" | "automation">("plugins")
   const [updateCheckToken, setUpdateCheckToken] = useState(0)
   const [modals, setModals] = useState<AppModalsState>(INIT_MODALS)
   const [editingWorkspace, setEditingWorkspace] = useState<SessionSnapshot | null>(null)

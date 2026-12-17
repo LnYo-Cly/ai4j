@@ -926,11 +926,8 @@ describe("TP-M1-05 Secondary Views Slimming, Models & Runtimes Whitelist, and D2
         expect(container.querySelector('[data-testid="capabilities-automation-panel"]')).not.toBeNull()
         expect(container.textContent).toContain("Nightly Regression")
 
-        // Switch to Specialist Identities tab
-        await clickNode(container.querySelector('[data-testid="capabilities-tab-identities"]'))
-        expect(container.querySelector('[data-testid="capabilities-tab-identities"]')?.getAttribute("aria-selected")).toBe("true")
-        expect(container.querySelector('[data-testid="capabilities-identities-panel"]')).not.toBeNull()
-        expect(container.textContent).toContain("reviewer")
+        // Specialist Identities tab is intentionally absent from Capabilities (moved to Control Plane)
+        expect(container.querySelector('[data-testid="capabilities-tab-identities"]')).toBeNull()
 
         // Creator Mode button
         await clickNode(container.querySelector('[data-testid="capabilities-creator-mode-btn"]'))

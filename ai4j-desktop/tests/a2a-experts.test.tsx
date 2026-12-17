@@ -21,6 +21,8 @@ import { ExpertFrozenPayloadBody, ExpertFrozenPayloadDialog } from "../src/compo
 import { ExpertInvocationStatusBanner } from "../src/components/a2a/ExpertInvocationStatusBanner"
 import { ExpertSharePanel } from "../src/components/a2a/ExpertSharePanel"
 import { A2aInboundServerCard } from "../src/components/control-plane/A2aInboundServerCard"
+import { HarnessProvidersTab } from "../src/components/control-plane/HarnessRuntimeTabs"
+import type { HarnessSubViewContext } from "../src/components/control-plane/harnessShared"
 import { PluginsView } from "../src/components/PluginsView"
 import { filterExpertMentions } from "../src/hooks/useComposerController"
 import i18n from "../src/i18n"
@@ -248,7 +250,21 @@ describe("W12+W13 Cross-Employee Single-Expert A2A Sharing & Frozen Payload", ()
     expect((caught as A2aDirectoryApiError).silentlyRerouted).toBe(false)
   })
 
-  test("ExpertSharePanel separates share modes, shows non-monetary quotas only, and mounts in PluginsView", () => {
+  const makeProvidersCtx = (): HarnessSubViewContext => ({
+    client: {} as HarnessSubViewContext["client"],
+    overview: null,
+    activeNodeId: "local",
+    busyAction: null,
+    runAction: async (_key, fn) => { await fn() },
+    onNavigate: () => {},
+    onSwitchToHarnessChat: () => {},
+    onSwitchNode: () => {},
+    onOpenRuntimeModal: () => {},
+    onOpenNodeModal: () => {},
+    onToast: () => {},
+  })
+
+  test("ExpertSharePanel separates share modes, shows non-monetary quotas only, and mounts in Control Plane (not Capabilities)", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <ExpertSharePanel
@@ -273,15 +289,24 @@ describe("W12+W13 Cross-Employee Single-Expert A2A Sharing & Frozen Payload", ()
     // D22 zero monetary pricing / currency / % / ETA
     expect(html).not.toMatch(/[¥$€£]|ETA|%|预算|单价/)
 
+    const providersHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <HarnessProvidersTab
+          ctx={makeProvidersCtx()}
+          expertServices={[SAMPLE_SERVICE]}
+          expertGrantsByService={{ [SAMPLE_SERVICE.serviceId]: [SAMPLE_GRANT] }}
+        />
+      </I18nextProvider>,
+    )
+    expect(providersHtml).toContain('data-testid="a2a-expert-share-panel"')
+    expect(providersHtml).toContain('data-testid="a2a-inbound-loopback-badge"')
+
     const pluginsHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <PluginsView
           plugins={[]}
           marketplace={[]}
           pluginsDir="/tmp/plugins"
-          initialTab="identities"
-          expertServices={[SAMPLE_SERVICE]}
-          expertGrantsByService={{ [SAMPLE_SERVICE.serviceId]: [SAMPLE_GRANT] }}
           onToggle={async () => {}}
           onInstall={async () => {}}
           onUpdate={async () => {}}
@@ -291,7 +316,8 @@ describe("W12+W13 Cross-Employee Single-Expert A2A Sharing & Frozen Payload", ()
         />
       </I18nextProvider>,
     )
-    expect(pluginsHtml).toContain('data-testid="a2a-expert-share-panel"')
+    expect(pluginsHtml).not.toContain('data-testid="capabilities-tab-identities"')
+    expect(pluginsHtml).not.toContain('data-testid="a2a-expert-share-panel"')
   })
 
   test("ExpertInvocationStatusBanner renders offline, timeout, revoked, quota, in-flight, and completed states", () => {
@@ -405,25 +431,14 @@ describe("W12+W13 Cross-Employee Single-Expert A2A Sharing & Frozen Payload", ()
     expect(panelSrc).toContain("ExpertInvocationStatusBanner")
   })
 
-  test("B1/B2/B3/F4 live wiring: PluginsView mounts live publish button without props, ExpertSharePanel scopes invoke button to REMOTE_A2A_INVOCATION", () => {
-    const defaultPluginsHtml = renderToStaticMarkup(
+  test("B1/B2/B3/F4 live wiring: HarnessProvidersTab mounts live publish button without props, ExpertSharePanel scopes invoke button to REMOTE_A2A_INVOCATION", () => {
+    const defaultProvidersHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <PluginsView
-          plugins={[]}
-          marketplace={[]}
-          pluginsDir="/tmp/plugins"
-          initialTab="identities"
-          onToggle={async () => {}}
-          onInstall={async () => {}}
-          onUpdate={async () => {}}
-          onRemove={async () => {}}
-          onReload={async () => {}}
-          onEnterCreatorMode={() => {}}
-        />
+        <HarnessProvidersTab ctx={makeProvidersCtx()} />
       </I18nextProvider>,
     )
-    expect(defaultPluginsHtml).toContain('data-testid="a2a-expert-share-panel"')
-    expect(defaultPluginsHtml).toContain('data-testid="a2a-expert-publish-btn"')
+    expect(defaultProvidersHtml).toContain('data-testid="a2a-expert-share-panel"')
+    expect(defaultProvidersHtml).toContain('data-testid="a2a-expert-publish-btn"')
 
     const panelHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>

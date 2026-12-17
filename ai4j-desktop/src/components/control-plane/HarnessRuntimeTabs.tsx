@@ -4,6 +4,15 @@ import {
 } from "lucide-react"
 import { lazy, Suspense, type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import type {
+  A2aExpertGrantRecord,
+  A2aExpertServiceRecord,
+  A2aRevokeGrantResponse,
+  CreateA2aGrantRequest,
+  PublishA2aServiceRequest,
+} from "@/api/a2aDirectoryClient"
+import { ExpertSharePanel } from "@/components/a2a/ExpertSharePanel"
+import { useLiveA2aExpertDirectory } from "@/components/a2a/useLiveA2aExpertDirectory"
 import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Badge } from "@/components/ui/badge"
@@ -311,13 +320,36 @@ export function HarnessAgentSquadTab({ ctx, initialSelectedAgentId = null }: { c
   )
 }
 
+export interface HarnessProvidersTabProps {
+  ctx: HarnessSubViewContext
+  expertServices?: A2aExpertServiceRecord[]
+  expertGrantsByService?: Record<string, A2aExpertGrantRecord[]>
+  onPublishExpertService?: (req: PublishA2aServiceRequest) => Promise<void>
+  onPauseExpertService?: (serviceId: string) => Promise<void>
+  onOfflineExpertService?: (serviceId: string) => Promise<void>
+  onResumeExpertService?: (serviceId: string) => Promise<void>
+  onCreateExpertGrant?: (serviceId: string, req: CreateA2aGrantRequest) => Promise<void>
+  onRevokeExpertGrant?: (serviceId: string, grantId: string, reason?: string) => Promise<A2aRevokeGrantResponse | void>
+}
+
 /** Runtimes & Local Clients (Read-only overview; managed exclusively in Settings -> Agent) */
-export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
+export function HarnessProvidersTab({
+  ctx,
+  expertServices,
+  expertGrantsByService,
+  onPublishExpertService,
+  onPauseExpertService,
+  onOfflineExpertService,
+  onResumeExpertService,
+  onCreateExpertGrant,
+  onRevokeExpertGrant,
+}: HarnessProvidersTabProps) {
   const { t } = useTranslation()
   const {
     overview, providerConfig, activeModel,
     client, busyAction, runAction, onOpenModels, onOpenAgents,
   } = ctx
+  const liveA2a = useLiveA2aExpertDirectory(true, expertServices !== undefined)
   const runtimes = overview?.runtimes ?? []
 
   return (
@@ -377,6 +409,22 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
           busyAction={busyAction}
           onStart={(input) => runAction("a2a-server-start", async () => { await client.startInboundA2aServer(input) }, t("a2aInbound.startedToast"))}
           onStop={() => runAction("a2a-server-stop", async () => { await client.stopInboundA2aServer() }, t("a2aInbound.stoppedToast"))}
+        />
+
+        <ExpertSharePanel
+          services={expertServices ?? liveA2a.services}
+          grantsByService={expertGrantsByService ?? liveA2a.grantsByService}
+          busyAction={busyAction ?? liveA2a.busyAction}
+          invocationBanner={liveA2a.banner}
+          onPublishService={onPublishExpertService ?? liveA2a.publishService}
+          onPauseService={onPauseExpertService ?? liveA2a.pauseService}
+          onOfflineService={onOfflineExpertService ?? liveA2a.offlineService}
+          onResumeService={onResumeExpertService ?? liveA2a.resumeService}
+          onCreateGrant={onCreateExpertGrant ?? liveA2a.createGrant}
+          onRevokeGrant={onRevokeExpertGrant ?? liveA2a.revokeGrant}
+          onInvokeService={liveA2a.invokeFrozenService}
+          onQueryRemoteStatus={liveA2a.queryRemoteStatus}
+          onCancelInvocation={liveA2a.cancelInvocation}
         />
       </div>
     </div>

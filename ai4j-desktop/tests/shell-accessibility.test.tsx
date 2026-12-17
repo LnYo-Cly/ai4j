@@ -79,7 +79,6 @@ describe("W04: D09 Command Palette Synonyms, D10 Contrast & A11y, D11 Empty Stat
     const entries = [
       { id: "nav:inbox", title: "待决" },
       { id: "nav:automation", title: "能力 / 自动化与定时" },
-      { id: "nav:identities", title: "能力 / 专家身份" },
       { id: "nav:models", title: "设置 / 模型与运行实例" },
       { id: "nav:harness", title: "高级控制台" },
       { id: "quick:open-file", title: "打开工作区文件" },
@@ -91,7 +90,7 @@ describe("W04: D09 Command Palette Synonyms, D10 Contrast & A11y, D11 Empty Stat
 
     expect(bestFor("收件箱").id).toBe("nav:inbox")
     expect(bestFor("自动化").id).toBe("nav:automation")
-    expect(bestFor("Squad").id).toBe("nav:identities")
+    expect(bestFor("Squad").id).toBe("nav:harness")
     expect(bestFor("Runtime").id).toBe("nav:models")
     expect(bestFor("高级控制台").id).toBe("nav:harness")
     expect(bestFor("关系图谱").id).toBe("nav:harness")

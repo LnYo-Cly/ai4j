@@ -51,7 +51,7 @@ export interface AppSecondaryViewsProps {
   composer: ReturnType<typeof useComposerController>; fileTabs: ReturnType<typeof useWorkspaceFileTabs>; knowledge: ReturnType<typeof useKnowledgeState>
   iceberg: ReturnType<typeof useIcebergWorkbench>; navPage: NavPage; workbenchTab: WorkbenchTab; workspaceName: string; isMac: boolean
   paneStore?: PaneStore; isCompactCenter?: boolean
-  effectiveContextLimit: number; poolAlertCount: number; settingsOpen?: boolean; settingsInitialSection: string | null; capabilitiesInitialTab?: "plugins" | "mcp" | "automation" | "identities"; onCloseSettings?: () => void; updateCheckToken: number
+  effectiveContextLimit: number; poolAlertCount: number; settingsOpen?: boolean; settingsInitialSection: string | null; capabilitiesInitialTab?: "plugins" | "mcp" | "automation"; onCloseSettings?: () => void; updateCheckToken: number
   knowledgeFocus: KnowledgeFocusTarget | null; slotRegistry: UiSlotRegistry; sharedSlotProps: Record<string, unknown>
   setNavPage: Dispatch<SetStateAction<NavPage>>; setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
   onConsumeUpdateCheckToken: () => void; onClearKnowledgeFocus: () => void; onRefreshSettings: () => Promise<void>
