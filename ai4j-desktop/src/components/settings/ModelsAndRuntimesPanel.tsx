@@ -270,23 +270,19 @@ export function ModelsAndRuntimesPanel({
             {!configured && <p className="text-[12px] text-[var(--ai4j-text-muted)]">{t("modelsView.unconfiguredBanner")}</p>}
             {probeResult?.status === "failed" && probeResult.error && <p className="truncate font-mono text-[11px] text-[var(--ai4j-danger)]">{probeResult.error}</p>}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {configured && activeSupportsReasoning && (
-              <SegmentedControl size="sm" value={currentEffort} disabled={gridUi.saving} options={EFFORTS.map((id) => ({ value: id, label: t(`modelsView.effort.${id}`) }))} onValueChange={(next) => void runModelSave(() => onSelectModel({ provider: activeGroup?.provider || config?.provider || "openai", protocol: activeGroup?.protocol || activeProtocol || "chat", model: activeModel, baseUrl: activeGroup?.baseUrl || config?.baseUrl || undefined, profileName: activeGroup?.title, reasoningEffort: next }))} />
-            )}
-            {configured ? (
+          {configured && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {activeSupportsReasoning && (
+                <SegmentedControl size="sm" value={currentEffort} disabled={gridUi.saving} options={EFFORTS.map((id) => ({ value: id, label: t(`modelsView.effort.${id}`) }))} onValueChange={(next) => void runModelSave(() => onSelectModel({ provider: activeGroup?.provider || config?.provider || "openai", protocol: activeGroup?.protocol || activeProtocol || "chat", model: activeModel, baseUrl: activeGroup?.baseUrl || config?.baseUrl || undefined, profileName: activeGroup?.title, reasoningEffort: next }))} />
+              )}
               <Tip content={t("modelsView.testActiveModelTooltip", { model: displayActiveModel })}>
                 <Button variant="outline" size="sm" data-testid="verify-model-connection-btn" disabled={gridUi.verifying || !connected} onClick={() => void handleVerifyConnection()}>
                   {gridUi.verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
                   <span>{t(gridUi.verifying ? "modelsView.verifyingConnection" : "modelsView.testActiveModel")}</span>
                 </Button>
               </Tip>
-            ) : (
-              <Button variant="primary" size="sm" data-testid="unconfigured-add-connection-btn" onClick={() => setConn({ ...EMPTY_CONN, mode: "add" })}>
-                <Plus className="h-3.5 w-3.5" /><span>{t("modelsView.addConnection")}</span>
-              </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </section>
 

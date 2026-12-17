@@ -410,7 +410,9 @@ describe("W03 Session Reliability & Honest Status Invariants (D01, D02, D03, D04
       expect(unconfHtml).not.toContain("--ai4j-success-solid")
       expect(unconfHtml).not.toContain("bg-emerald-500")
       expect(unconfHtml).not.toContain('data-testid="provider-model-group-primary-active"')
-      expect(unconfHtml).toContain('data-testid="unconfigured-add-connection-btn"')
+      expect(unconfHtml).toContain('data-testid="add-provider-btn"')
+      expect(unconfHtml).not.toContain('data-testid="unconfigured-add-connection-btn"')
+      expect((unconfHtml.match(/<span>添加供应商<\/span>/g) ?? []).length).toBe(1)
       expect(unconfHtml).not.toContain('data-testid="models-advanced-toggle"')
 
       // ModelConfigPopover also refuses to show cached model name when unconfigured

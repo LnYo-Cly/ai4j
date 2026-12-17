@@ -54,7 +54,8 @@ export async function handleSettingsDeleteProvider(ctx: ProviderSettingsHandlerC
   const res = await ctx.client.deleteProvider(profileName)
   ctx.session.set.setConfig(res.config)
   ctx.session.applySnapshot(res.session, { syncBusy: false })
-  if (prevActive && prevActive.toLowerCase() === profileName.trim().toLowerCase()) {
+  const noProvidersLeft = res.configured === false || (res.config?.profiles?.length ?? 0) === 0
+  if (noProvidersLeft || (prevActive && prevActive.toLowerCase() === profileName.trim().toLowerCase())) {
     ctx.session.set.setModelCatalog([])
     ctx.session.set.setActiveModelMeta(null)
   }

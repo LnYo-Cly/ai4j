@@ -168,15 +168,20 @@ public class PromptAttachmentSupportTest {
             assertEquals("magpie-local", mgr.loadWorkspaceConfig().getActiveProfile());
             assertEquals(1, mgr.loadProvidersConfig().getProfiles().size());
 
-            // Deleting the last active profile clears active/default to null
+            // Deleting the last active profile clears active/default AND stale workspace modelOverride to null
             CliProvidersConfig reloaded = mgr.loadProvidersConfig();
             CliWorkspaceConfig reloadedWs = mgr.loadWorkspaceConfig();
+            reloadedWs.setActiveProfile(null);
+            reloadedWs.setModelOverride("specai-hy/hy4");
+            mgr.saveWorkspaceConfig(reloadedWs);
             assertTrue(PromptAttachmentSupport.isProfileCurrentlyActive(reloaded, reloadedWs, "magpie-local"));
             boolean changed2 = PromptAttachmentSupport.removeProfileAndReassignActive(mgr, reloaded, reloadedWs, "magpie-local");
             assertTrue(changed2);
             assertNull(mgr.loadProvidersConfig().getDefaultProfile());
             assertNull(mgr.loadWorkspaceConfig().getActiveProfile());
+            assertNull(mgr.loadWorkspaceConfig().getModelOverride());
             assertTrue(mgr.loadProvidersConfig().getProfiles().isEmpty());
+            assertNull(mgr.resolve(null, null, null, null, null, Collections.<String, String>emptyMap(), null).getModel());
         } finally {
             if (prevHome != null) System.setProperty("user.home", prevHome);
         }

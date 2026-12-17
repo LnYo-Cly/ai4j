@@ -451,6 +451,41 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
     expect(openedModels).toBe(1)
   })
 
+  test("ModelConfigPopover never fabricates a ghost openai-default model or reasoning footer after all providers are deleted", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const { doc, root } = installTestDom(cleanups)
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelConfigPopover
+              open
+              onToggle={() => {}}
+              onClose={() => {}}
+              model="specai-hy/hy4"
+              protocol="responses"
+              reasoningEffort="high"
+              config={{ configured: false, workspace: "/ws", provider: "openai", protocol: "responses", model: null, baseUrl: null, apiKeyConfigured: false, apiKeyMasked: "", profiles: [] }}
+              onSetReasoning={() => {}}
+              onSelectModel={async () => {}}
+              onFetchModels={async () => ({ models: [] })}
+              onOpenModelsPage={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 30))
+    })
+
+    const ctaBtn = await waitForSelector(doc.body, '[data-testid="model-config-configure-provider-btn"]')
+    expect(ctaBtn).toBeTruthy()
+    expect(doc.body.textContent).not.toContain("specai-hy/hy4")
+    expect(doc.body.textContent).not.toContain("openai-default")
+    expect(doc.body.textContent).not.toContain("推理等级")
+    expect(doc.body.querySelector('input[type="text"]')).toBeNull()
+  })
+
   test("ModelConfigPopover groups strictly by provider profile, distinguishes multiple keys on same host, and marks only the active profile model", async () => {
     await i18n.changeLanguage("zh-CN")
     const { doc, root } = installTestDom(cleanups)
