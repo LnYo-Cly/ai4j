@@ -56,4 +56,35 @@ public class A2uiMarkdownFormatterTest {
         Assert.assertTrue(md.contains("> **AGENTS.md** (score: 0.97)"));
         Assert.assertTrue(md.contains("`notes`: ready to ship"));
     }
+
+    @Test
+    public void shouldFallbackPositionallyWhenDirectWireDataTableMixesLocalizedHeadersAndEnglishRowKeys() {
+        java.util.Map<String, Object> row1 = new java.util.LinkedHashMap<String, Object>();
+        row1.put("layer", "接入");
+        row1.put("pkg", "httpapi");
+        row1.put("role", "路由与鉴权");
+        java.util.Map<String, Object> row2 = new java.util.LinkedHashMap<String, Object>();
+        row2.put("layer", "核心");
+        row2.put("pkg", null);
+        row2.put("role", "执行循环");
+
+        io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent table =
+                io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent.of("root", "DataTable")
+                        .withCatalogId(A2uiVersion.STUDIO_CATALOG_ID)
+                        .prop("columns", java.util.Arrays.<Object>asList("层", "包", "职责"))
+                        .prop("rows", java.util.Arrays.<Object>asList(row1, row2))
+                        .prop("caption", "系统分层");
+
+        A2uiSurfaceSnapshot snapshot = new A2uiSurfaceSnapshot("arch_direct", A2uiVersion.BASIC_CATALOG_ID);
+        snapshot.apply(io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope.createSurface(
+                "arch_direct",
+                A2uiVersion.BASIC_CATALOG_ID,
+                java.util.Collections.singletonList(table),
+                null));
+
+        String md = A2uiMarkdownFormatter.toMarkdown(snapshot);
+        Assert.assertTrue(md.contains("| 层 | 包 | 职责 |"));
+        Assert.assertTrue(md.contains("| 接入 | httpapi | 路由与鉴权 |"));
+        Assert.assertTrue(md.contains("| 核心 |  | 执行循环 |"));
+    }
 }

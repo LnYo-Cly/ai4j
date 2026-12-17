@@ -11,8 +11,9 @@ import {
   resolvePointer,
 } from "@/lib/a2uiStore"
 import {
-  type NormalizedTableColumn,
   extractRowSelectionValue,
+  extractTableRowCells,
+  normalizeTableColumns,
   serializeTableToCsv,
 } from "@/lib/a2uiDataHelpers"
 import { cn } from "@/lib/utils"
@@ -32,51 +33,6 @@ function asString(val: unknown, fallback = ""): string {
       .join(", ")
   }
   return String(val)
-}
-
-function normalizeColumns(rawCols: unknown): NormalizedTableColumn[] {
-  if (!Array.isArray(rawCols)) return []
-  const out: NormalizedTableColumn[] = []
-  for (const item of rawCols) {
-    if (item && typeof item === "object" && !Array.isArray(item)) {
-      const rec = item as Record<string, unknown>
-      const key = asString(rec.key ?? rec.id ?? rec.label ?? rec.title).trim()
-      const label = asString(rec.label ?? rec.title ?? rec.header ?? key).trim()
-      const rawAlign = asString(rec.align).trim().toLowerCase()
-      const align: "left" | "center" | "right" =
-        rawAlign === "right" ? "right" : rawAlign === "center" ? "center" : "left"
-      if (label) {
-        out.push({ key: key || label, label, align })
-      }
-    } else {
-      const label = asString(item).trim()
-      if (label) {
-        out.push({ key: label, label, align: "left" })
-      }
-    }
-  }
-  return out
-}
-
-function extractRowCells(
-  row: unknown,
-  columns: NormalizedTableColumn[],
-  dataModel: Record<string, unknown>,
-): string[] {
-  if (Array.isArray(row)) {
-    return columns.map((_, idx) => {
-      const cell = idx < row.length ? resolveDynamicValue(row[idx], dataModel) : ""
-      return asString(cell).trim()
-    })
-  }
-  if (row && typeof row === "object") {
-    const rec = row as Record<string, unknown>
-    return columns.map((col) => {
-      const raw = col.key in rec ? rec[col.key] : rec[col.label]
-      return asString(resolveDynamicValue(raw, dataModel)).trim()
-    })
-  }
-  return columns.map((_, idx) => (idx === 0 ? asString(row).trim() : ""))
 }
 
 function isConciseMetricValue(text: string): boolean {
@@ -153,7 +109,7 @@ export function StudioDataTableWidget({
 }) {
   const dm = ctx.surface.dataModel
   const columns = useMemo(
-    () => normalizeColumns(resolveDynamicValue(comp.columns, dm)),
+    () => normalizeTableColumns(resolveDynamicValue(comp.columns, dm)),
     [comp.columns, dm],
   )
   const rawRowsProp = resolveDynamicValue(comp.rows, dm)
@@ -205,7 +161,7 @@ export function StudioDataTableWidget({
   const indexedRows = useMemo(
     () =>
       rows.map((rawRow, originalIndex) => {
-        const cells = extractRowCells(rawRow, columns, dm)
+        const cells = extractTableRowCells(rawRow, columns, dm)
         const selectionValue = extractRowSelectionValue(rawRow, columns, selectableKey, originalIndex, dm)
         return { rawRow, originalIndex, cells, selectionValue }
       }),
