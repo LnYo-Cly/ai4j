@@ -359,6 +359,11 @@ public class CliProviderConfigManager {
             profile.setCustomModels(customModels);
             changed = true;
         }
+        List<String> enabledModels = normalizePreservingEmpty(profile.getEnabledModels());
+        if (enabledModels == null ? profile.getEnabledModels() != null : !enabledModels.equals(profile.getEnabledModels())) {
+            profile.setEnabledModels(enabledModels);
+            changed = true;
+        }
         return changed;
     }
 
@@ -433,5 +438,19 @@ public class CliProviderConfigManager {
             }
         }
         return normalized.isEmpty() ? null : new ArrayList<String>(normalized);
+    }
+
+    private List<String> normalizePreservingEmpty(List<String> values) {
+        if (values == null) {
+            return null;
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<String>();
+        for (String value : values) {
+            String candidate = normalizeName(value);
+            if (!isBlank(candidate)) {
+                normalized.add(candidate);
+            }
+        }
+        return new ArrayList<String>(normalized);
     }
 }

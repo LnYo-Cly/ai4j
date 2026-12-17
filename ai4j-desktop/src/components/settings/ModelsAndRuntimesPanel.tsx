@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { ModelConnectionModal } from "@/components/models/ModelConnectionModal"
-import { ProviderModelGrid, type ProviderGroup, type ProviderProbeFeedback } from "@/components/models/ProviderModelGrid"
+import { isProviderModelEnabled, ProviderModelGrid, type ProviderGroup, type ProviderProbeFeedback } from "@/components/models/ProviderModelGrid"
 import { EmptyDashedBox, SETTINGS_CARD_CLS, SettingsSectionHeader, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -18,7 +18,7 @@ import type { ModelDescriptor, ProviderConfigSnapshot } from "@/types"
 export interface ModelsAndRuntimesPanelProps {
   client: DesktopDaemonClient; connected?: boolean; config: ProviderConfigSnapshot | null
   activeModel: string; activeProtocol: string; activeEffort: string | null; modelCatalog?: ModelDescriptor[]
-  onSelectModel: (input: { provider: string; protocol: string; model?: string; baseUrl?: string; apiKey?: string; customModels?: string[]; profileName?: string; previousProfileName?: string; createNew?: boolean; activate?: boolean; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
+  onSelectModel: (input: { provider: string; protocol: string; model?: string; baseUrl?: string; apiKey?: string; customModels?: string[]; enabledModels?: string[]; profileName?: string; previousProfileName?: string; createNew?: boolean; activate?: boolean; reasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number }) => Promise<void>
   onFetchModels: (input: { profileName?: string; provider?: string; baseUrl: string; apiKey?: string }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
   onDeleteProvider?: (profileName: string) => Promise<void>
   ragModelsSection?: React.ReactNode; onOpenAgents?: () => void; onToast?: (msg: string) => void; onPoolChanged?: () => void
@@ -28,7 +28,7 @@ export interface ModelsAndRuntimesPanelProps {
 
 type CapabilityFilter = "all" | "reasoning" | "multimodal" | "large"
 const EFFORTS = ["low", "medium", "high", "max"] as const
-const EMPTY_CONN = { mode: null as "add" | "edit" | null, title: "", name: "", provider: "openai", protocol: "chat", baseUrl: "", apiKey: "", customModels: [] as string[], isActive: false }
+const EMPTY_CONN = { mode: null as "add" | "edit" | null, title: "", name: "", provider: "openai", protocol: "chat", baseUrl: "", apiKey: "", customModels: [] as string[], enabledModels: null as string[] | null, fetchedModels: [] as ModelDescriptor[], isActive: false }
 
 const STATE_STYLE: Record<ModelConnectionState, { dot: string; pill: string; labelKey: string }> = {
   verified: { dot: "bg-[var(--ai4j-success-solid)]", pill: "border-[var(--ai4j-success-border)] bg-[var(--ai4j-success-soft)] text-[var(--ai4j-success)]", labelKey: "modelsView.stateVerified" },
@@ -77,10 +77,10 @@ export function ModelsAndRuntimesPanel({
       ? config.profiles.map((p) => ({
           id: `profile-${p.name}`, title: p.name, provider: p.provider || activeProv, protocol: (p.protocol || "chat").toLowerCase(),
           baseUrl: p.baseUrl || fbUrl, apiKeyMasked: p.apiKeyMasked, active: Boolean(config.activeProfile) && config.activeProfile === p.name,
-          defaultModel: p.model || "", customModelIds: Array.isArray(p.customModels) ? p.customModels : [],
+          defaultModel: p.model || "", customModelIds: Array.isArray(p.customModels) ? p.customModels : [], enabledModels: Array.isArray(p.enabledModels) ? p.enabledModels : null,
         }))
       : configured
-        ? [{ id: "primary-active", title: config?.activeProfile || config?.provider || t("modelsView.defaultConnection"), provider: activeProv, protocol: (activeProtocol || config?.protocol || "chat").toLowerCase(), baseUrl: fbUrl, apiKeyMasked: config?.apiKeyMasked, active: true, defaultModel: "", customModelIds: [] as string[] }]
+        ? [{ id: "primary-active", title: config?.activeProfile || config?.provider || t("modelsView.defaultConnection"), provider: activeProv, protocol: (activeProtocol || config?.protocol || "chat").toLowerCase(), baseUrl: fbUrl, apiKeyMasked: config?.apiKeyMasked, active: true, defaultModel: "", customModelIds: [] as string[], enabledModels: null as string[] | null }]
         : []
     return list.sort((a, b) => Number(b.active) - Number(a.active))
   }, [activeProtocol, config, configured, t])
@@ -111,6 +111,9 @@ export function ModelsAndRuntimesPanel({
       if (id && id !== "not configured" && !models.some((m) => m.id === id)) models.unshift(makeDesc(id, g.protocol))
     }
     for (let i = g.customModelIds.length - 1; i >= 0; i -= 1) prependUnique(g.customModelIds[i])
+    if (Array.isArray(g.enabledModels)) {
+      for (let i = g.enabledModels.length - 1; i >= 0; i -= 1) prependUnique(g.enabledModels[i])
+    }
     prependUnique(defaultModel)
     if (g.active && configured) prependUnique(activeModel)
     return { ...g, models }
@@ -167,7 +170,8 @@ export function ModelsAndRuntimesPanel({
   }
 
   const handleTestGroup = async (group: ProviderGroup) => {
-    const targetModel = group.active && activeModel && activeModel !== "not configured" ? activeModel : (group.models[0]?.id ?? "")
+    const firstEnabled = group.models.find((m) => isProviderModelEnabled(group.enabledModels, m.id))?.id ?? group.models[0]?.id ?? ""
+    const targetModel = group.active && activeModel && activeModel !== "not configured" ? activeModel : firstEnabled
     if (!targetModel) return
     patchGrid({ testingId: group.id })
     try {
@@ -230,9 +234,22 @@ export function ModelsAndRuntimesPanel({
 
   const handleRemoveCustomModel = (group: ProviderGroup, modelId: string) => {
     const nextCustom = (group.customModelIds ?? []).filter((id) => id !== modelId)
+    const nextEnabled = Array.isArray(group.enabledModels) ? group.enabledModels.filter((id) => id !== modelId) : undefined
     void runModelSave(() => onSelectModel({
       provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl || undefined,
-      profileName: group.title, previousProfileName: group.title, customModels: nextCustom, activate: group.active,
+      profileName: group.title, previousProfileName: group.title, customModels: nextCustom,
+      ...(nextEnabled !== undefined ? { enabledModels: nextEnabled } : {}), activate: group.active,
+    }))
+  }
+
+  const handleToggleModelEnabled = (group: ProviderGroup, modelId: string, nextEnabled: boolean) => {
+    const current = Array.isArray(group.enabledModels) ? [...group.enabledModels] : group.models.map((m) => m.id)
+    const nextList = nextEnabled ? (current.includes(modelId) ? current : [...current, modelId]) : current.filter((id) => id !== modelId)
+    const fallbackModel = !nextEnabled && group.active && activeModel === modelId && nextList.length > 0 ? nextList[0] : undefined
+    void runModelSave(() => onSelectModel({
+      provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl || undefined,
+      profileName: group.title, previousProfileName: group.title, enabledModels: nextList,
+      ...(fallbackModel ? { model: fallbackModel } : {}), activate: group.active,
     }))
   }
 
@@ -314,9 +331,10 @@ export function ModelsAndRuntimesPanel({
                 onToggleExpand={() => setExpandedLists((p) => ({ ...p, [group.id]: !p[group.id] }))}
                 onRefresh={() => void handleRefreshGroup(group)}
                 onTest={group.active ? undefined : () => void handleTestGroup(group)}
-                onEdit={() => setConn({ mode: "edit", title: group.title, name: group.title, provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl, apiKey: "", customModels: [...(group.customModelIds ?? [])], isActive: group.active })}
+                onEdit={() => setConn({ mode: "edit", title: group.title, name: group.title, provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl, apiKey: "", customModels: [...(group.customModelIds ?? [])], enabledModels: Array.isArray(group.enabledModels) ? [...group.enabledModels] : null, fetchedModels: [...group.models], isActive: group.active })}
                 onDelete={() => setDeleteTarget(group)}
                 onRemoveCustomModel={(modelId) => handleRemoveCustomModel(group, modelId)}
+                onToggleModelEnabled={(modelId, next) => handleToggleModelEnabled(group, modelId, next)}
                 onSelectModel={(inp) => runModelSave(() => onSelectModel({ ...inp, activate: true }))}
               />
             ))}
@@ -329,12 +347,16 @@ export function ModelsAndRuntimesPanel({
       <ModelConnectionModal
         open={conn.mode !== null}
         mode={conn.mode}
+        profileTitle={conn.title}
         title={conn.mode === "edit" ? t("modelsView.editConnectionTitle", { name: conn.title }) : t("modelsView.addConnectionTitle")}
         draftName={conn.name}
+        draftProvider={conn.provider}
         draftProtocol={conn.protocol}
         draftBaseUrl={conn.baseUrl}
         draftApiKey={conn.apiKey}
         draftCustomModels={conn.customModels}
+        draftEnabledModels={conn.enabledModels}
+        initialFetchedModels={conn.fetchedModels}
         saving={gridUi.saving}
         onClose={() => setConn(EMPTY_CONN)}
         onChangeName={(name) => patchConn({ name })}
@@ -342,28 +364,35 @@ export function ModelsAndRuntimesPanel({
         onChangeBaseUrl={(baseUrl) => patchConn({ baseUrl })}
         onChangeApiKey={(apiKey) => patchConn({ apiKey })}
         onChangeCustomModels={(customModels) => patchConn({ customModels })}
+        onFetchModels={onFetchModels}
         onDelete={conn.mode === "edit" ? () => {
           const matched = providers.find((g) => g.title === conn.title)
           setConn(EMPTY_CONN)
           if (matched) setDeleteTarget(matched)
         } : undefined}
-        onSave={(finalCustomModels) => !conn.baseUrl.trim() ? Promise.resolve() : runModelSave(async () => {
+        onSave={({ customModels: finalCustomModels, enabledModels: finalEnabledModels, fetchedModels: modalFetched }) => !conn.baseUrl.trim() ? Promise.resolve() : runModelSave(async () => {
           const trimmedName = conn.name.trim()
           const isAdd = conn.mode === "add"
-          const shouldActivate = isAdd ? (!configured && finalCustomModels.length > 0) : conn.isActive
+          const initialModel = isAdd ? (finalEnabledModels?.[0] || finalCustomModels[0]) : undefined
+          const shouldActivate = isAdd ? (!configured && Boolean(initialModel)) : conn.isActive
+          const profileName = trimmedName || (conn.mode === "edit" ? conn.title : undefined)
           await onSelectModel({
             provider: conn.provider,
             protocol: conn.protocol,
-            ...(isAdd && finalCustomModels.length > 0 ? { model: finalCustomModels[0] } : {}),
+            ...(initialModel ? { model: initialModel } : {}),
             baseUrl: conn.baseUrl.trim(),
             apiKey: conn.apiKey.trim() || undefined,
             customModels: finalCustomModels,
-            profileName: trimmedName || (conn.mode === "edit" ? conn.title : undefined),
+            ...(finalEnabledModels !== undefined ? { enabledModels: finalEnabledModels } : {}),
+            profileName,
             previousProfileName: conn.mode === "edit" ? conn.title : undefined,
             createNew: isAdd,
             activate: shouldActivate,
             reasoningEffort: currentEffort,
           })
+          if (modalFetched?.length && profileName) {
+            setFetchedModels((prev) => ({ ...prev, [`profile-${profileName}`]: modalFetched }))
+          }
           setConn(EMPTY_CONN)
         })}
       />

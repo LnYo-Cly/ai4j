@@ -13,6 +13,7 @@ export function Switch({
   disabled,
   size = "md",
   className,
+  onClick,
   ...props
 }: SwitchProps) {
   const isSm = size === "sm"
@@ -22,7 +23,6 @@ export function Switch({
       role="switch"
       aria-checked={checked}
       disabled={disabled}
-      onClick={() => !disabled && onCheckedChange(!checked)}
       className={cn(
         "relative inline-flex shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
         isSm ? "h-[18px] w-[32px]" : "h-[20px] w-[36px]",
@@ -30,6 +30,10 @@ export function Switch({
         className,
       )}
       {...props}
+      onClick={(e) => {
+        onClick?.(e)
+        if (!disabled && !e?.defaultPrevented) onCheckedChange(!checked)
+      }}
     >
       <span
         className={cn(

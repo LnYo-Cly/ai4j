@@ -824,4 +824,151 @@ describe("Desktop ADE pane wiring, dossier unwrap, dynamic schedule client, chro
     const sessionStateSrc = readFileSync(resolve(SRC_ROOT, "hooks/useAppSessionState.ts"), "utf8")
     expect(sessionStateSrc).not.toContain("setInterval")
   })
+
+  test("Add provider modal fetches models before saving, supports per-model enable switches, and ModelConfigPopover filters to enabled models without showing Base URL", async () => {
+    await i18n.changeLanguage("zh-CN")
+    const { doc, root } = installTestDom(cleanups)
+    const savedPayloads: Array<Record<string, unknown>> = []
+    const fetchCalls: Array<Record<string, unknown>> = []
+
+    const fourModels = ["DeepSeek-V4.1-Flash", "Deepseek-V4-Pro", "deepseek-v4-pro", "deepseek-v4.1-flash"]
+    const fourItems = fourModels.map((id) => ({
+      id, displayName: id, group: "DeepSeek", contextWindow: 1_000_000, maxOutputTokens: 65536,
+      reasoning: true, reasoningLevels: ["low", "medium", "high"], inputModalities: ["text"], toolCall: true, recommendedProtocol: "chat",
+    }))
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelsAndRuntimesPanel
+              client={{} as DesktopDaemonClient}
+              connected
+              config={{ configured: false, workspace: "/ws", provider: "openai", protocol: "chat", model: null, baseUrl: null, apiKeyConfigured: false, apiKeyMasked: "", profiles: [] }}
+              activeModel=""
+              activeProtocol="chat"
+              activeEffort="medium"
+              onSelectModel={async (inp) => { savedPayloads.push(inp as unknown as Record<string, unknown>) }}
+              onFetchModels={async (inp) => {
+                fetchCalls.push(inp as unknown as Record<string, unknown>)
+                return { models: fourModels, items: fourItems }
+              }}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 30))
+    })
+
+    // 1) Open Add Provider modal, fill fields, fetch models BEFORE saving, enable 2 of 4 models
+    const addBtn = await waitForSelector(doc.body, '[data-testid="add-provider-btn"]')
+    await act(async () => { addBtn!.click() })
+
+    const setInput = async (sel: string, val: string) => {
+      const el = (await waitForSelector(doc.body, sel)) as unknown as Record<string, unknown>
+      await act(async () => {
+        el.value = val
+        const propsKey = Object.keys(el).find((k) => k.startsWith("__reactProps$"))
+        const onChange = propsKey ? (el[propsKey] as { onChange?: (e: { target: { value: string } }) => void })?.onChange : undefined
+        onChange?.({ target: { value: val } })
+      })
+    }
+    await setInput('[data-testid="model-conn-name-input"]', "speacai-ds")
+    await setInput('[data-testid="model-conn-baseurl-input"]', "https://codex.trovebox.online/")
+    await setInput('[data-testid="model-conn-apikey-input"]', "sk-test-58ad")
+
+    const modalFetchBtn = await waitForSelector(doc.body, '[data-testid="model-conn-fetch-btn"]')
+    await act(async () => { modalFetchBtn!.click(); await new Promise((r) => setTimeout(r, 30)) })
+
+    expect(fetchCalls.length).toBe(1)
+    expect(fetchCalls[0].baseUrl).toBe("https://codex.trovebox.online/")
+    expect(fetchCalls[0].apiKey).toBe("sk-test-58ad")
+    const countBadge = await waitForSelector(doc.body, '[data-testid="model-conn-enabled-count"]')
+    expect(countBadge?.textContent).toContain("0 / 4")
+
+    const toggleFlash = await waitForSelector(doc.body, '[data-testid="model-conn-toggle-deepseek-v4.1-flash"]')
+    const togglePro = await waitForSelector(doc.body, '[data-testid="model-conn-toggle-deepseek-v4-pro"]')
+    await act(async () => { toggleFlash!.click(); togglePro!.click() })
+    expect(countBadge?.textContent).toContain("2 / 4")
+
+    const submitBtn = await waitForSelector(doc.body, '[data-testid="model-conn-submit-btn"]')
+    await act(async () => { submitBtn!.click(); await new Promise((r) => setTimeout(r, 30)) })
+    expect(savedPayloads.length).toBe(1)
+    expect(savedPayloads[0].enabledModels).toEqual(["deepseek-v4.1-flash", "deepseek-v4-pro"])
+    expect(savedPayloads[0].model).toBe("deepseek-v4.1-flash")
+    expect(savedPayloads[0].activate).toBe(true)
+
+    // 2) Provider card shows per-model switches and hides Switch button for disabled rows; toggling updates enabledModels
+    const curatedConfig = {
+      configured: true, workspace: "/ws", provider: "openai", protocol: "chat",
+      model: "deepseek-v4.1-flash", baseUrl: "https://codex.trovebox.online/",
+      apiKeyConfigured: true, apiKeyMasked: "sk-****58ad", activeProfile: "speacai-ds",
+      profiles: [{
+        name: "speacai-ds", provider: "openai", protocol: "chat", model: "deepseek-v4.1-flash",
+        baseUrl: "https://codex.trovebox.online/", apiKeyConfigured: true, apiKeyMasked: "sk-****58ad",
+        enabledModels: ["deepseek-v4.1-flash", "deepseek-v4-pro"],
+      }],
+    }
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelsAndRuntimesPanel
+              client={{} as DesktopDaemonClient}
+              connected
+              config={curatedConfig}
+              activeModel="deepseek-v4.1-flash"
+              activeProtocol="chat"
+              activeEffort="medium"
+              modelCatalog={fourItems}
+              onSelectModel={async (inp) => { savedPayloads.push(inp as unknown as Record<string, unknown>) }}
+              onFetchModels={async () => ({ models: fourModels, items: fourItems })}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 30))
+    })
+
+    const disabledSwitch = await waitForSelector(doc.body, '[data-testid="model-enable-switch-profile-speacai-ds-DeepSeek-V4.1-Flash"]')
+    expect(disabledSwitch?.getAttribute("aria-checked")).toBe("false")
+    const enabledSwitch = await waitForSelector(doc.body, '[data-testid="model-enable-switch-profile-speacai-ds-deepseek-v4-pro"]')
+    expect(enabledSwitch?.getAttribute("aria-checked")).toBe("true")
+
+    await act(async () => { disabledSwitch!.click(); await new Promise((r) => setTimeout(r, 30)) })
+    expect(savedPayloads[savedPayloads.length - 1].enabledModels).toEqual(["deepseek-v4.1-flash", "deepseek-v4-pro", "DeepSeek-V4.1-Flash"])
+
+    // 3) ModelConfigPopover shows ONLY enabled models and NEVER displays Base URL host
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ModelConfigPopover
+              open
+              onToggle={() => {}}
+              onClose={() => {}}
+              model="deepseek-v4.1-flash"
+              protocol="chat"
+              reasoningEffort="low"
+              config={curatedConfig}
+              catalog={fourItems}
+              onSetReasoning={() => {}}
+              onSelectModel={async () => {}}
+              onFetchModels={async () => ({ models: fourModels, items: fourItems })}
+              onOpenModelsPage={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      await new Promise((r) => setTimeout(r, 40))
+    })
+
+    const groupEl = await waitForSelector(doc.body, '[data-testid="model-provider-group-speacai-ds"]')
+    expect(groupEl).toBeTruthy()
+    expect(groupEl!.textContent).toContain("deepseek-v4.1-flash")
+    expect(groupEl!.textContent).toContain("deepseek-v4-pro")
+    expect(groupEl!.textContent).not.toContain("DeepSeek-V4.1-Flash")
+    expect(groupEl!.textContent).not.toContain("Deepseek-V4-Pro")
+    expect(groupEl!.textContent).not.toContain("codex.trovebox.online")
+  })
 })

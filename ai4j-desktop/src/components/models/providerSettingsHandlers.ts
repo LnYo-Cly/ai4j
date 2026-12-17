@@ -25,7 +25,9 @@ export async function handleSettingsFetchModels(
 ) {
   const res = await ctx.client.fetchModels(inp)
   const activeProf = (ctx.session.config?.activeProfile || "").trim()
-  const isActiveTarget = !inp.profileName || !activeProf || inp.profileName.trim().toLowerCase() === activeProf.toLowerCase()
+  const isActiveTarget = inp.profileName
+    ? (!activeProf || inp.profileName.trim().toLowerCase() === activeProf.toLowerCase())
+    : (!activeProf && (!ctx.session.config?.baseUrl || ctx.session.config.baseUrl === inp.baseUrl))
   if (isActiveTarget && Array.isArray(res.items) && res.items.length > 0) ctx.session.set.setModelCatalog(res.items)
   return res
 }
@@ -37,6 +39,9 @@ export async function handleSettingsSaveProvider(
   const res = await ctx.client.saveProvider(inp)
   ctx.session.set.setConfig(res.config)
   ctx.session.applySnapshot(res.session, { syncBusy: false })
+  if (inp.enabledModels !== undefined && inp.customModels === undefined && !inp.createNew && !inp.model) {
+    return
+  }
   if (inp.activate === false) {
     const name = inp.profileName || res.config.profiles[res.config.profiles.length - 1]?.name || inp.provider
     ctx.showToast(ctx.t(inp.createNew ? "modelsView.addedProviderToast" : "modelsView.savedProviderToast", { name }))
