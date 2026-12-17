@@ -259,7 +259,11 @@ export function ModelsAndRuntimesPanel({
               )}
               <span data-testid="model-connection-state-badge" className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium", stateVisual.pill)}>
                 <span data-testid="model-connection-dot" className={cn("h-1.5 w-1.5 shrink-0 rounded-full", stateVisual.dot)} />
-                <span>{t(stateVisual.labelKey)}</span>
+                <span>
+                  {connectionState === "verified" && activeGroup && typeof providerProbes[activeGroup.id]?.latencyMs === "number"
+                    ? t("modelsView.testPassedInline", { ms: providerProbes[activeGroup.id].latencyMs })
+                    : t(stateVisual.labelKey)}
+                </span>
               </span>
             </div>
             <div className="truncate font-mono text-[15px] font-semibold text-[var(--ai4j-text-primary)]">{displayActiveModel}</div>
@@ -271,10 +275,10 @@ export function ModelsAndRuntimesPanel({
               <SegmentedControl size="sm" value={currentEffort} disabled={gridUi.saving} options={EFFORTS.map((id) => ({ value: id, label: t(`modelsView.effort.${id}`) }))} onValueChange={(next) => void runModelSave(() => onSelectModel({ provider: activeGroup?.provider || config?.provider || "openai", protocol: activeGroup?.protocol || activeProtocol || "chat", model: activeModel, baseUrl: activeGroup?.baseUrl || config?.baseUrl || undefined, profileName: activeGroup?.title, reasoningEffort: next }))} />
             )}
             {configured ? (
-              <Tip content={t("modelsView.testConnectionTooltip")}>
+              <Tip content={t("modelsView.testActiveModelTooltip", { model: displayActiveModel })}>
                 <Button variant="outline" size="sm" data-testid="verify-model-connection-btn" disabled={gridUi.verifying || !connected} onClick={() => void handleVerifyConnection()}>
                   {gridUi.verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
-                  <span>{t(gridUi.verifying ? "modelsView.verifyingConnection" : "modelsView.verifyConnection")}</span>
+                  <span>{t(gridUi.verifying ? "modelsView.verifyingConnection" : "modelsView.testActiveModel")}</span>
                 </Button>
               </Tip>
             ) : (
@@ -313,7 +317,7 @@ export function ModelsAndRuntimesPanel({
                 onChangeCapabilityFilter={(f) => setFilterByGroup((p) => ({ ...p, [group.id]: f }))}
                 onToggleExpand={() => setExpandedLists((p) => ({ ...p, [group.id]: !p[group.id] }))}
                 onRefresh={() => void handleRefreshGroup(group)}
-                onTest={() => void handleTestGroup(group)}
+                onTest={group.active ? undefined : () => void handleTestGroup(group)}
                 onEdit={() => setConn({ mode: "edit", title: group.title, name: group.title, provider: group.provider, protocol: group.protocol, baseUrl: group.baseUrl, apiKey: "", customModels: [...(group.customModelIds ?? [])], isActive: group.active })}
                 onDelete={() => setDeleteTarget(group)}
                 onRemoveCustomModel={(modelId) => handleRemoveCustomModel(group, modelId)}

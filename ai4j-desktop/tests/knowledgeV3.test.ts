@@ -739,7 +739,7 @@ test("4. V3 UI components render required data-testids, zero raw secrets, humanE
       onSave: async () => {},
     }),
   )
-  expect(ragHtml).toContain('data-testid="rag-wiki-compiler-model-input"')
+  expect(ragHtml).toContain('data-testid="rag-row-wiki"')
   expect(ragHtml).toContain("gpt-4o-mini")
   expect(ragHtml).toContain("default-openai")
 })

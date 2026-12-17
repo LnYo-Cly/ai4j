@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
-import { getInstanceModels, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { getEnabledInstanceModels, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
 import type { RuntimeInstanceItem } from "@/runtimeTypes"
 
 export interface AcpInstanceFormValues {
@@ -52,7 +52,7 @@ export function AcpInstanceEditorForm({ platform, editing, busy = false, onCance
   const [envPairs, setEnvPairs] = useState<Array<{ key: string; value: string }>>([])
   const [envKeyDraft, setEnvKeyDraft] = useState("")
   const [envValueDraft, setEnvValueDraft] = useState("")
-  const [models, setModels] = useState<string[]>(() => (editing ? getInstanceModels(editing) : []))
+  const [models, setModels] = useState<string[]>(() => (editing ? getEnabledInstanceModels(editing) : []))
   const [modelDraft, setModelDraft] = useState("")
   const [permissionMode, setPermissionMode] = useState<"safe" | "auto" | "read-only">(() => {
     const p = (editing?.permissionMode || "safe").toLowerCase()

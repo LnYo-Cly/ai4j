@@ -1653,7 +1653,7 @@ final class HarnessRuntimeOrchestrator {
                 : ("local:" + (controlPlane == null ? workspacePath.toString() : controlPlane.getScopeKey()));
         return poolRouter.executeWithFailover(reqId, poolGroup, null, targetModel, 0, taskId, ledgerKey, true, listRuntimeInstances(),
                 projectPolicy, profileResolver.resolveWorkspaceActiveProfile(),
-                entry -> { Map<String, Object> h = profileResolver.hydrateWithProfile(entry, secretVault, runtimeInstances); if (runtime != null && reqId.equals(entry.get("id")) && runtime.get("model") != null) { h.put("model", runtime.get("model")); } return h; },
+                entry -> { Map<String, Object> h = profileResolver.hydrateWithProfile(entry, secretVault, runtimeInstances); if (targetModel != null && HarnessRuntimePoolRoutes.matchesModel(entry, targetModel)) { h.put("model", targetModel); } else if (runtime != null && reqId.equals(entry.get("id")) && runtime.get("model") != null) { h.put("model", runtime.get("model")); } return h; },
                 hydrated -> invokeSingleRuntimeAttempt(hydrated, systemPrompt, userPrompt, activity, enableTools, readOnly, effectiveDir, maxSteps, handle),
                 selected -> { if (activity != null && selected.get("id") != null) { activity.put("runtimeInstanceId", selected.get("id")); activity.put("runtimeType", selected.get("runtimeType")); notifyUpdated(); } },
                 () -> { if (activity != null) { activity.put("status", "queued"); activity.put("queuedAtMs", Long.valueOf(System.currentTimeMillis())); notifyUpdated(); } },
@@ -1952,6 +1952,7 @@ final class HarnessRuntimeOrchestrator {
                 sessResp = readJsonRpcResponse(stdout, nextRpcId++, null);
             }
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
+            nextRpcId = RuntimeConnectivityProbeSupport.applySessionModelSelection(stdin, stdout, sessionId, sessResp.path("result"), runtime.get("model") == null ? null : String.valueOf(runtime.get("model")), nextRpcId);
             // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached; append KV-safe Wiki delta if changed)
             String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
             sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));

@@ -138,10 +138,10 @@ export function ProviderModelGrid({
               </button>
             </Tip>
             {onTest && (
-              <Tip content={t("modelsView.testConnectionTooltip")}>
-                <button type="button" data-testid={`provider-test-${group.id}`} disabled={testing || group.models.length === 0} onClick={onTest} aria-label={t("modelsView.verifyConnection")} className={TOOLBAR_BTN_CLS}>
+              <Tip content={t("modelsView.testProviderTooltip", { model: group.models[0]?.id ?? "" })}>
+                <button type="button" data-testid={`provider-test-${group.id}`} disabled={testing || group.models.length === 0} onClick={onTest} aria-label={t("modelsView.testProvider")} className={TOOLBAR_BTN_CLS}>
                   {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
-                  <span>{t(testing ? "modelsView.verifyingConnection" : "modelsView.verifyConnection")}</span>
+                  <span>{t(testing ? "modelsView.verifyingConnection" : "modelsView.testProvider")}</span>
                 </button>
               </Tip>
             )}

@@ -1,17 +1,18 @@
-import { Activity, AlertTriangle, Check, Copy, Loader2, Pencil, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react"
+import { Activity, AlertTriangle, Check, Copy, KeyRound, Loader2, Pencil, Plus, RefreshCw, Settings2, Terminal, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
-import { formatInstanceDisplayName, getInstanceModels, isIsolatedAccount, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { formatInstanceDisplayName, getEnabledInstanceModels, isIsolatedAccount, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { diagnoseAcpProbeError } from "@/lib/acpDiagnostics"
 import { cn } from "@/lib/utils"
 import type { RuntimeInstanceItem } from "@/runtimeTypes"
 import { AcpInstanceEditorForm, type AcpInstanceFormValues } from "./AcpInstanceEditorForm"
+import { AcpModelAllowlistPicker } from "./AcpModelAllowlistPicker"
 
 interface AcpAgentDetailDrawerProps {
   open: boolean
@@ -30,6 +31,7 @@ interface AcpAgentDetailDrawerProps {
   onToggleWorker: (instance: RuntimeInstanceItem, enabled: boolean) => Promise<void>
   onDiscoverModels?: (instance: RuntimeInstanceItem) => Promise<void>
   onSelectInstanceModel?: (instance: RuntimeInstanceItem, model: string) => Promise<void>
+  onUpdateInstanceModels?: (instance: RuntimeInstanceItem, models: string[], primaryModel: string) => Promise<void>
   onProbeInstance: (instance: RuntimeInstanceItem, model?: string | null) => Promise<void>
   onRemoveInstance: (instance: RuntimeInstanceItem) => Promise<void>
   onOpenModels?: () => void
@@ -49,6 +51,7 @@ export function AcpAgentDetailDrawer({
   onToggleWorker,
   onDiscoverModels,
   onSelectInstanceModel,
+  onUpdateInstanceModels,
   onProbeInstance,
   onRemoveInstance,
   onOpenModels,
@@ -56,10 +59,10 @@ export function AcpAgentDetailDrawer({
   const { t } = useTranslation()
   const [editorState, setEditorState] = useState<{ open: boolean; editing: RuntimeInstanceItem | null }>({ open: false, editing: null })
   const [confirmRemove, setConfirmRemove] = useState<RuntimeInstanceItem | null>(null)
-  const [copiedHint, setCopiedHint] = useState(false)
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null)
 
   useEffect(() => {
-    setCopiedHint(false)
+    setCopiedCmd(null)
     if (!open) {
       setEditorState({ open: false, editing: null })
       setConfirmRemove(null)
@@ -79,11 +82,11 @@ export function AcpAgentDetailDrawer({
       ? "bg-[var(--ai4j-warning-solid)]"
       : null
 
-  const copyBridgeCmd = async (cmd: string) => {
+  const copyCommand = async (cmd: string) => {
     try {
       await navigator.clipboard.writeText(cmd)
-      setCopiedHint(true)
-      window.setTimeout(() => setCopiedHint(false), 1800)
+      setCopiedCmd(cmd)
+      window.setTimeout(() => setCopiedCmd((cur) => (cur === cmd ? null : cur)), 1800)
     } catch {
       // Clipboard may be unavailable in restricted contexts
     }
@@ -171,10 +174,10 @@ export function AcpAgentDetailDrawer({
               ) : platform ? (
                 instances.length === 0 ? (
                   platform.cliOnly ? (
-                    <div data-testid="acp-bridge-required-card" className="space-y-3 rounded-xl border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)]/50 p-4">
+                    <div data-testid="acp-bridge-required-card" className="space-y-3 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-4">
                       <div className="flex items-start gap-2.5">
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ai4j-warning)]" />
-                        <div className="min-w-0 flex-1 space-y-2">
+                        <div className="min-w-0 flex-1 space-y-2.5">
                           <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
                             {t("agentsView.bridgeRequiredTitle", {
                               cli: platform.cliCommand || platform.name,
@@ -182,7 +185,7 @@ export function AcpAgentDetailDrawer({
                             })}
                           </div>
                           {platform.bridgeInstallHint && (
-                            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 py-2">
+                            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2">
                               <code className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--ai4j-text-primary)]">
                                 {platform.bridgeInstallHint}
                               </code>
@@ -190,11 +193,11 @@ export function AcpAgentDetailDrawer({
                                 size="sm"
                                 variant="ghost"
                                 data-testid="acp-copy-bridge-cmd-btn"
-                                onClick={() => void copyBridgeCmd(platform.bridgeInstallHint!)}
+                                onClick={() => void copyCommand(platform.bridgeInstallHint!)}
                                 className="h-7 shrink-0 px-2 text-xs"
                               >
-                                {copiedHint ? <Check className="h-3.5 w-3.5 text-[var(--ai4j-success)]" /> : <Copy className="h-3.5 w-3.5" />}
-                                <span>{t(copiedHint ? "agentsView.copiedCommand" : "agentsView.copyCommand")}</span>
+                                {copiedCmd === platform.bridgeInstallHint ? <Check className="h-3.5 w-3.5 text-[var(--ai4j-success)]" /> : <Copy className="h-3.5 w-3.5" />}
+                                <span>{t(copiedCmd === platform.bridgeInstallHint ? "agentsView.copiedCommand" : "agentsView.copyCommand")}</span>
                               </Button>
                             </div>
                           )}
@@ -205,7 +208,7 @@ export function AcpAgentDetailDrawer({
                           <span>{t("agentsView.installHintAction")}</span>
                         </Button>
                         {onRescan && (
-                          <Button size="sm" variant="primary" data-testid="acp-drawer-rescan-btn" disabled={scanning} onClick={() => void onRescan()}>
+                          <Button size="sm" variant="default" data-testid="acp-drawer-rescan-btn" disabled={scanning} onClick={() => void onRescan()}>
                             <RefreshCw className={cn("h-3.5 w-3.5", scanning && "animate-spin")} />
                             <span>{t("agentsView.rescan")}</span>
                           </Button>
@@ -273,8 +276,8 @@ export function AcpAgentDetailDrawer({
                 ) : (
                   <div className="space-y-2.5">
                     {instances.map((inst) => {
-                      const models = getInstanceModels(inst)
-                      const selectedModel = (inst.model || inst.currentModelId || models[0] || "").trim()
+                      const enabledModels = getEnabledInstanceModels(inst)
+                      const selectedModel = (inst.model || enabledModels[0] || inst.currentModelId || "").trim()
                       const displayName = formatInstanceDisplayName(inst, platform.name)
                       const isolated = isIsolatedAccount(inst)
                       const workerOn = inst.enabled !== false
@@ -282,13 +285,33 @@ export function AcpAgentDetailDrawer({
                       const probing = busyKey === `probe-${inst.id}`
                       const rowBusy = busyKey === inst.id || discovering || probing
                       const healthy = inst.health === "ready" || inst.health === "online"
+                      const diagnosis = !healthy ? diagnoseAcpProbeError(inst.probeMessage, platform, inst) : null
+                      const diagTitle = diagnosis
+                        ? diagnosis.kind === "auth"
+                          ? t(diagnosis.isIsolated ? "agentsView.authRequiredIsolatedTitle" : "agentsView.authRequiredTitle")
+                          : diagnosis.kind === "model"
+                            ? t("agentsView.modelErrorTitle")
+                            : diagnosis.kind === "timeout"
+                              ? t("agentsView.timeoutErrorTitle")
+                              : t("agentsView.genericErrorTitle")
+                        : null
+                      const diagHint = diagnosis
+                        ? diagnosis.kind === "auth"
+                          ? t(diagnosis.isIsolated ? "agentsView.authStepIsolatedHint" : "agentsView.authStepLocalHint")
+                          : diagnosis.kind === "model"
+                            ? t("agentsView.modelErrorHint")
+                            : diagnosis.kind === "timeout"
+                              ? t("agentsView.timeoutErrorHint")
+                              : null
+                        : null
+
                       return (
                         <div
                           key={inst.id}
                           data-testid={`acp-instance-card-${inst.id}`}
-                          className="space-y-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3.5"
+                          className="space-y-3 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3.5"
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 flex-1 items-center gap-1.5">
                               <span className={cn("h-2 w-2 shrink-0 rounded-full", healthy ? "bg-[var(--ai4j-success-solid)]" : "bg-[var(--ai4j-warning-solid)]")} />
                               <Tip content={inst.name}>
@@ -299,9 +322,9 @@ export function AcpAgentDetailDrawer({
                               </Badge>
                               {inst.permissionMode && <Badge variant="outline" className="hidden shrink-0 font-mono text-[11px] sm:inline-flex">{inst.permissionMode}</Badge>}
                             </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
+                            <div className="flex shrink-0 items-center gap-1">
                               <Tip content={t("agentsView.workerRoleTip")}>
-                                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
+                                <label className="mr-1.5 inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)]">
                                   <span>{t("agentsView.workerRole")}</span>
                                   <Switch
                                     data-testid={`acp-worker-switch-${inst.id}`}
@@ -311,62 +334,6 @@ export function AcpAgentDetailDrawer({
                                   />
                                 </label>
                               </Tip>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                              {models.length === 0 ? (
-                                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
-                                  {t("agentsView.defaultModelChip")}
-                                </span>
-                              ) : models.length > 4 && onSelectInstanceModel ? (
-                                <SelectMenu
-                                  size="sm"
-                                  className="max-w-[260px]"
-                                  disabled={rowBusy}
-                                  value={selectedModel || models[0]}
-                                  options={models.map((m) => ({ value: m, label: m }))}
-                                  onValueChange={(nextModel) => void onSelectInstanceModel(inst, nextModel)}
-                                />
-                              ) : (
-                                models.map((m) => {
-                                  const isSelected = selectedModel.toLowerCase() === m.toLowerCase()
-                                  return (
-                                    <button
-                                      key={m}
-                                      type="button"
-                                      disabled={rowBusy || !onSelectInstanceModel}
-                                      onClick={() => onSelectInstanceModel && void onSelectInstanceModel(inst, m)}
-                                      className={cn(
-                                        "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-xs transition-colors",
-                                        isSelected
-                                          ? "border-[var(--ai4j-accent-border)] bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]"
-                                          : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)]",
-                                      )}
-                                    >
-                                      {m}
-                                    </button>
-                                  )
-                                })
-                              )}
-                              {onDiscoverModels && (
-                                <Tip content={t("agentsView.fetchModelsTip")}>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    data-testid={`acp-discover-models-${inst.id}`}
-                                    disabled={rowBusy}
-                                    onClick={() => void onDiscoverModels(inst)}
-                                    className="h-6 px-2 text-xs text-[var(--ai4j-text-muted)]"
-                                  >
-                                    <RefreshCw className={cn("h-3 w-3", discovering && "animate-spin")} />
-                                    <span>{t("agentsView.fetchModels")}</span>
-                                  </Button>
-                                </Tip>
-                              )}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
                               <Tip content={t("agentsView.testConnectionTip")}>
                                 <Button
                                   size="icon-sm"
@@ -392,15 +359,109 @@ export function AcpAgentDetailDrawer({
                             </div>
                           </div>
 
-                          {inst.probeMessage && (
+                          <AcpModelAllowlistPicker
+                            instance={inst}
+                            busy={rowBusy}
+                            discovering={discovering}
+                            onDiscoverModels={onDiscoverModels}
+                            onUpdateModels={async (target, nextModels, nextPrimary) => {
+                              if (onUpdateInstanceModels) {
+                                await onUpdateInstanceModels(target, nextModels, nextPrimary)
+                              } else if (onSelectInstanceModel && nextPrimary) {
+                                await onSelectInstanceModel(target, nextPrimary)
+                              }
+                            }}
+                          />
+
+                          {healthy && inst.probeMessage && (
                             <div
                               data-testid={`acp-probe-msg-${inst.id}`}
-                              className={cn(
-                                "truncate font-mono text-[11px]",
-                                healthy ? "text-[var(--ai4j-success)]" : "text-[var(--ai4j-warning)]",
-                              )}
+                              className="truncate font-mono text-[11px] text-[var(--ai4j-success)]"
                             >
                               {inst.probeMessage}
+                            </div>
+                          )}
+
+                          {diagnosis && (
+                            <div
+                              data-testid={`acp-probe-guidance-${inst.id}`}
+                              className="space-y-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3"
+                            >
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-warning)]" />
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="text-[12px] font-medium text-[var(--ai4j-text-primary)]">{diagTitle}</div>
+                                  {diagHint && <div className="text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">{diagHint}</div>}
+                                </div>
+                              </div>
+
+                              {diagnosis.loginCommand && (
+                                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1.5">
+                                  <span className="flex min-w-0 flex-1 items-center gap-1.5 font-mono text-[11px] text-[var(--ai4j-text-primary)]">
+                                    <Terminal className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
+                                    <code className="truncate">{diagnosis.loginCommand}</code>
+                                  </span>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    data-testid={`acp-copy-login-cmd-${inst.id}`}
+                                    onClick={() => void copyCommand(diagnosis.loginCommand!)}
+                                    className="h-6 shrink-0 px-2 text-[11px]"
+                                  >
+                                    {copiedCmd === diagnosis.loginCommand ? <Check className="h-3 w-3 text-[var(--ai4j-success)]" /> : <Copy className="h-3 w-3" />}
+                                    <span>{t(copiedCmd === diagnosis.loginCommand ? "agentsView.copiedCommand" : "agentsView.copyCommand")}</span>
+                                  </Button>
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span
+                                  data-testid={`acp-probe-msg-${inst.id}`}
+                                  className="min-w-0 flex-1 break-all font-mono text-[10px] text-[var(--ai4j-text-dim)]"
+                                >
+                                  {diagnosis.rawMessage}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {diagnosis.kind === "auth" && (
+                                    diagnosis.isIsolated ? (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        data-testid={`acp-edit-creds-${inst.id}`}
+                                        disabled={rowBusy}
+                                        onClick={() => setEditorState({ open: true, editing: inst })}
+                                        className="h-7 px-2.5 text-[11px]"
+                                      >
+                                        <KeyRound className="h-3 w-3" />
+                                        <span>{t("agentsView.editCredentialsBtn")}</span>
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        data-testid={`acp-add-isolated-from-auth-${inst.id}`}
+                                        disabled={rowBusy}
+                                        onClick={() => setEditorState({ open: true, editing: null })}
+                                        className="h-7 px-2.5 text-[11px]"
+                                      >
+                                        <Plus className="h-3 w-3" />
+                                        <span>{t("agentsView.addInstance")}</span>
+                                      </Button>
+                                    )
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="default"
+                                    data-testid={`acp-retest-btn-${inst.id}`}
+                                    disabled={rowBusy}
+                                    onClick={() => void onProbeInstance(inst, selectedModel || null)}
+                                    className="h-7 px-2.5 text-[11px]"
+                                  >
+                                    {probing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Activity className="h-3 w-3" />}
+                                    <span>{t("agentsView.retestBtn")}</span>
+                                  </Button>
+                                </div>
+                              </div>
                             </div>
                           )}
                         </div>

@@ -288,8 +288,15 @@ export function ModelConfigPopover({
             </button>
           </PopoverTrigger>
         </Tip>
-        <PopoverContent side="top" align="end" sideOffset={8} className="w-[384px] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md">
-          <div className="flex max-h-[440px] flex-col">
+        <PopoverContent
+          side="top"
+          align="end"
+          sideOffset={8}
+          avoidCollisions
+          collisionPadding={{ top: 48, right: 12, bottom: 12, left: 12 }}
+          className="w-[384px] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md"
+        >
+          <div className="flex max-h-[min(420px,calc(var(--radix-popover-content-available-height,420px)-8px))] flex-col">
             <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
               <input ref={searchInputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("modelConfig.searchModelsPlaceholder")} className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none" />

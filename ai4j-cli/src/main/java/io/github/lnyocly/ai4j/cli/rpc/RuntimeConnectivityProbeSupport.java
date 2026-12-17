@@ -90,6 +90,64 @@ final class RuntimeConnectivityProbeSupport {
         }
     }
 
+    static int applySessionModelSelection(java.io.BufferedWriter stdin,
+                                          java.io.BufferedReader stdout,
+                                          String sessionId,
+                                          JsonNode sessResult,
+                                          String desiredModel,
+                                          int nextRpcId) {
+        String cleanModel = trimToNull(desiredModel);
+        if (cleanModel == null || sessionId == null || stdin == null || stdout == null) {
+            return nextRpcId;
+        }
+        SessionModelMetadata meta = extractSessionModelsMetadata(sessResult);
+        if (cleanModel.equals(meta.currentModelId)) {
+            return nextRpcId;
+        }
+        Map<String, Object> setParams = new LinkedHashMap<String, Object>();
+        setParams.put("sessionId", sessionId);
+        setParams.put("modelId", cleanModel);
+        setParams.put("model", cleanModel);
+        if (trySingleRpc(stdin, stdout, nextRpcId++, "session/set_model", setParams)) {
+            return nextRpcId;
+        }
+        Map<String, Object> cfgParams = new LinkedHashMap<String, Object>();
+        cfgParams.put("sessionId", sessionId);
+        cfgParams.put("configId", meta.modelConfigOptionId != null ? meta.modelConfigOptionId : "model");
+        cfgParams.put("value", cleanModel);
+        trySingleRpc(stdin, stdout, nextRpcId++, "session/set_config_option", cfgParams);
+        return nextRpcId;
+    }
+
+    private static boolean trySingleRpc(java.io.BufferedWriter stdin,
+                                        java.io.BufferedReader stdout,
+                                        int reqId,
+                                        String method,
+                                        Map<String, Object> params) {
+        try {
+            Map<String, Object> frame = new LinkedHashMap<String, Object>();
+            frame.put("jsonrpc", "2.0");
+            frame.put("id", Integer.valueOf(reqId));
+            frame.put("method", method);
+            frame.put("params", params);
+            stdin.write(CliJson.toJson(frame));
+            stdin.write("\n");
+            stdin.flush();
+            String line;
+            while ((line = stdout.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || !trimmed.startsWith("{")) continue;
+                ObjectNode msg = CliJson.parseObjectOrNull(trimmed);
+                if (msg != null && msg.has("id") && msg.get("id").asInt(-1) == reqId) {
+                    return !msg.has("error") || msg.get("error").isNull();
+                }
+            }
+        } catch (IOException ignored) {
+            return false;
+        }
+        return false;
+    }
+
     private RuntimeConnectivityProbeSupport() {
     }
 
@@ -331,6 +389,13 @@ final class RuntimeConnectivityProbeSupport {
                 entry.put("currentModelId", disc.currentModelId);
                 if (entry.get("model") == null || String.valueOf(entry.get("model")).trim().isEmpty()) {
                     entry.put("model", disc.currentModelId);
+                }
+                Object rawEnabled = entry.get("models");
+                if (!(rawEnabled instanceof List) || ((List<?>) rawEnabled).isEmpty()) {
+                    String seedModel = entry.get("model") == null ? disc.currentModelId : String.valueOf(entry.get("model")).trim();
+                    if (seedModel != null && !seedModel.isEmpty()) {
+                        entry.put("models", new ArrayList<String>(Collections.singletonList(seedModel)));
+                    }
                 }
             }
             if (disc.agentVersion != null && (entry.get("version") == null || String.valueOf(entry.get("version")).trim().isEmpty())) {
