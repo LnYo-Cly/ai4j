@@ -2258,20 +2258,7 @@ public class TuiBridgeService implements Closeable {
     }
 
     private static int estimateTextTokens(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        int cjk = 0;
-        int other = 0;
-        for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (ch >= 0x4E00 && ch <= 0x9FFF) {
-                cjk++;
-            } else {
-                other++;
-            }
-        }
-        return Math.max(1, (int) Math.round(cjk / 1.5 + other / 3.8));
+        return TurnUsageTelemetrySupport.estimateTextTokens(text);
     }
 
     private static final Set<String> IGNORED_DIRS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
@@ -3065,6 +3052,7 @@ public class TuiBridgeService implements Closeable {
                 slot.busy = false;
             }
             emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+            emitSessionsUpdated();
         }
 
         int beforeTokens = compactResult == null ? 0 : compactResult.getEstimatedTokensBefore();
@@ -4081,7 +4069,7 @@ public class TuiBridgeService implements Closeable {
                     long flushNow = System.currentTimeMillis();
                     long reqS = stepStartMs.get();
                     long fd0 = firstDeltaMs.get();
-                    for (Map<String, Object> pe : slot.trajectoryLedger.recordAssistantStepEntries(turnNum, slot.trajectoryLedger.currentStepNumber() + 1, slot.trajectoryLedger.nextRequestNumber(), turnId, opts == null ? null : opts.getModel(), "", preText, reqS, fd0 > 0L ? Math.max(0L, fd0 - reqS) : -1L, Math.max(0L, flushNow - reqS))) { emitSlotEvent(slot, "trajectory.entry", pe); }
+                    for (Map<String, Object> pe : slot.trajectoryLedger.recordAssistantStepEntries(turnNum, slot.trajectoryLedger.currentStepNumber() + 1, slot.trajectoryLedger.nextRequestNumber(), turnId, TurnUsageTelemetrySupport.resolveProvider(null, opts), opts == null ? null : opts.getModel(), "", preText, reqS, fd0 > 0L ? Math.max(0L, fd0 - reqS) : -1L, Math.max(0L, flushNow - reqS))) { emitSlotEvent(slot, "trajectory.entry", pe); }
                 };
                 a2uiBridge.onTurnStarted(turnId);
                 uiBridge.onTurnStarted(s, turnId, displayInput);
@@ -4177,6 +4165,7 @@ public class TuiBridgeService implements Closeable {
                             resolvedStep,
                             slot.trajectoryLedger.nextRequestNumber(),
                             turnId,
+                            TurnUsageTelemetrySupport.resolveProvider(null, opts),
                             opts == null ? null : opts.getModel(),
                             stepThinking,
                             stepText,
@@ -4351,15 +4340,6 @@ public class TuiBridgeService implements Closeable {
                     }
                 }
             }
-            if (promptResult != null) {
-                slot.trajectoryLedger.recordTurnUsage(
-                        promptResult.getInputTokens(),
-                        promptResult.getOutputTokens(),
-                        promptResult.getTotalTokens(),
-                        promptResult.getCacheReadInputTokens(),
-                        promptResult.getReasoningTokens()
-                );
-            }
             if (!control.isCancelled() && !errorEmitted.get()) {
                 harnessAmbientDaemon.getDreamEngine().captureConversationTurn(
                         "user",
@@ -4372,6 +4352,8 @@ public class TuiBridgeService implements Closeable {
         } catch (Exception ex) {
             turnFailure = ex;
         } finally {
+            boolean wasCancelled = control.isCancelled();
+            if (wasCancelled) { Thread.interrupted(); }
             if (!isBlank(sessionIdForTurn)) {
                 deleteActiveTurnMarker(sessionIdForTurn);
             }
@@ -4385,6 +4367,8 @@ public class TuiBridgeService implements Closeable {
             slot.earlyFinishedCallIds.clear();
             slot.clearLiveTurn();
             List<Map<String, Object>> frozenTodosToPersist = null;
+            int finalCtxTokens = 0;
+            int finalCtxLimit = 0;
             synchronized (stateLock) {
                 if (completedUndo != null && !completedUndo.backups.isEmpty()) {
                     slot.undoStack.add(completedUndo);
@@ -4394,13 +4378,27 @@ public class TuiBridgeService implements Closeable {
                 }
                 slot.busy = false;
                 slot.activePromptControl = null;
-                if (slot.todoTracker.finishTurn(control.isCancelled() || errorEmitted.get() || turnFailure != null, slot.activeTodos)) { frozenTodosToPersist = SessionTodoSupport.copyTodos(slot.activeTodos); }
+                if (slot.todoTracker.finishTurn(wasCancelled || errorEmitted.get() || turnFailure != null, slot.activeTodos)) { frozenTodosToPersist = SessionTodoSupport.copyTodos(slot.activeTodos); }
+                if (wasCancelled && pendingTurnCompletedData.get() == null && !errorEmitted.get()) {
+                    finalCtxTokens = computeContextTokensLocked(slot);
+                    finalCtxLimit = resolveActiveContextLimitLocked();
+                }
             }
             if (frozenTodosToPersist != null) { SessionTodoSupport.persistTodosSnapshot(manager, session, finishedTurnId, frozenTodosToPersist, "interrupt_freeze"); }
             cancelPendingApprovals(slot, "turn_ended");
             cancelPendingQuestions(slot, "");
-            flushPendingTurnCompleted(slot, pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
-            if (turnFailure != null && !control.isCancelled() && errorEmitted.compareAndSet(false, true)) {
+            if (wasCancelled && pendingTurnCompletedData.get() == null && !errorEmitted.get()) {
+                String partialOut = stepTextBuffer.toString();
+                String partialThink = stepThinkingBuffer.length() > 0 ? stepThinkingBuffer.toString() : thinkingBuffer.toString();
+                pendingTurnCompletedData.set(TurnUsageTelemetrySupport.buildCancelledTurnCompletedData(finishedTurnId, partialOut, startMs, finalCtxTokens, finalCtxLimit, opts));
+                if (pendingAssistantRecord.get() == null && (!isBlank(partialOut) || !isBlank(partialThink))) {
+                    long reqS = stepStartMs.get();
+                    long fd = firstDeltaMs.get();
+                    pendingAssistantRecord.set(new Object[]{finishedTurnId == null ? "" : finishedTurnId, partialThink, partialOut, Long.valueOf(reqS), Long.valueOf(fd > 0L ? Math.max(0L, fd - reqS) : -1L), Long.valueOf(Math.max(0L, System.currentTimeMillis() - reqS)), Boolean.TRUE, Boolean.valueOf(hadToolCallInTurn.get())});
+                }
+            }
+            flushPendingTurnCompleted(slot, manager, session, pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
+            if (turnFailure != null && !wasCancelled && errorEmitted.compareAndSet(false, true)) {
                 Map<String, Object> err = new LinkedHashMap<String, Object>();
                 err.put("message", safeMessage(turnFailure));
                 emitSlotEvent(slot, "error", err);
@@ -4455,87 +4453,48 @@ public class TuiBridgeService implements Closeable {
         }
     }
 
-    private void flushPendingTurnCompleted(TuiSessionSlot slot,
-                                           java.util.concurrent.atomic.AtomicReference<Map<String, Object>> pendingTurnCompletedData,
-                                           java.util.concurrent.atomic.AtomicReference<Object[]> pendingAssistantRecord,
-                                           HeadlessCodingSessionRuntime.PromptResult promptResult,
-                                           int turnNum,
-                                           CodeCommandOptions opts) {
+    private void flushPendingTurnCompleted(TuiSessionSlot slot, CodingSessionManager manager, ManagedCodingSession session, java.util.concurrent.atomic.AtomicReference<Map<String, Object>> pendingTurnCompletedData, java.util.concurrent.atomic.AtomicReference<Object[]> pendingAssistantRecord, HeadlessCodingSessionRuntime.PromptResult promptResult, int turnNum, CodeCommandOptions opts) {
         Map<String, Object> data = pendingTurnCompletedData.getAndSet(null);
         Object[] rec = pendingAssistantRecord.getAndSet(null);
-        if (rec != null) {
-            long exactOut = (promptResult != null && promptResult.getOutputTokens() != null && promptResult.getOutputTokens().longValue() > 0L)
-                    ? promptResult.getOutputTokens().longValue()
-                    : 0L;
-            List<Map<String, Object>> completedEntries = slot.trajectoryLedger.recordAssistantCompletedEntries(
-                    turnNum,
-                    slot.trajectoryLedger.nextRequestNumber(),
-                    (String) rec[0],
-                    opts == null ? null : opts.getModel(),
-                    (String) rec[1],
-                    (String) rec[2],
-                    ((Long) rec[3]).longValue(),
-                    ((Long) rec[4]).longValue(),
-                    ((Long) rec[5]).longValue(),
-                    exactOut,
-                    ((Boolean) rec[6]).booleanValue(),
-                    ((Boolean) rec[7]).booleanValue()
-            );
-            for (Map<String, Object> completedEntry : completedEntries) {
-                emitSlotEvent(slot, "trajectory.entry", completedEntry);
-            }
-        }
-        if (data != null) {
-            String finalOut = data.get("output") == null ? null : String.valueOf(data.get("output"));
+        String provider = TurnUsageTelemetrySupport.resolveProvider(data, opts);
+        String modelId = TurnUsageTelemetrySupport.resolveModel(data, opts);
+        long turnDurationMs = data != null && data.get("durationMs") instanceof Number ? ((Number) data.get("durationMs")).longValue() : 0L;
+        Map<String, Object> usage = null;
+        if (data != null || rec != null) {
+            boolean cancelledTurn = data != null && Boolean.TRUE.equals(data.get("cancelled"));
+            String finalOut = data != null && data.get("output") != null ? String.valueOf(data.get("output")) : (rec != null && rec[2] instanceof String ? (String) rec[2] : null);
             String stepThinking = rec != null && rec[1] instanceof String ? (String) rec[1] : null;
-            int ctxTokens = data.get("contextTokens") instanceof Number ? ((Number) data.get("contextTokens")).intValue() : 0;
-            Map<String, Object> usage = buildPerTurnUsageMap(promptResult, ctxTokens, stepThinking, finalOut);
-            String modelId = opts == null ? null : trimToNull(opts.getModel());
-            long inTok = usage.get("inputTokens") instanceof Number ? ((Number) usage.get("inputTokens")).longValue() : 0L;
-            long outTok = usage.get("outputTokens") instanceof Number ? ((Number) usage.get("outputTokens")).longValue() : 0L;
-            long cacheTok = usage.get("cacheReadTokens") instanceof Number ? ((Number) usage.get("cacheReadTokens")).longValue() : 0L;
+            int ctxTokens = !cancelledTurn && data != null && data.get("contextTokens") instanceof Number ? ((Number) data.get("contextTokens")).intValue() : 0;
+            usage = TurnUsageTelemetrySupport.buildPerTurnUsageMap(promptResult, ctxTokens, stepThinking, finalOut);
+            long inTok = TurnUsageTelemetrySupport.asLong(usage.get("inputTokens"));
+            long outTok = TurnUsageTelemetrySupport.asLong(usage.get("outputTokens"));
+            long cacheTok = TurnUsageTelemetrySupport.asLong(usage.get("cacheReadTokens"));
             double estimatedCost = modelsDevRegistry.estimateCostUsd(modelId, inTok, outTok, cacheTok);
             usage.put("estimatedCostUsd", Double.valueOf(estimatedCost));
-            data.put("usage", usage);
-            dailyUsageStatsStore.recordTurn(modelId, inTok, outTok, cacheTok, estimatedCost);
+            if (data != null) {
+                data.put("usage", usage);
+                if (!cancelledTurn || inTok > 0L || outTok > 0L) {
+                    dailyUsageStatsStore.recordTurn(modelId, inTok, outTok, cacheTok, estimatedCost);
+                }
+            }
+        }
+        TurnUsageTelemetrySupport.recordPromptResultUsageIfPresent(slot.trajectoryLedger, promptResult, usage);
+        if (rec != null) {
+            long exactOut = (promptResult != null && promptResult.getOutputTokens() != null && promptResult.getOutputTokens().longValue() > 0L) ? promptResult.getOutputTokens().longValue() : 0L;
+            List<Map<String, Object>> completedEntries = slot.trajectoryLedger.recordAssistantCompletedEntries(turnNum, slot.trajectoryLedger.nextRequestNumber(), (String) rec[0], provider, opts == null ? null : opts.getModel(), (String) rec[1], (String) rec[2], ((Long) rec[3]).longValue(), ((Long) rec[4]).longValue(), ((Long) rec[5]).longValue(), turnDurationMs, exactOut, usage, ((Boolean) rec[6]).booleanValue(), ((Boolean) rec[7]).booleanValue());
+            for (Map<String, Object> completedEntry : completedEntries) { emitSlotEvent(slot, "trajectory.entry", completedEntry); }
+        } else if (data != null && usage != null) {
+            Map<String, Object> updated = slot.trajectoryLedger.attachTurnUsage(data.get("turnId") == null ? null : String.valueOf(data.get("turnId")), provider, modelId, turnDurationMs, usage);
+            if (updated != null) { emitSlotEvent(slot, "trajectory.entry", updated); }
+        }
+        if (data != null) {
+            TurnUsageTelemetrySupport.persistTurnUsageEvent(manager, session, data.get("turnId") == null ? null : String.valueOf(data.get("turnId")), provider, modelId, turnDurationMs, usage);
             emitSlotEvent(slot, "turn.completed", data);
         }
     }
 
-    static Map<String, Object> buildPerTurnUsageMap(HeadlessCodingSessionRuntime.PromptResult promptResult,
-                                                    int fallbackContextTokens,
-                                                    String stepThinking,
-                                                    String finalOutput) {
-        long inputTokens = promptResult != null && promptResult.getInputTokens() != null
-                ? Math.max(0L, promptResult.getInputTokens().longValue()) : 0L;
-        long outputTokens = promptResult != null && promptResult.getOutputTokens() != null
-                ? Math.max(0L, promptResult.getOutputTokens().longValue()) : 0L;
-        long totalTokens = promptResult != null && promptResult.getTotalTokens() != null
-                ? Math.max(0L, promptResult.getTotalTokens().longValue()) : 0L;
-        long cacheReadTokens = promptResult != null && promptResult.getCacheReadInputTokens() != null
-                ? Math.max(0L, promptResult.getCacheReadInputTokens().longValue()) : 0L;
-        long reasoningTokens = promptResult != null && promptResult.getReasoningTokens() != null
-                ? Math.max(0L, promptResult.getReasoningTokens().longValue()) : 0L;
-
-        if (totalTokens <= 0L && inputTokens <= 0L && outputTokens <= 0L) {
-            inputTokens = Math.max(0L, fallbackContextTokens);
-            outputTokens = estimateTextTokens(finalOutput) + estimateTextTokens(stepThinking);
-            totalTokens = inputTokens + outputTokens;
-        } else if (totalTokens <= 0L) {
-            totalTokens = inputTokens + outputTokens;
-        }
-        long uncachedInputTokens = Math.max(0L, inputTokens - cacheReadTokens);
-
-        Map<String, Object> usage = new LinkedHashMap<String, Object>();
-        usage.put("totalTokens", Long.valueOf(totalTokens));
-        usage.put("inputTokens", Long.valueOf(inputTokens));
-        usage.put("uncachedInputTokens", Long.valueOf(uncachedInputTokens));
-        usage.put("cacheReadTokens", Long.valueOf(cacheReadTokens));
-        usage.put("outputTokens", Long.valueOf(outputTokens));
-        if (reasoningTokens > 0L) {
-            usage.put("reasoningTokens", Long.valueOf(reasoningTokens));
-        }
-        return usage;
+    static Map<String, Object> buildPerTurnUsageMap(HeadlessCodingSessionRuntime.PromptResult promptResult, int fallbackContextTokens, String stepThinking, String finalOutput) {
+        return TurnUsageTelemetrySupport.buildPerTurnUsageMap(promptResult, fallbackContextTokens, stepThinking, finalOutput);
     }
 
     private void emitToolFinishedEvent(TuiSessionSlot slot,
@@ -4741,12 +4700,19 @@ public class TuiBridgeService implements Closeable {
         TuiSessionSlot slot;
         HeadlessCodingSessionRuntime.PromptControl control;
         AcpChatSessionBridge acpBridge;
+        boolean clearedOrphanBusy = false;
         synchronized (stateLock) {
             slot = this.activeSlot;
             control = slot.activePromptControl;
             acpBridge = slot.acpChatBridge;
+            if (control == null && (acpBridge == null || !acpBridge.isAlive()) && slot.busy) {
+                slot.busy = false;
+                slot.activeTurnId = null;
+                slot.clearLiveTurn();
+                clearedOrphanBusy = true;
+            }
         }
-        boolean cancelled = false;
+        boolean cancelled = clearedOrphanBusy;
         if (control != null) {
             control.cancel();
             cancelled = true;
@@ -4757,6 +4723,10 @@ public class TuiBridgeService implements Closeable {
         }
         cancelPendingApprovals(slot, "aborted");
         cancelPendingQuestions(slot, "");
+        if (clearedOrphanBusy) {
+            emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+            emitSessionsUpdated();
+        }
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("aborted", Boolean.valueOf(cancelled));
         return result;

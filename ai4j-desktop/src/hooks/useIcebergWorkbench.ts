@@ -17,6 +17,31 @@ export interface UseIcebergWorkbenchOptions {
 }
 
 const EMPTY_INBOX: IcebergGlobalInboxResponse = { workspacesScanned: 0, totalCount: 0, counts: emptyInboxCounts(), items: [], syncConflicts: [] }
+const ACTIVE_EXEC_STATUSES = new Set(["RUNNING", "LEASED", "CLAIMED"])
+const ACTIVE_AGENT_STATUSES = new Set(["running", "in_progress", "leased", "working"])
+
+export function buildIcebergInboxSyncKey(harnessOverview: HarnessOverview | null | undefined): string {
+  const runningExecCount = (harnessOverview?.executions ?? []).filter((ex) =>
+    ACTIVE_EXEC_STATUSES.has((ex.status || "").toUpperCase()),
+  ).length
+  const agents = harnessOverview?.agents
+  const reportedAgentsRunning = agents
+    ? (agents.workerRunning || 0) + (agents.subagentRunning || 0) + (agents.teamRunning || 0)
+    : 0
+  const activeActivityCount = (agents?.activities ?? []).filter((act) =>
+    ACTIVE_AGENT_STATUSES.has((act.status || "").toLowerCase()),
+  ).length
+  return [
+    harnessOverview?.stats?.stateVersion ?? 0,
+    harnessOverview?.tasks?.length ?? 0,
+    harnessOverview?.escalations?.length ?? 0,
+    harnessOverview?.decisions?.length ?? 0,
+    harnessOverview?.consents?.length ?? 0,
+    harnessOverview?.executions?.length ?? 0,
+    runningExecCount,
+    Math.max(reportedAgentsRunning, activeActivityCount),
+  ].join(":")
+}
 const getAuthCenterProfiles = () => { try { return loadCenterProfiles().profiles.filter((p) => Boolean(p.accessToken?.trim())) } catch { return [] } }
 const makeCenterClient = (p: ReturnType<typeof getAuthCenterProfiles>[number]) =>
   new HarnessCenterClient({ baseUrl: p.baseUrl, basePath: p.basePath, accessToken: p.accessToken, tenantId: p.tenantId })
@@ -73,7 +98,7 @@ export function useIcebergWorkbench({
     } finally { if (!ctrl.signal.aborted) setGlobalInboxLoading(false) }
   }, [client])
 
-  const syncKey = [harnessOverview?.stats?.stateVersion ?? 0, harnessOverview?.tasks?.length ?? 0, harnessOverview?.escalations?.length ?? 0, harnessOverview?.decisions?.length ?? 0, harnessOverview?.consents?.length ?? 0].join(":")
+  const syncKey = buildIcebergInboxSyncKey(harnessOverview)
   useEffect(() => {
     void refreshGlobalInbox()
     return () => { inboxAbortRef.current?.abort() }

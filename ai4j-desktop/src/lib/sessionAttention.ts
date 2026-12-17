@@ -141,3 +141,30 @@ export function summarizeWorkspaceAttention(levels: SessionAttentionLevel[], wor
   }
   return { awaitingCount, runningCount, unreadCompletedCount, highestLevel }
 }
+
+export function reconcileSessionRowRuntime(
+  sessions: SessionListItem[],
+  sessionId: string | null | undefined,
+  busy: boolean,
+  pendingApprovalCount = 0,
+  pendingQuestionCount = 0,
+): SessionListItem[] {
+  const cleanSid = (sessionId || "").trim()
+  if (!cleanSid || sessions.length === 0) return sessions
+  const nextStatus: RawSessionRuntimeState =
+    pendingApprovalCount > 0
+      ? "awaiting_approval"
+      : pendingQuestionCount > 0
+        ? "awaiting_question"
+        : busy
+          ? "running"
+          : "idle"
+  let changed = false
+  const next = sessions.map((row) => {
+    if (row.sessionId !== cleanSid) return row
+    if (Boolean(row.running) === busy && (row.status || "idle") === nextStatus) return row
+    changed = true
+    return { ...row, running: busy, status: nextStatus }
+  })
+  return changed ? next : sessions
+}

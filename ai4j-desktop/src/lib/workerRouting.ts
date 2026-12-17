@@ -278,9 +278,12 @@ export function computeSessionRoutingMap(input: {
     if (workspacePath && item.workspacePath && !matchesWorkspacePath(item.workspacePath, workspacePath)) continue
     addMarker("pend", (item.primarySessionId || "").trim() || (item.taskId ? taskSessionById.get(item.taskId) : undefined), `${item.category}:${item.escalationId || item.decisionId || item.submissionId || item.taskId || item.id}`)
   }
+  const hasLiveWorkerState = Boolean(harnessOverview || agents)
   for (const sm of workspaceSummaries) {
     if (workspacePath && sm.workspacePath && !matchesWorkspacePath(sm.workspacePath, workspacePath)) continue
-    for (const sid of sm.runningSessionIds ?? []) if (sid.trim() && !map[sid.trim()]?.hasRunningWorker) addMarker("run", sid, `sm:run:${sid}`)
+    if (!hasLiveWorkerState) {
+      for (const sid of sm.runningSessionIds ?? []) if (sid.trim() && !map[sid.trim()]?.hasRunningWorker) addMarker("run", sid, `sm:run:${sid}`)
+    }
     for (const sid of sm.pendingSessionIds ?? []) if (sid.trim() && !map[sid.trim()]?.hasPendingDecision) addMarker("pend", sid, `sm:pend:${sid}`)
   }
   return map

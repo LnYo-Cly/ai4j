@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.platform.openai.usage;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -20,16 +21,21 @@ import java.io.Serializable;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class Usage implements Serializable {
     @JsonProperty("prompt_tokens")
+    @JsonAlias({"input_tokens", "inputTokens", "promptTokens"})
     private long promptTokens = 0L;
     @JsonProperty("completion_tokens")
+    @JsonAlias({"output_tokens", "outputTokens", "completionTokens"})
     private long completionTokens = 0L;
     @JsonProperty("total_tokens")
+    @JsonAlias({"totalTokens"})
     private long totalTokens = 0L;
 
     @JsonProperty("prompt_tokens_details")
+    @JsonAlias({"input_tokens_details", "inputTokensDetails", "promptTokensDetails"})
     private UsageDetails promptTokensDetails;
 
     @JsonProperty("completion_tokens_details")
+    @JsonAlias({"output_tokens_details", "outputTokensDetails", "completionTokensDetails"})
     private UsageDetails completionTokensDetails;
 
     /**
