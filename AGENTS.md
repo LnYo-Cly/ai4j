@@ -51,6 +51,7 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 7. Preserve module boundaries. Core behavior belongs in SDK/runtime modules; starters wire configuration; demos and docs must not become the source of truth for production logic.
 8. A feature is not considered closed until verification is recorded in the HA task and `ha task complete <id>` succeeds.
 9. Source, test, and script filenames MUST use clear domain-descriptive names and MUST NEVER contain temporary plan/wave/work-package/milestone/priority/test-ID tags (`W01–W99`, `Wave1–Wave9`, `w3-`, `M1–M4`, `P0–P3`, `T29`, `T30`, `Phase1–Phase9`, `Sprint1–Sprint9`). This rule is enforced automatically by `node scripts/check-code-health.mjs`.
+10. NEVER push directly to `main` (and do not commit or fast-forward task changes directly onto local `main`). All changes MUST live on a dedicated branch or HA task worktree and merge into `main` through a GitHub Pull Request (`ha task push <id>` or `gh pr create`, followed by PR merge into `main`).
 
 ## Repository Structure
 
@@ -144,6 +145,7 @@ When adding or changing interactive UI flows in `ai4j-desktop/` (Desktop Web-hos
 
 ## Branch And Worktree Naming
 
+- `main` is strictly PR-only: never push directly to `main` and never commit/merge unfinished task work onto local `main`. Always work on a dedicated branch or HA-managed task worktree and merge into `main` via a GitHub Pull Request.
 - Existing branch convention in this repo is:
   - `feature/<name>`
   - `fix/<name>`
@@ -197,7 +199,7 @@ When adding or changing interactive UI flows in `ai4j-desktop/` (Desktop Web-hos
 4. Implement in the narrowest correct module boundary.
 5. Run targeted regression based on `docs/05-TEST-QA/Cadence-Ledger.md` and record command evidence in the HA task.
 6. Update the tracked Regression SSoT/Cadence Ledger if a fixed gate or evidence scope changes.
-7. Submit the Execution (`ha task submit <id>`), obtain typed independent review and owner consent (`ha task adjudicate --forward` → `ha task review-execution --from-file` → `ha task review-consent`), fill `closeout.md` and submit it via `ha doc sync --submit`, then run `ha task complete <id>` — declared gates need their witnesses first (`ha task attest`, `ha task code-doc reconcile`, or recorded CI observations).
+7. Submit the Execution (`ha task submit <id>`), obtain typed independent review and owner consent when required by risk tier, fill `closeout.md` and submit it via `ha doc sync --submit`, publish and merge the branch into `main` via a GitHub Pull Request (`ha task push <id>` / PR merge — never push directly to `main`), then run `ha task complete <id>` — declared gates need their witnesses first (`ha task attest`, `ha task code-doc reconcile`, or recorded CI observations).
 8. Commit outer code/docs separately from the private `harness/` ledger; keep `.harness/` untracked and rebuildable.
 
 ## Review Focus
