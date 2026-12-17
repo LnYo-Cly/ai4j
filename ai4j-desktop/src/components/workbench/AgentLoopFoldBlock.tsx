@@ -34,7 +34,10 @@ export interface AgentLoopFoldBlockProps {
 
 const WORKER_STATUS: Record<string, AgentLoopStepStatus> = { running: "running", error: "error", failed: "error", awaiting_approval: "awaiting_approval", pending: "pending" }
 const headline = (raw: string, max = 52) => {
-  const first = raw.split(/\r?\n/).map((l) => l.replace(/^[#>*\-\s`_]+/, "").replace(/[*_`]+/g, "").trim()).find(Boolean)
+  const first = raw
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[#>*\-\s`_]+/, "").replace(/[*`]+/g, "").replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, "").trim())
+    .find(Boolean)
   return !first ? "" : first.length <= max ? first : `${first.slice(0, max - 1)}…`
 }
 const fmtElapsed = (sec: number, t: TFunction) => {
@@ -188,15 +191,66 @@ function ExplorationCluster({ tools, renderTool }: { tools: ChatToolCall[]; rend
   )
 }
 
+export function ThinkingStepItem({
+  text,
+  streaming = false,
+  durationMs,
+  defaultOpen = false,
+}: {
+  text: string
+  streaming?: boolean
+  durationMs?: number
+  defaultOpen?: boolean
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(defaultOpen)
+  const trimmed = text.trim()
+  const preview = useMemo(() => headline(trimmed, 72), [trimmed])
+
+  return (
+    <div className="my-0.5">
+      <button
+        type="button"
+        data-testid="thinking-step-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-[3px] text-left text-xs text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
+      >
+        <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-90")} />
+        <Brain className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+        <span className="shrink-0 font-medium">{t("thoughtChain.thinkingContent")}</span>
+        {!open && preview ? (
+          <span className="min-w-0 flex-1 truncate text-[var(--ai4j-text-dim)]">{preview}</span>
+        ) : (
+          <span className="min-w-0 flex-1" />
+        )}
+        {(durationMs ?? 0) > 0 && (
+          <span className="shrink-0 font-mono text-xs tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(durationMs!)}</span>
+        )}
+      </button>
+      {open && (
+        <div
+          data-testid="thinking-step-body"
+          className="ai4j-collapse-in mt-1 ml-3 border-l border-[var(--ai4j-border-subtle)] pl-3 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"
+        >
+          <MarkdownRenderer
+            content={trimmed}
+            streaming={streaming}
+            className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_strong]:font-semibold [&_strong]:text-[var(--ai4j-text-primary)]"
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 const AgentLoopMetaLabel = React.memo(function AgentLoopMetaLabel({
   searchCount,
-  nonSearch,
   isLive,
   elapsedSec,
   totalDurationMs,
 }: {
   searchCount: number
-  nonSearch: number
   isLive: boolean
   elapsedSec?: number
   totalDurationMs: number
@@ -205,7 +259,6 @@ const AgentLoopMetaLabel = React.memo(function AgentLoopMetaLabel({
   const liveElapsedSec = useLiveElapsedSec(isLive, elapsedSec)
   const metaParts = [
     searchCount > 0 && t("thoughtChain.searchCountMeta", { count: searchCount }),
-    nonSearch > 0 && t("thoughtChain.stepCountMeta", { count: nonSearch }),
     isLive && liveElapsedSec > 0 ? fmtElapsed(liveElapsedSec, t) : !isLive && totalDurationMs > 0 ? formatDuration(totalDurationMs) : null,
   ].filter(Boolean) as string[]
   if (metaParts.length === 0) return null
@@ -254,7 +307,6 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
   }, [steps, renderPluginTool])
 
   if (steps.length === 0 && !isLive && !liveTitle) return null
-  const nonSearch = Math.max(0, summary.toolCount - summary.searchCount)
   const canExpand = steps.length > 0
 
   return (
@@ -262,7 +314,7 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
       <button type="button" data-testid="agent-loop-fold-toggle" disabled={!canExpand} aria-expanded={canExpand ? open : undefined} aria-label={t("thoughtChain.toggleGroup")} onClick={() => canExpand && toggleOpen()} className={cn("ai4j-interactive group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-[13px]", canExpand && "cursor-pointer", summary.hasError && !isLive ? "text-rose-700 hover:bg-rose-500/10 dark:text-rose-300" : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]")}>
         {isLive ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : summary.hasError ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}
         <span data-testid="agent-loop-fold-title" className="min-w-0 truncate font-medium">{isLive ? <Shimmer>{summary.title}</Shimmer> : summary.title}</span>
-        <AgentLoopMetaLabel searchCount={summary.searchCount} nonSearch={nonSearch} isLive={isLive} elapsedSec={elapsedSec} totalDurationMs={summary.totalDurationMs} />
+        <AgentLoopMetaLabel searchCount={summary.searchCount} isLive={isLive} elapsedSec={elapsedSec} totalDurationMs={summary.totalDurationMs} />
         {canExpand && <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-180")} />}
       </button>
       {open && canExpand && (
@@ -270,7 +322,7 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
           {grouped.map((entry) => {
             if (entry.kind === "exploration") return <ExplorationCluster key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} />} />
             const { step, isLast } = entry
-            if (step.kind === "thinking") return <div key={step.id} className="my-1 space-y-1"><div className="flex items-center gap-1.5 text-xs font-medium text-[var(--ai4j-text-dim)]"><Brain className="h-3 w-3 shrink-0" /><span>{t("thoughtChain.thinkingContent")}</span></div><div className="pl-4 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text.trim()} streaming={Boolean(step.streaming || (isLive && isLast))} className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_strong]:font-semibold [&_strong]:text-[var(--ai4j-text-primary)]" /></div></div>
+            if (step.kind === "thinking") return <ThinkingStepItem key={step.id} text={step.text} streaming={Boolean(step.streaming || (isLive && isLast))} durationMs={step.durationMs} />
             if (step.kind === "context") return <ContextInjectionBlock key={step.id} block={step.context} />
             if (step.kind === "note") return <div key={step.id} className="my-1 pl-1 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text} className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1" /></div>
             if (step.kind === "steer") return <div key={step.id} data-steer-anchor={step.id} className="my-1 flex items-start gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[13px] text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{step.text}</span>{step.timestamp && <span className="shrink-0 font-mono text-xs text-[var(--ai4j-text-dim)]">{step.timestamp}</span>}</div>
