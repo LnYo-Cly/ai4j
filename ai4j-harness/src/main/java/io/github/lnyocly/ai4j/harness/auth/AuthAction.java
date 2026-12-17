@@ -26,9 +26,9 @@ public enum AuthAction {
     RESOLVE_DECISION(true, false, false, false, false),
     RAISE_ESCALATION(false, false, false, false, true),
     RESOLVE_ESCALATION(true, false, false, false, false),
-    REVIEW_SUBMISSION(false, true, false, false, false),
-    GRANT_REVIEW_CONSENT(true, true, false, false, false),
-    COMPLETE_TASK(true, true, false, false, false),
+    REVIEW_SUBMISSION(false, true, false, false, true),
+    GRANT_REVIEW_CONSENT(true, false, false, false, false),
+    COMPLETE_TASK(true, false, false, false, false),
 
     // Fleet node lifecycle & onboarding operations
     ISSUE_NODE_INVITE(false, false, true, false, false),
@@ -47,9 +47,9 @@ public enum AuthAction {
     RESTORE_ARCHIVE(true, false, false, false, false),
     READ_ARCHIVES(true, false, false, false, false),
 
-    // Same-center PeerInbox collaboration
+    // Same-center PeerInbox collaboration (workers may only report/escalate; no direct Worker chat)
     READ_PEER_INBOX(false, false, false, false, true),
-    SEND_PEER_MESSAGE(false, false, false, false, true),
+    SEND_PEER_MESSAGE(false, false, false, false, false),
     ACK_PEER_MESSAGE(false, false, false, false, true),
 
     // Cross-tenant allowlisted A2A bridge (TENANT_ADMIN / WORK_OWNER only)

@@ -204,6 +204,7 @@ public final class JdbcPeerInboxStore implements PeerInboxStore {
         }
         final String sender = HarnessSupport.requireText(request.getSenderActorId(), "senderActorId");
         final String recipient = HarnessSupport.requireText(request.getRecipientActorId(), "recipientActorId");
+        PeerMessageRoutingGuard.assertSendAllowed(sender, recipient);
         final String body = HarnessSupport.trimToNull(request.getBody());
         final Map<String, Object> payload = copyMap(request.getPayload());
         if (body == null && payload.isEmpty()) {
@@ -345,6 +346,8 @@ public final class JdbcPeerInboxStore implements PeerInboxStore {
             throw new HarnessValidationException("peer reply request is required");
         }
         final String sender = HarnessSupport.requireText(replyRequest.getSenderActorId(), "senderActorId");
+        PeerMessageRoutingGuard.assertSendAllowed(sender,
+                HarnessSupport.trimToNull(replyRequest.getRecipientActorId()));
         final String body = HarnessSupport.trimToNull(replyRequest.getBody());
         final Map<String, Object> payload = copyMap(replyRequest.getPayload());
         if (body == null && payload.isEmpty()) {

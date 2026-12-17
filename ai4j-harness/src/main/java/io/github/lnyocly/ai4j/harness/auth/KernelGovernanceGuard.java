@@ -14,19 +14,21 @@ import java.util.Locale;
  * <ol>
  *   <li>Strict tenant fence: cross-tenant access or thread-bound {@link TenantContext}
  *       mismatch is unconditionally denied ({@code AUTH_CROSS_TENANT_DENIED}).</li>
- *   <li>No self-review / no self-approval: the submitter of a task/submission cannot
- *       review, grant review consent, or self-approve completion
- *       ({@code AUTH_SELF_REVIEW_DENIED}).</li>
- *   <li>{@link TenantRole#WORKER_NODE} minimal privilege: worker node identities cannot
- *       unregister/manage other nodes, approve high-risk decisions/escalations/consents,
- *       or administer tenant roles even if additional roles were attached
- *       ({@code AUTH_WORKER_PRIVILEGE_DENIED}).</li>
+ *   <li>No self-review: the submitter of a submission cannot review it
+ *       ({@code AUTH_SELF_REVIEW_DENIED}). Owner consent and task completion are
+ *       governed at the ledger layer ({@code VersionedGovernanceSupport}) where the
+ *       human owner identity is distinguished from the execution Agent/Worker identity.</li>
+ *   <li>{@link TenantRole#WORKER_NODE} minimal privilege: worker node identities may submit
+ *       independent read-only review reports but cannot unregister/manage other nodes, approve
+ *       high-risk decisions/escalations/consents, complete tasks, or send PeerInbox messages,
+ *       even if additional roles were attached ({@code AUTH_WORKER_PRIVILEGE_DENIED}).</li>
  * </ol>
  */
 public final class KernelGovernanceGuard {
 
     private static final String[] ACTOR_PREFIXES = new String[]{
-            "human:", "owner:", "agent:", "worker:", "user:", "system:", "unknown:", "fleet-node:", "fleet-worker:"
+            "human:", "owner:", "agent:", "worker:", "user:", "system:", "unknown:",
+            "fleet-node:", "fleet-worker:", "edge-worker:", "node:"
     };
 
     private KernelGovernanceGuard() {
@@ -86,7 +88,8 @@ public final class KernelGovernanceGuard {
                             + "' does not match target tenant '" + targetTenantId + "'");
         }
 
-        // Iron Law 2: Submitter cannot self-review or self-approve
+        // Iron Law 2: Submitter cannot self-review (owner consent/completion separation is
+        // enforced by VersionedGovernanceSupport.assertIndependentConsenter/Completer).
         if (action.isSelfReviewSensitive()) {
             String submitter = request.getSubmitterPrincipalId();
             if (submitter != null && isSameActor(principal.getPrincipalId(), submitter)) {

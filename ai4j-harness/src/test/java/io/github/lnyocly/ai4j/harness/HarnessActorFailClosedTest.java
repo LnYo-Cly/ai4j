@@ -291,6 +291,24 @@ public class HarnessActorFailClosedTest {
             SubmissionRecord sub = gw.submitTask(task.getTaskId(), exec.getExecutionId(),
                     HarnessSubmissionSpec.builder().completionClaim("self work").build(), submitter);
 
+            // Before an independent review is APPROVED, the submitter/owner cannot self-consent or self-complete.
+            try {
+                gw.reviewConsent(ContentPinnedConsentSpec.builder()
+                        .submissionId(sub.getSubmissionId())
+                        .submissionDigest(sub.getSubmissionDigest())
+                        .approved(true)
+                        .build(), HarnessActor.owner("alice"));
+                Assert.fail("owner self-consent before independent review must be rejected");
+            } catch (HarnessValidationException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
+            }
+            try {
+                gw.completeTask(task.getTaskId(), sub.getSubmissionId(), HarnessActor.owner("alice"));
+                Assert.fail("owner self-complete before independent review must be rejected");
+            } catch (HarnessValidationException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
+            }
+
             // Attempt self-review disguised under worker, unknown, spoofed prefix, and owner kinds
             List<HarnessActor> disguisedSelfActors = Arrays.asList(
                     HarnessActor.worker("alice"),
@@ -322,35 +340,31 @@ public class HarnessActorFailClosedTest {
                     .findingsSummary("independent pass")
                     .build(), HarnessActor.human("bob"));
 
-            // Submitter cannot self-consent or self-complete even as owner:alice
-            try {
-                gw.reviewConsent(ContentPinnedConsentSpec.builder()
-                        .submissionId(sub.getSubmissionId())
-                        .submissionDigest(sub.getSubmissionDigest())
-                        .approved(true)
-                        .build(), HarnessActor.owner("alice"));
-                Assert.fail("submitter must not self-consent");
-            } catch (HarnessValidationException expected) {
-                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
+            // Execution Agent/Worker identities can never sign ContentPinnedConsent.
+            for (HarnessActor nonHuman : Arrays.asList(
+                    HarnessActor.agent("alice"), HarnessActor.worker("alice"))) {
+                try {
+                    gw.reviewConsent(ContentPinnedConsentSpec.builder()
+                            .submissionId(sub.getSubmissionId())
+                            .submissionDigest(sub.getSubmissionDigest())
+                            .approved(true)
+                            .build(), nonHuman);
+                    Assert.fail("agent/worker must never sign consent: " + nonHuman);
+                } catch (HarnessValidationException expected) {
+                    Assert.assertEquals(GovernanceReviewService.ERROR_CONSENT_AGENT_FORBIDDEN,
+                            expected.getErrorCode());
+                }
             }
 
-            // Independent owner grants consent, but submitter STILL cannot self-complete
-            HarnessActor independentOwner = HarnessActor.owner("carol");
-            gw.reviewConsent(ContentPinnedConsentSpec.builder()
+            // After independent review APPROVED, the human task owner (even when submitter)
+            // may sign ContentPinnedConsent and complete the task themselves.
+            ContentPinnedConsentRecord consent = gw.reviewConsent(ContentPinnedConsentSpec.builder()
                     .submissionId(sub.getSubmissionId())
                     .submissionDigest(sub.getSubmissionDigest())
                     .approved(true)
-                    .build(), independentOwner);
-
-            try {
-                gw.completeTask(task.getTaskId(), sub.getSubmissionId(), HarnessActor.owner("alice"));
-                Assert.fail("submitter must not self-complete");
-            } catch (HarnessValidationException expected) {
-                Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, expected.getErrorCode());
-            }
-
-            // Independent approver completes cleanly
-            TaskRecord done = gw.completeTask(task.getTaskId(), sub.getSubmissionId(), independentOwner);
+                    .build(), HarnessActor.owner("alice"));
+            Assert.assertTrue(consent.isApproved());
+            TaskRecord done = gw.completeTask(task.getTaskId(), sub.getSubmissionId(), HarnessActor.owner("alice"));
             Assert.assertEquals(TaskStatus.DONE, done.getStatus());
         } finally {
             gw.close();

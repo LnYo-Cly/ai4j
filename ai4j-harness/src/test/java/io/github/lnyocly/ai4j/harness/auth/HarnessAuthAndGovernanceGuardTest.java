@@ -118,9 +118,8 @@ public class HarnessAuthAndGovernanceGuardTest {
             }
         });
 
-        // 2. Submitter self-review / self-consent / self-complete MUST be denied even for TENANT_ADMIN.
-        for (AuthAction selfAction : new AuthAction[]{
-                AuthAction.REVIEW_SUBMISSION, AuthAction.GRANT_REVIEW_CONSENT, AuthAction.COMPLETE_TASK}) {
+        // 2. Submitter self-review MUST be denied even for TENANT_ADMIN.
+        for (AuthAction selfAction : new AuthAction[]{AuthAction.REVIEW_SUBMISSION}) {
             AuthorizationDecision selfExact = guarded.evaluate(AuthorizationRequest.builder()
                     .principal(adminA)
                     .targetTenantId("tenant-a")
@@ -140,6 +139,21 @@ public class HarnessAuthAndGovernanceGuardTest {
                     .build());
             Assert.assertFalse(selfPrefixed.isAllowed());
             Assert.assertEquals(HarnessAuthorizationException.ERROR_SELF_REVIEW_DENIED, selfPrefixed.getErrorCode());
+        }
+
+        // 2b. Owner consent and completion are governed at the ledger layer (owner identity vs execution
+        //     agent identity, gated on an independent APPROVED review), so the kernel review invariant
+        //     must not falsely block the owner principal.
+        for (AuthAction ownerSelfAction : new AuthAction[]{
+                AuthAction.GRANT_REVIEW_CONSENT, AuthAction.COMPLETE_TASK}) {
+            AuthorizationDecision ownerSelfAllowed = guarded.evaluate(AuthorizationRequest.builder()
+                    .principal(adminA)
+                    .targetTenantId("tenant-a")
+                    .action(ownerSelfAction)
+                    .submitterPrincipalId("alice")
+                    .build());
+            Assert.assertTrue("Owner " + ownerSelfAction + " must not be blocked by kernel self-review guard",
+                    ownerSelfAllowed.isAllowed());
         }
 
         // Reviewing another submitter's work is permitted.
@@ -170,8 +184,8 @@ public class HarnessAuthAndGovernanceGuardTest {
                 AuthAction.RESOLVE_DECISION,
                 AuthAction.RESOLVE_ESCALATION,
                 AuthAction.GRANT_REVIEW_CONSENT,
-                AuthAction.REVIEW_SUBMISSION,
                 AuthAction.COMPLETE_TASK,
+                AuthAction.SEND_PEER_MESSAGE,
                 AuthAction.MANAGE_TENANT_ROLES,
                 AuthAction.MANAGE_AUTH_CONFIG
         };
@@ -186,6 +200,38 @@ public class HarnessAuthAndGovernanceGuardTest {
             Assert.assertTrue(decision.isEnforcedByKernelGuard());
             Assert.assertEquals(HarnessAuthorizationException.ERROR_WORKER_PRIVILEGE_DENIED, decision.getErrorCode());
         }
+
+        // Edge read-only Reviewer Agent running on a WORKER_NODE may submit an independent review.
+        AuthorizationDecision workerIndependentReview = guarded.evaluate(AuthorizationRequest.builder()
+                .principal(escalatedWorker)
+                .targetTenantId("tenant-a")
+                .action(AuthAction.REVIEW_SUBMISSION)
+                .submitterPrincipalId("fleet-node:impl-edge")
+                .build());
+        Assert.assertTrue("WORKER_NODE must be allowed REVIEW_SUBMISSION for a distinct submitter",
+                workerIndependentReview.isAllowed());
+
+        // Same WORKER_NODE self-review remains blocked by the kernel self-review iron law.
+        AuthorizationDecision workerSelfReview = guarded.evaluate(AuthorizationRequest.builder()
+                .principal(escalatedWorker)
+                .targetTenantId("tenant-a")
+                .action(AuthAction.REVIEW_SUBMISSION)
+                .submitterPrincipalId("node:edge-1")
+                .build());
+        Assert.assertFalse("WORKER_NODE candidate must be denied self-review", workerSelfReview.isAllowed());
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_SELF_REVIEW_DENIED,
+                workerSelfReview.getErrorCode());
+
+        // Worker peer messaging on its own node is denied by the minimal privilege subset.
+        AuthorizationDecision workerPeerSend = guarded.evaluate(AuthorizationRequest.builder()
+                .principal(escalatedWorker)
+                .targetTenantId("tenant-a")
+                .action(AuthAction.SEND_PEER_MESSAGE)
+                .targetNodeId("edge-1")
+                .build());
+        Assert.assertFalse("WORKER_NODE must be denied SEND_PEER_MESSAGE", workerPeerSend.isAllowed());
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_WORKER_PRIVILEGE_DENIED,
+                workerPeerSend.getErrorCode());
 
         // Worker operating on another node's resource is denied even for an allowed action.
         AuthorizationDecision otherNode = guarded.evaluate(AuthorizationRequest.builder()
@@ -273,9 +319,14 @@ public class HarnessAuthAndGovernanceGuardTest {
         Assert.assertFalse(eval(observer, "tenant-a", AuthAction.CREATE_TASK, null).isAllowed());
         Assert.assertFalse(eval(observer, "tenant-a", AuthAction.SUBMIT_TASK, null).isAllowed());
 
-        // WORKER_NODE: minimal execution only
+        // WORKER_NODE: minimal execution + independent read-only reviewer subset only
         Assert.assertTrue(eval(worker, "tenant-a", AuthAction.CLAIM_EXECUTION, null).isAllowed());
         Assert.assertTrue(eval(worker, "tenant-a", AuthAction.REPORT_EXECUTION_OUTCOME, null).isAllowed());
+        Assert.assertTrue(eval(worker, "tenant-a", AuthAction.REVIEW_SUBMISSION, "member-a").isAllowed());
+        Assert.assertFalse(eval(worker, "tenant-a", AuthAction.REVIEW_SUBMISSION, "node:w1").isAllowed());
+        Assert.assertFalse(eval(worker, "tenant-a", AuthAction.SEND_PEER_MESSAGE, null).isAllowed());
+        Assert.assertFalse(eval(worker, "tenant-a", AuthAction.GRANT_REVIEW_CONSENT, null).isAllowed());
+        Assert.assertFalse(eval(worker, "tenant-a", AuthAction.COMPLETE_TASK, null).isAllowed());
         Assert.assertFalse(eval(worker, "tenant-a", AuthAction.UNREGISTER_NODE, null).isAllowed());
         Assert.assertFalse(eval(worker, "tenant-a", AuthAction.RESOLVE_DECISION, null).isAllowed());
 
@@ -308,6 +359,21 @@ public class HarnessAuthAndGovernanceGuardTest {
                 .principal(localOwner)
                 .targetTenantId("default")
                 .action(AuthAction.RESOLVE_DECISION)
+                .build()).isAllowed());
+
+        // Owner consent/complete pass kernel guard (ledger governance enforces independent review),
+        // while self-review submission remains blocked.
+        Assert.assertTrue(single.evaluate(AuthorizationRequest.builder()
+                .principal(localOwner)
+                .targetTenantId("default")
+                .action(AuthAction.GRANT_REVIEW_CONSENT)
+                .submitterPrincipalId("local-owner")
+                .build()).isAllowed());
+        Assert.assertTrue(single.evaluate(AuthorizationRequest.builder()
+                .principal(localOwner)
+                .targetTenantId("default")
+                .action(AuthAction.COMPLETE_TASK)
+                .submitterPrincipalId("local-owner")
                 .build()).isAllowed());
 
         // Self-review still blocked even in SingleOwnerAuthorizer!

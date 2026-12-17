@@ -45,15 +45,12 @@ public final class ExecutionCoordinationService {
         final String execKey = HarnessSupport.requireText(executionId, "execution id");
         final String directive = HarnessSupport.requireText(instructions, "steer instructions");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        if (!effectiveActor.isPrivilegedSupervisor(true)) {
-            throw new HarnessValidationException(
-                    "an Agent/Worker/unknown actor cannot inject safe-point steer instructions; human/system principal required");
-        }
         final String normalizedExpectedTask = HarnessSupport.trimToNull(expectedTaskId);
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<SteerRecord>() {
             @Override
             public SteerRecord apply(HarnessState state) {
                 ExecutionRecord execution = HarnessSupport.requireExecution(state, execKey);
+                SteerAuthorizationPolicy.assertCanSteer(state, execution, effectiveActor);
                 if (execution.getStatus() != ExecutionStatus.READY
                         && execution.getStatus() != ExecutionStatus.RUNNING
                         && execution.getStatus() != ExecutionStatus.WAITING) {
