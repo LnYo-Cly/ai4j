@@ -7,14 +7,21 @@ export const CENTER_M2_SSE_EVENTS = [
   "execution.dispatched", "review.dispatched", "dispatch.recovered", "peer.message_received", "package.installed",
 ] as const
 
-const CENTER_NAMED_SSE_EVENTS = [
+export const CENTER_NAMED_SSE_EVENTS = [
   "harness.event", "resync_required", "work.created", "work.updated", "work.task_attached",
   "task.created", "task.updated", "task.transitioned", "task.completed",
   "execution.created", "execution.updated", "execution.claimed",
   "execution.cancelled", "execution.requeued", "execution.reconciled",
-  "steer.injected", "steer.applied", "escalation.created", "escalation.answered",
-  "submission.created", "review.recorded", "execution_review.recorded", "consent.recorded",
+  "execution.runtime_report",
+  "steer.injected", "steer.applied", "steer.rejected", "steer.cancelled",
+  "edge.cancel_requested", "edge.cancel_applied_direct", "edge.control_acked",
+  "escalation.created", "escalation.answered", "escalation.followed_up",
+  "submission.created", "submission.git_metadata_updated", "review.recorded", "execution_review.recorded", "consent.recorded",
+  "fact.created", "fact.invalidated", "decision.created", "decision.resolved",
+  "peer.message_received", "peer.message_acked", "peer.message_replied",
+  "task.doc_synced", "wait.cancelled",
   "fleet.node_enrolled", "fleet.node_approved", "fleet.node_draining", "fleet.node_revoked",
+  "fleet.node_capability_heartbeat",
   ...CENTER_M2_SSE_EVENTS,
 ]
 

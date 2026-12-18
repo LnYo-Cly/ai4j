@@ -5,6 +5,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SyncConflictCard } from "@/components/workbench/SyncConflictCard"
+import { ControlReceiptList } from "@/components/workbench/ControlReceiptList"
+import { receiptsForExecution, type CenterControlReceipt } from "@/lib/centerControlReceipts"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import {
   inboxItemToSyncConflict,
@@ -42,6 +44,8 @@ export interface AsyncDecisionListProps {
   onSteerItem?: (item: IcebergInboxItem, instructions: string) => Promise<void> | void
   onCancelItem?: (item: IcebergInboxItem) => Promise<void> | void
   onOpenControlPlane?: () => void
+  onOpenReviewDrawer?: (item: IcebergInboxItem) => void
+  controlReceipts?: ReadonlyArray<CenterControlReceipt>
 }
 
 const CAT_META: Record<IcebergInboxCategory, readonly ["emerald" | "amber" | "blue" | "rose", typeof ShieldCheck, string]> = {
@@ -54,7 +58,7 @@ const FOOT_BAR = "mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[va
 const FOOT_STACK = "mt-2.5 flex flex-col gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5"
 
 export function AsyncDecisionList(p: AsyncDecisionListProps) {
-  const { items, syncConflicts = [], activeWorkspacePath, hasRemoteCenter = false, defaultScope = "workspace", loading = false, onRefresh, onSelectWorkspace, onJumpToSession, onInspectTask, onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onResolveConflict, onSteerItem, onCancelItem, onOpenControlPlane } = p
+  const { items, syncConflicts = [], activeWorkspacePath, hasRemoteCenter = false, defaultScope = "workspace", loading = false, onRefresh, onSelectWorkspace, onJumpToSession, onInspectTask, onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onResolveConflict, onSteerItem, onCancelItem, onOpenControlPlane, onOpenReviewDrawer, controlReceipts = [] } = p
   const { t } = useTranslation()
   const inWs = (wsPath?: string | null) => !wsPath || matchesWorkspacePath(wsPath, activeWorkspacePath)
   const conflictIds = useMemo(() => new Set(syncConflicts.map((c) => c.id)), [syncConflicts])
@@ -202,7 +206,12 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
                     : <Badge variant="outline"><FolderGit2 className="size-3" /><span className="max-w-[140px] truncate">{item.workspaceName}</span></Badge>}
                   {relTime && <span className="text-xs text-[var(--ai4j-text-dim)]">{relTime}</span>}
                 </div>
-                {navActions(item.id, item.primarySessionId, item.workspacePath, item.taskId, item.source, undefined, isOtherWs && item.workspacePath && onSelectWorkspace && <Button size="sm" variant="ghost" onClick={() => void onSelectWorkspace(item.workspacePath!)}><ArrowUpRight className="size-3" /></Button>)}
+                {navActions(item.id, item.primarySessionId, item.workspacePath, item.taskId, item.source, undefined, <>
+                  {item.source === "center" && onOpenReviewDrawer && (item.submissionId || item.taskId) && (
+                    <Button size="sm" variant="outline" data-testid={`decision-review-${item.id}`} onClick={() => onOpenReviewDrawer(item)}><ShieldCheck className="size-3" />{t("transparentHub.needsYou.openReview")}</Button>
+                  )}
+                  {isOtherWs && item.workspacePath && onSelectWorkspace && <Button size="sm" variant="ghost" onClick={() => void onSelectWorkspace(item.workspacePath!)}><ArrowUpRight className="size-3" /></Button>}
+                </>)}
               </div>
               <h3 className="mt-2 text-[14px] font-semibold leading-snug">{item.title}</h3>
               {(item.summary || item.completionClaim) && <p className="mt-1 text-[13px] leading-relaxed text-[var(--ai4j-text-secondary)]">{item.summary || item.completionClaim}</p>}
@@ -244,11 +253,14 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
                 <div className={FOOT_STACK}>
                   {(item.blockedReason || item.error) && <div className="rounded-lg border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[13px] text-[var(--ai4j-danger)]">{item.blockedReason || item.error}</div>}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {onSteerItem && item.executionId && <>{draftInput(item.id, t("iceberg.steerPlaceholder"))}<Button size="sm" variant="outline" disabled={isBusy || !draftText} onClick={() => void runAction(item.id, () => onSteerItem(item, draftText))}>{t("iceberg.steerSend")}</Button></>}
-                    {item.source === "center" ? cpBtn("outline") : onCancelItem && (item.executionId || item.taskId) ? <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => void runAction(item.id, () => onCancelItem(item))}><Square className="size-3" />{t("iceberg.cancelWorker")}</Button> : null}
+                    {onSteerItem && item.executionId && <><Input data-testid={`decision-steer-input-${item.id}`} value={drafts[item.id]?.text ?? ""} onChange={(e) => patchDraft(item.id, { text: e.target.value })} placeholder={t("iceberg.steerPlaceholder")} className="h-7 min-w-[120px] flex-1 text-[13px]" /><Button size="sm" variant="outline" data-testid={`decision-steer-send-${item.id}`} disabled={isBusy || !draftText} onClick={() => void runAction(item.id, () => onSteerItem(item, draftText))}>{t("iceberg.steerSend")}</Button></>}
+                    {item.source === "center"
+                      ? <>{onCancelItem && item.executionId && <Button size="sm" variant="destructive" data-testid={`decision-cancel-${item.id}`} disabled={isBusy} onClick={() => void runAction(item.id, () => onCancelItem(item))}><Square className="size-3" />{t("iceberg.cancelWorker")}</Button>}{cpBtn("outline")}</>
+                      : onCancelItem && (item.executionId || item.taskId) ? <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => void runAction(item.id, () => onCancelItem(item))}><Square className="size-3" />{t("iceberg.cancelWorker")}</Button> : null}
                   </div>
                 </div>
               )}
+              <ControlReceiptList receipts={receiptsForExecution(controlReceipts, item.executionId)} testIdPrefix={`decision-receipt-${item.id}`} compact className="mt-2" />
               {errBox(item.id)}
             </article>
           )
