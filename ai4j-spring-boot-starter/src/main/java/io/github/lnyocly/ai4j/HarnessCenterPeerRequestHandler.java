@@ -342,11 +342,10 @@ public class HarnessCenterPeerRequestHandler {
                         PeerRequestPromotionResult result = requestService.promoteToTask(
                                 requestId, actor, spec, autoSequence);
                         PeerRequestRecord updated = requestService.get(requestId);
-                        if (updated != null) {
-                            publish(principal.getTenantId(),
-                                    result.isPromoted() ? EVENT_PROMOTED : EVENT_UPDATED, updated);
-                        }
-                        Map<String, Object> out = recordResponse(updated);
+                        PeerRequestRecord effective = updated != null ? updated : existing;
+                        publish(principal.getTenantId(),
+                                result.isPromoted() ? EVENT_PROMOTED : EVENT_UPDATED, effective);
+                        Map<String, Object> out = recordResponse(effective);
                         out.put("promotion", result);
                         out.put("outcome", result.getOutcome());
                         out.put("promotedTaskId", result.getPromotedTaskId());
