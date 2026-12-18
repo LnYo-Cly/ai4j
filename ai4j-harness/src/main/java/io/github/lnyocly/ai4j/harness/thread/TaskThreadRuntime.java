@@ -135,10 +135,6 @@ public final class TaskThreadRuntime {
         if (record.getStatus() == TaskThreadStatus.CLOSED) {
             return record;
         }
-        if (record.isCloseRequested()) {
-            closeThreadRecord(threadId, record.getClosedReason(), timeSource.nowMs());
-            return loadRequired(threadId);
-        }
         ReentrantLock lock = recordLock(threadId);
         lock.lock();
         try {
@@ -323,7 +319,8 @@ public final class TaskThreadRuntime {
             mutate(threadId, new Mutation() {
                 @Override
                 public boolean apply(TaskThreadRecord record, long now) {
-                    if (record.isCloseRequested()) {
+                    if (record.isCloseRequested() || record.getStatus() == TaskThreadStatus.CLOSED
+                            || record.getStatus() == TaskThreadStatus.RUNNING) {
                         return false;
                     }
                     String reason = expiredReason(record, nowMs);
@@ -450,7 +447,8 @@ public final class TaskThreadRuntime {
             TaskThreadRecord converging = mutate(threadId, new Mutation() {
                 @Override
                 public boolean apply(TaskThreadRecord record, long now) {
-                    if (record.getStatus() == TaskThreadStatus.RUNNING) {
+                    if (record.getStatus() == TaskThreadStatus.RUNNING
+                            || record.getStatus() == TaskThreadStatus.CLOSED) {
                         return false;
                     }
                     if (record.getMailbox().isEmpty() && !record.isCloseRequested()) {
@@ -620,3 +618,173 @@ public final class TaskThreadRuntime {
         }
         return null;
     }
+    // ---- Internal helpers ----
+
+    /** One atomic record mutation applied under the thread's record lock and persisted when it returns true. */
+    private interface Mutation {
+        boolean apply(TaskThreadRecord record, long now);
+    }
+
+    /** Loads, mutates, bumps version and persists a record atomically; returns the persisted copy. */
+    private TaskThreadRecord mutate(String threadId, Mutation mutation) {
+        ReentrantLock lock = recordLock(threadId);
+        lock.lock();
+        try {
+            TaskThreadRecord record = loadRequired(threadId);
+            long now = timeSource.nowMs();
+            if (mutation.apply(record, now)) {
+                record.setUpdatedAtEpochMs(now);
+                record.setVersion(record.getVersion() + 1L);
+                store.save(record);
+            }
+            return record.copy();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void appendEventLocked(TaskThreadRecord record, TaskThreadEvent event, long now) {
+        if (event == null) {
+            return;
+        }
+        if (record.getMailbox() == null) {
+            record.setMailbox(new ArrayList<TaskThreadEvent>());
+        }
+        if (trim(event.getEventId()) == null) {
+            event.setEventId("evt-" + record.getThreadId() + "-" + record.getNextSequence());
+        }
+        for (TaskThreadEvent existing : record.getMailbox()) {
+            if (existing != null && event.getEventId().equals(existing.getEventId())) {
+                return;
+            }
+        }
+        event.setSequence(record.getNextSequence());
+        record.setNextSequence(record.getNextSequence() + 1L);
+        if (event.getCreatedAtEpochMs() <= 0L) {
+            event.setCreatedAtEpochMs(now);
+        }
+        record.getMailbox().add(event);
+    }
+
+    /** Arms (or preserves) the persisted maxIdle and zero-active-children deadlines for a waiting thread. */
+    private static void armWaitingTimers(TaskThreadRecord record, long now) {
+        if (record.getWaitingSinceEpochMs() <= 0L) {
+            record.setWaitingSinceEpochMs(now);
+        }
+        if (record.getMaxIdleTtlMs() > 0L && record.getIdleDeadlineEpochMs() <= 0L) {
+            record.setIdleDeadlineEpochMs(now + record.getMaxIdleTtlMs());
+        }
+        if (record.hasActiveChildren()) {
+            record.setZeroActiveChildrenSinceEpochMs(0L);
+            record.setZeroActiveChildrenDeadlineEpochMs(0L);
+        } else {
+            armZeroActiveChildrenDeadline(record, now);
+        }
+    }
+
+    private static void armZeroActiveChildrenDeadline(TaskThreadRecord record, long now) {
+        if (record.getZeroActiveChildrenSinceEpochMs() <= 0L) {
+            record.setZeroActiveChildrenSinceEpochMs(now);
+        }
+        if (record.getZeroActiveChildrenGraceTtlMs() > 0L) {
+            record.setZeroActiveChildrenDeadlineEpochMs(
+                    record.getZeroActiveChildrenSinceEpochMs() + record.getZeroActiveChildrenGraceTtlMs());
+        } else {
+            record.setZeroActiveChildrenDeadlineEpochMs(0L);
+        }
+    }
+
+    /** Re-arms any missing persisted deadlines after restart; returns true when any field changed. */
+    private static boolean rearmMissingDeadlines(TaskThreadRecord record, long now) {
+        long waitingSince = record.getWaitingSinceEpochMs();
+        long idleDeadline = record.getIdleDeadlineEpochMs();
+        long zeroSince = record.getZeroActiveChildrenSinceEpochMs();
+        long zeroDeadline = record.getZeroActiveChildrenDeadlineEpochMs();
+        armWaitingTimers(record, now);
+        return waitingSince != record.getWaitingSinceEpochMs()
+                || idleDeadline != record.getIdleDeadlineEpochMs()
+                || zeroSince != record.getZeroActiveChildrenSinceEpochMs()
+                || zeroDeadline != record.getZeroActiveChildrenDeadlineEpochMs();
+    }
+
+    /** Marks the record CLOSED; returns true when the parent lease still needs releasing. */
+    private static boolean markClosed(TaskThreadRecord record, long now, String reason) {
+        record.setStatus(TaskThreadStatus.CLOSED);
+        record.setClosedAtEpochMs(now);
+        record.setClosedReason(trim(reason) == null ? CLOSE_REASON_REQUESTED : reason.trim());
+        if (record.isParentLeaseReleased()) {
+            return false;
+        }
+        record.setParentLeaseReleased(true);
+        return true;
+    }
+
+    private static boolean containsTtlExpired(List<TaskThreadEvent> batch) {
+        if (batch == null) {
+            return false;
+        }
+        for (TaskThreadEvent event : batch) {
+            if (event != null && event.getType() == TaskThreadEvent.Type.TTL_EXPIRED) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private TaskThreadRecord loadRequired(String threadId) {
+        TaskThreadRecord record = store.load(threadId);
+        if (record == null) {
+            throw new IllegalArgumentException("task thread not found: " + threadId);
+        }
+        return record;
+    }
+
+    private ReentrantLock recordLock(String threadId) {
+        ReentrantLock existing = recordLocks.get(threadId);
+        if (existing != null) {
+            return existing;
+        }
+        ReentrantLock created = new ReentrantLock();
+        ReentrantLock raced = recordLocks.putIfAbsent(threadId, created);
+        return raced == null ? created : raced;
+    }
+
+    private PumpState pumpState(String threadId) {
+        PumpState existing = pumps.get(threadId);
+        if (existing != null) {
+            return existing;
+        }
+        PumpState created = new PumpState();
+        PumpState raced = pumps.putIfAbsent(threadId, created);
+        return raced == null ? created : raced;
+    }
+
+    private void acquireSlot(String threadId) {
+        llmSlotHolders.add(threadId);
+    }
+
+    private void releaseSlot(String threadId) {
+        llmSlotHolders.remove(threadId);
+    }
+
+    private static List<String> copyList(List<String> source) {
+        List<String> out = new ArrayList<String>();
+        if (source != null) {
+            for (String item : source) {
+                String trimmed = trim(item);
+                if (trimmed != null && !out.contains(trimmed)) {
+                    out.add(trimmed);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static String trim(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+}
