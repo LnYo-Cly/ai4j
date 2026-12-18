@@ -167,6 +167,7 @@ public class HarnessCenterInviteController {
                         out.put("inviteKind", inviteKind);
                         out.put("authorizedProjects", authorizedProjects);
                         out.put("expiresAtEpochMs", Long.valueOf(record.expiresAtEpochMs));
+                        out.put("createdAtEpochMs", Long.valueOf(record.createdAtEpochMs));
                         out.put("createdBy", record.createdBy);
                         out.put("status", STATUS_ACTIVE);
                         return ResponseEntity.ok(out);
@@ -268,6 +269,8 @@ public class HarnessCenterInviteController {
                             out.put("centerUrl", record.centerUrl);
                             out.put("inviteKind", record.inviteKind);
                             out.put("authorizedProjects", record.authorizedProjects);
+                            out.put("consumedAtEpochMs", Long.valueOf(record.consumedAtEpochMs));
+                            out.put("consumedBy", record.consumedBy);
                             return ResponseEntity.ok(out);
                         }
                     }
@@ -305,6 +308,7 @@ public class HarnessCenterInviteController {
                             out.put("revoked", Boolean.TRUE);
                             out.put("inviteId", record.inviteId);
                             out.put("status", STATUS_REVOKED);
+                            out.put("revokedAtEpochMs", Long.valueOf(record.revokedAtEpochMs));
                             return ResponseEntity.ok(out);
                         }
                     }
@@ -327,8 +331,12 @@ public class HarnessCenterInviteController {
         out.put("inviteKind", record.inviteKind);
         out.put("authorizedProjects", record.authorizedProjects);
         out.put("expiresAtEpochMs", Long.valueOf(record.expiresAtEpochMs));
+        out.put("createdAtEpochMs", Long.valueOf(record.createdAtEpochMs));
         out.put("createdBy", record.createdBy);
         out.put("status", record.status);
+        out.put("consumedAtEpochMs", Long.valueOf(record.consumedAtEpochMs));
+        out.put("consumedBy", record.consumedBy);
+        out.put("revokedAtEpochMs", Long.valueOf(record.revokedAtEpochMs));
         return out;
     }
 
