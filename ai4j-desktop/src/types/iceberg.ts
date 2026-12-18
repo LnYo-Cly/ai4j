@@ -1,4 +1,5 @@
 import type { AsyncSyncConflictItem, SyncConflictState, SyncFieldConflict } from "../lib/workbenchOverview"
+import type { ResidentCeoProposal } from "../lib/residentCeoTypes"
 import type { HarnessTask } from "../types"
 
 export type IcebergInboxCategory = "escalation" | "decision" | "approval" | "exception"
@@ -23,6 +24,7 @@ export interface IcebergInboxItem {
   takenOverBy?: string | null; staleLeaseEpoch?: number | null; currentLeaseEpoch?: number | null
   localWorkPreserved?: boolean; hasLocalChanges?: boolean; fieldConflicts?: SyncFieldConflict[]
   syncState?: SyncConflictState
+  proposal?: ResidentCeoProposal
 }
 
 export interface IcebergInboxCounts {

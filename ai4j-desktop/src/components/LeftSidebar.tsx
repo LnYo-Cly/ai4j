@@ -16,6 +16,7 @@ import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
 import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
+import { ResidentCeoSidebarEntry } from "@/components/workbench/ResidentCeoSidebarEntry"
 import { MobileQuickPairPopover } from "@/components/workbench/MobileQuickPairPopover"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useCenterBindings } from "@/hooks/useCenterBindings"
@@ -481,6 +482,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                   </div>
                   {expanded && (
                     <div className="mt-0.5 mb-1 space-y-0.5 pl-2.5">
+                      <ResidentCeoSidebarEntry daemonClient={daemonClient} workspacePath={w.workspace || workspacePath} onToast={onToast} />
                       {renderSessionListBlock(targetWs, active, "sidebar.noHistorySessions")}
                     </div>
                   )}

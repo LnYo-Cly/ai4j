@@ -8,8 +8,10 @@ import { loadCenterProfiles } from "@/lib/centerProfiles"
 import { getCenterSseCursor, saveCenterSseCursor } from "@/lib/centerSseCursor"
 import {
   deriveLocalWorkspaceMicroCards, emptyInboxCounts, extractCenterConflictInboxItems, extractCenterInboxItems,
-  extractCenterPeerInboxItems, mergeGlobalInboxSources, selectNewHighPriorityNeedsYouItems,
+  extractCenterPeerInboxItems, extractResidentCeoProposalInboxItems, mergeGlobalInboxSources, selectNewHighPriorityNeedsYouItems,
 } from "@/lib/icebergInbox"
+import { createResidentCeoClient } from "@/lib/residentCeoClient"
+import type { ResidentCeoProfile, ResidentCeoProposal } from "@/lib/residentCeoTypes"
 import { buildTaskResumePrompt, deriveResumableTasks, deriveTaskRecoveryContext, type TaskRecoveryContextView } from "@/lib/sessionTaskRecovery"
 import type { HarnessOverview, HarnessTask, SessionListItem } from "@/types"
 import type { IcebergEnrichedTask, IcebergGlobalInboxResponse, IcebergInboxItem, IcebergSecretDraft, IcebergTaskInspectTarget } from "@/types/iceberg"
@@ -82,6 +84,9 @@ export function useIcebergWorkbench({
   const [reviewDrawer, setReviewDrawer] = useState<ReviewDrawerTarget | null>(null)
   const [controlReceipts, setControlReceipts] = useState<CenterControlReceipt[]>([])
   const [centerConflictItems, setCenterConflictItems] = useState<IcebergInboxItem[]>([])
+  const [residentCeoProfile, setResidentCeoProfile] = useState<ResidentCeoProfile | null>(null)
+  const [residentCeoProposals, setResidentCeoProposals] = useState<ResidentCeoProposal[]>([])
+  const residentCeoClient = useMemo(() => createResidentCeoClient(client), [client])
   const [centerAuthEpoch, setCenterAuthEpoch] = useState(0)
   const inboxAbortRef = useRef<AbortController | null>(null)
   const pendingInspectRef = useRef<{ workspacePath: string, taskId: string } | null>(null)
@@ -107,7 +112,7 @@ export function useIcebergWorkbench({
     inboxAbortRef.current = ctrl
     setGlobalInboxLoading(true)
     try {
-      const [localInbox, remoteSettled] = await Promise.all([
+      const [localInbox, remoteSettled, residentSettled] = await Promise.all([
         getGlobalHarnessInbox(client, ctrl.signal).catch(() => null),
         Promise.allSettled(getAuthCenterProfiles().map(async (p) => {
           const cc = makeCenterClient(p)
@@ -122,20 +127,34 @@ export function useIcebergWorkbench({
             ...extractCenterPeerInboxItems({ centerProfileId: p.id, centerName: p.name, messages: peers }),
           ]
         })),
+        Promise.allSettled([
+          residentCeoClient.getProfile(activeWorkspacePath),
+          residentCeoClient.listProposals(activeWorkspacePath),
+        ]),
       ])
       if (ctrl.signal.aborted) return
+      const nextProfile = residentSettled[0].status === "fulfilled" ? residentSettled[0].value : null
+      const nextProposals = residentSettled[1].status === "fulfilled" ? residentSettled[1].value.proposals : []
+      if (nextProfile) setResidentCeoProfile(nextProfile)
+      setResidentCeoProposals(nextProposals)
+      const residentProposalItems = extractResidentCeoProposalInboxItems({
+        proposals: nextProposals,
+        workspacePath: activeWorkspacePath,
+        workspaceName: activeWorkspaceName || "Current Workspace",
+      })
       const merged = mergeGlobalInboxSources(localInbox, remoteSettled.flatMap((r) => (r.status === "fulfilled" ? r.value : [])))
       const withConflicts = mergeGlobalInboxSources(merged, centerConflictItems)
-      setGlobalInbox(withConflicts)
-      const highPriority = withConflicts.items.filter((it) => it.category === "escalation" || it.category === "exception" || it.category === "approval" || it.code === "PEER_REQUEST")
+      const withProposals = mergeGlobalInboxSources(withConflicts, residentProposalItems)
+      setGlobalInbox(withProposals)
+      const highPriority = withProposals.items.filter((it) => it.category === "escalation" || it.category === "exception" || it.category === "approval" || it.code === "PEER_REQUEST")
       const prevSeen = highPrioritySeenRef.current
-      highPrioritySeenRef.current = new Set(withConflicts.items.map((it) => it.id))
+      highPrioritySeenRef.current = new Set(withProposals.items.map((it) => it.id))
       if (prevSeen) {
         const fresh = selectNewHighPriorityNeedsYouItems(prevSeen, highPriority)
-        if (fresh.length > 0) onNeedsYouItemsRef.current?.(fresh, withConflicts.totalCount)
+        if (fresh.length > 0) onNeedsYouItemsRef.current?.(fresh, withProposals.totalCount)
       }
     } finally { if (!ctrl.signal.aborted) setGlobalInboxLoading(false) }
-  }, [centerConflictItems, client])
+  }, [activeWorkspaceName, activeWorkspacePath, centerConflictItems, client, residentCeoClient])
 
   const syncKey = buildIcebergInboxSyncKey(harnessOverview)
   refreshInboxRef.current = refreshGlobalInbox
@@ -296,12 +315,31 @@ export function useIcebergWorkbench({
     setSelectedDrawerTaskId(target.taskId)
     onOpenHarnessDrawer?.(target.taskId)
   }, [activeWorkspacePath, onSelectWorkspace, onOpenHarnessDrawer, onOpenControlPlane])
+  const handleApproveResidentProposal = useCallback(async (proposal: ResidentCeoProposal, input: { targetNodeId?: string; agentId?: string } = {}) => {
+    await residentCeoClient.approveProposal(proposal.proposalId, { workspacePath: activeWorkspacePath, ...input })
+    await refreshAll()
+  }, [activeWorkspacePath, refreshAll, residentCeoClient])
+  const handleRejectResidentProposal = useCallback(async (proposal: ResidentCeoProposal, reason: string) => {
+    await residentCeoClient.rejectProposal(proposal.proposalId, reason, activeWorkspacePath)
+    await refreshAll()
+  }, [activeWorkspacePath, refreshAll, residentCeoClient])
+  const handleAutoTrustResidentSender = useCallback(async (proposal: ResidentCeoProposal) => {
+    if (!proposal.senderId) return
+    await residentCeoClient.trustSender({
+      workspacePath: activeWorkspacePath,
+      senderId: proposal.senderId,
+      displayName: proposal.senderDisplayName,
+      trustLevel: "auto-delegate",
+    })
+    await refreshAll()
+  }, [activeWorkspacePath, refreshAll, residentCeoClient])
 
   return {
     globalInbox, syncConflicts: globalInbox.syncConflicts ?? [], globalInboxLoading, refreshGlobalInbox, selectedDrawerTaskId, setSelectedDrawerTaskId,
     showSecretEntryCard, setShowSecretEntryCard, localMicroCards, resumableTasks, archivedOriginTaskCount,
     getTaskRecoveryContext, formatTaskResumePrompt, ambientRunningCount, ambientPendingCount: localMicroCards.length,
-    reviewDrawer, openReviewDrawer, closeReviewDrawer, controlReceipts,
+    reviewDrawer, openReviewDrawer, closeReviewDrawer, controlReceipts, residentCeoProfile, residentCeoProposals,
     ...inboxHandlers, handleApproveTask, handleSaveSecretLocally, handleInspectTask,
+    handleApproveResidentProposal, handleRejectResidentProposal, handleAutoTrustResidentSender,
   }
 }
