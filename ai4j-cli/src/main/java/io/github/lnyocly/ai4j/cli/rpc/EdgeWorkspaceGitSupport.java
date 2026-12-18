@@ -355,6 +355,21 @@ final class EdgeWorkspaceGitSupport {
         return new WorktreeResult(true, null, null, target, branch, "origin/main", baseSha, portBase, wtEnv);
     }
 
+    /**
+     * Rework pre-step: rebase an existing task worktree onto {@code origin/main} only when it is
+     * behind, keeping the branch and PR identity intact.
+     */
+    CommandResult rebaseOntoOriginMain(Path worktreeDir) {
+        if (worktreeDir == null || !Files.isDirectory(worktreeDir)) {
+            return new CommandResult(1, "worktree directory missing: " + worktreeDir);
+        }
+        CommandResult behind = run(worktreeDir, Arrays.asList("git", "rev-list", "--count", "HEAD..origin/main"));
+        if (behind.exitCode == 0 && "0".equals(behind.output.trim())) {
+            return new CommandResult(0, "up-to-date");
+        }
+        return run(worktreeDir, Arrays.asList("git", "rebase", "origin/main"));
+    }
+
     StructuredDiff captureRangeDiff(Path repoDir, String baseSha, String headSha) {
         return captureRangeDiff(repoDir, baseSha, headSha, DEFAULT_MAX_DIFF_LINES, DEFAULT_MAX_DIFF_BYTES);
     }

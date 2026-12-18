@@ -24,6 +24,7 @@ final class FleetEdgeExecutionSupport {
 
     static final String ERROR_GIT_PREFLIGHT_FAILED = EdgeWorkspaceGitSupport.ERROR_PREFLIGHT;
     static final String ERROR_GIT_WORKTREE_FAILED = "GIT_WORKTREE_FAILED";
+    static final String ERROR_GIT_REBASE_FAILED = "GIT_REBASE_FAILED";
     static final String ERROR_GIT_DELIVERY_FAILED = "GIT_DELIVERY_FAILED";
 
     private final HarnessRuntimeOrchestrator owner;
@@ -76,10 +77,21 @@ final class FleetEdgeExecutionSupport {
                 throw new IllegalStateException((preflight.errorCode == null ? ERROR_GIT_PREFLIGHT_FAILED : preflight.errorCode)
                         + ": " + preflight.errorMessage);
             }
-            worktree = gitSupport.createWorktreeFromOriginMain(rootDir, taskId, null);
+            // Rework (CHANGES_REQUESTED / child execution) MUST reuse the task's existing branch
+            // so it never opens a duplicate branch or duplicate PR.
+            Map<String, String> existingBinding = owner.worktreeBindingStore.getBinding(taskId);
+            String existingBranch = existingBinding == null ? null : firstText(existingBinding.get("branch"));
+            boolean rework = existingBranch != null || exec.getParentExecutionId() != null;
+            worktree = gitSupport.createWorktreeFromOriginMain(rootDir, taskId, existingBranch);
             if (!worktree.ok) {
                 throw new IllegalStateException((worktree.errorCode == null ? ERROR_GIT_WORKTREE_FAILED : worktree.errorCode)
                         + ": " + worktree.errorMessage);
+            }
+            if (rework) {
+                EdgeWorkspaceGitSupport.CommandResult rebase = gitSupport.rebaseOntoOriginMain(worktree.path);
+                if (rebase.exitCode != 0) {
+                    throw new IllegalStateException(ERROR_GIT_REBASE_FAILED + ": " + clip(rebase.output, 240));
+                }
             }
             effectiveDir = worktree.path;
             Map<String, String> binding = new LinkedHashMap<String, String>();

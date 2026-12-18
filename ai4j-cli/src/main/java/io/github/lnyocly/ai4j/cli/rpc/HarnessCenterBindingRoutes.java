@@ -3,9 +3,15 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
+import io.github.lnyocly.ai4j.harness.FileHarnessStore;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessStore;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -145,6 +151,12 @@ final class HarnessCenterBindingRoutes {
                     return methodNotAllowed(m, path);
                 }
                 return handlePurgeCache(body);
+            }
+            if ("/harness/center/bindings/migrate".equals(path)) {
+                if (!"POST".equals(m)) {
+                    return methodNotAllowed(m, path);
+                }
+                return handleMigrate(body, activeWorkspace);
             }
             if ("/harness/center/sso/start".equals(path)) {
                 if (!"POST".equals(m)) {
@@ -432,6 +444,66 @@ final class HarnessCenterBindingRoutes {
                 optStr(body, "reason"));
         res.put("ok", Boolean.TRUE);
         return new Response(200, "OK", res);
+    }
+
+    private Response handleMigrate(ObjectNode body, Path activeWorkspace) {
+        if (body == null) {
+            return error(400, "Bad Request", "INVALID_MIGRATION_REQUEST", "Request body is required");
+        }
+        String rawMode = optStr(body, "mode");
+        String mode = normalizeMigrationMode(rawMode);
+        if (mode == null) {
+            return error(400, "Bad Request", "INVALID_MIGRATION_MODE",
+                    "mode must be 'import' or 'archive_readonly'");
+        }
+        String wsText = firstNonBlank(optStr(body, "workspacePath"),
+                activeWorkspace == null ? null : activeWorkspace.toString());
+        if (wsText == null) {
+            return error(400, "Bad Request", "INVALID_MIGRATION_REQUEST", "workspacePath is required");
+        }
+        Path ws = Paths.get(wsText).toAbsolutePath().normalize();
+        String scopeKey = resolveScopeKey(optStr(body, "scopeKey"), optStr(body, "centerId"),
+                optStr(body, "tenantId"), optStr(body, "projectId"), wsText, activeWorkspace);
+        LocalLedgerMigrationService service = new LocalLedgerMigrationService();
+        LocalLedgerMigrationService.MigrationResult result;
+        if ("archive_readonly".equals(mode)) {
+            result = service.archiveReadOnly(ws, store, scopeKey);
+        } else {
+            HarnessActor actor = HarnessActor.owner(firstNonBlank(optStr(body, "actorId"), "local-ledger-migration"));
+            String targetDirectory = optStr(body, "targetDirectory");
+            if (targetDirectory != null) {
+                HarnessStore targetStore = new FileHarnessStore(FileHarnessConfig.builder()
+                        .directory(Paths.get(targetDirectory))
+                        .harnessId("migrated")
+                        .build());
+                result = service.importIdempotent(ws, new HarnessCommandGateway(targetStore), scopeKey, actor);
+            } else {
+                LocalSqliteStoreBootstrap.BootstrapResult boot = LocalSqliteStoreBootstrap.openForWorkspace(ws);
+                try {
+                    result = service.importIdempotent(ws, new HarnessCommandGateway(boot.harnessStore()), scopeKey, actor);
+                } finally {
+                    boot.close();
+                }
+            }
+            store.updateMigrationStatus(scopeKey, LocalLedgerMigrationService.STATUS_MIGRATED);
+            LocalLedgerMigrationService.applyBindingPolicy(ws, store, scopeKey);
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("ok", Boolean.TRUE);
+        out.put("scopeKey", scopeKey);
+        out.putAll(result.toMap());
+        return new Response(200, "OK", out);
+    }
+
+    private static String normalizeMigrationMode(String raw) {
+        String t = trimToNull(raw);
+        if (t == null) return null;
+        String lower = t.toLowerCase(Locale.ROOT).replace('-', '_');
+        if ("import".equals(lower) || "migrate".equals(lower) || "import_idempotent".equals(lower)) return "import";
+        if ("archive".equals(lower) || "archive_readonly".equals(lower) || "archived_readonly".equals(lower)) {
+            return "archive_readonly";
+        }
+        return null;
     }
 
     private Response handleSsoStart(ObjectNode body) throws IOException {
