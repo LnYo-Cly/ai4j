@@ -1,7 +1,7 @@
 import {
-  ArrowLeft, BookOpen, Check, ChevronDown, Folder, Loader2, RefreshCw, Search,
+  ArrowLeft, BookOpen, Check, ChevronDown, Folder, Loader2, RefreshCw, Search, WifiOff,
 } from "lucide-react"
-import { lazy, Suspense, useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { AcpPresetPicker } from "@/components/control-plane/AcpPresetPicker"
@@ -14,12 +14,21 @@ import { HarnessPresetsTab, HarnessSystemTab } from "@/components/control-plane/
 import { HarnessWorkBoardTab, type WorkBoardSubMode } from "@/components/control-plane/HarnessWorkBoardTab"
 import { type HarnessNavId, type HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { Button } from "@/components/ui/button"
-import { emitCenterBindingsUpdated } from "@/hooks/useCenterBindings"
+import { CENTER_BINDINGS_UPDATED_EVENT, emitCenterBindingsUpdated, useCenterBindings } from "@/hooks/useCenterBindings"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
+import { fetchHubLedgerOverview, resolveTransparentHubRoute } from "@/lib/transparentHubLedger"
+import type { CenterConnectivityStatus, ProjectBindingEntry } from "@/lib/centerIsolation"
+import { loadCenterProfiles } from "@/lib/centerProfiles"
+
+const currentHubAuthKey = (): string => {
+  try {
+    return loadCenterProfiles().profiles.filter((p) => Boolean(p.accessToken?.trim())).map((p) => `${p.id}:${p.accessToken}`).join("|")
+  } catch { return "" }
+}
 import { cn } from "@/lib/utils"
 import type { HarnessOverview, ProviderConfigSnapshot, RemoteNodeConnection, SessionSnapshot } from "@/types"
 
@@ -52,6 +61,8 @@ export interface HarnessViewProps {
   onSwitchToHarnessChat: (taskPrompt?: string) => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDiff?: boolean }) => void
   onToast: (msg: string) => void
+  projectBindingsOverride?: ProjectBindingEntry[]
+  centerConnectivityOverride?: Record<string, CenterConnectivityStatus>
 }
 
 const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").then((m) => ({ default: m.DocSyncConflictPane })))
@@ -64,8 +75,65 @@ const ICON_BTN = "rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--a
 const MODAL_INP = "h-9 rounded-xl font-mono text-[12px]"
 
 export function HarnessView(props: HarnessViewProps) {
-  const { client, overview, loading = false, workspaces = [] } = props
+  const { client, overview: localOverview, loading = false, workspaces = [] } = props
   const { t } = useTranslation()
+  const { projectBindings, centerConnectivity } = useCenterBindings({
+    daemonClient: client, workspacesCount: workspaces.length,
+    overrideBindings: props.projectBindingsOverride, overrideConnectivity: props.centerConnectivityOverride,
+  })
+  const hubRoute = useMemo(
+    () => resolveTransparentHubRoute({ workspacePath: props.workspacePath, bindings: projectBindings, connectivity: centerConnectivity }),
+    [props.workspacePath, projectBindings, centerConnectivity],
+  )
+  const [hubState, setHubState] = useState<{ overview: HarnessOverview | null; loading: boolean; error: string | null }>({ overview: null, loading: false, error: null })
+  const hubBinding = hubRoute.binding
+  const hubLoadingRef = useRef(false)
+  const hubAuthKeyRef = useRef("")
+  const hubStateRef = useRef(hubState)
+  hubStateRef.current = hubState
+  const hubReload = useCallback(async () => {
+    if (!hubBinding || hubBinding.authority !== "REMOTE_CENTER_REQUIRED") return
+    hubLoadingRef.current = true
+    hubAuthKeyRef.current = currentHubAuthKey()
+    setHubState((prev) => ({ ...prev, loading: true, error: null }))
+    try {
+      const mapped = await fetchHubLedgerOverview(hubBinding)
+      hubLoadingRef.current = false
+      hubStateRef.current = { overview: mapped, loading: false, error: null }
+      setHubState(hubStateRef.current)
+      void client.request("POST", "/harness/center/connectivity", { centerId: hubBinding.centerId, reachable: true }).catch(() => undefined)
+      emitCenterBindingsUpdated()
+    } catch (err) {
+      hubLoadingRef.current = false
+      const message = err instanceof Error ? err.message : String(err)
+      hubStateRef.current = { overview: null, loading: false, error: message }
+      setHubState(hubStateRef.current)
+      void client.request("POST", "/harness/center/connectivity", { centerId: hubBinding.centerId, reachable: false, error: message }).catch(() => undefined)
+      emitCenterBindingsUpdated()
+    }
+  }, [client, hubBinding])
+  const hubScopeKey = hubBinding?.scopeKey ?? ""
+  useEffect(() => {
+    if (hubRoute.mode === "local") { setHubState({ overview: null, loading: false, error: null }); return }
+    setHubState((prev) => (prev.overview || prev.error ? prev : { ...prev, loading: true }))
+    void hubReload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hubRoute.mode, hubScopeKey])
+  useEffect(() => {
+    if (hubRoute.mode === "local" || typeof window === "undefined") return
+    const onBindingsUpdated = () => {
+      if (hubLoadingRef.current) return
+      if (hubStateRef.current.overview && !hubStateRef.current.error) return
+      const authKey = currentHubAuthKey()
+      if (!authKey || hubAuthKeyRef.current === authKey) return
+      void hubReload()
+    }
+    window.addEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
+    return () => window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
+  }, [hubRoute.mode, hubReload])
+  const overview = hubRoute.mode === "local" ? localOverview : hubRoute.mode === "center" ? hubState.overview : null
+  const hubDisconnected = hubRoute.mode === "center_disconnected" || (hubRoute.mode === "center" && Boolean(hubState.error))
+  const refreshOverview = hubRoute.mode === "local" ? props.onRefresh : hubReload
 
   const [navState, setNavState] = useState<{ nav: HarnessNavId; workSubMode: WorkBoardSubMode; taskId: string | null; agentId: string | null }>({
     nav: props.initialNav ?? "overview", workSubMode: "board", taskId: null, agentId: null,
@@ -84,7 +152,7 @@ export function HarnessView(props: HarnessViewProps) {
   const patchNode = (p: Partial<typeof INIT_NODE>) => setNode((prev) => ({ ...prev, ...p }))
 
   useEffect(() => {
-    if (props.workspacePath && !overview) void props.onRefresh()
+    if (hubRoute.mode === "local" && props.workspacePath && !overview) void props.onRefresh()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.workspacePath])
 
@@ -92,7 +160,7 @@ export function HarnessView(props: HarnessViewProps) {
     if (isRefreshing) return
     setIsRefreshing(true)
     try {
-      await props.onRefresh()
+      await refreshOverview()
       if (!silent) props.onToast(t("harness.refreshedState"))
     } finally {
       setIsRefreshing(false)
@@ -149,7 +217,7 @@ export function HarnessView(props: HarnessViewProps) {
     client, overview, activeNodeId: props.activeNodeId, workspaceName: props.workspaceName,
     providerConfig: props.providerConfig, activeModel: props.activeModel,
     activeRuntimeId: props.activeRuntimeId, activeRuntimeModel: props.activeRuntimeModel,
-    busyAction, runAction, onSessionSnapshot: props.onSessionSnapshot, onRefreshOverview: props.onRefresh,
+    busyAction, runAction, onSessionSnapshot: props.onSessionSnapshot, onRefreshOverview: refreshOverview,
     onNavigate: (nextNav, opts) => setNav(nextNav, { ...(opts?.workSubTab ? { workSubMode: opts.workSubTab } : {}), ...(opts?.taskId ? { taskId: opts.taskId } : {}), ...(opts?.agentId ? { agentId: opts.agentId } : {}) }),
     onSwitchToHarnessChat: props.onSwitchToHarnessChat, onOpenModels: props.onOpenModels, onOpenAgents: props.onOpenAgents ?? props.onOpenSettings,
     onOpenFile: props.onOpenFile, onSwitchNode: props.onSwitchNode, onToast: props.onToast,
@@ -160,8 +228,8 @@ export function HarnessView(props: HarnessViewProps) {
     onOpenNodeModal: () => setModal("node"),
   }
 
-  const centerProjectKey = overview?.scopeKey && !overview.scopeKey.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(overview.scopeKey) && overview.scopeKey !== "default" ? overview.scopeKey : undefined
-  const showSkeleton = loading && !overview && nav !== "center"
+  const centerProjectKey = hubBinding?.projectId || (overview?.scopeKey && !overview.scopeKey.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(overview.scopeKey) && overview.scopeKey !== "default" ? overview.scopeKey : undefined)
+  const showSkeleton = (loading || hubState.loading) && !overview && nav !== "center"
 
   const submitRuntime = () =>
     void runAction("create-rt", async () => {
@@ -247,6 +315,16 @@ export function HarnessView(props: HarnessViewProps) {
                   <button type="button" className="inline-flex h-7 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-xs transition-colors hover:bg-[var(--ai4j-surface-2)]">
                     {loading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />}
                     <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">{props.workspaceName || t("sidebar.workspaces")}</span>
+                    {hubRoute.mode !== "local" && (
+                      <span data-testid="harness-mode-badge" data-mode={hubRoute.mode} className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">
+                        {t("transparentHub.route.connected")}
+                      </span>
+                    )}
+                    {hubRoute.mode === "local" && props.workspacePath && (
+                      <span data-testid="harness-mode-badge" data-mode="local" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-text-muted)]">
+                        {t("transparentHub.route.local")}
+                      </span>
+                    )}
                     <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
                   </button>
                 </DropdownMenuTrigger>
@@ -367,7 +445,24 @@ export function HarnessView(props: HarnessViewProps) {
           </div>
         )}
 
-        {showSkeleton ? (
+        {hubDisconnected && nav !== "center" ? (
+          <div data-testid="harness-hub-disconnected" className="flex min-h-0 flex-1 items-center justify-center p-6">
+            <div className="max-w-md rounded-[var(--ai4j-radius-lg)] border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)] p-5 text-xs text-[var(--ai4j-danger)]">
+              <div className="flex items-center gap-2 text-[14px] font-semibold">
+                <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{t("transparentHub.route.disconnectedTitle")}</span>
+              </div>
+              <p className="mt-2 leading-relaxed">{t("transparentHub.route.disconnectedBody")}</p>
+              {hubState.error && <p data-testid="harness-hub-disconnected-detail" className="mt-1 font-mono">{t("transparentHub.route.fetchFailed", { message: hubState.error })}</p>}
+              <div className="mt-3">
+                <Button size="sm" variant="outline" data-testid="harness-hub-retry-btn" onClick={() => void hubReload()}>
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("transparentHub.route.retry")}</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : showSkeleton ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
             <div className="mx-auto max-w-6xl space-y-5">
               <div className="flex items-center gap-2 text-xs text-[var(--ai4j-text-dim)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" /><span>{t("harness.loadingWorkspace")}</span></div>
@@ -379,7 +474,7 @@ export function HarnessView(props: HarnessViewProps) {
             </div>
           </div>
         ) : nav === "overview" ? <HarnessOverviewTab ctx={subCtx} />
-          : nav === "center" ? <CenterOpsPanel daemonClient={client} projectKey={centerProjectKey} workspacePath={props.workspacePath} onProjectBound={() => emitCenterBindingsUpdated()} onToast={props.onToast} />
+          : nav === "center" ? <CenterOpsPanel daemonClient={client} projectKey={centerProjectKey} workspacePath={props.workspacePath} adminOnly={hubRoute.mode !== "local"} onProjectBound={() => emitCenterBindingsUpdated()} onToast={props.onToast} />
           : nav === "work" ? <HarnessWorkBoardTab ctx={subCtx} initialSubMode={workSubMode} initialTaskId={focusedTaskId} />
           : nav === "live" ? <HarnessLiveFloorTab ctx={subCtx} topBarLeft={runtimeSubSwitcher} />
           : nav === "approvals" ? <HarnessApprovalsTab ctx={subCtx} />

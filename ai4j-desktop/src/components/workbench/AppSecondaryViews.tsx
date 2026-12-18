@@ -33,6 +33,7 @@ const DocSyncConflictPane = lazy(() => import("@/panes/DocSyncConflictPane").the
 const DutyGovernancePane = lazy(() => import("@/panes/DutyGovernancePane").then((m) => ({ default: m.DutyGovernancePane })))
 const FleetTopologyPane = lazy(() => import("@/panes/FleetTopologyPane").then((m) => ({ default: m.FleetTopologyPane })))
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
+const NeedsYouReviewDrawer = lazy(() => import("@/components/control-plane/review/NeedsYouReviewDrawer").then((m) => ({ default: m.NeedsYouReviewDrawer })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
 const ModelsAndRuntimesPanel = lazy(() => import("@/components/settings/ModelsAndRuntimesPanel").then((m) => ({ default: m.ModelsAndRuntimesPanel })))
@@ -278,7 +279,10 @@ export function useAppSecondaryViews(p: AppSecondaryViewsProps) {
           <Suspense fallback={null}>
             <PeerHandoffAndDossierSection client={client} onToast={showToast} onChanged={() => { void latestRef.current.p.iceberg.refreshGlobalInbox(); void latestRef.current.p.daemon.refreshHarnessOverview() }} />
           </Suspense>
-          <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
+          <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} syncConflicts={iceberg.syncConflicts} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} onOpenReviewDrawer={iceberg.openReviewDrawer} controlReceipts={iceberg.controlReceipts} />
+          <Suspense fallback={null}>
+            <NeedsYouReviewDrawer target={iceberg.reviewDrawer} receipts={iceberg.controlReceipts} onClose={iceberg.closeReviewDrawer} onRefresh={iceberg.refreshGlobalInbox} onToast={showToast} />
+          </Suspense>
         </div>
       </div>
     )

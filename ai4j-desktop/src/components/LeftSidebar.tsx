@@ -472,7 +472,8 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                       <span className="truncate">{displayName}</span>
                       {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-xs text-[var(--ai4j-text-dim)]">{qualifier}</span>}
                       <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
-                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">{t("centerW08.sidebar.remoteBadge")}</span>}
+                      {remoteBound && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">{t("transparentHub.route.connected")}</span>}
+                      {!remoteBound && <span data-testid="sidebar-local-ledger-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-text-muted)]">{t("transparentHub.route.local")}</span>}
                       {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>

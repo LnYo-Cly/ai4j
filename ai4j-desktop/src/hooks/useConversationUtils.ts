@@ -11,6 +11,7 @@ import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
 import { mergeTurnWithStreamingOverlay, type StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { stripMarkdownPreview } from "@/lib/trajectoryHydrator"
 import { formatTokens } from "@/lib/utils"
+import { dispatchOsNotification } from "@/lib/osNotification"
 import { getDefaultWorkbenchPersistenceStore } from "@/lib/workbenchPersistence"
 import type { AgentMode, ChatToolCall, ChatTurn, NavPage, QuotedSnippet, RightDockTab, SideQuestionTurn, WorkbenchTab } from "@/types"
 
@@ -231,14 +232,12 @@ export function useConversationUtils(p: UseConversationUtilsParams) {
 
   const stableActions = useMemo(() => ({
     sendDesktopNotification: (title: string, body: string) => {
-      if (!desktopNotificationsRef.current || !hasNotifApi() || typeof document === "undefined" || !document.hidden || Notification.permission !== "granted") return
-      try {
-        const notif = new Notification(title, { body: body.slice(0, 180), icon: "/logo.svg" })
-        notif.onclick = () => {
-          window.focus()
-          notif.close()
-        }
-      } catch { /* ignore */ }
+      if (!desktopNotificationsRef.current) return
+      void dispatchOsNotification({
+        title, body: body.slice(0, 180), desktopEnabled: desktopNotificationsRef.current, onlyWhenHidden: true,
+        browserPermission: hasNotifApi() ? Notification.permission : "unsupported",
+        documentHidden: typeof document !== "undefined" ? document.hidden : false,
+      })
     },
     maybeRequestNotificationPermission: () => {
       if (!desktopNotificationsRef.current || !hasNotifApi() || Notification.permission !== "default" || readStorage("ai4j-studio-notif-asked") === "1") return

@@ -91,6 +91,7 @@ export interface CenterExecutionRecord {
   agentId?: string | null; squadId?: string | null
   reviewSubmissionId?: string | null; reviewSubmissionDigest?: string | null
   excludedActors?: string[]; excludedNodeIds?: string[]
+  runningForMs?: number | null; idleForMs?: number | null; remainingMs?: number | null
 }
 
 export interface CenterAgendaItem {
@@ -344,8 +345,26 @@ export interface HubUpsertAccountPayload {
   active?: boolean
 }
 
-export interface CenterSseEventFrame {
-  tenantId: string; seq: number; eventId: string
+export interface CenterPeerMessageRecord {
+  tenantId?: string; harnessId?: string; messageId: string
+  senderActorId?: string | null; recipientActorId?: string | null
+  topic?: string | null; messageType?: string | null; status: string
+  idempotencyKey?: string | null; correlationId?: string | null
+  replyToMessageId?: string | null; replyMessageId?: string | null
+  body?: string | null; payload?: Record<string, unknown> | null
+  metadata?: Record<string, unknown> | null
+  createdAtEpochMs?: number; updatedAtEpochMs?: number
+  acknowledgedAtEpochMs?: number; repliedAtEpochMs?: number
+}
+
+export interface CenterNodeLivenessRecord {
+  nodeId: string; status?: string | null; lastHeartbeatEpochMs?: number | null
+  runningForMs?: number | null; idleForMs?: number | null; remainingMs?: number | null
+  activeExecutionId?: string | null; activeTaskId?: string | null
+  capabilities?: Record<string, unknown> | null; tags?: string[]
+}
+
+export interface CenterSseEventFrame {  tenantId: string; seq: number; eventId: string
   entityType?: string | null; entityId?: string | null; eventType: string
   entityVersion?: number; writerEpoch?: number
   actor?: CenterActorRef | string | null; timestampEpochMs?: number
