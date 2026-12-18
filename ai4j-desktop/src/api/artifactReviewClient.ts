@@ -45,11 +45,38 @@ export interface ArtifactDiffChange {
   beforeScope?: ArtifactAvailabilityScope | null; afterScope?: ArtifactAvailabilityScope | null
 }
 
+export interface SubmissionGitMetadata {
+  prUrl?: string | null
+  headCommitSha?: string | null
+  baseCommitSha?: string | null
+  ciStatus?: string | null
+  mergeStateStatus?: string | null
+}
+
+export interface BinarySkippedArtifact {
+  name?: string | null
+  artifactId?: string | null
+  changeType?: string | null
+  contentType?: string | null
+  reason?: string | null
+}
+
 export interface SubmissionDiffResponse {
   fromSubmissionId?: string | null; toSubmissionId: string
   fromVersion: number; toVersion: number
   addedArtifacts: ArtifactDiffChange[]; removedArtifacts: ArtifactDiffChange[]; changedArtifacts: ArtifactDiffChange[]
   diffText?: string | null; diffBlobId?: string | null
+  diffDigest?: string | null
+  truncated?: boolean
+  truncationReasons?: string[]
+  originalLineCount?: number
+  originalByteCount?: number
+  returnedLineCount?: number
+  returnedByteCount?: number
+  maxDiffLines?: number
+  maxDiffBytes?: number
+  binaryArtifactsSkipped?: BinarySkippedArtifact[]
+  binarySkipped?: boolean
 }
 
 export interface GateCheckItem {
@@ -92,6 +119,10 @@ export interface SubmissionDetailResponse {
   previousSubmissionId?: string | null; supersededBySubmissionId?: string | null
   submitter?: SubmissionActorLike | string | null
   completionClaim?: string | null; verificationNotes?: string | null; commitSha?: string | null
+  treeHash?: string | null; diffDigest?: string | null
+  prUrl?: string | null; headCommitSha?: string | null; baseCommitSha?: string | null
+  ciStatus?: string | null; mergeStateStatus?: string | null
+  gitMetadata?: SubmissionGitMetadata | null
   status: string; taskStatus?: string | null
   isCurrentSubmission: boolean; currentSubmissionId?: string | null; currentSubmissionVersion?: number
   reviews: SubmissionReviewItem[]; consents: SubmissionConsentItem[]; gateSummary: GateSummary
@@ -352,6 +383,38 @@ export class ArtifactReviewClient {
     return raw.gateSummary ? { ...raw, gateSummary: normalizeGateSummary(raw.gateSummary as unknown as Record<string, unknown>) } : raw
   }
 
+  dispatchReview = (
+    taskId: string, body: { submissionId?: string; reviewerAgentId?: string; targetNodeId?: string; requiredTags?: string[]; strictNodeIsolation?: boolean; requireEligibleNode?: boolean; inputSummary?: string } = {},
+    idempotencyKey?: string,
+  ): Promise<{ reviewDispatch?: Record<string, unknown>; execution?: Record<string, unknown> | null; alreadyDispatched?: boolean }> =>
+    this.requestJson("POST", `/tasks/${enc(taskId)}/dispatch-review`, body, idempotencyKey || generateIdempotencyKey("dispatch-review"))
+
+  /**
+   * Syncs the newest submission recorded for the task branch and re-dispatches independent review.
+   * Never invents a local commit: it reads the authoritative Hub task submission list first.
+   */
+  syncLatestCommitAndResubmit = async (
+    taskId: string, opts: { currentSubmissionId?: string | null; reviewerAgentId?: string } = {},
+  ): Promise<{ submissionId: string; submissionVersion: number; alreadyDispatched: boolean; switchedVersion: boolean }> => {
+    const res = await this.listTaskSubmissions(taskId)
+    const list = res.submissions ?? []
+    const latest = list[list.length - 1]
+    const currentId = res.currentSubmissionId || opts.currentSubmissionId || latest?.submissionId || ""
+    const target = list.find((s) => s.submissionId === currentId) || latest
+    if (!target) throw new ArtifactReviewApiError({ status: 404, code: "SUBMISSION_NOT_FOUND", message: `No submission found for task ${taskId}` })
+    const dispatch = await this.dispatchReview(taskId, {
+      submissionId: target.submissionId,
+      ...(opts.reviewerAgentId ? { reviewerAgentId: opts.reviewerAgentId } : {}),
+      inputSummary: "Desktop requested sync of latest branch submission and independent re-review",
+    })
+    return {
+      submissionId: target.submissionId,
+      submissionVersion: target.submissionVersion,
+      alreadyDispatched: Boolean(dispatch?.alreadyDispatched),
+      switchedVersion: Boolean(opts.currentSubmissionId && target.submissionId !== opts.currentSubmissionId),
+    }
+  }
+
   private buildHeaders(idempotencyKey?: string, hasJsonBody = false): Record<string, string> {
     const headers: Record<string, string> = { Accept: "application/json" }
     const token = this.getAccessTokenFn()
@@ -432,8 +495,18 @@ export function normalizeArtifactDiffItem(raw: Record<string, unknown>): Artifac
 
 function normalizeSubmissionDetail(raw: Record<string, unknown>): SubmissionDetailResponse {
   const consents = Array.isArray(raw.consents) ? raw.consents.map((c) => normalizeConsentItem((c || {}) as Record<string, unknown>)) : []
+  const nestedMeta = raw.gitMetadata && typeof raw.gitMetadata === "object" ? (raw.gitMetadata as Record<string, unknown>) : {}
+  const gitMetadata: SubmissionGitMetadata = {
+    prUrl: asStr(nestedMeta.prUrl) ?? asStr(raw.prUrl) ?? null,
+    headCommitSha: asStr(nestedMeta.headCommitSha) ?? asStr(raw.headCommitSha) ?? null,
+    baseCommitSha: asStr(nestedMeta.baseCommitSha) ?? asStr(raw.baseCommitSha) ?? null,
+    ciStatus: asStr(nestedMeta.ciStatus) ?? asStr(raw.ciStatus) ?? null,
+    mergeStateStatus: asStr(nestedMeta.mergeStateStatus) ?? asStr(raw.mergeStateStatus) ?? null,
+  }
   return {
     ...(raw as unknown as SubmissionDetailResponse),
+    ...gitMetadata,
+    gitMetadata,
     consents,
     gateSummary: normalizeGateSummary((raw.gateSummary || null) as Record<string, unknown> | null),
   }
@@ -441,11 +514,27 @@ function normalizeSubmissionDetail(raw: Record<string, unknown>): SubmissionDeta
 
 function normalizeSubmissionDiff(raw: Record<string, unknown>): SubmissionDiffResponse {
   const mapList = (v: unknown) => Array.isArray(v) ? v.map((x) => normalizeArtifactDiffItem((x || {}) as Record<string, unknown>)) : []
+  const binarySkipped = Array.isArray(raw.binaryArtifactsSkipped)
+    ? raw.binaryArtifactsSkipped.map((x) => {
+        const r = (x || {}) as Record<string, unknown>
+        return { name: asStr(r.name) ?? null, artifactId: asStr(r.artifactId) ?? null, changeType: asStr(r.changeType) ?? null, contentType: asStr(r.contentType) ?? null, reason: asStr(r.reason) ?? null }
+      })
+    : []
   return {
     ...(raw as unknown as SubmissionDiffResponse),
     addedArtifacts: mapList(raw.addedArtifacts),
     removedArtifacts: mapList(raw.removedArtifacts),
     changedArtifacts: mapList(raw.changedArtifacts),
+    truncated: raw.truncated === true,
+    truncationReasons: asStrArray(raw.truncationReasons),
+    originalLineCount: asNum(raw.originalLineCount),
+    originalByteCount: asNum(raw.originalByteCount),
+    returnedLineCount: asNum(raw.returnedLineCount),
+    returnedByteCount: asNum(raw.returnedByteCount),
+    maxDiffLines: asNum(raw.maxDiffLines),
+    maxDiffBytes: asNum(raw.maxDiffBytes),
+    binaryArtifactsSkipped: binarySkipped,
+    binarySkipped: raw.binarySkipped === true || binarySkipped.length > 0,
   }
 }
 

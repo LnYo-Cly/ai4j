@@ -6,6 +6,7 @@ import {
   type CenterSupervisoryAgenda, type CenterTaskRecord, type CenterWorkRecord,
   type CursorPage, type WorkBlockerTreeNode,
 } from "@/api/centerTypes"
+import { applyControlReceiptEvent, type CenterControlReceipt } from "@/lib/centerControlReceipts"
 
 export {
   CENTER_ACTIVE_PROFILE_STORAGE_KEY, CENTER_PROFILES_STORAGE_KEY, detectSameOriginCenterProfile,
@@ -22,6 +23,7 @@ export interface CenterControlPlaneState {
   executions: PaginatedSlice<CenterExecutionRecord>; agenda: CenterSupervisoryAgenda | null
   nodes: CenterFleetNodeRecord[]; sseStatus: CenterSseStatus; lastEventSeq: number
   seenEventKeys: string[]; recentEvents: CenterSseEventFrame[]; conflicts: CenterConflictAlert[]
+  controlReceipts: CenterControlReceipt[]
 }
 
 export const createEmptyPage = <T>(): PaginatedSlice<T> => ({ items: [], nextCursor: null, hasMore: false, loadedPages: 0 })
@@ -31,7 +33,7 @@ export function createInitialCenterState(activeTenantId?: string | null): Center
     authDiscovery: null, principal: null, activeTenantId: activeTenantId || null, departments: [],
     works: createEmptyPage(), tasks: createEmptyPage(), executions: createEmptyPage(),
     agenda: null, nodes: [], sseStatus: "disconnected", lastEventSeq: 0,
-    seenEventKeys: [], recentEvents: [], conflicts: [],
+    seenEventKeys: [], recentEvents: [], conflicts: [], controlReceipts: [],
   }
 }
 
@@ -169,7 +171,8 @@ export function applyCenterSseEvent(state: CenterControlPlaneState, frame: Cente
     })
   }
 
-  return { ...state, works, tasks, executions, nodes, lastEventSeq: nextSeq, seenEventKeys: nextSeen, recentEvents: nextRecent, conflicts }
+  const controlReceipts = applyControlReceiptEvent(state.controlReceipts ?? [], frame)
+  return { ...state, works, tasks, executions, nodes, lastEventSeq: nextSeq, seenEventKeys: nextSeen, recentEvents: nextRecent, conflicts, controlReceipts }
 }
 
 export function recordCenterConflict(state: CenterControlPlaneState, err: unknown, entityId?: string | null): CenterControlPlaneState {

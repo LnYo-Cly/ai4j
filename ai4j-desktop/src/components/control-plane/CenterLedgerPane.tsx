@@ -6,10 +6,13 @@ import { AlertBanner, DashedEmpty, filterAgendaByScope, scopeMatches, SelectBox 
 import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
 import { statusMeta } from "@/components/control-plane/harnessShared"
 import { SurfaceOverlapAdvisoryStrip } from "@/components/control-plane/SurfaceOverlapAdvisoryStrip"
+import { ControlReceiptList } from "@/components/workbench/ControlReceiptList"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
+import { receiptsForExecution, type CenterControlReceipt } from "@/lib/centerControlReceipts"
+import { formatHubLivenessParts, formatIdentityCard } from "@/lib/identityCard"
 import {
   filterRecordsByProjectScope,
   isPrivateWorkRecord,
@@ -71,6 +74,7 @@ export interface CenterLedgerPaneProps {
   onApproveSubmission: (item: CenterAgendaItem) => Promise<void>, onRequestChanges: (item: CenterAgendaItem) => Promise<void>
   onAnswerEscalation: (item: CenterAgendaItem, answer: string, selectedOption?: string) => Promise<void>
   onAddDependsOn?: (fromTaskId: string, toTaskId: string) => Promise<void>
+  controlReceipts?: ReadonlyArray<CenterControlReceipt>
 }
 
 export function CenterLedgerPane({
@@ -79,6 +83,7 @@ export function CenterLedgerPane({
   selectedTask, selectedTaskExecs, agenda, busyAction,
   onScopeChange, onStatusChange, onApplyFilters, onSelectTask, onLoadMoreTasks,
   onSendSteer, onApproveSubmission, onRequestChanges, onAnswerEscalation, onAddDependsOn,
+  controlReceipts = [],
 }: CenterLedgerPaneProps) {
   const { t } = useTranslation()
   const leftPane = useResizablePane("ai4j:pane:center-ops-left", 420, 280, 680)
@@ -253,10 +258,13 @@ export function CenterLedgerPane({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono font-medium text-zinc-800 dark:text-zinc-100">{ex.executionId}</span>
                       <div className="flex items-center gap-1.5">
-                        {ex.agentId && <Badge variant="outline">{ex.agentId}</Badge>}
+                        {ex.agentId && <Badge variant="outline" title={formatIdentityCard({ agentName: ex.agentId, nodeName: ex.assignedNodeId }).label}>{formatIdentityCard({ agentName: ex.agentId, nodeName: ex.assignedNodeId }).label}</Badge>}
                         <Badge variant={statusMeta(ex.status).variant}>{ex.status}</Badge>
                       </div>
                     </div>
+                    {(typeof ex.runningForMs === "number" || typeof ex.idleForMs === "number" || typeof ex.remainingMs === "number") && (
+                      <div data-testid={`center-exec-liveness-${ex.executionId}`} className="mt-1 font-mono text-[11px] text-zinc-500">{formatHubLivenessParts(ex)}</div>
+                    )}
                     <details className="mt-1 text-[11px] text-zinc-500">
                       <summary className="cursor-pointer select-none hover:text-zinc-700 dark:hover:text-zinc-300">
                         {t("center.ledger.technicalDetails")}
@@ -275,6 +283,7 @@ export function CenterLedgerPane({
                 <Button size="sm" variant="primary" data-testid="center-steer-send" disabled={!steerInput.trim() || Boolean(busyAction?.startsWith("steer:"))} onClick={() => void submitSteer()}><Send className="h-3.5 w-3.5" /><span>{t("center.ledger.steerSend")}</span></Button>
               </div>
             )}
+            <ControlReceiptList receipts={receiptsForExecution(controlReceipts, selectedTaskExecs[0]?.executionId || selectedTask.lastExecutionId)} testIdPrefix="center-steer-receipt" compact className="mt-2" />
           </div>
         ) : <DashedEmpty className="rounded-2xl p-6 text-[12px]">{t("center.ledger.selectTaskHint")}</DashedEmpty>}
 

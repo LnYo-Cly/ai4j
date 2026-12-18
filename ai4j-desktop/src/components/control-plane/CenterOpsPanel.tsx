@@ -18,6 +18,7 @@ import { consumeSsoCodeFromUrl, runBrowserSsoFlow } from "@/lib/centerBrowserSso
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { CenterDispatchTab } from "@/components/control-plane/CenterDispatchTab"
+import { CenterSubTabsBar } from "@/components/control-plane/CenterSubTabsBar"
 import { CenterFleetTab } from "@/components/control-plane/CenterFleetTab"
 import { CenterConflictBanners, CenterLedgerPane } from "@/components/control-plane/CenterLedgerPane"
 import {
@@ -26,10 +27,10 @@ import {
 import { ProjectMemberPanel } from "@/components/control-plane/members/ProjectMemberPanel"
 import { CenterPeerInboxTab } from "@/components/control-plane/CenterPeerInboxTab"
 import { filterAgendaByScope, scopeMatches } from "@/components/control-plane/centerPrimitives"
+import { parseSteerResponseReceipt, upsertControlReceipts } from "@/lib/centerControlReceipts"
 import { LocalHubCard } from "@/components/control-plane/LocalHubCard"
 import { PublicHarnessBoardView } from "@/components/control-plane/PublicHarnessBoardView"
 import { Button } from "@/components/ui/button"
-import { SegmentedControl } from "@/components/ui/segmented-control"
 import { emitCenterBindingsUpdated } from "@/hooks/useCenterBindings"
 import {
   buildProjectScopeKey, CenterScopedBodyCache, createProjectBindingEntry, isPrivateWorkRecord,
@@ -45,6 +46,7 @@ import type { MeshHttpTransport } from "@/services/meshClient"
 export interface CenterOpsPanelProps {
   daemonClient?: MeshHttpTransport, projectKey?: string | null, workspacePath?: string | null
   onToast: (msg: string) => void
+  adminOnly?: boolean
   initialProfiles?: CenterProfile[], webHostedMode?: boolean
   initialAuthDiscovery?: AuthMethodsDiscoveryResponse | null, initialPublicBoard?: PublicHarnessBoardResponse | null
   initialConnectivityByCenter?: Record<string, CenterConnectivityStatus>
@@ -55,6 +57,7 @@ export interface CenterOpsPanelProps {
 
 export function CenterOpsPanel({
   daemonClient, projectKey = null, workspacePath = null, onToast, initialProfiles,
+  adminOnly = false,
   webHostedMode = false, initialAuthDiscovery = null, initialPublicBoard = null,
   initialConnectivityByCenter, onOpenNodeWorkbench, onBindProject, onProjectBound,
 }: CenterOpsPanelProps) {
@@ -64,7 +67,7 @@ export function CenterOpsPanel({
   const activeProfile = profState.profiles.find((p) => p.id === profState.activeProfileId) ?? profState.profiles[0]
   const [state, setState] = useState(() => ({ ...createInitialCenterState(activeProfile?.tenantId), authDiscovery: initialAuthDiscovery }))
   const [ui, setUi] = useState({
-    subTab: "ledger" as "ledger" | "members" | "fleet" | "dispatch" | "peers", scopeFilter: boundScope, statusFilter: "", selectedTaskId: null as string | null,
+    subTab: (adminOnly && !webHostedMode ? "members" : "ledger") as "ledger" | "members" | "fleet" | "dispatch" | "peers", scopeFilter: boundScope, statusFilter: "", selectedTaskId: null as string | null,
     discovering: false, signingIn: false, loadingPage: false, busyAction: null as string | null, publicBoard: initialPublicBoard, loadingPublicBoard: false, showAuthShell: false,
   })
   const [connectivityByCenter, setConnectivityByCenter] = useState<Record<string, CenterConnectivityStatus>>(() => ({ ...(initialConnectivityByCenter ?? {}) }))
@@ -109,7 +112,7 @@ export function CenterOpsPanel({
     setProfState({ profiles, activeProfileId })
     saveCenterProfiles(profiles, activeProfileId)
   }, [])
-  const saveProfile = (profile: CenterProfile) => persistProfiles(upsertCenterProfile(profState.profiles, profile), profile.id)
+  const saveProfile = (profile: CenterProfile) => { persistProfiles(upsertCenterProfile(profState.profiles, profile), profile.id); emitCenterBindingsUpdated() }
   const markConnectivity = useCallback((centerId: string, status: CenterConnectivityStatus, errorMsg?: string) => {
     if (connectivityRef.current[centerId] === status) return
     connectivityRef.current = { ...connectivityRef.current, [centerId]: status }
@@ -394,6 +397,7 @@ export function CenterOpsPanel({
   }, [client, setCurrentScopeFilter, t])
 
   const isTenantAdmin = Boolean(state.principal?.roles?.includes("TENANT_ADMIN"))
+  const effectiveSubTab = adminOnly && !webHostedMode && ui.subTab !== "members" && ui.subTab !== "fleet" ? "members" : ui.subTab
   const showingPublicBoard = Boolean(!state.principal && ui.publicBoard?.enabled && !ui.showAuthShell)
   const activeAccessRevoked = accessRevokedByScope[activeScopeKey] ?? null
   const activeClusterSection: HubClusterSection | null =
@@ -424,13 +428,7 @@ export function CenterOpsPanel({
           {state.principal && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div data-testid="center-subtabs" className="max-w-full overflow-x-auto [scrollbar-width:none]">
-                <SegmentedControl<"ledger" | "members" | "fleet" | "dispatch" | "peers"> value={ui.subTab} onValueChange={(subTab) => patchUi({ subTab })} testIdPrefix="center-subtab" options={[
-                  { value: "ledger", label: t("center.tabs.ledger"), count: scoped.tasks.length },
-                  { value: "members", label: t("centerW08.members.tabLabel") },
-                  { value: "fleet", label: t("center.tabs.fleet"), count: state.nodes.length },
-                  { value: "dispatch", label: t("centerDispatch.tabLabel") },
-                  { value: "peers", label: t("centerPeers.tabLabel") },
-                ]} />
+                <CenterSubTabsBar current={ui.subTab} adminOnly={adminOnly} webHostedMode={webHostedMode} taskCount={scoped.tasks.length} nodeCount={state.nodes.length} onChange={(subTab) => patchUi({ subTab })} />
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--ai4j-text-muted)] sm:gap-2">
                 <span data-testid="center-sse-badge" className="inline-flex items-center gap-1.5 rounded-full bg-[var(--ai4j-surface-1)] px-2.5 py-0.5">
@@ -532,13 +530,13 @@ export function CenterOpsPanel({
               isTenantAdmin={isTenantAdmin} bootstrapStatus={bootstrapStatus} projectCount={authorizedProjects.length}
               onOpenAccounts={() => setActiveOrgSection("accounts")} onOpenCreateProject={() => setCreateProjectOpen(true)} onToast={onToast}
             />
-          ) : ui.subTab === "members" ? (
+          ) : effectiveSubTab === "members" ? (
         <ProjectMemberPanel
           key={activeProfile.id} client={client} projectId={currentScopeFilter} activeScope={activeScopeTuple}
           bodyCache={bodyCacheRef.current} onProjectIdChange={setCurrentScopeFilter}
           onAccessRevoked={clearRevokedScopeState} onToast={onToast}
         />
-      ) : ui.subTab === "fleet" ? (
+      ) : effectiveSubTab === "fleet" ? (
         <CenterFleetTab
           nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} hideInnerRefresh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
           onRefreshNodes={() => runVoid("refresh-nodes", null, () => client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))), undefined, false)}
@@ -548,9 +546,9 @@ export function CenterOpsPanel({
           onDrainNode={(nodeId, reason) => runVoid(`drain:${nodeId}`, nodeId, () => client.drainNode(nodeId, reason), t("center.fleet.drainedToast", { nodeId }))}
           onRevokeNode={(nodeId, reason) => runVoid(`revoke:${nodeId}`, nodeId, () => client.revokeNode(nodeId, reason), t("center.fleet.revokedToast", { nodeId }))}
         />
-      ) : ui.subTab === "dispatch" ? (
+      ) : effectiveSubTab === "dispatch" ? (
         <CenterDispatchTab m2Client={m2Client} tasks={scoped.tasks} executions={scoped.execs} recentEvents={state.recentEvents} hideInnerRefresh={webHostedMode} onRefreshCenter={loadInitialPages} onError={handleCenterError} onToast={onToast} />
-      ) : ui.subTab === "peers" ? (
+      ) : effectiveSubTab === "peers" ? (
         <CenterPeerInboxTab m2Client={m2Client} defaultActorId={state.principal.principalId} recentEvents={state.recentEvents} onError={handleCenterError} onToast={onToast} />
       ) : (
         <CenterLedgerPane
@@ -565,8 +563,12 @@ export function CenterOpsPanel({
           onLoadMoreTasks={() => !ui.loadingPage && state.tasks.hasMore && state.tasks.nextCursor && void withFlag("loadingPage", () => client.listTasks({ scope: activeScope || undefined, status: ui.statusFilter.trim() || undefined, cursor: state.tasks.nextCursor, limit: 100 }).then((next) => setState((p) => ({ ...p, tasks: mergeCursorPage(p.tasks, next, (i) => i.taskId, true) }))))}
           onSendSteer={async (instructions) => {
             const execId = selectedTaskExecs[0]?.executionId || selectedTask?.lastExecutionId
-            if (execId) await runVoid(`steer:${execId}`, execId, () => client.steerExecution(execId, { expectedTaskId: selectedTask?.taskId, expectedVersion: selectedTaskExecs[0]?.version, instructions }), t("center.ledger.steerSentToast", { id: execId }), false)
+            if (!execId) return
+            const res = await runAction(`steer:${execId}`, execId, () => client.steerExecution(execId, { expectedTaskId: selectedTask?.taskId, expectedVersion: selectedTaskExecs[0]?.version, instructions }), () => t("center.ledger.steerSentToast", { id: execId }), false)
+            const receipt = parseSteerResponseReceipt(res, execId)
+            if (receipt) setState((p) => ({ ...p, controlReceipts: upsertControlReceipts(p.controlReceipts ?? [], receipt) }))
           }}
+          controlReceipts={state.controlReceipts ?? []}
           onApproveSubmission={handleApproveSubmission}
           onRequestChanges={(item) => item.submissionId ? runVoid(`rework:${item.submissionId}`, item.submissionId, () => client.reviewSubmission(item.submissionId!, { verdict: "CHANGES_REQUESTED", findingsSummary: "Changes requested from Center Control Plane" }), t("center.ledger.returnedToast", { id: item.submissionId })) : Promise.resolve()}
           onAnswerEscalation={(item, answer, selectedOption) => runVoid(`esc:${item.escalationId || item.itemId}`, item.escalationId || item.itemId, () => client.answerEscalation(item.escalationId || item.itemId, { answer, selectedOption }), t("center.ledger.escalationAnsweredToast", { id: item.escalationId || item.itemId }))}

@@ -205,6 +205,22 @@ export class HarnessCenterClient {
     body: { expectedTaskId?: string; expectedVersion?: number; instructions: string },
     idempotencyKey?: string,
   ): Promise<{ steer: Record<string, unknown> }> => this.mutate("POST", `/executions/${enc(executionId)}/steer`, body, "steer", idempotencyKey)
+  cancelExecution = (
+    executionId: string,
+    body: { expectedTaskId?: string; expectedVersion?: number; reason?: string } = {},
+    idempotencyKey?: string,
+  ): Promise<{ cancelId?: string; cancel: Record<string, unknown>; direct?: boolean; execution?: Record<string, unknown> }> =>
+    this.mutate("POST", `/executions/${enc(executionId)}/cancel`, body, "cancel", idempotencyKey)
+  getNodeLiveness = (nodeId: string, query: { tenantId?: string } = {}): Promise<CT.CenterNodeLivenessRecord> =>
+    this.request("GET", `/nodes/${enc(nodeId)}/liveness${buildQuery({ tenantId: query.tenantId || this.tenantId || undefined })}`)
+  listPeerInbox = (query: { status?: string; cursor?: string | null; limit?: number; tenantId?: string } = {}): Promise<CT.CursorPage<CT.CenterPeerMessageRecord>> =>
+    this.request("GET", `/peers/inbox${buildQuery({ status: query.status, cursor: query.cursor || undefined, limit: query.limit, tenantId: query.tenantId || this.tenantId || undefined })}`)
+  dispatchReview = (
+    taskId: string,
+    body: { submissionId?: string; reviewerAgentId?: string; targetNodeId?: string; requiredTags?: string[] } = {},
+    idempotencyKey?: string,
+  ): Promise<{ reviewDispatch?: Record<string, unknown>; execution?: Record<string, unknown> | null; alreadyDispatched?: boolean }> =>
+    this.mutate("POST", `/tasks/${enc(taskId)}/dispatch-review`, body, "dispreview", idempotencyKey)
   answerEscalation = (
     escalationId: string,
     body: { answer: string; selectedOption?: string; rationale?: string },

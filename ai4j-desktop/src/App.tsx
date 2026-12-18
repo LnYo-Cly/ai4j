@@ -209,16 +209,16 @@ export default function App() {
   }, [openDock])
   const handleOpenFilesPanel = useCallback(() => openDock("files"), [openDock])
 
-  const iceberg = useIcebergWorkbench({
-    client, activeWorkspacePath: session.activeWorkspacePath, activeWorkspaceName: workspaceName, activeSessionId: session.activeSessionId, sessions: session.sessions, harnessOverview: session.harnessOverview,
-    onRefreshHarnessOverview: daemon.refreshHarnessOverview, onSelectWorkspace: useCallback((wsPath: string) => handleSwitchWorkspaceRef.current(wsPath), []),
-    onOpenHarnessDrawer: useCallback(() => openDock("task", () => setNavPage("workbench")), [openDock]), onOpenControlPlane: openControlPlane,
-  })
   const conv = useConversationUtils({
     client, t, connected: daemon.connected, turns: session.turns, activeSessionId: session.activeSessionId, activeWorkspacePath: session.activeWorkspacePath,
     workspaceName, model: session.model, mode: session.mode, composerInputRef, streamingStore: session.streamingStore, composerRef,
     setComposerText: useCallback((txt: string, pos?: "start" | "end") => setComposerTextRef.current(txt, pos), []),
     setNavPage, setWorkbenchTab, setRightDockOpen, setRightDockTab, onFocusChatPane: focusPrimaryChat, showToast,
+  })
+  const iceberg = useIcebergWorkbench({
+    client, activeWorkspacePath: session.activeWorkspacePath, activeWorkspaceName: workspaceName, activeSessionId: session.activeSessionId, sessions: session.sessions, harnessOverview: session.harnessOverview,
+    onRefreshHarnessOverview: daemon.refreshHarnessOverview, onSelectWorkspace: useCallback((wsPath: string) => handleSwitchWorkspaceRef.current(wsPath), []),
+    onOpenHarnessDrawer: useCallback(() => openDock("task", () => setNavPage("workbench")), [openDock]), onOpenControlPlane: openControlPlane, onNeedsYouItems: (newItems, totalCount) => conv.sendDesktopNotification(t("transparentHub.notify.needsYouTitle", { count: totalCount }), newItems.map((it) => it.title).join(" · ").slice(0, 160)),
   })
   const composer = useComposerController({
     client, t, connected: daemon.connected, session, datasets: knowledge.datasets, composerRef, isNearBottomRef: conv.isNearBottomRef,

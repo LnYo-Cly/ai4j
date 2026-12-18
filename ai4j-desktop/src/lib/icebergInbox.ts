@@ -1,4 +1,4 @@
-import type { CenterSupervisoryAgenda, CenterTaskRecord } from "@/api/centerTypes"
+import type { CenterConflictAlert, CenterPeerMessageRecord, CenterSupervisoryAgenda, CenterTaskRecord } from "@/api/centerTypes"
 import type { HarnessOverview } from "@/types"
 import type {
   IcebergEnrichedTask, IcebergGlobalInboxResponse, IcebergInboxCategory, IcebergInboxCounts, IcebergInboxItem,
@@ -85,6 +85,7 @@ export function extractCenterInboxItems(input: {
       escalationId: a.escalationId || null, decisionId: (a as unknown as { decisionId?: string | null }).decisionId || null,
       question: a.question || null, options: Array.isArray(a.options) ? a.options : undefined,
       recommendedOption: a.recommend || null, blockedReason: category === "exception" ? a.reason || null : null,
+      code: kindUpper.includes("PENDING_CONSENT") ? "PENDING_CONSENT" : kindUpper.includes("UNKNOWN") ? "UNKNOWN_EXECUTION" : category === "escalation" ? "ESCALATION" : null,
     })
     if (!added) continue
     if (category === "approval") {
@@ -116,6 +117,99 @@ export function extractCenterInboxItems(input: {
     }
   }
   return items
+}
+
+/**
+ * Aggregates teammate PeerRequest / proposal messages from a Hub center into the unified
+ * "需要你" inbox. Worker-to-worker chatter is never included; only structured requests/proposals
+ * addressed to the current actor surface here.
+ */
+export function extractCenterPeerInboxItems(input: {
+  centerProfileId: string; centerName: string; projectKey?: string | null
+  messages?: CenterPeerMessageRecord[] | null
+}): IcebergInboxItem[] {
+  const items: IcebergInboxItem[] = []
+  const projectKey = (input.projectKey || "").trim() || null
+  for (const msg of input.messages || []) {
+    if (!msg || !msg.messageId) continue
+    const status = (msg.status || "").toUpperCase()
+    if (status && status !== "UNREAD" && status !== "OPEN") continue
+    const typeRaw = (msg.messageType || "").toUpperCase()
+    const payloadKind = String(msg.payload?.kind || msg.payload?.requestType || "").toUpperCase()
+    const isRequest = typeRaw === "REQUEST" || typeRaw === "PROPOSAL" || payloadKind.includes("REQUEST") || payloadKind.includes("PROPOSAL")
+    if (!isRequest) continue
+    const scopeKey = typeof msg.metadata?.scopeKey === "string" ? msg.metadata.scopeKey : typeof msg.payload?.scopeKey === "string" ? msg.payload.scopeKey : null
+    if (projectKey && scopeKey && scopeKey !== projectKey && !scopeKey.startsWith(`${projectKey}:`) && !scopeKey.startsWith(`${projectKey}/`)) continue
+    const id = `center::${input.centerProfileId}::peer::${msg.messageId}`
+    const title = (typeof msg.payload?.title === "string" && msg.payload.title.trim())
+      || (msg.topic && msg.topic.trim())
+      || (msg.body ? msg.body.trim().slice(0, 80) : `PeerRequest ${msg.messageId}`)
+    items.push({
+      id, category: "decision", source: "center",
+      workspaceName: input.centerName, scopeKey: scopeKey || projectKey,
+      centerProfileId: input.centerProfileId, centerName: input.centerName, projectKey,
+      title, summary: msg.body || null, status: msg.status || "UNREAD",
+      createdAtEpochMs: msg.createdAtEpochMs, updatedAtEpochMs: msg.updatedAtEpochMs || msg.createdAtEpochMs,
+      taskId: typeof msg.payload?.taskId === "string" ? msg.payload.taskId : null,
+      question: msg.body || null,
+      recommendedOption: typeof msg.payload?.recommendation === "string" ? msg.payload.recommendation : null,
+      code: "PEER_REQUEST",
+      rationale: typeof msg.senderActorId === "string" ? msg.senderActorId : null,
+    })
+  }
+  return items
+}
+
+/**
+ * Surfaces Hub EPOCH_FENCED (and stale read-set) conflict alerts as exception inbox items so
+ * fenced fences / lease epochs never get lost outside the Center Control Plane.
+ */
+export function extractCenterConflictInboxItems(input: {
+  centerProfileId: string; centerName: string; projectKey?: string | null
+  conflicts?: CenterConflictAlert[] | null
+}): IcebergInboxItem[] {
+  const items: IcebergInboxItem[] = []
+  const projectKey = (input.projectKey || "").trim() || null
+  for (const alert of input.conflicts || []) {
+    if (!alert || !alert.id) continue
+    const code = (alert.code || "").toUpperCase()
+    if (code !== "EPOCH_FENCED" && code !== "STALE_READ_SET" && code !== "ZERO_CREDENTIAL_VIOLATION") continue
+    items.push({
+      id: `center::${input.centerProfileId}::conflict::${alert.id}`,
+      category: "exception", source: "center",
+      workspaceName: input.centerName, scopeKey: projectKey,
+      centerProfileId: input.centerProfileId, centerName: input.centerName, projectKey,
+      title: `${code}${alert.entityId ? ` · ${alert.entityId}` : ""}`,
+      summary: alert.message || alert.upgradeGuidance || null,
+      status: "BLOCKED", code,
+      blockedReason: alert.message || code,
+      error: alert.message || null,
+      createdAtEpochMs: alert.occurredAtEpochMs, updatedAtEpochMs: alert.occurredAtEpochMs,
+    })
+  }
+  return items
+}
+
+export function isHighPriorityNeedsYouItem(item: IcebergInboxItem): boolean {
+  if (item.category === "escalation") return true
+  if (item.category === "exception") return true
+  if (item.category === "approval") return true
+  const code = (item.code || "").toUpperCase()
+  return code === "EPOCH_FENCED" || code === "PEER_REQUEST"
+}
+
+export function selectNewHighPriorityNeedsYouItems(
+  previousIds: ReadonlySet<string>,
+  items: ReadonlyArray<IcebergInboxItem>,
+): IcebergInboxItem[] {
+  const seen = new Set<string>()
+  const out: IcebergInboxItem[] = []
+  for (const item of items) {
+    if (!item?.id || previousIds.has(item.id) || seen.has(item.id)) continue
+    seen.add(item.id)
+    if (isHighPriorityNeedsYouItem(item)) out.push(item)
+  }
+  return out
 }
 
 export function deriveLocalWorkspaceMicroCards(
