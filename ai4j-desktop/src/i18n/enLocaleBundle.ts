@@ -15,6 +15,7 @@ import { m105En } from "./locales/viewsM105"
 import { modernUiEn } from "./locales/viewsModernUi"
 import { overviewPanelEn } from "./locales/viewsOverviewPanel"
 import { meshEn } from "./meshLocales"
+import { collabJoinEn } from "./collabJoinLocales"
 import { residentCeoEn } from "./residentCeoLocales"
 import { transparentHubEn } from "./transparentHubLocales"
 
@@ -40,5 +41,7 @@ export const enLocaleBundle: Record<string, unknown> = Object.assign(
   centerW08En,
   residentCeoEn,
   transparentHubEn,
+  collabJoinEn,
 )
+
 

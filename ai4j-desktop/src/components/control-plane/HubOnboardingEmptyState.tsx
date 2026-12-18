@@ -11,6 +11,7 @@ export interface HubOnboardingEmptyStateProps {
   projectCount: number
   onOpenAccounts: () => void
   onOpenCreateProject: () => void
+  onOpenJoinWizard?: () => void
   onToast: (msg: string) => void
 }
 
@@ -21,6 +22,7 @@ export function HubOnboardingEmptyState({
   projectCount,
   onOpenAccounts,
   onOpenCreateProject,
+  onOpenJoinWizard,
   onToast,
 }: HubOnboardingEmptyStateProps) {
   const { t } = useTranslation()
@@ -136,6 +138,20 @@ export function HubOnboardingEmptyState({
                     <span>{copiedUrl ? t("common.copied") : t("common.copy")}</span>
                   </Button>
                 </div>
+                {onOpenJoinWizard && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-xs text-[var(--ai4j-text-muted)]">{t("collabJoin.joinLinkedHint")}</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="hub-onboarding-join-invite"
+                      onClick={onOpenJoinWizard}
+                    >
+                      <span>{t("collabJoin.openJoin")}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -144,3 +160,4 @@ export function HubOnboardingEmptyState({
     </div>
   )
 }
+
