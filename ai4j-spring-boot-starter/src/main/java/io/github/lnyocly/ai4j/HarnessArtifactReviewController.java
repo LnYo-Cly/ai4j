@@ -271,7 +271,7 @@ public class HarnessArtifactReviewController {
     }
 
     @GetMapping("${ai4j.harness.web.base-path:/api/harness}/submissions/{submissionId}/diff")
-    public ArtifactStoreService.SubmissionDiffResult getSubmissionDiff(
+    public Map<String, Object> getSubmissionDiff(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_NODE_ID, required = false) String nodeIdHeader,
@@ -283,7 +283,7 @@ public class HarnessArtifactReviewController {
         AuthPrincipal caller = authenticateCaller(authorization, nodeIdHeader, nodeTokenHeader, requestedTenant);
         try (AuthContext.Scope ignored = AuthContext.open(caller)) {
             authorizeRequest(caller, requestedTenant, AuthAction.READ_LEDGER, "submission", submissionId, projectId);
-            return service.getArtifactStoreService().computeSubmissionDiff(submissionId);
+            return HarnessSubmissionDiffSupport.build(support, service.getArtifactStoreService(), submissionId);
         }
     }
 
@@ -315,6 +315,7 @@ public class HarnessArtifactReviewController {
                 row.put("submitter", sub.getSubmitter());
                 row.put("completionClaim", sub.getCompletionClaim());
                 row.put("createdAtEpochMs", Long.valueOf(sub.getCreatedAtEpochMs()));
+                row.putAll(HarnessSubmissionGitMetadataSupport.read(support, sub));
                 items.add(row);
             }
             readback.put("count", Integer.valueOf(items.size()));

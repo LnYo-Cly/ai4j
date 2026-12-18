@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.LeaseClaimRequest;
 import io.github.lnyocly.ai4j.harness.LeaseHeartbeatResult;
+import io.github.lnyocly.ai4j.harness.SteerRecord;
 import io.github.lnyocly.ai4j.harness.auth.AuthAction;
 import io.github.lnyocly.ai4j.harness.auth.AuthContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
@@ -27,9 +28,21 @@ import java.util.Map;
 final class HarnessCenterEdgeHandler {
 
     private final HarnessCenterSupport support;
+    private final HarnessCenterDownlinkHandler downlinkHandler;
+    private final HarnessCenterEdgeTelemetryHandler telemetryHandler;
 
     HarnessCenterEdgeHandler(HarnessCenterSupport support) {
+        this(support, new HarnessCenterDownlinkHandler(support), new HarnessCenterEdgeTelemetryHandler(support));
+    }
+
+    HarnessCenterEdgeHandler(HarnessCenterSupport support,
+                             HarnessCenterDownlinkHandler downlinkHandler,
+                             HarnessCenterEdgeTelemetryHandler telemetryHandler) {
         this.support = support;
+        this.downlinkHandler = downlinkHandler == null
+                ? new HarnessCenterDownlinkHandler(support) : downlinkHandler;
+        this.telemetryHandler = telemetryHandler == null
+                ? new HarnessCenterEdgeTelemetryHandler(support) : telemetryHandler;
     }
 
     Map<String, Object> edgeClaim(String protocolVersionHeader,
@@ -96,12 +109,12 @@ final class HarnessCenterEdgeHandler {
         }
     }
 
-    LeaseHeartbeatResult edgeHeartbeat(String protocolVersionHeader,
-                                       String authorization,
-                                       String nodeIdHeader,
-                                       String nodeTokenHeader,
-                                       String tenantHeader,
-                                       Map<String, Object> body) {
+    Map<String, Object> edgeHeartbeat(String protocolVersionHeader,
+                                      String authorization,
+                                      String nodeIdHeader,
+                                      String nodeTokenHeader,
+                                      String tenantHeader,
+                                      Map<String, Object> body) {
         support.requireEdgeProtocolVersion(protocolVersionHeader);
         if (body == null) {
             throw new HarnessValidationException("heartbeat payload is required");
@@ -136,7 +149,48 @@ final class HarnessCenterEdgeHandler {
                     body.get("leaseDurationMillis"), HarnessCenterSupport.DEFAULT_EDGE_LEASE_MILLIS);
 
             // Lightweight single-SQL heartbeat renewal; expired/stale fencingToken throws EPOCH_FENCED (HTTP 409).
-            return support.gateway.heartbeatLease(executionId, leaseId, fencingToken, workerId, leaseDuration);
+            LeaseHeartbeatResult result =
+                    support.gateway.heartbeatLease(executionId, leaseId, fencingToken, workerId, leaseDuration);
+
+            long serverTimeEpochMs = System.currentTimeMillis();
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("leaseId", result.getLeaseId());
+            out.put("executionId", result.getExecutionId());
+            out.put("workerId", result.getWorkerId());
+            out.put("fencingToken", Long.valueOf(result.getFencingToken()));
+            out.put("expiresAtEpochMs", Long.valueOf(result.getExpiresAtEpochMs()));
+            out.put("updatedAtEpochMs", Long.valueOf(result.getUpdatedAtEpochMs()));
+            out.put("serverTimeEpochMs", Long.valueOf(serverTimeEpochMs));
+            out.put("serverClockSource", "HUB_SERVER_CLOCK");
+
+            ExecutionRecord execution = executionId == null ? null : support.gateway.getExecution(executionId);
+            if (execution != null) {
+                Map<String, Object> liveness = telemetryHandler.computeExecutionLiveness(
+                        null, execution, serverTimeEpochMs, Long.valueOf(result.getExpiresAtEpochMs()));
+                out.put("runningForMs", liveness.get("runningForMs"));
+                out.put("idleForMs", liveness.get("idleForMs"));
+                out.put("remainingMs", liveness.get("remainingMs"));
+                out.put("status", liveness.get("status"));
+            } else {
+                out.put("limitMs", Long.valueOf(leaseDuration));
+                out.put("runningForMs", Long.valueOf(0L));
+                out.put("idleForMs", Long.valueOf(0L));
+                out.put("remainingMs", Long.valueOf(Math.max(0L,
+                        result.getExpiresAtEpochMs() - serverTimeEpochMs)));
+            }
+
+            // Downlink control delivery: cancel directives are queried independently so they are
+            // never starved by a pending steer backlog.
+            List<HarnessCenterCollaborationModels.EdgeCancelDirective> pendingCancels =
+                    downlinkHandler.pendingCancelsForExecution(executionId);
+            List<SteerRecord> pendingSteers = downlinkHandler.pendingSteersForExecution(executionId);
+            out.put("pendingCancels", pendingCancels);
+            out.put("pendingSteers", pendingSteers);
+            out.put("cancelCount", Integer.valueOf(pendingCancels.size()));
+            out.put("steerCount", Integer.valueOf(pendingSteers.size()));
+            out.put("pendingCancel", pendingCancels.isEmpty() ? null : pendingCancels.get(0));
+            out.put("protocolVersion", Integer.valueOf(HarnessControlPlaneProtocol.CURRENT_EDGE_PROTOCOL_VERSION));
+            return out;
         }
     }
 
