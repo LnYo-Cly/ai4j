@@ -21,7 +21,11 @@
  *      Starts TWO real `ai4j-harness-hub` Fat JAR replicas (`hub-a` + `hub-b`) sharing the same
  *      real PostgreSQL `FORCE RLS` schema and Redis Pub/Sub (`AI4J_TEST_REDIS_HOST` or local
  *      ephemeral RESP2 Pub/Sub broker), running `06-hub-cluster-ha-redis-sse-e2e.yaml`.
- *   5. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
+ *   5. Dual-Account Multi-Edge + Bare Git Collaboration Range (`--mode hub-collab`):
+ *      Starts `collab-bare-git-harness.mjs` (1 local bare Git origin + 2 isolated Edge clones +
+ *      SQLite ledger + compiled `ai4j-desktop/dist`) and runs `07-hub-multi-edge-collab-e2e.yaml`
+ *      across all 7 Wave 1-3 collaboration scenarios in one zero-network command.
+ *   6. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
  *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *
  * Usage:
@@ -54,15 +58,23 @@ const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const CASES_DIR = path.join(REPO_ROOT, "e2e", "da", "cases")
 const HUB_CASE_PATTERN = /^\d+-hub-.*\.ya?ml$/i
 const HUB_HA_CASE_PATTERN = /^\d+-hub-.*-ha-.*\.ya?ml$/i
+const HUB_COLLAB_CASE_PATTERN = /^\d+-hub-multi-edge-collab-.*\.ya?ml$/i
 const KNOWLEDGE_CASE_PATTERN = /^\d+-knowledge-.*\.ya?ml$/i
 const SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "center-e2e-server.mjs")
 const KNOWLEDGE_SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "knowledge-e2e-server.mjs")
+const COLLAB_SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "collab-bare-git-harness.mjs")
 
 function resolveDefaultSqliteCases() {
   if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
   const files = fs
     .readdirSync(CASES_DIR)
-    .filter((name) => /\.ya?ml$/i.test(name) && !HUB_CASE_PATTERN.test(name) && !KNOWLEDGE_CASE_PATTERN.test(name))
+    .filter(
+      (name) =>
+        /\.ya?ml$/i.test(name) &&
+        !HUB_CASE_PATTERN.test(name) &&
+        !HUB_COLLAB_CASE_PATTERN.test(name) &&
+        !KNOWLEDGE_CASE_PATTERN.test(name),
+    )
     .sort()
     .map((name) => path.join(CASES_DIR, name))
   return files.length > 0 ? files : [CASES_DIR]
@@ -72,7 +84,20 @@ function resolveDefaultHubCases() {
   if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
   const files = fs
     .readdirSync(CASES_DIR)
-    .filter((name) => HUB_CASE_PATTERN.test(name) && !HUB_HA_CASE_PATTERN.test(name))
+    .filter(
+      (name) =>
+        HUB_CASE_PATTERN.test(name) && !HUB_HA_CASE_PATTERN.test(name) && !HUB_COLLAB_CASE_PATTERN.test(name),
+    )
+    .sort()
+    .map((name) => path.join(CASES_DIR, name))
+  return files.length > 0 ? files : [CASES_DIR]
+}
+
+function resolveDefaultHubCollabCases() {
+  if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
+  const files = fs
+    .readdirSync(CASES_DIR)
+    .filter((name) => HUB_COLLAB_CASE_PATTERN.test(name))
     .sort()
     .map((name) => path.join(CASES_DIR, name))
   return files.length > 0 ? files : [CASES_DIR]
@@ -136,14 +161,17 @@ export function parseArgs(argv) {
     opts.mode !== "sqlite" &&
     opts.mode !== "hub" &&
     opts.mode !== "knowledge" &&
-    opts.mode !== "hub-ha"
+    opts.mode !== "hub-ha" &&
+    opts.mode !== "hub-collab"
   ) {
     throw new Error(
-      `Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'hub', 'knowledge', or 'hub-ha'.`,
+      `Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'hub', 'hub-collab', 'knowledge', or 'hub-ha'.`,
     )
   }
   if (opts.casesPaths.length === 0) {
-    if (opts.mode === "hub-ha") {
+    if (opts.mode === "hub-collab") {
+      opts.casesPaths = resolveDefaultHubCollabCases()
+    } else if (opts.mode === "hub-ha") {
       opts.casesPaths = resolveDefaultHubHaCases()
     } else if (opts.mode === "hub") {
       opts.casesPaths = resolveDefaultHubCases()
@@ -494,6 +522,90 @@ export async function startLocalKnowledgeServer({
     })
 
     await waitForHttpReady(`${readyInfo.url}${readyPath}`, readyTimeoutMs)
+    return { child, ...readyInfo }
+  } catch (err) {
+    await stopChildProcess(child)
+    throw err
+  }
+}
+
+export async function startLocalCollabServer({
+  rootDir,
+  ownerToken,
+  teammateToken,
+  tenantId,
+  serverScript = COLLAB_SERVER_SCRIPT,
+  readyTimeoutMs = 20000,
+} = {}) {
+  console.log(`[da-e2e] Starting Collab Range server (bare Git + 2 edges + SQLite) via ${path.basename(process.execPath)}...`)
+  const child = spawn(process.execPath, [serverScript], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      AI4J_DA_DIST_DIR: path.join(DESKTOP_DIR, "dist"),
+      AI4J_DA_HOST: "127.0.0.1",
+      AI4J_DA_PORT: "0",
+      AI4J_DA_TENANT_ID: tenantId,
+      AI4J_COLLAB_ROOT: rootDir,
+      AI4J_COLLAB_OWNER_TOKEN: ownerToken,
+      AI4J_COLLAB_TEAMMATE_TOKEN: teammateToken,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+
+  try {
+    const readyInfo = await new Promise((resolve, reject) => {
+      let settled = false
+      let stdoutBuf = ""
+      let stderrBuf = ""
+      const finishResolve = (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      }
+      const finishReject = (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      }
+      const timer = setTimeout(() => {
+        finishReject(new Error(`Timed out waiting for collab-bare-git-harness ready line.\nstderr:\n${stderrBuf}`))
+      }, readyTimeoutMs)
+
+      child.on("error", (err) => finishReject(new Error(`Failed to spawn collab-bare-git-harness: ${err.message}`)))
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk) => {
+        stdoutBuf += chunk
+        const lines = stdoutBuf.split(/\r?\n/)
+        stdoutBuf = lines.pop() || ""
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith("{")) continue
+          try {
+            const parsed = JSON.parse(trimmed)
+            if (parsed.ready && parsed.url) {
+              finishResolve(parsed)
+              return
+            }
+          } catch {
+            // ignore non-JSON stdout
+          }
+        }
+      })
+      child.stderr.setEncoding("utf8")
+      child.stderr.on("data", (chunk) => {
+        stderrBuf += chunk
+      })
+      child.on("exit", (code, signal) => {
+        finishReject(
+          new Error(`collab-bare-git-harness exited prematurely (code=${code}, signal=${signal}).\nstderr:\n${stderrBuf}`),
+        )
+      })
+    })
+
+    await waitForHttpReady(`${readyInfo.url}/api/collab/health`, readyTimeoutMs)
     return { child, ...readyInfo }
   } catch (err) {
     await stopChildProcess(child)
@@ -1009,6 +1121,99 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
   return exitCode
 }
 
+async function runHubCollabMode({ opts, daBin, daVersion, tmpRoot }) {
+  ensureDesktopDist(opts.skipBuild)
+
+  const tenantId = process.env.AI4J_DA_TENANT_ID || "tenant-collab-e2e"
+  const ownerToken = process.env.AI4J_COLLAB_OWNER_TOKEN || `collab-owner-${crypto.randomBytes(16).toString("hex")}`
+  const teammateToken =
+    process.env.AI4J_COLLAB_TEAMMATE_TOKEN || `collab-teammate-${crypto.randomBytes(16).toString("hex")}`
+
+  const iterationSummaries = []
+  let totalWallMs = 0
+  let exitCode = 0
+
+  for (let iter = 1; iter <= opts.repeat; iter++) {
+    const iterLabel = opts.repeat > 1 ? `hub-collab iter ${iter}/${opts.repeat}` : "hub-collab"
+    const iterRoot = path.join(tmpRoot, `hub-collab-iter-${iter}`)
+    const collabRoot = path.join(iterRoot, "collab-root")
+    const iterRecordDir = path.join(iterRoot, "evidence")
+    const iterBundleDir = path.join(iterRoot, "bundles")
+    const iterFailureDir = opts.failureArtifactDir
+      ? opts.repeat > 1
+        ? path.join(opts.failureArtifactDir, `iter-${iter}`)
+        : opts.failureArtifactDir
+      : ""
+    fs.mkdirSync(iterRoot, { recursive: true })
+
+    let serverHandle = null
+    try {
+      serverHandle = await startLocalCollabServer({ rootDir: collabRoot, ownerToken, teammateToken, tenantId })
+      console.log(
+        `[da-e2e] [${iterLabel}] Collab Range ready at ${serverHandle.url} (bare=${serverHandle.bareRepoPath}, db=${serverHandle.dbUrl})`,
+      )
+
+      const daEnv = {
+        ...process.env,
+        AI4J_COLLAB_OWNER_TOKEN: ownerToken,
+        AI4J_COLLAB_TEAMMATE_TOKEN: teammateToken,
+        AI4J_COLLAB_BARE_REPO: serverHandle.bareRepoPath,
+      }
+
+      const pass = await runDaSuitePass({
+        daBin,
+        casesPaths: opts.casesPaths,
+        baseUrl: serverHandle.url,
+        dbUrl: serverHandle.dbUrl,
+        tenantId,
+        recordDir: iterRecordDir,
+        bundleDir: iterBundleDir,
+        daEnv,
+        runLint: iter === 1,
+        forwardRepeat: 1,
+        failureArtifactDir: iterFailureDir,
+        label: iterLabel,
+      })
+
+      totalWallMs += pass.wallMs
+      exitCode = pass.exitCode
+      iterationSummaries.push({
+        iteration: iter,
+        ...(pass.summary || {
+          exitCode: pass.exitCode,
+          wallMs: pass.wallMs,
+          casesTotal: 0,
+          casesPassed: 0,
+          totalSteps: 0,
+          cases: [],
+        }),
+      })
+      if (exitCode !== 0) {
+        break
+      }
+    } finally {
+      if (serverHandle?.child) {
+        await stopChildProcess(serverHandle.child)
+      }
+      try {
+        fs.rmSync(collabRoot, { recursive: true, force: true })
+      } catch {
+        // best-effort worktree/origin cleanup; git holds no lock after the server exits
+      }
+    }
+  }
+
+  printSummary({
+    mode: "hub-collab",
+    daVersion,
+    repeat: opts.repeat,
+    exitCode,
+    totalWallMs,
+    iterationSummaries,
+  })
+  return exitCode
+}
+
 async function runKnowledgeMode({ opts, daBin, daVersion, tmpRoot }) {
   ensureDesktopDist(opts.skipBuild)
 
@@ -1111,7 +1316,9 @@ async function main() {
   let exitCode = 1
 
   try {
-    if (opts.mode === "hub-ha") {
+    if (opts.mode === "hub-collab") {
+      exitCode = await runHubCollabMode({ opts, daBin, daVersion, tmpRoot })
+    } else if (opts.mode === "hub-ha") {
       exitCode = await runRealHubHaMode({ opts, daBin, daVersion, tmpRoot })
     } else if (opts.mode === "hub") {
       exitCode = await runRealHubMode({ opts, daBin, daVersion, tmpRoot })

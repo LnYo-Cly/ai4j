@@ -1,0 +1,1090 @@
+name: Dual-Account Multi-Edge + Bare Git Full Collaboration Range E2E (7 scenarios + Chromium UI + SQLite ledger)
+project: ai4j-studio
+suite: hub-collab-e2e
+layer: e2e
+tags:
+  - hub
+  - collab
+  - multi-edge
+  - bare-git
+  - sqlite
+  - resident-ceo
+  - rework
+  - recovery
+  - gc
+
+vars:
+  base: "http://127.0.0.1:8080"
+  db_url: "sqlite:/tmp/collab-ledger.sqlite"
+  tenant_id: "tenant-collab-e2e"
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # ============================================================================
+  # Scenario 1: Full Dev + Independent Review + Owner Consent + Complete (no 403)
+  # ============================================================================
+  - http.request:
+      method: GET
+      url: ${base}/api/collab/health
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "UP"
+      - path: $.body.tenantId
+        equals: "tenant-collab-e2e"
+
+  - http.request:
+      method: GET
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer invalid-collab-token-probe"
+    expect:
+      - path: $.status
+        equals: 401
+      - path: $.body.errorCode
+        equals: "UNAUTHENTICATED"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        title: "Scenario 1: deliver feature module"
+        goal: "Owner A builds feature, independent reviewer approves, owner consents"
+        surfacePaths:
+          - "src/feature-a"
+    expect:
+      - path: $.status
+        equals: 201
+      - path: $.body.task.ownerPersonId
+        equals: "person:owner-a"
+      - path: $.body.task.status
+        equals: "OPEN"
+    save:
+      t1: $.body.task.taskId
+
+  # Edge A claims: fetches origin/main and creates a real git worktree
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t1}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.worktreeDir
+        exists: true
+      - path: $.body.leaseFencingToken
+        equals: 1
+      - path: $.body.task.branch
+        exists: true
+    save:
+      branch1: $.body.task.branch
+      wt1: $.body.worktreeDir
+
+  # Edge A writes file, commits, pushes branch to real bare Git origin, opens Draft PR + diff summary
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t1}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/feature.txt"
+        content: "hello multi-edge collaboration\n"
+        commitMessage: "feat: deliver feature-a module"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.pr.state
+        equals: "OPEN"
+      - path: $.body.pr.draft
+        equals: true
+      - path: $.body.pr.pushedToBareOrigin
+        equals: true
+      - path: $.body.pr.baseBranch
+        equals: "main"
+      - path: $.body.pr.headCommitSha
+        exists: true
+      - path: $.body.diff.truncated
+        equals: false
+      - path: $.body.task.status
+        equals: "IN_REVIEW"
+    save:
+      pr1: $.body.pr.prId
+      sha1: $.body.pr.headCommitSha
+
+  # Independent read-only reviewer approves (different agent identity)
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t1}/review
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        reviewerAgentId: "reviewer-readonly"
+        verdict: "APPROVED"
+        findingsSummary: "Independent read-only review passed"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.reviewApproved
+        equals: true
+      - path: $.body.task.reviewerAgentId
+        equals: "reviewer-readonly"
+      - path: $.body.review.verdict
+        equals: "APPROVED"
+
+  # Code-owner consent pinned to pushed head commit
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t1}/consent
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.consent.consentId
+        exists: true
+      - path: $.body.consent.contentSha256
+        exists: true
+      - path: $.body.consent.personId
+        equals: "person:owner-a"
+
+  # Owner A completes: HTTP 200 (never 403)
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t1}/complete
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.completed
+        equals: true
+      - path: $.body.httpStatusNote
+        equals: "200_NO_403"
+      - path: $.body.task.status
+        equals: "DONE"
+
+  # ============================================================================
+  # Scenario 2: Cross-Human Resident CEO PeerRequest delegate -> Needs You -> Promo
+  # ============================================================================
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/peer-requests
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        toPersonId: "person:teammate-b"
+        kind: "delegate"
+        projectId: "proj-collab"
+        title: "Scenario 2: Teammate B delivery"
+        goal: "Delegate test module to Teammate B Resident CEO"
+        surfacePaths:
+          - "src/feature-b"
+    expect:
+      - path: $.status
+        equals: 201
+      - path: $.body.peerRequest.status
+        equals: "OPEN"
+      - path: $.body.peerRequest.kind
+        equals: "delegate"
+      - path: $.body.peerRequest.fromPersonId
+        equals: "person:owner-a"
+      - path: $.body.peerRequest.toPersonId
+        equals: "person:teammate-b"
+    save:
+      req1: $.body.peerRequest.requestId
+
+  # Lands in Teammate B's "Needs You" queue
+  - http.request:
+      method: GET
+      url: ${base}/api/collab/needs-you
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.queue
+        equals: "NEEDS_YOU"
+      - path: $.body.items[0].requestId
+        exists: true
+      - path: $.body.items[0].fromPersonId
+        equals: "person:owner-a"
+
+  # Teammate B approves: atomic promotion into a task owned by Teammate B
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/peer-requests/${req1}/approve
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.peerRequest.status
+        equals: "PROMOTED"
+      - path: $.body.task.ownerPersonId
+        equals: "person:teammate-b"
+      - path: $.body.task.delegatedFrom
+        equals: "person:owner-a"
+    save:
+      t2: $.body.task.taskId
+
+  # Edge B claims, creates worktree from bare repo, commits & pushes delivery
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t2}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.worktreeDir
+        exists: true
+      - path: $.body.task.worktreeEdgeId
+        equals: "edge-b"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t2}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        relPath: "src/feature-b.txt"
+        content: "delivered by teammate edge-b\n"
+        commitMessage: "feat: teammate-b delivers feature-b"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.pr.pushedToBareOrigin
+        equals: true
+      - path: $.body.pr.edgeId
+        equals: "edge-b"
+      - path: $.body.pr.state
+        equals: "OPEN"
+
+  # ============================================================================
+  # Scenario 3: Remote Steer + Cancel preemption, idempotent replay & edit fence
+  # ============================================================================
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        title: "Scenario 3: remote steer and cancel"
+        surfacePaths:
+          - "src/feature-c"
+    expect:
+      - path: $.status
+        equals: 201
+    save:
+      t3: $.body.task.taskId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/feature-c.txt"
+        content: "build step one\n"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.status
+        equals: "IN_REVIEW"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/steer
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        message: "steer 1: add regression tests"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.steers
+        equals: 1
+      - path: $.body.preempted
+        equals: false
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/steer
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        message: "steer 2: also update changelog"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.steers
+        equals: 2
+      - path: $.body.preempted
+        equals: false
+
+  # Cancel preempts all queued steers with an idempotent receipt
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/cancel
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        idempotencyKey: "idem-collab-cancel-t3"
+        reason: "remote abort"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.cancelled
+        equals: true
+      - path: $.body.replayed
+        equals: false
+      - path: $.body.preemptedSteers
+        equals: 2
+      - path: $.body.status
+        equals: "CANCELLED"
+
+  # Duplicate cancel with same idempotency key returns the SAME receipt marked replayed
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/cancel
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        idempotencyKey: "idem-collab-cancel-t3"
+        reason: "remote abort retry"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.cancelled
+        equals: true
+      - path: $.body.replayed
+        equals: true
+      - path: $.body.taskId
+        equals: "task-collab-003"
+      - path: $.body.executionId
+        equals: "exec-task-collab-003"
+      - path: $.body.preemptedSteers
+        equals: 2
+
+  # Pre-edit lease fence rejects further file writes with 409 HARNESS_LEASE_FENCED
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t3}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/feature-c.txt"
+        content: "MUST NOT BE WRITTEN AFTER CANCEL\n"
+        commit: false
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "HARNESS_LEASE_FENCED"
+
+  # File on disk unchanged (diff still contains only the original pushed content)
+  - http.request:
+      method: GET
+      url: ${base}/api/collab/tasks/${t3}
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.status
+        equals: "CANCELLED"
+      - path: $.body.task.execution.state
+        equals: "CANCELLED"
+      - path: $.body.task.execution.cancelRequested
+        equals: true
+
+  # ============================================================================
+  # Scenario 4: Rework reuses same branch/PR; 3 non-convergent rounds trip breaker
+  # ============================================================================
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        title: "Scenario 4: rework loop"
+        surfacePaths:
+          - "src/feature-d"
+    expect:
+      - path: $.status
+        equals: 201
+    save:
+      t4: $.body.task.taskId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/feature-d.txt"
+        content: "draft v1\n"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.pr.state
+        equals: "OPEN"
+    save:
+      pr4: $.body.pr.prId
+      branch4: $.body.task.branch
+
+  # Rework round 1: CHANGES_REQUESTED reuses the exact same branch & PR
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/review
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        reviewerAgentId: "reviewer-readonly"
+        verdict: "CHANGES_REQUESTED"
+        findings:
+          - severity: "BLOCKING"
+            message: "round 1: missing edge-case coverage"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.rework.circuitBreakerTripped
+        equals: false
+      - path: $.body.rework.reworkRound
+        equals: 1
+      - path: $.body.rework.reusedBranch
+        equals: "task-task-collab-004"
+      - path: $.body.rework.reusedPrId
+        equals: "pr-task-collab-004"
+      - path: $.body.task.status
+        equals: "CHANGES_REQUESTED"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/feature-d.txt"
+        content: "draft v2 after round 1\n"
+        commitMessage: "fix: rework round 1 findings"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.pr.prId
+        equals: "pr-task-collab-004"
+      - path: $.body.task.branch
+        equals: "task-task-collab-004"
+
+  # Rework round 2 still non-convergent
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/review
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        reviewerAgentId: "reviewer-readonly"
+        verdict: "CHANGES_REQUESTED"
+        findings:
+          - severity: "BLOCKING"
+            message: "round 2: still missing edge-case coverage"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.rework.circuitBreakerTripped
+        equals: false
+      - path: $.body.rework.reworkRound
+        equals: 2
+      - path: $.body.rework.reusedPrId
+        equals: "pr-task-collab-004"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/feature-d.txt"
+        content: "draft v3 after round 2\n"
+        commitMessage: "fix: rework round 2 findings"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.pr.prId
+        equals: "pr-task-collab-004"
+
+  # Rework round 3: circuit breaker trips -> ESCALATED_TO_HUMAN
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t4}/review
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        reviewerAgentId: "reviewer-readonly"
+        verdict: "CHANGES_REQUESTED"
+        findings:
+          - severity: "BLOCKING"
+            message: "round 3: non-convergent"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.rework.circuitBreakerTripped
+        equals: true
+      - path: $.body.rework.reworkRound
+        equals: 3
+      - path: $.body.rework.status
+        equals: "ESCALATED_TO_HUMAN"
+      - path: $.body.rework.reusedPrId
+        equals: "pr-task-collab-004"
+      - path: $.body.task.status
+        equals: "ESCALATED_TO_HUMAN"
+      - path: $.body.task.circuitBreakerTripped
+        equals: true
+
+  # ============================================================================
+  # Scenario 5: 15-min offline (clock offset) + L1 takeover + EPOCH_FENCED recovery
+  # ============================================================================
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        title: "Scenario 5: offline offline threshold and takeover"
+        surfacePaths:
+          - "src/feature-e"
+    expect:
+      - path: $.status
+        equals: 201
+    save:
+      t5: $.body.task.taskId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t5}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+
+  # Uncommitted local draft in worktree that must survive the wake fence
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t5}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "recovery-draft.txt"
+        content: "uncommitted offline edit that must be preserved\n"
+        commit: false
+    expect:
+      - path: $.status
+        equals: 200
+
+  # Inject 16-minute clock offset (960000 ms > 15-min threshold) -> heartbeat reports offline
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/edges/edge-a/clock-offset
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        offsetMs: 960000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.clockOffsetMs
+        equals: 960000
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/edges/edge-a/heartbeat
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.offline
+        equals: true
+      - path: $.body.thresholdMs
+        equals: 900000
+      - path: $.body.elapsedMs
+        gte: 960000
+
+  # L1 human-confirmed takeover increments stewardshipEpoch 1 -> 2
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t5}/takeover
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        confirmedBy: "human:l1-operator"
+        reason: "offline 15m threshold exceeded"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.stewardshipEpoch
+        equals: 2
+      - path: $.body.recovery.previousEpoch
+        equals: 1
+      - path: $.body.recovery.errorCode
+        equals: "EPOCH_FENCED"
+      - path: $.body.recovery.worktreePreserved
+        equals: true
+      - path: $.body.recovery.dirtyFileExists
+        equals: true
+      - path: $.body.recovery.actions
+        contains: "VIEW_DIFF"
+      - path: $.body.recovery.actions
+        contains: "EXPORT_PATCH"
+      - path: $.body.recovery.actions
+        contains: "CLEAN_DRAFT"
+
+  # Edge A wakes (clock back to normal): heartbeat & edit blocked by 409 EPOCH_FENCED
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/edges/edge-a/clock-offset
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        offsetMs: 0
+    expect:
+      - path: $.status
+        equals: 200
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/edges/edge-a/heartbeat
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "EPOCH_FENCED"
+      - path: $.body.localEpoch
+        equals: 1
+      - path: $.body.requiredEpoch
+        equals: 2
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t5}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "recovery-draft.txt"
+        content: "fenced write must be rejected\n"
+        commit: false
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "EPOCH_FENCED"
+
+  # UI recovery banner payload for Desktop rendering
+  - http.request:
+      method: GET
+      url: ${base}/api/collab/tasks/${t5}/recovery
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.errorCode
+        equals: "EPOCH_FENCED"
+      - path: $.body.worktreePreserved
+        equals: true
+      - path: $.body.stewardshipEpoch
+        equals: 2
+      - path: $.body.bannerText
+        contains: "EPOCH_FENCED"
+
+  # ============================================================================
+  # Scenario 6: High-confidence surface overlap block + member revocation kill-switch
+  # ============================================================================
+  # Edges still has active task on src/feature-e; blind auto-dispatch on overlapping surface rejected
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/dispatch/auto
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        surface: "src/feature-e/subcomponent"
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "SURFACE_OVERLAP_BLOCKED"
+      - path: $.body.autoDispatchBlocked
+        equals: true
+      - path: $.body.conflictTaskId
+        equals: "task-collab-005"
+
+  # Edge B has active work (claim), then Teammate B membership is revoked
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        title: "Scenario 6: teammate task before revoke"
+        surfacePaths:
+          - "src/feature-f"
+    expect:
+      - path: $.status
+        equals: 201
+    save:
+      t6: $.body.task.taskId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t6}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+
+  # Owner A revokes Teammate B: Edge B + Resident CEO stop, cache wiped, 403 MEMBER_REVOKED
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/members/person%3Ateammate-b/revoke
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        reason: "revoke teammate membership immediately"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.revoked
+        equals: true
+      - path: $.body.residentCeoStopped
+        equals: true
+      - path: $.body.cacheCleared
+        equals: true
+      - path: $.body.affectedEdges[0].edgeId
+        equals: "edge-b"
+      - path: $.body.affectedEdges[0].status
+        equals: "REVOKED"
+      - path: $.body.affectedEdges[0].residentCeoStatus
+        equals: "STOPPED"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_TEAMMATE_TOKEN}"
+      json:
+        title: "must be rejected after revoke"
+    expect:
+      - path: $.status
+        equals: 403
+      - path: $.body.errorCode
+        equals: "MEMBER_REVOKED"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/edges/edge-b/heartbeat
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 403
+      - path: $.body.errorCode
+        equals: "MEMBER_REVOKED"
+      - path: $.body.residentCeoStatus
+        equals: "STOPPED"
+
+  # ============================================================================
+  # Scenario 7: >2000-line diff truncation + clean vs dirty worktree GC
+  # ============================================================================
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        title: "Scenario 7: large diff truncation"
+        surfacePaths:
+          - "src/feature-g"
+    expect:
+      - path: $.status
+        equals: 201
+    save:
+      t7: $.body.task.taskId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t7}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+
+  # Generate a real 2300-line commit pushed to bare Git
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t7}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/big-generated.txt"
+        mode: "truncation"
+        lineCount: 2300
+        commitMessage: "feat: large generated diff"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.pr.pushedToBareOrigin
+        equals: true
+      - path: $.body.diff.truncated
+        equals: true
+      - path: $.body.diff.totalLines
+        gt: 2000
+      - path: $.body.diff.previewLineCount
+        lte: 200
+
+  # Truncated diff endpoint returns bounded preview without hanging
+  - http.request:
+      method: GET
+      url: ${base}/api/collab/diff/${t7}
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.truncated
+        equals: true
+      - path: $.body.totalLines
+        gt: 2000
+      - path: $.body.previewLineCount
+        equals: 200
+      - path: $.body.preview
+        contains: "src/big-generated.txt"
+
+  # Dirty worktree with uncommitted edits on task-collab-008
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        title: "Scenario 7: dirty worktree retained"
+        surfacePaths:
+          - "src/feature-h"
+    expect:
+      - path: $.status
+        equals: 201
+    save:
+      t8: $.body.task.taskId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t8}/claim
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t8}/edit
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json:
+        relPath: "src/dirty-uncommitted.txt"
+        content: "uncommitted local change\n"
+        commit: false
+    expect:
+      - path: $.status
+        equals: 200
+
+  # GC removes the clean completed worktree (task-collab-001) ...
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/task-collab-001/gc
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.cleanWorktreeRemoved
+        equals: true
+      - path: $.body.dirtyWorktreePreserved
+        equals: false
+
+  # ... while preserving the dirty worktree with uncommitted edits untouched
+  - http.request:
+      method: POST
+      url: ${base}/api/collab/tasks/${t8}/gc
+      headers:
+        Authorization: "Bearer ${env:AI4J_COLLAB_OWNER_TOKEN}"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.cleanWorktreeRemoved
+        equals: false
+      - path: $.body.dirtyWorktreePreserved
+        equals: true
+
+  # ============================================================================
+  # Layer 2: Real Chromium rendering of compiled ai4j-desktop/dist + status UI
+  # ============================================================================
+  - browser.open:
+      url: ${base}/collab-e2e-status
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: collab-status-title
+      timeout_ms: 15000
+  - browser.read:
+      testid: collab-status-title
+    expect:
+      - path: $.text
+        contains: "AI4J Multi-Edge Collaboration Range"
+  - browser.read:
+      testid: collab-recovery-banner
+    expect:
+      - path: $.text
+        contains: "EPOCH_FENCED"
+      - path: $.text
+        contains: "stewardshipEpoch=2"
+      - path: $.text
+        contains: "worktreePreserved=true"
+      - path: $.text
+        contains: "dirtyFileExists=true"
+  - browser.read:
+      testid: collab-diff-truncated
+    expect:
+      - path: $.text
+        contains: "truncated=true"
+      - path: $.text
+        contains: "previewLines=200"
+  - browser.read:
+      testid: collab-edge-status
+    expect:
+      - path: $.text
+        contains: "edge-b:REVOKED:STOPPED"
+  - browser.read:
+      testid: collab-task-count
+    expect:
+      - path: $.text
+        contains: "tasks=8"
+
+  # Open compiled Studio desktop dist shell (served by the same Collab Range host)
+  - browser.open:
+      url: ${base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: web-hosted-hub-shell
+      timeout_ms: 20000
+  - browser.wait:
+      testid: center-auth-shell
+      timeout_ms: 15000
+
+  # ============================================================================
+  # Layer 3: SQLite durable ledger assertions (ai4j_harness_* tables)
+  # ============================================================================
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(*) AS total_tasks, SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) AS done_tasks, SUM(CASE WHEN status = 'ESCALATED_TO_HUMAN' THEN 1 ELSE 0 END) AS escalated_tasks, SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled_tasks FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].total_tasks
+        equals: 8
+      - path: $.rows[0].done_tasks
+        equals: 1
+      - path: $.rows[0].escalated_tasks
+        equals: 1
+      - path: $.rows[0].cancelled_tasks
+        equals: 1
+
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(*) AS pr_count, SUM(CASE WHEN status = 'SIGNED' THEN 1 ELSE 0 END) AS consent_count FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type IN ('CONSENT', 'SUBMISSION')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].consent_count
+        equals: 1
+
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(*) AS peer_total, SUM(CASE WHEN status = 'PROMOTED' THEN 1 ELSE 0 END) AS promoted_count FROM ai4j_harness_peer_requests WHERE tenant_id = '${tenant_id}' AND request_id = 'peer-req-001'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].peer_total
+        equals: 1
+      - path: $.rows[0].promoted_count
+        equals: 1
+
+  - db.query:
+      url: ${db_url}
+      sql: SELECT node_id, status, payload_json FROM ai4j_harness_nodes WHERE tenant_id = '${tenant_id}' AND node_id = 'edge-b'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "REVOKED"
+      - path: $.rows[0].payload_json
+        contains: '"residentCeoStatus":"STOPPED"'
+      - path: $.rows[0].payload_json
+        contains: '"cacheCleared":true'
+
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(DISTINCT event_type) AS event_types FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('task.completed', 'peer.request.promoted', 'cancel.preempted', 'review.changes_requested', 'rework.circuit_breaker_tripped', 'takeover.confirmed', 'member.revoked', 'dispatch.surface_overlap_blocked', 'worktree.gc')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].event_types
+        equals: 9
