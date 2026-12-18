@@ -51,6 +51,7 @@ public final class HarnessEntityIndex {
     public static final String TYPE_DECISIONS_SETTINGS = "DECISIONS_SETTINGS";
     public static final String TYPE_DELEGATED_TOKEN = "DELEGATED_TOKEN";
     public static final String TYPE_CONTINUATION_PACKET = "CONTINUATION_PACKET";
+    public static final String TYPE_REWORK_ITERATION = "REWORK_ITERATION";
     public static final String TYPE_RUNTIME_INSTANCE = "RUNTIME_INSTANCE";
     public static final String TYPE_DOSSIER_SLOT = "DOSSIER_SLOT";
     public static final String TYPE_DELIVERY_CERTIFICATE = "DELIVERY_CERTIFICATE";
@@ -64,6 +65,7 @@ public final class HarnessEntityIndex {
 
     public static boolean isExtensionEntityType(String entityType) {
         return TYPE_CONTINUATION_PACKET.equals(entityType)
+                || TYPE_REWORK_ITERATION.equals(entityType)
                 || TYPE_RUNTIME_INSTANCE.equals(entityType)
                 || TYPE_DOSSIER_SLOT.equals(entityType)
                 || TYPE_DELIVERY_CERTIFICATE.equals(entityType)

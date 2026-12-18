@@ -339,6 +339,28 @@ public final class CenterBindingRegistryStore {
         synchronized (lock) { reloadIfChangedLocked(); return bindingsByScope.get(key); }
     }
 
+    /** Updates only the persisted {@code migrationStatus} of an existing binding. */
+    public boolean updateMigrationStatus(String scopeKey, String migrationStatus) {
+        String key = trimToNull(scopeKey);
+        if (key == null) return false;
+        synchronized (lock) {
+            reloadIfChangedLocked();
+            CenterBindingRecord existing = bindingsByScope.get(key);
+            if (existing == null) return false;
+            long now = System.currentTimeMillis();
+            CenterBindingRecord updated = new CenterBindingRecord(
+                    existing.getScopeKey(), existing.getCenterId(), existing.getCenterUrl(),
+                    existing.getTenantId(), existing.getProjectId(), existing.getWorkspacePath(),
+                    existing.getCanonicalWorkspacePath(), existing.getDisplayName(), existing.getAuthority(),
+                    existing.getLocalLedgerResolution(), trimToNull(migrationStatus),
+                    existing.getAllowedRepoRemotes(), existing.getRepoFingerprint(),
+                    existing.getCreatedAtEpochMs(), now);
+            bindingsByScope.put(key, updated);
+            saveLocked();
+            return true;
+        }
+    }
+
     public CenterBindingRecord findByWorkspacePath(String workspacePath) {
         synchronized (lock) { reloadIfChangedLocked(); return findByWorkspacePathLocked(workspacePath); }
     }

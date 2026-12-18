@@ -1548,6 +1548,7 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("decisions.settings.")) return HarnessEntityIndex.TYPE_DECISIONS_SETTINGS;
         if (lower.startsWith("delegation.token.")) return HarnessEntityIndex.TYPE_DELEGATED_TOKEN;
         if (lower.startsWith("continuation.")) return HarnessEntityIndex.TYPE_CONTINUATION_PACKET;
+        if (lower.startsWith("rework.")) return HarnessEntityIndex.TYPE_REWORK_ITERATION;
         if (lower.startsWith("runtime.instance.")) return HarnessEntityIndex.TYPE_RUNTIME_INSTANCE;
         if (lower.startsWith("dossier.")) return HarnessEntityIndex.TYPE_DOSSIER_SLOT;
         if (lower.startsWith("audit.certificate.")) return HarnessEntityIndex.TYPE_DELIVERY_CERTIFICATE;
@@ -1562,12 +1563,8 @@ public final class HarnessProjectionEngine {
     static String mergeJsonPayload(String baseJson, String overlayJson) {
         String trimmedOverlay = HarnessSupport.trimToNull(overlayJson);
         String trimmedBase = HarnessSupport.trimToNull(baseJson);
-        if (trimmedOverlay == null) {
-            return trimmedBase == null ? "{}" : trimmedBase;
-        }
-        if (trimmedBase == null) {
-            return trimmedOverlay;
-        }
+        if (trimmedOverlay == null) return trimmedBase == null ? "{}" : trimmedBase;
+        if (trimmedBase == null) return trimmedOverlay;
         try {
             Map<String, Object> baseMap = HarnessJson.parseMap(trimmedBase);
             Map<String, Object> overlayMap = HarnessJson.parseMap(trimmedOverlay);

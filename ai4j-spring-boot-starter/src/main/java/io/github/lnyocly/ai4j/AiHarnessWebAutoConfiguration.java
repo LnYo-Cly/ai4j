@@ -170,6 +170,32 @@ public class AiHarnessWebAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(HarnessCenterContinuationAndAuditController.class)
+    public HarnessCenterContinuationAndAuditController harnessCenterContinuationAndAuditController(
+            HarnessCommandGateway gateway,
+            ObjectProvider<FleetCenterService> fleetCenterProvider,
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            HarnessCenterSseHub sseHub,
+            ObjectProvider<JdbcNodeOnboardingStore> nodeOnboardingStoreProvider,
+            ObjectProvider<HarnessAuthorizer> authorizerProvider,
+            ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+            ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
+            ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider) {
+        return new HarnessCenterContinuationAndAuditController(
+                gateway,
+                fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
+                propertiesProvider == null ? null : propertiesProvider.getIfAvailable(),
+                sseHub,
+                nodeOnboardingStoreProvider == null ? null : nodeOnboardingStoreProvider.getIfAvailable(),
+                authorizerProvider == null ? null : authorizerProvider.getIfAvailable(),
+                identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
+                extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable());
+    }
+
+    @Bean
     @ConditionalOnMissingBean(HarnessA2aDirectoryService.class)
     public HarnessA2aDirectoryService harnessA2aDirectoryService(
             ObjectProvider<ProjectMemberService> projectMemberServiceProvider) {
