@@ -153,7 +153,8 @@ final class HarnessCenterProtocolSupport {
                 || ERROR_DECISION_NOT_FOUND.equals(code)
                 || ERROR_TASK_DOC_NOT_FOUND.equals(code)
                 || ERROR_LIVENESS_SUBJECT_NOT_FOUND.equals(code)
-                || "TASK_NOT_FOUND".equals(code);
+                || "TASK_NOT_FOUND".equals(code)
+                || "PEER_REQUEST_NOT_FOUND".equals(code);
     }
 
     static HarnessEntityRecord extensionEntity(HarnessIncrementalStore.WriteContext ctx,
