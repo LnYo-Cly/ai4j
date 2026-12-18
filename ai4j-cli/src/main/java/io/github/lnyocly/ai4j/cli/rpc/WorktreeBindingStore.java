@@ -282,6 +282,23 @@ final class WorktreeBindingStore {
             return result;
         }
         try {
+            Map<String, Object> gitStatus = runProcess(wtDir, Arrays.asList("git", "status", "--porcelain"), 10, null);
+            String dirty = gitStatus == null ? "" : String.valueOf(gitStatus.get("output")).trim();
+            if (!dirty.isEmpty()) {
+                result.put("reason", "UNCOMMITTED_CHANGES_PRESERVED");
+                result.put("preservedDraft", Boolean.TRUE);
+                return result;
+            }
+            try {
+                EdgeFencingConflictSupport.ConflictStore cs = new EdgeFencingConflictSupport.ConflictStore(storeDir);
+                for (EdgeFencingConflictSupport.EdgeSyncConflictRecord rec : cs.listAll()) {
+                    if (rec != null && taskId.equals(rec.getTaskId()) && !EdgeFencingConflictSupport.STATUS_RESOLVED.equalsIgnoreCase(rec.getStatus())) {
+                        result.put("reason", "FENCED_DRAFT_PRESERVED");
+                        result.put("preservedDraft", Boolean.TRUE);
+                        return result;
+                    }
+                }
+            } catch (RuntimeException ignored) { }
             WorktreeToolsExecutor wtExec = new WorktreeToolsExecutor(workspacePath);
             wtExec.exitWorktree(wtDir.toString(), true, true, branch);
             removeBinding(taskId);

@@ -50,6 +50,11 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     static final long DEFAULT_LEASE_DURATION_MS = 180_000L;
     static final long DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000L;
 
+    interface ClaimGuard {
+        /** Returns null when claiming is allowed, or a human-readable blocked reason. */
+        String claimBlockedReason();
+    }
+
     interface ExecutionHandler {
         ExecutionOutput execute(ExecutionRecord execution) throws Exception;
     }
@@ -70,10 +75,40 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         private final AtomicBoolean fenced = new AtomicBoolean(false);
         private volatile String cancellationReason;
         private final List<Runnable> cancelCallbacks = new CopyOnWriteArrayList<Runnable>();
+        private final List<String> pendingSteers = new CopyOnWriteArrayList<String>();
+        private volatile FleetEdgeControlChannel controlChannel;
         private final EdgeReviewExecutionContext reviewContext;
 
         ExecutionContext() { this(null); }
         ExecutionContext(ExecutionRecord exec) { this.reviewContext = EdgeReviewExecutionContext.from(exec); }
+
+        void attachControlChannel(FleetEdgeControlChannel channel) { this.controlChannel = channel; }
+        FleetEdgeControlChannel getControlChannel() { return controlChannel; }
+        void enqueueSteer(String instructions) {
+            if (instructions != null && !instructions.trim().isEmpty()) pendingSteers.add(instructions.trim());
+        }
+        List<String> drainPendingSteers() {
+            List<String> drained = new ArrayList<String>(pendingSteers);
+            pendingSteers.clear();
+            return drained;
+        }
+        int pendingSteerCount() { return pendingSteers.size(); }
+        Map<String, Object> reportProgress(String kind, String message, Map<String, Object> metadata) {
+            FleetEdgeControlChannel ch = controlChannel;
+            return ch == null ? Collections.<String, Object>emptyMap() : ch.reportProgress(kind, message, metadata);
+        }
+        Map<String, Object> reportEvidence(String sourceEventId, Map<String, Object> payload) {
+            FleetEdgeControlChannel ch = controlChannel;
+            return ch == null ? Collections.<String, Object>emptyMap() : ch.reportEvidence(sourceEventId, payload);
+        }
+        String raiseEscalation(String question, List<String> options, String recommend, String reason) {
+            FleetEdgeControlChannel ch = controlChannel;
+            return ch == null ? null : ch.raiseEscalation(question, options, recommend, reason);
+        }
+        boolean isAuthRevoked() {
+            FleetEdgeControlChannel ch = controlChannel;
+            return ch != null && ch.isAuthRevoked();
+        }
 
         boolean isCancelled() { return cancelled.get(); }
         boolean isFenced() { return fenced.get(); }
@@ -192,42 +227,86 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                            HarnessExecutionOutcome outcome,
                            int protocolVersion) throws Exception;
 
+        default Map<String, Object> heartbeatWithResponse(String nodeId, String executionId, String leaseId,
+                                                          long fencingToken, long leaseDurationMs,
+                                                          int protocolVersion) throws Exception {
+            heartbeat(nodeId, executionId, leaseId, fencingToken, leaseDurationMs, protocolVersion);
+            return Collections.emptyMap();
+        }
+
+        default Map<String, Object> pullControl(String nodeId, String executionId, int protocolVersion) throws Exception {
+            return Collections.emptyMap();
+        }
+
+        default void acknowledgeControl(String nodeId, String directiveId, String kind, String status, String reason,
+                                        int step, String executionId, String idempotencyKey,
+                                        int protocolVersion) throws Exception {
+        }
+
+        default Map<String, Object> reportRuntime(String nodeId, String idempotencyKey, String executionId,
+                                                  long leaseEpoch, String leaseId, String kind, String message,
+                                                  Map<String, Object> metadata, int protocolVersion) throws Exception {
+            return Collections.emptyMap();
+        }
+
+        default String raiseEscalation(String nodeId, String idempotencyKey, Map<String, Object> payload,
+                                       int protocolVersion) throws Exception {
+            return null;
+        }
+
         default void reportProgressOrEvidence(String nodeId, String idempotencyKey, String executionId,
                                               long leaseEpoch, String sourceEventId, String entryKind,
                                               Map<String, Object> eventPayload, int protocolVersion) throws Exception {
-            throw new UnsupportedOperationException("Offline " + entryKind + " delivery is not implemented");
+            Map<String, Object> payload = eventPayload == null ? new LinkedHashMap<String, Object>()
+                    : new LinkedHashMap<String, Object>(eventPayload);
+            String message = payload.get("message") != null ? String.valueOf(payload.get("message"))
+                    : (payload.get("summary") != null ? String.valueOf(payload.get("summary")) : entryKind);
+            reportRuntime(nodeId, idempotencyKey, executionId, leaseEpoch, null,
+                    entryKind, message, payload, protocolVersion);
         }
 
         @Override
         void close();
     }
 
-    private final String centerUrl;
-    private final String nodeId;
-    private final String displayName;
-    private final List<String> tags;
-    private final long pollIntervalMs;
-    private final long leaseDurationMs;
-    private final long heartbeatIntervalMs;
-    private final int protocolVersion;
-    private final EdgeCenterClient centerClient;
-    private final CancellableExecutionHandler handler;
-    private final OkHttpClient ownedHttpClient;
-    private final EdgeOutcomeOutbox outbox;
-    private final EdgeFencingConflictSupport.ConflictStore conflictStore;
-    private final Path ephemeralStateDir;
-    private final LongSupplier clock;
+    final String centerUrl;
+    final String nodeId;
+    final String displayName;
+    final List<String> tags;
+    final long pollIntervalMs;
+    final long leaseDurationMs;
+    final long heartbeatIntervalMs;
+    final int protocolVersion;
+    final EdgeCenterClient centerClient;
+    final CancellableExecutionHandler handler;
+    final OkHttpClient ownedHttpClient;
+    final EdgeOutcomeOutbox outbox;
+    final EdgeFencingConflictSupport.ConflictStore conflictStore;
+    final Path ephemeralStateDir;
+    final LongSupplier clock;
+    private final FleetEdgeOutboxDelivery outboxDelivery = new FleetEdgeOutboxDelivery(this);
 
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean halted = new AtomicBoolean(false);
+    private volatile String haltedReason = null;
+    private volatile ClaimGuard claimGuard = null;
+    void setClaimGuard(ClaimGuard guard) { this.claimGuard = guard; }
+    boolean isHalted() { return halted.get(); }
+    String getHaltedReason() { return haltedReason; }
+    void halt(String reason) {
+        halted.set(true);
+        haltedReason = reason;
+        running.set(false);
+    }
     private final AtomicBoolean polling = new AtomicBoolean(false);
-    private final AtomicBoolean protocolUnsupported = new AtomicBoolean(false);
-    private final AtomicLong claimedCount = new AtomicLong(0L);
-    private final AtomicLong completedCount = new AtomicLong(0L);
-    private final AtomicLong failedCount = new AtomicLong(0L);
-    private final AtomicLong fencedCount = new AtomicLong(0L);
-    private final AtomicLong deliveredOutboxCount = new AtomicLong(0L);
+    final AtomicBoolean protocolUnsupported = new AtomicBoolean(false);
+    final AtomicLong claimedCount = new AtomicLong(0L);
+    final AtomicLong completedCount = new AtomicLong(0L);
+    final AtomicLong failedCount = new AtomicLong(0L);
+    final AtomicLong fencedCount = new AtomicLong(0L);
+    final AtomicLong deliveredOutboxCount = new AtomicLong(0L);
     private volatile long lastPollEpochMs = 0L;
-    private volatile String lastError = null;
+    volatile String lastError = null;
     private volatile String protocolUpgradeGuidance = null;
     private volatile boolean joined = false;
     private ScheduledExecutorService scheduler;
@@ -397,12 +476,12 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         if (protocolUnsupported.get()) {
             return 0;
         }
-        return flushOutboxInternal().deliveredCount;
+        return outboxDelivery.flush().deliveredCount;
     }
 
     /** Executes one outbox-flush + join + claim + heartbeat-monitored execution cycle. Safe for direct tests. */
     int pollOnce() {
-        if (protocolUnsupported.get()) {
+        if (protocolUnsupported.get() || halted.get()) {
             return 0;
         }
         if (!polling.compareAndSet(false, true)) {
@@ -413,9 +492,17 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
             if (!tryJoinIfNeeded()) {
                 return 0;
             }
-            OutboxFlushResult flushResult = flushOutboxInternal();
-            if (protocolUnsupported.get() || flushResult.transientFailure) {
+            FleetEdgeOutboxDelivery.OutboxFlushResult flushResult = outboxDelivery.flush();
+            if (protocolUnsupported.get() || halted.get() || flushResult.transientFailure) {
                 return 0;
+            }
+            ClaimGuard guard = claimGuard;
+            if (guard != null) {
+                String blocked = guard.claimBlockedReason();
+                if (blocked != null && !blocked.trim().isEmpty()) {
+                    lastError = blocked;
+                    return 0;
+                }
             }
             List<ExecutionRecord> executions = centerClient.claimExecutions(
                     nodeId,
@@ -449,6 +536,12 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                 recordProtocolUnsupported(toProtocolException(ex, protocolVersion));
                 return 0;
             }
+            if (FleetEdgeAuthSupport.isRevocationFailure(ex)) {
+                String reason = "AUTH_REVOKED: " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+                halt(reason);
+                lastError = reason;
+                return 0;
+            }
             lastError = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
             if (lastError.contains("401") || lastError.toLowerCase(Locale.ROOT).contains("unauthorized")) {
                 joined = false;
@@ -459,35 +552,6 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         }
     }
 
-    private OutboxFlushResult flushOutboxInternal() {
-        long now = clock.getAsLong();
-        List<EdgeOutcomeOutbox.OutboxEntry> pending = outbox.listPending();
-        int delivered = 0;
-        for (EdgeOutcomeOutbox.OutboxEntry entry : pending) {
-            if (protocolUnsupported.get()) {
-                return new OutboxFlushResult(delivered, false);
-            }
-            if (EdgeOutcomeOutbox.STATE_ACCEPTED_SYNCING.equals(entry.getDeliveryState())) {
-                // Already durably accepted by center; block duplicate resubmission until projection catches up.
-                continue;
-            }
-            if (entry.getNextRetryAtEpochMs() > now) {
-                // Head-of-line entry is still in retry backoff; hold later entries and
-                // avoid claiming new executions so strict FIFO delivery ordering is preserved.
-                return new OutboxFlushResult(delivered, true);
-            }
-            DeliveryOutcome delivery = deliverOutboxEntry(entry);
-            if (delivery == DeliveryOutcome.DELIVERED) {
-                delivered++;
-            } else if (delivery == DeliveryOutcome.PROTOCOL_UNSUPPORTED) {
-                return new OutboxFlushResult(delivered, false);
-            } else if (delivery == DeliveryOutcome.TRANSIENT_FAILURE) {
-                // Stop flushing further entries so strict FIFO ordering is preserved across outage.
-                return new OutboxFlushResult(delivered, true);
-            }
-        }
-        return new OutboxFlushResult(delivered, false);
-    }
 
     private boolean tryJoinIfNeeded() {
         if (protocolUnsupported.get()) {
@@ -509,6 +573,9 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         } catch (Exception ex) {
             if (isProtocolUnsupportedException(ex)) {
                 recordProtocolUnsupported(toProtocolException(ex, protocolVersion));
+            } else if (FleetEdgeAuthSupport.isRevocationFailure(ex)) {
+                lastError = "Edge join revoked: " + ex.getMessage();
+                halt(lastError);
             } else {
                 lastError = "Edge join failed: "
                         + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
@@ -520,6 +587,9 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
 
     private void processClaimedExecution(final ExecutionRecord exec) {
         final ExecutionContext context = new ExecutionContext(exec);
+        final FleetEdgeControlChannel controlChannel = new FleetEdgeControlChannel(
+                centerClient, nodeId, protocolVersion, exec, context, clock);
+        context.attachControlChannel(controlChannel);
         final Thread executionThread = Thread.currentThread();
         final AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<ScheduledFuture<?>>();
         ScheduledFuture<?> heartbeatFuture = startExecutionHeartbeat(exec, context, executionThread, heartbeatRef);
@@ -529,22 +599,32 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         boolean executionSucceeded = false;
         try {
             ExecutionOutput output = handler.execute(exec, context);
+            if (context.isAuthRevoked()) {
+                handleRevokedStopLoss(exec, controlChannel);
+                return;
+            }
             if (context.isFenced()) {
                 handleFencedStopLoss(exec, context.getCancellationReason());
                 return;
             }
-            outcome = FleetEdgeCenterClients.buildSuccessOutcome(nodeId, exec, output);
+            outcome = FleetEdgeOutcomeGuard.guardOutcome(
+                    FleetEdgeCenterClients.buildSuccessOutcome(nodeId, exec, output));
             executionSucceeded = true;
         } catch (Exception ex) {
             if (ex instanceof InterruptedException) {
                 // Clear interrupt flag after fencing stop-loss or cancellation.
                 Thread.interrupted();
             }
+            if (context.isAuthRevoked()) {
+                handleRevokedStopLoss(exec, controlChannel);
+                return;
+            }
             if (context.isFenced()) {
                 handleFencedStopLoss(exec, context.getCancellationReason());
                 return;
             }
-            outcome = FleetEdgeCenterClients.buildFailureOutcome(nodeId, exec, ex);
+            outcome = FleetEdgeOutcomeGuard.guardOutcome(
+                    FleetEdgeCenterClients.buildFailureOutcome(nodeId, exec, ex));
         } finally {
             if (heartbeatFuture != null) {
                 heartbeatFuture.cancel(false);
@@ -557,14 +637,14 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
 
         // Write-ahead to durable disk outbox BEFORE network submission.
         EdgeOutcomeOutbox.OutboxEntry entry = outbox.enqueue(nodeId, outcome, clock.getAsLong());
-        DeliveryOutcome delivery = deliverOutboxEntry(entry);
-        if (delivery == DeliveryOutcome.DELIVERED) {
+        FleetEdgeOutboxDelivery.DeliveryOutcome delivery = outboxDelivery.deliver(entry);
+        if (delivery == FleetEdgeOutboxDelivery.DeliveryOutcome.DELIVERED) {
             if (executionSucceeded) {
                 completedCount.incrementAndGet();
             } else {
                 failedCount.incrementAndGet();
             }
-        } else if (delivery == DeliveryOutcome.TRANSIENT_FAILURE && !executionSucceeded) {
+        } else if (delivery == FleetEdgeOutboxDelivery.DeliveryOutcome.TRANSIENT_FAILURE && !executionSucceeded) {
             failedCount.incrementAndGet();
         }
     }
@@ -573,59 +653,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                                                        final ExecutionContext context,
                                                        final Thread executionThread,
                                                        final AtomicReference<ScheduledFuture<?>> selfRef) {
-        if (exec.getLeaseId() == null || exec.getLeaseId().trim().isEmpty()) {
-            return null;
-        }
-        ScheduledExecutorService hbExec = ensureHeartbeatExecutor();
-        return hbExec.scheduleWithFixedDelay(new Runnable() {
-            @Override
-            public void run() {
-                if (context.isCancelled() || protocolUnsupported.get()) {
-                    ScheduledFuture<?> f = selfRef.get();
-                    if (f != null) {
-                        f.cancel(false);
-                    }
-                    return;
-                }
-                try {
-                    centerClient.heartbeat(
-                            nodeId,
-                            exec.getExecutionId(),
-                            exec.getLeaseId(),
-                            exec.getFencingToken(),
-                            leaseDurationMs,
-                            protocolVersion);
-                } catch (ProtocolVersionUnsupportedException ex) {
-                    recordProtocolUnsupported(ex);
-                    ScheduledFuture<?> f = selfRef.get();
-                    if (f != null) {
-                        f.cancel(false);
-                    }
-                } catch (Exception ex) {
-                    if (isProtocolUnsupportedException(ex)) {
-                        recordProtocolUnsupported(toProtocolException(ex, protocolVersion));
-                        ScheduledFuture<?> f = selfRef.get();
-                        if (f != null) {
-                            f.cancel(false);
-                        }
-                        return;
-                    }
-                    if (isFencedException(ex)) {
-                        String reason = ex.getMessage() == null ? HarnessLeaseCoordinator.ERROR_EPOCH_FENCED : ex.getMessage();
-                        context.cancel(true, reason);
-                        executionThread.interrupt();
-                        ScheduledFuture<?> f = selfRef.get();
-                        if (f != null) {
-                            f.cancel(false);
-                        }
-                    } else {
-                        // Transient network failure during heartbeat: keep local work alive until center returns or fences.
-                        lastError = "Heartbeat transient error: "
-                                + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
-                    }
-                }
-            }
-        }, heartbeatIntervalMs, heartbeatIntervalMs, TimeUnit.MILLISECONDS);
+        return FleetEdgeHeartbeatSupport.start(this, exec, context, executionThread, selfRef);
     }
 
     private void handleFencedStopLoss(ExecutionRecord exec, String reason) {
@@ -637,63 +665,24 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                 + "); cancelled gracefully and preserved local workspace.";
     }
 
-    private DeliveryOutcome deliverOutboxEntry(EdgeOutcomeOutbox.OutboxEntry entry) {
-        if (entry == null) { return DeliveryOutcome.FENCED_DROPPED; }
-        boolean isEvent = EdgeOutcomeOutbox.KIND_PROGRESS.equalsIgnoreCase(entry.getEntryKind())
-                || EdgeOutcomeOutbox.KIND_EVIDENCE.equalsIgnoreCase(entry.getEntryKind());
-        if (!isEvent && entry.getOutcome() == null) {
-            outbox.markFencedAndDrop(entry.getIdempotencyKey());
-            return DeliveryOutcome.FENCED_DROPPED;
-        }
-        try {
-            if (isEvent) {
-                long leaseEpoch = entry.getLeaseEpoch() > 0L ? entry.getLeaseEpoch() : entry.getFencingToken();
-                centerClient.reportProgressOrEvidence(nodeId, entry.getIdempotencyKey(), entry.getExecutionId(),
-                        leaseEpoch, entry.getSourceEventId(), entry.getEntryKind(), entry.getEventPayload(), protocolVersion);
-            } else {
-                centerClient.reportOutcome(nodeId, entry.getIdempotencyKey(), entry.getOutcome(), protocolVersion);
-            }
-            outbox.markDelivered(entry.getIdempotencyKey());
-            deliveredOutboxCount.incrementAndGet();
-            lastError = null;
-            return DeliveryOutcome.DELIVERED;
-        } catch (ProtocolVersionUnsupportedException ex) {
-            recordProtocolUnsupported(ex);
-            return DeliveryOutcome.PROTOCOL_UNSUPPORTED;
-        } catch (Exception ex) {
-            EdgeFencingConflictSupport.AcceptedSyncingException syncing = EdgeFencingConflictSupport.findAcceptedSyncing(ex);
-            if (syncing != null) {
-                outbox.markAcceptedSyncing(entry.getIdempotencyKey(), syncing.getAcceptedEventSeq(), clock.getAsLong());
-                lastError = null;
-                return DeliveryOutcome.ACCEPTED_SYNCING;
-            }
-            if (isProtocolUnsupportedException(ex)) {
-                recordProtocolUnsupported(toProtocolException(ex, protocolVersion));
-                return DeliveryOutcome.PROTOCOL_UNSUPPORTED;
-            }
-            if (isFencedException(ex)) {
-                conflictStore.record(EdgeFencingConflictSupport.buildFromOutboxEntry(nodeId, entry, ex, clock.getAsLong()));
-                outbox.markFencedAndDrop(entry.getIdempotencyKey());
-                fencedCount.incrementAndGet();
-                lastError = "Dropped fenced outbox entry " + entry.getIdempotencyKey()
-                        + " (" + HarnessLeaseCoordinator.ERROR_EPOCH_FENCED + "); local workspace preserved.";
-                return DeliveryOutcome.FENCED_DROPPED;
-            }
-            String errMsg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
-            outbox.recordRetryFailure(entry.getIdempotencyKey(), errMsg, clock.getAsLong());
-            lastError = "Deferred outcome delivery for " + entry.getExecutionId() + ": " + errMsg;
-            return DeliveryOutcome.TRANSIENT_FAILURE;
-        }
+    private void handleRevokedStopLoss(ExecutionRecord exec, FleetEdgeControlChannel channel) {
+        String reason = channel == null || channel.getAuthRevokedReason() == null
+                ? "AUTH_REVOKED" : channel.getAuthRevokedReason();
+        halt("AUTH_REVOKED: " + reason);
+        conflictStore.record(EdgeFencingConflictSupport.buildFromExecution(nodeId, exec, reason, clock.getAsLong()));
+        lastError = "Execution " + exec.getExecutionId() + " stopped immediately (" + reason
+                + "); credentials revoked and local workspace preserved.";
     }
 
-    private void recordProtocolUnsupported(ProtocolVersionUnsupportedException ex) {
+
+    void recordProtocolUnsupported(ProtocolVersionUnsupportedException ex) {
         protocolUnsupported.set(true);
         protocolUpgradeGuidance = ex.getUpgradeGuidance();
         lastError = HarnessControlPlaneProtocol.ERROR_PROTOCOL_VERSION_UNSUPPORTED + ": " + ex.getUpgradeGuidance();
         System.err.println("[ai4j-edge] " + lastError);
     }
 
-    private synchronized ScheduledExecutorService ensureHeartbeatExecutor() {
+    synchronized ScheduledExecutorService ensureHeartbeatExecutor() {
         if (heartbeatExecutor == null || heartbeatExecutor.isShutdown()) {
             heartbeatExecutor = FleetEdgeCenterClients.newDaemonScheduler("ai4j-fleet-edge-hb-" + nodeId);
         }
@@ -758,7 +747,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
 
     static boolean isFencedException(Throwable ex) { return FleetEdgeCenterClients.isFencedException(ex); }
     static boolean isProtocolUnsupportedException(Throwable ex) { return FleetEdgeCenterClients.isProtocolUnsupportedException(ex); }
-    private static ProtocolVersionUnsupportedException toProtocolException(Throwable ex, int clientVersion) { return FleetEdgeCenterClients.toProtocolException(ex, clientVersion); }
+    static ProtocolVersionUnsupportedException toProtocolException(Throwable ex, int clientVersion) { return FleetEdgeCenterClients.toProtocolException(ex, clientVersion); }
 
     private static CancellableExecutionHandler adaptHandler(final ExecutionHandler legacyHandler) {
         if (legacyHandler == null) {
@@ -772,15 +761,4 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         };
     }
 
-    private enum DeliveryOutcome { DELIVERED, ACCEPTED_SYNCING, FENCED_DROPPED, PROTOCOL_UNSUPPORTED, TRANSIENT_FAILURE }
-
-    private static final class OutboxFlushResult {
-        final int deliveredCount;
-        final boolean transientFailure;
-
-        OutboxFlushResult(int deliveredCount, boolean transientFailure) {
-            this.deliveredCount = deliveredCount;
-            this.transientFailure = transientFailure;
-        }
-    }
 }

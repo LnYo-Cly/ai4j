@@ -1,5 +1,4 @@
 package io.github.lnyocly.ai4j.cli.rpc;
-
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
@@ -30,7 +29,6 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-
 import java.io.IOException;
 import java.net.InetAddress;
 import java.nio.file.DirectoryStream;
@@ -47,16 +45,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-
 /**
  * Edge-to-Center client adapters and filesystem/HTTP support utilities extracted from
  * {@link FleetEdgeWorkerRunner} to keep each class focused and under the code-health ceiling.
  */
 final class FleetEdgeCenterClients {
-
     private FleetEdgeCenterClients() {
     }
-
     static ScheduledExecutorService newDaemonScheduler(final String threadName) {
         return Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
             @Override
@@ -67,7 +62,6 @@ final class FleetEdgeCenterClients {
             }
         });
     }
-
     static HarnessExecutionOutcome buildSuccessOutcome(String nodeId,
                                                        ExecutionRecord exec,
                                                        FleetEdgeWorkerRunner.ExecutionOutput output) {
@@ -88,7 +82,6 @@ final class FleetEdgeCenterClients {
                 .sliceUsage(output == null ? null : output.sliceUsage)
                 .build();
     }
-
     static HarnessExecutionOutcome buildFailureOutcome(String nodeId, ExecutionRecord exec, Exception ex) {
         String errMsg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
         Map<String, Object> stateMap = new LinkedHashMap<String, Object>();
@@ -104,7 +97,6 @@ final class FleetEdgeCenterClients {
                 .checkpointState(stateMap)
                 .build();
     }
-
     static List<String> normalizeTags(List<String> tags) {
         if (tags == null || tags.isEmpty()) {
             return Collections.emptyList();
@@ -121,7 +113,6 @@ final class FleetEdgeCenterClients {
         }
         return normalized;
     }
-
     static OkHttpClient buildHttpClient(final String bearerToken, final int protocolVersion) {
         OkHttpClient.Builder b = new OkHttpClient.Builder()
                 .connectTimeout(5, TimeUnit.SECONDS)
@@ -135,7 +126,7 @@ final class FleetEdgeCenterClients {
             public Response intercept(Chain chain) throws IOException {
                 Request.Builder next = chain.request().newBuilder()
                         .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, versionStr);
-                if (authHeader != null) {
+                if (authHeader != null && chain.request().header("Authorization") == null) {
                     next.header("Authorization", authHeader);
                 }
                 return chain.proceed(next.build());
@@ -143,7 +134,6 @@ final class FleetEdgeCenterClients {
         });
         return b.build();
     }
-
     static Path defaultStateDir(String nodeId) {
         String userHome = System.getProperty("user.home", ".");
         String safeNode = (nodeId == null || nodeId.trim().isEmpty())
@@ -151,7 +141,6 @@ final class FleetEdgeCenterClients {
                 : nodeId.trim().replaceAll("[^a-zA-Z0-9._-]+", "_");
         return Paths.get(userHome, ".ai4j", "edge-state", safeNode).toAbsolutePath().normalize();
     }
-
     static Path createEphemeralStateDir() {
         try {
             return Files.createTempDirectory("ai4j-edge-outbox-");
@@ -159,7 +148,6 @@ final class FleetEdgeCenterClients {
             throw new IllegalStateException("Failed to create temporary edge outbox directory", ex);
         }
     }
-
     static void deleteQuietly(Path dir) {
         if (dir == null || !Files.exists(dir)) {
             return;
@@ -177,7 +165,6 @@ final class FleetEdgeCenterClients {
             // Best-effort cleanup of ephemeral test outbox directory.
         }
     }
-
     static String trimTrailingSlash(String url) {
         if (url == null) {
             return "";
@@ -188,7 +175,6 @@ final class FleetEdgeCenterClients {
         }
         return t;
     }
-
     static String resolveCenterApiBaseUrl(String centerUrl, String basePath) {
         String trimmedUrl = trimTrailingSlash(centerUrl);
         String p = (basePath == null || basePath.trim().isEmpty()) ? "/api/harness" : basePath.trim();
@@ -200,7 +186,6 @@ final class FleetEdgeCenterClients {
         }
         return trimmedUrl.endsWith(p) ? trimmedUrl : trimmedUrl + p;
     }
-
     static JsonNode fetchProjectBindingSpec(String centerUrl,
                                             String basePath,
                                             String tenantId,
@@ -242,7 +227,6 @@ final class FleetEdgeCenterClients {
             }
         }
     }
-
     static String defaultNodeId() {
         try {
             String host = InetAddress.getLocalHost().getHostName();
@@ -253,7 +237,6 @@ final class FleetEdgeCenterClients {
         }
         return "edge-node";
     }
-
     static boolean isFencedException(Throwable ex) {
         Throwable cursor = ex;
         while (cursor != null) {
@@ -277,7 +260,6 @@ final class FleetEdgeCenterClients {
         }
         return false;
     }
-
     static boolean isProtocolUnsupportedException(Throwable ex) {
         Throwable cursor = ex;
         while (cursor != null) {
@@ -296,7 +278,6 @@ final class FleetEdgeCenterClients {
         }
         return false;
     }
-
     static FleetEdgeWorkerRunner.ProtocolVersionUnsupportedException toProtocolException(Throwable ex,
                                                                                          int clientVersion) {
         if (ex instanceof FleetEdgeWorkerRunner.ProtocolVersionUnsupportedException) {
@@ -311,7 +292,6 @@ final class FleetEdgeCenterClients {
                         : HarnessControlPlaneProtocol.upgradeGuidance(
                                 clientVersion, HarnessControlPlaneProtocol.DEFAULT_MIN_EDGE_PROTOCOL_VERSION));
     }
-
     /**
      * Backward-compatible adapter wrapping legacy {@link FleetTransport} and {@link FleetEdgeMirror}.
      */
@@ -321,7 +301,6 @@ final class FleetEdgeCenterClients {
         private final List<String> tags;
         private final FleetTransport transport;
         private final FleetEdgeMirror mirror;
-
         LegacyFleetTransportEdgeClient(String nodeId,
                                        String displayName,
                                        List<String> tags,
@@ -332,7 +311,6 @@ final class FleetEdgeCenterClients {
             this.transport = transport;
             this.mirror = new FleetEdgeMirror(nodeId, transport);
         }
-
         @Override
         public boolean ensureReady() {
             if (mirror.getCredentialToken() != null) {
@@ -347,7 +325,6 @@ final class FleetEdgeCenterClients {
                     .build());
             return resp != null && resp.getCredentialToken() != null;
         }
-
         @Override
         public List<ExecutionRecord> claimExecutions(String nodeId,
                                                      String workerId,
@@ -369,7 +346,6 @@ final class FleetEdgeCenterClients {
             }
             return pulled.getExecutions();
         }
-
         @Override
         public void heartbeat(String nodeId,
                               String executionId,
@@ -379,7 +355,6 @@ final class FleetEdgeCenterClients {
                               int protocolVersion) {
             // Legacy FleetTransport has no per-execution lease heartbeat endpoint; keep no-op.
         }
-
         @Override
         public void reportOutcome(String nodeId,
                                   String idempotencyKey,
@@ -400,7 +375,6 @@ final class FleetEdgeCenterClients {
                     .outcome(outcome)
                     .build());
         }
-
         @Override
         public void reportProgressOrEvidence(String nodeId,
                                              String idempotencyKey,
@@ -449,13 +423,11 @@ final class FleetEdgeCenterClients {
                         "Offline " + entryKind + " accepted by center, awaiting projection sync");
             }
         }
-
         @Override
         public void close() {
             transport.close();
         }
     }
-
     /**
      * Production HTTP client speaking directly to the Center Control Plane REST endpoints:
      * {@code POST ${apiBase}/edge/claim}, {@code POST ${apiBase}/edge/heartbeat}, and
@@ -464,15 +436,14 @@ final class FleetEdgeCenterClients {
      */
     static final class HttpControlPlaneEdgeClient implements FleetEdgeWorkerRunner.EdgeCenterClient {
         private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-
         private final String apiBaseUrl;
         private final String tenantId;
         private final String nodeId;
-        private final String credentialToken;
+        private volatile String credentialToken;
         private final String identityId;
         private final OkHttpClient httpClient;
         private final boolean ownsClient;
-
+        private final FleetEdgeAuthSupport.TokenRefresher tokenRefresher;
         HttpControlPlaneEdgeClient(String centerUrl,
                                    String basePath,
                                    String tenantId,
@@ -480,9 +451,29 @@ final class FleetEdgeCenterClients {
                                    String credentialToken,
                                    int protocolVersion) {
             this(centerUrl, basePath, tenantId, nodeId, credentialToken, null,
-                    buildHttpClient(credentialToken, protocolVersion), true);
+                    buildHttpClient(credentialToken, protocolVersion), true, null);
         }
-
+        HttpControlPlaneEdgeClient(String centerUrl,
+                                   String basePath,
+                                   String tenantId,
+                                   String nodeId,
+                                   String credentialToken,
+                                   String identityId,
+                                   int protocolVersion,
+                                   FleetEdgeAuthSupport.TokenRefresher tokenRefresher) {
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, identityId,
+                    buildHttpClient(credentialToken, protocolVersion), true, tokenRefresher);
+        }
+        HttpControlPlaneEdgeClient(String centerUrl,
+                                   String basePath,
+                                   String tenantId,
+                                   String nodeId,
+                                   String credentialToken,
+                                   int protocolVersion,
+                                   FleetEdgeAuthSupport.TokenRefresher tokenRefresher) {
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, null,
+                    buildHttpClient(credentialToken, protocolVersion), true, tokenRefresher);
+        }
         HttpControlPlaneEdgeClient(String centerUrl,
                                    String basePath,
                                    String tenantId,
@@ -491,9 +482,8 @@ final class FleetEdgeCenterClients {
                                    String identityId,
                                    int protocolVersion) {
             this(centerUrl, basePath, tenantId, nodeId, credentialToken, identityId,
-                    buildHttpClient(credentialToken, protocolVersion), true);
+                    buildHttpClient(credentialToken, protocolVersion), true, null);
         }
-
         HttpControlPlaneEdgeClient(String centerUrl,
                                    String basePath,
                                    String tenantId,
@@ -501,9 +491,8 @@ final class FleetEdgeCenterClients {
                                    String credentialToken,
                                    OkHttpClient httpClient,
                                    boolean ownsClient) {
-            this(centerUrl, basePath, tenantId, nodeId, credentialToken, null, httpClient, ownsClient);
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, null, httpClient, ownsClient, null);
         }
-
         HttpControlPlaneEdgeClient(String centerUrl,
                                    String basePath,
                                    String tenantId,
@@ -512,6 +501,17 @@ final class FleetEdgeCenterClients {
                                    String identityId,
                                    OkHttpClient httpClient,
                                    boolean ownsClient) {
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, identityId, httpClient, ownsClient, null);
+        }
+        HttpControlPlaneEdgeClient(String centerUrl,
+                                   String basePath,
+                                   String tenantId,
+                                   String nodeId,
+                                   String credentialToken,
+                                   String identityId,
+                                   OkHttpClient httpClient,
+                                   boolean ownsClient,
+                                   FleetEdgeAuthSupport.TokenRefresher tokenRefresher) {
             String trimmedUrl = trimTrailingSlash(centerUrl);
             String normBase = normalizeBasePath(basePath);
             this.apiBaseUrl = trimmedUrl.endsWith(normBase) ? trimmedUrl : trimmedUrl + normBase;
@@ -521,13 +521,15 @@ final class FleetEdgeCenterClients {
             this.identityId = identityId == null || identityId.trim().isEmpty() ? null : identityId.trim();
             this.httpClient = httpClient;
             this.ownsClient = ownsClient;
+            this.tokenRefresher = tokenRefresher;
         }
-
+        String getIdentityId() { return identityId; }
+        String getCredentialToken() { return credentialToken; }
+        OkHttpClient getHttpClient() { return httpClient; }
         @Override
         public boolean ensureReady() {
             return true;
         }
-
         @Override
         public List<ExecutionRecord> claimExecutions(String nodeId,
                                                      String workerId,
@@ -569,7 +571,6 @@ final class FleetEdgeCenterClients {
             }
             return out;
         }
-
         @Override
         public void heartbeat(String nodeId,
                               String executionId,
@@ -577,15 +578,38 @@ final class FleetEdgeCenterClients {
                               long fencingToken,
                               long leaseDurationMs,
                               int protocolVersion) throws Exception {
-            Map<String, Object> body = new LinkedHashMap<String, Object>();
-            body.put("nodeId", nodeId);
-            body.put("executionId", executionId);
-            body.put("leaseId", leaseId);
-            body.put("fencingToken", Long.valueOf(fencingToken));
-            body.put("leaseDurationMillis", Long.valueOf(leaseDurationMs));
-            postJson("/edge/heartbeat", body, null, protocolVersion);
+            heartbeatWithResponse(nodeId, executionId, leaseId, fencingToken, leaseDurationMs, protocolVersion);
         }
-
+        @Override
+        public Map<String, Object> heartbeatWithResponse(String nodeId, String executionId, String leaseId,
+                                                         long fencingToken, long leaseDurationMs,
+                                                         int protocolVersion) throws Exception {
+            return FleetEdgeHttpOperations.heartbeatWithResponse(this, nodeId, executionId, leaseId,
+                    fencingToken, leaseDurationMs, protocolVersion);
+        }
+        @Override
+        public Map<String, Object> pullControl(String nodeId, String executionId, int protocolVersion) throws Exception {
+            return FleetEdgeHttpOperations.pullControl(this, nodeId, executionId, protocolVersion);
+        }
+        @Override
+        public void acknowledgeControl(String nodeId, String directiveId, String kind, String status, String reason,
+                                       int step, String executionId, String idempotencyKey,
+                                       int protocolVersion) throws Exception {
+            FleetEdgeHttpOperations.acknowledgeControl(this, nodeId, directiveId, kind, status, reason, step,
+                    executionId, idempotencyKey, protocolVersion);
+        }
+        @Override
+        public Map<String, Object> reportRuntime(String nodeId, String idempotencyKey, String executionId,
+                                                 long leaseEpoch, String leaseId, String kind, String message,
+                                                 Map<String, Object> metadata, int protocolVersion) throws Exception {
+            return FleetEdgeHttpOperations.reportRuntime(this, nodeId, idempotencyKey, executionId, leaseEpoch,
+                    leaseId, kind, message, metadata, protocolVersion);
+        }
+        @Override
+        public String raiseEscalation(String nodeId, String idempotencyKey, Map<String, Object> payload,
+                                      int protocolVersion) throws Exception {
+            return FleetEdgeHttpOperations.createEscalation(this, nodeId, idempotencyKey, payload, protocolVersion);
+        }
         @Override
         public void reportOutcome(String nodeId,
                                   String idempotencyKey,
@@ -602,7 +626,6 @@ final class FleetEdgeCenterClients {
             JsonNode parsed = postJson("/edge/outcome", body, idempotencyKey, protocolVersion);
             throwIfAcceptedSyncing(parsed);
         }
-
         @Override
         public void reportProgressOrEvidence(String nodeId,
                                              String idempotencyKey,
@@ -612,23 +635,13 @@ final class FleetEdgeCenterClients {
                                              String entryKind,
                                              Map<String, Object> eventPayload,
                                              int protocolVersion) throws Exception {
-            Map<String, Object> body = new LinkedHashMap<String, Object>();
-            body.put("idempotencyKey", idempotencyKey);
-            body.put("nodeId", nodeId);
-            body.put("executionId", executionId);
-            body.put("leaseEpoch", Long.valueOf(Math.max(0L, leaseEpoch)));
-            body.put("fencingToken", Long.valueOf(Math.max(0L, leaseEpoch)));
-            body.put("sourceEventId", sourceEventId);
-            body.put("entryKind", entryKind);
-            body.put("kind", entryKind);
-            Map<String, Object> payloadCopy = eventPayload == null
-                    ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(eventPayload);
-            body.put("eventPayload", payloadCopy);
-            body.put("payload", payloadCopy);
-            JsonNode parsed = postJson("/edge/events", body, idempotencyKey, protocolVersion);
-            throwIfAcceptedSyncing(parsed);
+            FleetEdgeHttpOperations.reportProgressOrEvidence(this, nodeId, idempotencyKey, executionId,
+                    leaseEpoch, sourceEventId, entryKind, eventPayload, protocolVersion);
         }
-
+        JsonNode postProtocolJson(String suffix, Map<String, Object> payload, String idempotencyKey,
+                                  int protocolVersion) throws IOException {
+            return postJson(suffix, payload, idempotencyKey, protocolVersion);
+        }
         private static void throwIfAcceptedSyncing(JsonNode parsed) {
             if (parsed == null || !parsed.isObject()) {
                 return;
@@ -651,11 +664,17 @@ final class FleetEdgeCenterClients {
                 throw new EdgeFencingConflictSupport.AcceptedSyncingException(seq, msg);
             }
         }
-
         private JsonNode postJson(String suffix,
                                   Map<String, Object> payload,
                                   String idempotencyKey,
                                   int protocolVersion) throws IOException {
+            return postJson(suffix, payload, idempotencyKey, protocolVersion, false);
+        }
+        private JsonNode postJson(String suffix,
+                                  Map<String, Object> payload,
+                                  String idempotencyKey,
+                                  int protocolVersion,
+                                  boolean authRetried) throws IOException {
             String json = HarnessJson.toJson(payload);
             Request.Builder req = new Request.Builder()
                     .url(apiBaseUrl + suffix)
@@ -680,6 +699,23 @@ final class FleetEdgeCenterClients {
                 String raw = respBody == null ? "" : respBody.string();
                 JsonNode parsed = CliJson.parseObjectOrNull(raw);
                 int status = resp.code();
+                if (status == 401 || status == 403 || FleetEdgeAuthSupport.isRevocationCode(FleetEdgeAuthSupport.errorCodeOf(parsed))) {
+                    String errorCode = FleetEdgeAuthSupport.errorCodeOf(parsed);
+                    if (status == 401 && !authRetried && tokenRefresher != null) {
+                        String fresh = null;
+                        try {
+                            fresh = tokenRefresher.refresh(credentialToken);
+                        } catch (Exception ignored) {
+                        }
+                        if (fresh != null && !fresh.trim().isEmpty() && !fresh.trim().equals(credentialToken)) {
+                            credentialToken = fresh.trim();
+                            return postJson(suffix, payload, idempotencyKey, protocolVersion, true);
+                        }
+                    }
+                    String msg = parsed != null && parsed.has("message") ? parsed.get("message").asText() : raw;
+                    throw new FleetEdgeAuthSupport.EdgeAuthRevokedException(
+                            errorCode == null ? (status == 403 ? "AUTH_FORBIDDEN" : "AUTH_REVOKED") : errorCode, msg);
+                }
                 if (status == 426) {
                     int minSupported = HarnessControlPlaneProtocol.DEFAULT_MIN_EDGE_PROTOCOL_VERSION;
                     if (parsed != null && parsed.has("minEdgeProtocolVersion")) {
@@ -717,7 +753,6 @@ final class FleetEdgeCenterClients {
                 return parsed;
             }
         }
-
         private static String normalizeBasePath(String basePath) {
             if (basePath == null || basePath.trim().isEmpty()) {
                 return "/api/harness";
@@ -731,7 +766,6 @@ final class FleetEdgeCenterClients {
             }
             return p;
         }
-
         @Override
         public void close() {
             if (ownsClient && httpClient != null) {

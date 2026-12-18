@@ -51,7 +51,22 @@ final class HarnessConflictRoutes {
 
     static Response handleResolve(ObjectNode body,
                                   HarnessControlPlaneService controlPlane,
+                                  FleetEdgeMultiCenterManager edgeManager) {
+        return handleResolveInternal(body, controlPlane,
+                edgeManager == null ? java.util.Collections.<FleetEdgeWorkerRunner>emptyList() : edgeManager.listRunners());
+    }
+
+    static Response handleResolve(ObjectNode body,
+                                  HarnessControlPlaneService controlPlane,
                                   FleetEdgeWorkerRunner edgeRunner) {
+        return handleResolveInternal(body, controlPlane,
+                edgeRunner == null ? java.util.Collections.<FleetEdgeWorkerRunner>emptyList()
+                        : java.util.Collections.singletonList(edgeRunner));
+    }
+
+    private static Response handleResolveInternal(ObjectNode body,
+                                                   HarnessControlPlaneService controlPlane,
+                                                   List<FleetEdgeWorkerRunner> edgeRunners) {
         if (body == null) {
             return error(400, "Bad Request", "INVALID_CONFLICT_REQUEST", null, "Request body is required");
         }
@@ -66,7 +81,7 @@ final class HarnessConflictRoutes {
                     "strategy must be one of keep-local, adopt-remote, merge-fields");
         }
 
-        ConflictLookup lookup = findConflict(conflictId, controlPlane, edgeRunner);
+        ConflictLookup lookup = findConflict(conflictId, controlPlane, edgeRunners);
         if (lookup == null) {
             return error(404, "Not Found", "CONFLICT_NOT_FOUND", conflictId,
                     "Sync conflict not found: " + conflictId);
@@ -96,7 +111,7 @@ final class HarnessConflictRoutes {
 
             boolean projectionLags = LeaseEpochFencingSupport.SYNC_STATE_ACCEPTED_SYNCING.equals(
                     LeaseEpochFencingSupport.evaluateSyncState(durableEventSeq, projectedEventSeq))
-                    || hasPendingAcceptedSyncingOutbox(edgeRunner, lookup.record);
+                    || hasPendingAcceptedSyncingOutbox(edgeRunners, lookup.record);
 
             String targetStatus = projectionLags
                     ? EdgeFencingConflictSupport.STATUS_ACCEPTED_SYNCING
@@ -137,10 +152,14 @@ final class HarnessConflictRoutes {
 
     private static ConflictLookup findConflict(String conflictId,
                                                HarnessControlPlaneService controlPlane,
-                                               FleetEdgeWorkerRunner edgeRunner) {
+                                               List<FleetEdgeWorkerRunner> edgeRunners) {
         List<EdgeFencingConflictSupport.ConflictStore> stores = new ArrayList<EdgeFencingConflictSupport.ConflictStore>();
-        if (edgeRunner != null && edgeRunner.getConflictStore() != null) {
-            stores.add(edgeRunner.getConflictStore());
+        if (edgeRunners != null) {
+            for (FleetEdgeWorkerRunner edgeRunner : edgeRunners) {
+                if (edgeRunner != null && edgeRunner.getConflictStore() != null && !stores.contains(edgeRunner.getConflictStore())) {
+                    stores.add(edgeRunner.getConflictStore());
+                }
+            }
         }
         if (controlPlane != null && controlPlane.getWorkspacePath() != null) {
             Path wsHarnessDir = controlPlane.getWorkspacePath().toAbsolutePath().normalize()
@@ -310,20 +329,25 @@ final class HarnessConflictRoutes {
         return seq == null ? 0L : seq.longValue();
     }
 
-    private static boolean hasPendingAcceptedSyncingOutbox(FleetEdgeWorkerRunner edgeRunner,
+    private static boolean hasPendingAcceptedSyncingOutbox(List<FleetEdgeWorkerRunner> edgeRunners,
                                                            EdgeFencingConflictSupport.EdgeSyncConflictRecord record) {
-        if (edgeRunner == null || record == null) {
+        if (edgeRunners == null || record == null) {
             return false;
         }
-        for (EdgeOutcomeOutbox.OutboxEntry entry : edgeRunner.listAcceptedSyncingEntries()) {
-            if (entry == null) {
+        for (FleetEdgeWorkerRunner edgeRunner : edgeRunners) {
+            if (edgeRunner == null) {
                 continue;
             }
-            if (record.getIdempotencyKey() != null && record.getIdempotencyKey().equals(entry.getIdempotencyKey())) {
-                return true;
-            }
-            if (record.getExecutionId() != null && record.getExecutionId().equals(entry.getExecutionId())) {
-                return true;
+            for (EdgeOutcomeOutbox.OutboxEntry entry : edgeRunner.listAcceptedSyncingEntries()) {
+                if (entry == null) {
+                    continue;
+                }
+                if (record.getIdempotencyKey() != null && record.getIdempotencyKey().equals(entry.getIdempotencyKey())) {
+                    return true;
+                }
+                if (record.getExecutionId() != null && record.getExecutionId().equals(entry.getExecutionId())) {
+                    return true;
+                }
             }
         }
         return false;

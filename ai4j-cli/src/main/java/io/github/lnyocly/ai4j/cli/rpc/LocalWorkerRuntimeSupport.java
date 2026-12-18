@@ -356,6 +356,7 @@ final class LocalWorkerRuntimeSupport {
         return new ModelRequestHook() {
             @Override
             public AgentPrompt beforeModelRequest(AgentPrompt prompt, AgentContext context) {
+                prompt = FleetEdgeRuntimeHooks.beforeModelRequest(prompt, handle);
                 if (handle != null && (handle.isCancelled() || Thread.currentThread().isInterrupted())) {
                     throw new WorkerCancelledException("Worker cancelled before model request: " + handle.activityId);
                 }
@@ -401,6 +402,10 @@ final class LocalWorkerRuntimeSupport {
         return new ToolInterceptor() {
             @Override
             public ToolCallDecision beforeToolCall(AgentToolCall call, AgentContext context) {
+                ToolCallDecision fleetDecision = FleetEdgeRuntimeHooks.beforeToolCall(call, handle);
+                if (fleetDecision != null) {
+                    return fleetDecision;
+                }
                 String toolName = call == null || call.getName() == null
                         ? "" : call.getName().trim().toLowerCase(Locale.ROOT);
                 if (handle != null) {
