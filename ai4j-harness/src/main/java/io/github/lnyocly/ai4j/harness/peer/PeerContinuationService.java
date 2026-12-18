@@ -35,26 +35,43 @@ public class PeerContinuationService {
     public static final String ERROR_STEWARDSHIP_EPOCH_FENCED = "STEWARDSHIP_EPOCH_FENCED";
     public static final String ERROR_STEWARD_OWNERSHIP_REQUIRED = "STEWARD_OWNERSHIP_REQUIRED";
     public static final String ERROR_HUMAN_CONFIRMATION_REQUIRED = "HUMAN_CONFIRMATION_REQUIRED";
+    public static final String ERROR_OFFLINE_THRESHOLD_NOT_MET = "OFFLINE_THRESHOLD_NOT_MET";
     public static final String ERROR_PACKET_NOT_PENDING = "CONTINUATION_PACKET_NOT_PENDING";
     public static final long DEFAULT_LEASE_DURATION_MILLIS = 60_000L;
+    public static final long DEFAULT_OFFLINE_TAKEOVER_THRESHOLD_MILLIS = 15L * 60L * 1000L;
 
     private final HarnessIncrementalStore incrementalStore;
     private final HarnessActor defaultActor;
+    private final long offlineTakeoverThresholdMillis;
 
     public PeerContinuationService(HarnessCommandGateway gateway) {
+        this(gateway, DEFAULT_OFFLINE_TAKEOVER_THRESHOLD_MILLIS);
+    }
+
+    public PeerContinuationService(HarnessCommandGateway gateway, long offlineTakeoverThresholdMillis) {
         if (gateway == null) {
             throw new IllegalArgumentException("HarnessCommandGateway is required");
         }
         this.incrementalStore = gateway.incrementalStore();
         this.defaultActor = gateway.getDefaultActor();
+        this.offlineTakeoverThresholdMillis = offlineTakeoverThresholdMillis > 0L
+                ? offlineTakeoverThresholdMillis : DEFAULT_OFFLINE_TAKEOVER_THRESHOLD_MILLIS;
     }
 
     public PeerContinuationService(HarnessIncrementalStore incrementalStore, HarnessActor defaultActor) {
+        this(incrementalStore, defaultActor, DEFAULT_OFFLINE_TAKEOVER_THRESHOLD_MILLIS);
+    }
+
+    public PeerContinuationService(HarnessIncrementalStore incrementalStore,
+                                   HarnessActor defaultActor,
+                                   long offlineTakeoverThresholdMillis) {
         if (incrementalStore == null) {
             throw new IllegalArgumentException("HarnessIncrementalStore is required");
         }
         this.incrementalStore = incrementalStore;
         this.defaultActor = HarnessSupport.normalizeActor(defaultActor, HarnessActor.agent("harness-peer"));
+        this.offlineTakeoverThresholdMillis = offlineTakeoverThresholdMillis > 0L
+                ? offlineTakeoverThresholdMillis : DEFAULT_OFFLINE_TAKEOVER_THRESHOLD_MILLIS;
     }
 
     /** Records an epoch-fenced continuation checkpoint bundling WIP commit, bundle path, and receipt refs. */
@@ -350,11 +367,14 @@ public class PeerContinuationService {
         final String reason = HarnessSupport.requireText(request.getReason(), "takeover reason");
         return incrementalStore.inWriteTransaction(ctx -> {
             ExecutionRecord exec = requireActiveExecution(ctx, executionId);
+            long now = HarnessSupport.now();
+            if (request.isEnforceOfflineThreshold()) {
+                assertOfflineThresholdMet(exec, now, executionId);
+            }
             ContinuationPacketRecord latest = findLatestPacket(ctx, executionId);
             long currentEpoch = latest == null ? 0L : latest.getStewardshipEpoch();
             assertExpectedEpoch(request.getExpectedStewardshipEpoch(), currentEpoch, executionId);
 
-            long now = HarnessSupport.now();
             supersedePendingPackets(ctx, executionId, now, effectiveActor);
 
             HarnessActor targetSteward = request.getNewStewardActor() != null
@@ -609,6 +629,20 @@ public class PeerContinuationService {
         return actor.resolveKind().wireValue() + ":" + (id == null ? "null" : id);
     }
 
+    private void assertOfflineThresholdMet(ExecutionRecord exec, long now, String executionId) {
+        long lastActivityAt = exec.getUpdatedAtEpochMs();
+        if (lastActivityAt <= 0L) {
+            return;
+        }
+        long offlineForMillis = now - lastActivityAt;
+        if (offlineForMillis < offlineTakeoverThresholdMillis) {
+            throw new HarnessConflictException(ERROR_OFFLINE_THRESHOLD_NOT_MET,
+                    "force takeover rejected for execution " + executionId + ": steward has been offline for "
+                            + Math.max(0L, offlineForMillis) + "ms which is below the required "
+                            + offlineTakeoverThresholdMillis + "ms threshold");
+        }
+    }
+
     private static void assertExpectedEpoch(Long expectedEpoch, long currentEpoch, String executionId) {
         if (expectedEpoch != null && expectedEpoch.longValue() != currentEpoch) {
             throw new HarnessConflictException(ERROR_STEWARDSHIP_EPOCH_FENCED,
@@ -729,6 +763,7 @@ public class PeerContinuationService {
         private String executionId;
         private Long expectedStewardshipEpoch;
         private boolean humanConfirmed;
+        private boolean enforceOfflineThreshold;
         private String reason;
         private HarnessActor newStewardActor;
         private String newWorkerId;
