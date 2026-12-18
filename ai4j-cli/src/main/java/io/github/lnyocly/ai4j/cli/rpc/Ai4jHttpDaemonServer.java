@@ -233,6 +233,14 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 attachFleetEdgeRunner(hubUrl, null, nodeId, tags, 3000L, true);
                 return true;
             }
+        }, new HarnessHubRoutes.EdgePolicyHandler() {
+            @Override public Map<String, Object> snapshot(String centerId) { return fleetEdgeManager().statusSnapshot(); }
+            @Override public Map<String, Object> update(String centerId, Boolean autoAccept, List<String> allowedAgents) {
+                FleetEdgeMultiCenterManager mgr = fleetEdgeManager();
+                if (autoAccept != null) mgr.setNodeAutoAccept(autoAccept.booleanValue());
+                if (allowedAgents != null) mgr.setAllowedAgents(allowedAgents);
+                return mgr.statusSnapshot();
+            }
         });
         this.webRootDir = resolveDefaultWebRootDir(this.defaultWorkspace);
     }
@@ -314,42 +322,30 @@ public class Ai4jHttpDaemonServer implements Closeable {
     public String getUrl() { return "http://" + host + ":" + boundPort; }
     public String getAuthToken() { return authToken; }
 
-    private volatile FleetEdgeWorkerRunner fleetEdgeRunner;
-    void setFleetEdgeRunner(FleetEdgeWorkerRunner runner) { this.fleetEdgeRunner = runner; }
-
-    public void attachFleetEdgeRunner(String centerUrl,
-                                      String centerToken,
-                                      String nodeId,
-                                      List<String> tags,
-                                      long pollIntervalMs,
-                                      final boolean useWorktree) {
-        if (centerUrl == null || centerUrl.trim().isEmpty()) {
-            return;
-        }
-        FleetEdgeWorkerRunner prev = this.fleetEdgeRunner;
-        if (prev != null) {
-            prev.close();
-        }
-        final TuiBridgeService defaultService = getOrCreateWorkspaceService(defaultWorkspace.toString());
-        FleetEdgeWorkerRunner runner = new FleetEdgeWorkerRunner(
-                centerUrl,
-                centerToken,
-                nodeId,
-                nodeId,
-                tags,
-                pollIntervalMs,
-                new FleetEdgeWorkerRunner.ExecutionHandler() {
-                    @Override
-                    public FleetEdgeWorkerRunner.ExecutionOutput execute(
-                            io.github.lnyocly.ai4j.harness.ExecutionRecord execution) throws Exception {
-                        return defaultService.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree);
-                    }
-                }
-        );
-        this.fleetEdgeRunner = runner;
-        runner.start();
+    private volatile FleetEdgeMultiCenterManager fleetEdgeManager;
+    FleetEdgeMultiCenterManager fleetEdgeManager() {
+        FleetEdgeMultiCenterManager m = this.fleetEdgeManager;
+        if (m == null) { synchronized (this) { m = this.fleetEdgeManager; if (m == null) { m = new FleetEdgeMultiCenterManager(centerBindingRoutes.bindingRegistryStore(), new FleetEdgeMultiCenterManager.WorkspaceHandlerResolver() { @Override public FleetEdgeWorkerRunner.CancellableExecutionHandler handlerFor(final String workspacePath, final boolean useWorktree) { final TuiBridgeService service = getOrCreateWorkspaceService(workspacePath); return new FleetEdgeWorkerRunner.CancellableExecutionHandler() { @Override public FleetEdgeWorkerRunner.ExecutionOutput execute(io.github.lnyocly.ai4j.harness.ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) throws Exception { return service.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree, context); } }; } }); this.fleetEdgeManager = m; } } }
+        return m;
     }
-
+    void setFleetEdgeRunner(FleetEdgeWorkerRunner runner) { fleetEdgeManager().registerLegacyRunner(runner); }
+    public void attachFleetEdgeRunner(String centerUrl, String centerToken, String nodeId, List<String> tags, long pollIntervalMs, final boolean useWorktree) { attachFleetEdgeRunner(null, centerUrl, centerToken, nodeId, tags, pollIntervalMs, useWorktree); }
+    public void attachFleetEdgeRunner(String centerId, String centerUrl, String centerToken, String nodeId, List<String> tags, long pollIntervalMs, final boolean useWorktree) {
+        attachFleetEdgeRunner(new FleetEdgeMultiCenterManager.AttachOptions().centerId(centerId).centerUrl(centerUrl).centerToken(centerToken).nodeId(nodeId).tags(tags).pollIntervalMs(pollIntervalMs).useWorktree(useWorktree));
+    }
+    public void attachFleetEdgeRunner(FleetEdgeMultiCenterManager.AttachOptions options) {
+        if (options == null) throw new IllegalArgumentException("AttachOptions is required");
+        if (options.autoAccept == null || options.allowedAgents == null) {
+            try {
+                io.github.lnyocly.ai4j.cli.config.CliFleetEdgeDescriptor d = new io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager(defaultWorkspace).resolveFleetEdgeDescriptor();
+                if (d != null) {
+                    if (options.autoAccept == null) options.autoAccept(d.getAutoAccept());
+                    if (options.allowedAgents == null) options.allowedAgents(d.getAllowedAgents());
+                }
+            } catch (RuntimeException ignored) { }
+        }
+        fleetEdgeManager().attach(options);
+    }
     public Map<String, Object> buildReadyPayload() {
         TuiBridgeService defaultService = getOrCreateWorkspaceService(defaultWorkspace.toString());
         Map<String, Object> ready = new LinkedHashMap<String, Object>();
@@ -363,9 +359,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
         ready.put("workspace", defaultWorkspace.toString());
         ready.put("configured", Boolean.valueOf(defaultService.isConfigured()));
         ready.put("startedAt", Long.valueOf(System.currentTimeMillis()));
-        FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
-        if (edge != null) {
-            ready.put("fleetEdge", edge.statusSnapshot());
+        FleetEdgeMultiCenterManager edgeMgr = this.fleetEdgeManager;
+        if (edgeMgr != null && edgeMgr.hasRunners()) {
+            ready.put("fleetEdge", edgeMgr.statusSnapshot());
         }
         return ready;
     }
@@ -1173,7 +1169,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         if ("POST".equals(method) && "/harness/conflict/resolve".equals(path)) {
-            HarnessConflictRoutes.Response cr = HarnessConflictRoutes.handleResolve(body, service.getHarnessControlPlane(), fleetEdgeRunner);
+            HarnessConflictRoutes.Response cr = HarnessConflictRoutes.handleResolve(body, service.getHarnessControlPlane(), fleetEdgeManager);
             writeJsonResponse(out, cr.status, cr.statusText, cr.payload, origin);
             return;
         }
@@ -1540,9 +1536,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
         health.put("sseClients", Integer.valueOf(sseClients.size()));
         health.put("javaVersion", DaemonRuntimeExecutors.javaRuntimeVersion());
         health.put("virtualThreads", Boolean.valueOf(workerPoolHandle.virtualThreads));
-        FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
-        if (edge != null) {
-            health.put("fleetEdge", edge.statusSnapshot());
+        FleetEdgeMultiCenterManager edgeMgr = this.fleetEdgeManager;
+        if (edgeMgr != null && edgeMgr.hasRunners()) {
+            health.put("fleetEdge", edgeMgr.statusSnapshot());
         }
         return health;
     }
@@ -2124,10 +2120,10 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         running.set(false);
-        FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
-        if (edge != null) {
-            this.fleetEdgeRunner = null;
-            edge.close();
+        FleetEdgeMultiCenterManager edgeMgr = this.fleetEdgeManager;
+        if (edgeMgr != null) {
+            this.fleetEdgeManager = null;
+            edgeMgr.close();
         }
         try { channelLongConnectionManager.close(); } catch (Exception ignored) { }
         try { meshRoutes.close(); } catch (Exception ignored) { }

@@ -109,6 +109,7 @@ public final class ShellCommandSupport {
             return;
         }
         target.putAll(buildHardenedEnvironment(profile));
+        io.github.lnyocly.ai4j.coding.process.CodingProcessEnvironment.apply(processBuilder);
     }
 
     public static String buildShellUsageGuidance() {

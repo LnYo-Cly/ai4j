@@ -199,6 +199,11 @@ public final class AcpProcessIsolationSupport {
                     env.put(entry.getKey(), entry.getValue());
                 }
             }
+            for (Map.Entry<String, String> entry : EdgeExecutionEnvironment.current().entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    env.put(entry.getKey(), entry.getValue());
+                }
+            }
         }
         return plan;
     }

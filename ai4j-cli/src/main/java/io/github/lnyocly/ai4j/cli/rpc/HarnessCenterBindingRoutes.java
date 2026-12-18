@@ -61,6 +61,10 @@ final class HarnessCenterBindingRoutes {
         return store;
     }
 
+    CenterBindingRegistryStore bindingRegistryStore() {
+        return store;
+    }
+
     boolean isWorkspaceBoundToCenter(Path workspace) {
         return workspace != null && store.findByWorkspacePath(workspace.toString()) != null;
     }

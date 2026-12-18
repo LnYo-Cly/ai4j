@@ -21,6 +21,7 @@ import java.util.Map;
 public class CliFleetEdgeDescriptor {
 
     private Boolean enabled;
+    private Boolean autoAccept;
     private String nodeId;
     private String centerUrl;
     private List<String> tags;
@@ -42,7 +43,22 @@ public class CliFleetEdgeDescriptor {
                                   List<String> allowedScopeKeys,
                                   Integer maxConcurrentExecutions,
                                   Map<String, String> labels) {
+        this(enabled, null, nodeId, centerUrl, tags, capabilities, allowedAgents,
+                allowedScopeKeys, maxConcurrentExecutions, labels);
+    }
+
+    public CliFleetEdgeDescriptor(Boolean enabled,
+                                  Boolean autoAccept,
+                                  String nodeId,
+                                  String centerUrl,
+                                  List<String> tags,
+                                  List<String> capabilities,
+                                  List<String> allowedAgents,
+                                  List<String> allowedScopeKeys,
+                                  Integer maxConcurrentExecutions,
+                                  Map<String, String> labels) {
         this.enabled = enabled;
+        this.autoAccept = autoAccept;
         this.nodeId = trimToNull(nodeId);
         this.centerUrl = trimToNull(centerUrl);
         this.tags = copyNormalizedList(tags);
@@ -60,6 +76,7 @@ public class CliFleetEdgeDescriptor {
     public Builder toBuilder() {
         return new Builder()
                 .enabled(enabled)
+                .autoAccept(autoAccept)
                 .nodeId(nodeId)
                 .centerUrl(centerUrl)
                 .tags(tags)
@@ -73,6 +90,7 @@ public class CliFleetEdgeDescriptor {
     public CliFleetEdgeDescriptor normalized() {
         return new CliFleetEdgeDescriptor(
                 enabled,
+                autoAccept,
                 nodeId,
                 centerUrl,
                 tags,
@@ -92,6 +110,7 @@ public class CliFleetEdgeDescriptor {
         CliFleetEdgeDescriptor next = override.normalized();
         return new CliFleetEdgeDescriptor(
                 next.enabled != null ? next.enabled : base.enabled,
+                next.autoAccept != null ? next.autoAccept : base.autoAccept,
                 next.nodeId != null ? next.nodeId : base.nodeId,
                 next.centerUrl != null ? next.centerUrl : base.centerUrl,
                 hasEntries(next.tags) ? next.tags : base.tags,
@@ -160,6 +179,14 @@ public class CliFleetEdgeDescriptor {
 
     public void setEnabled(Boolean enabled) {
         this.enabled = enabled;
+    }
+
+    public Boolean getAutoAccept() {
+        return autoAccept;
+    }
+
+    public void setAutoAccept(Boolean autoAccept) {
+        this.autoAccept = autoAccept;
     }
 
     public String getNodeId() {
@@ -306,6 +333,7 @@ public class CliFleetEdgeDescriptor {
     public static final class Builder {
 
         private Boolean enabled;
+        private Boolean autoAccept;
         private String nodeId;
         private String centerUrl;
         private List<String> tags;
@@ -320,6 +348,11 @@ public class CliFleetEdgeDescriptor {
 
         public Builder enabled(Boolean enabled) {
             this.enabled = enabled;
+            return this;
+        }
+
+        public Builder autoAccept(Boolean autoAccept) {
+            this.autoAccept = autoAccept;
             return this;
         }
 
@@ -366,6 +399,7 @@ public class CliFleetEdgeDescriptor {
         public CliFleetEdgeDescriptor build() {
             return new CliFleetEdgeDescriptor(
                     enabled,
+                    autoAccept,
                     nodeId,
                     centerUrl,
                     tags,

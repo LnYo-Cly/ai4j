@@ -33,8 +33,79 @@ final class EdgeFencingConflictSupport {
     static final String STATUS_PENDING = "PENDING";
     static final String STATUS_ACCEPTED_SYNCING = "ACCEPTED_SYNCING";
     static final String STATUS_RESOLVED = "RESOLVED";
+    static final String FENCED_WORKTREE_MARKER = "ai4j-fenced-conflict.json";
 
     private EdgeFencingConflictSupport() {
+    }
+
+    /**
+     * Writes a lightweight fenced-draft marker into the worktree's Git metadata directory so
+     * {@code WorktreeBindingStore.cleanupTaskWorktree} and {@code EdgeWorkspaceGitSupport.gcWorktreeIfSafe}
+     * preserve the worktree even though Edge conflict stores live in a different state directory.
+     */
+    static boolean writeFencedWorktreeMarker(Path worktreeDir,
+                                             String taskId,
+                                             String executionId,
+                                             String reason,
+                                             long nowEpochMs) {
+        Path metadataDir = resolveWorktreeMetadataDir(worktreeDir);
+        if (metadataDir == null) {
+            return false;
+        }
+        try {
+            Files.createDirectories(metadataDir);
+            Map<String, Object> marker = new LinkedHashMap<String, Object>();
+            marker.put("taskId", taskId);
+            marker.put("executionId", executionId);
+            marker.put("code", HarnessLeaseCoordinator.ERROR_EPOCH_FENCED);
+            marker.put("reason", reason == null || reason.trim().isEmpty()
+                    ? HarnessLeaseCoordinator.ERROR_EPOCH_FENCED : reason);
+            marker.put("localWorkPreserved", Boolean.TRUE);
+            marker.put("occurredAtEpochMs", Long.valueOf(nowEpochMs));
+            Files.write(metadataDir.resolve(FENCED_WORKTREE_MARKER),
+                    HarnessJson.toJson(marker).getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    static boolean hasFencedWorktreeMarker(Path worktreeDir) {
+        Path metadataDir = resolveWorktreeMetadataDir(worktreeDir);
+        if (metadataDir == null) {
+            return false;
+        }
+        return Files.isRegularFile(metadataDir.resolve(FENCED_WORKTREE_MARKER));
+    }
+
+    private static Path resolveWorktreeMetadataDir(Path worktreeDir) {
+        if (worktreeDir == null) {
+            return null;
+        }
+        Path wt = worktreeDir.toAbsolutePath().normalize();
+        Path dotGit = wt.resolve(".git");
+        if (Files.isDirectory(dotGit)) {
+            return dotGit;
+        }
+        if (Files.isRegularFile(dotGit)) {
+            try {
+                List<String> lines = Files.readAllLines(dotGit, StandardCharsets.UTF_8);
+                for (String line : lines) {
+                    if (line == null) continue;
+                    String trimmed = line.trim();
+                    if (trimmed.regionMatches(true, 0, "gitdir:", 0, 7)) {
+                        String raw = trimmed.substring(7).trim();
+                        if (!raw.isEmpty()) {
+                            Path resolved = wt.resolve(raw).normalize();
+                            return resolved;
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /**

@@ -118,16 +118,16 @@ final class HarnessRuntimeOrchestrator {
                                Map<String, Object> metadata);
     }
 
-    private final Path workspacePath;
+    final Path workspacePath;
     private final Path configDir;
     private final Path runtimeInstancesFile;
     private final RuntimeSecretVault secretVault;
     private final ProviderProfileRuntimeResolver profileResolver;
-    private final ProjectIsolationPolicyStore projectPolicy;
+    final ProjectIsolationPolicyStore projectPolicy;
     private final RuntimeSdkClientFactory sdkClientFactory = new RuntimeSdkClientFactory();
     private final RuntimePoolRouter poolRouter = new RuntimePoolRouter();
     private final LocalAutoClaimScheduler autoClaimScheduler;
-    private final HarnessControlPlaneService controlPlane;
+    final HarnessControlPlaneService controlPlane;
     private final Supplier<AgentModelClient> modelClientSupplier;
     private final Supplier<String> activeModelSupplier;
     private final Runnable onAgentsUpdated;
@@ -138,7 +138,7 @@ final class HarnessRuntimeOrchestrator {
     private volatile Supplier<String> knowledgeSessionIdSupplier;
     private volatile java.util.function.BiConsumer<String, Map<String, Object>> knowledgeEventEmitter;
 
-    private final List<Map<String, Object>> runtimeInstances = new CopyOnWriteArrayList<Map<String, Object>>();
+    final List<Map<String, Object>> runtimeInstances = new CopyOnWriteArrayList<Map<String, Object>>();
     private final List<Map<String, Object>> activities = new CopyOnWriteArrayList<Map<String, Object>>();
     private final List<Object> ceoTools;
     private final ExecutorService workerPool;
@@ -148,11 +148,12 @@ final class HarnessRuntimeOrchestrator {
             new ConcurrentHashMap<String, Future<Map<String, Object>>>();
     private final ConcurrentHashMap<String, Map<String, Object>> asyncWorkerResults =
             new ConcurrentHashMap<String, Map<String, Object>>();
-    private final WorktreeBindingStore worktreeBindingStore;
-    private final LocalWorkerRuntimeSupport workerRuntimeSupport;
+    final WorktreeBindingStore worktreeBindingStore;
+    final LocalWorkerRuntimeSupport workerRuntimeSupport;
     private final Map<String, Object> startupRecoveryReport;
     private final ConcurrentHashMap<String, String> taskVerifyCommands =
             new ConcurrentHashMap<String, String>();
+    private final FleetEdgeExecutionSupport fleetExecutionSupport;
 
     HarnessRuntimeOrchestrator(Path workspacePath,
                                HarnessControlPlaneService controlPlane,
@@ -197,6 +198,7 @@ final class HarnessRuntimeOrchestrator {
         this.worktreeBindingStore = new WorktreeBindingStore(this.workspacePath);
         this.workerRuntimeSupport = new LocalWorkerRuntimeSupport();
         this.autoClaimScheduler = new LocalAutoClaimScheduler(this.controlPlane, this, this.poolRouter);
+        this.fleetExecutionSupport = new FleetEdgeExecutionSupport(this);
         this.startupRecoveryReport = this.worktreeBindingStore.recoverOrphansOnStartup(
                 this.controlPlane == null ? null : this.controlPlane.getGateway());
         if (this.controlPlane != null) {
@@ -339,61 +341,14 @@ final class HarnessRuntimeOrchestrator {
      */
     FleetEdgeWorkerRunner.ExecutionOutput executeFleetExecution(io.github.lnyocly.ai4j.harness.ExecutionRecord exec,
                                                                 boolean useWorktree) throws Exception {
-        String taskId = exec.getTaskId() != null ? exec.getTaskId() : exec.getExecutionId();
-        String prompt = exec.getInputSummary() != null && !exec.getInputSummary().trim().isEmpty()
-                ? exec.getInputSummary()
-                : ("Execute claimed fleet task " + taskId + " (execution " + exec.getExecutionId() + ")");
-        Path effectiveDir = workspacePath;
-        String wtBranch = null;
-        if (useWorktree) {
-            Map<String, String> wt = ensureTaskWorktree(taskId, null);
-            if (wt != null && wt.get("path") != null) {
-                effectiveDir = Paths.get(wt.get("path")).toAbsolutePath().normalize();
-                wtBranch = wt.get("branch");
-            }
-        }
-        String fleetTargetModel = safeTrim(exec.getTargetModel());
-        String fleetRuntimeId = (fleetTargetModel != null || ProviderProfileRuntimeResolver.hasWorkerWhitelist(runtimeInstances) || projectPolicy.isChannelRestricted()) ? "auto" : "sdk-default";
-        Map<String, Object> runtime = new LinkedHashMap<String, Object>(resolveRuntimeForDispatch(fleetRuntimeId, null, fleetTargetModel));
-        if (fleetTargetModel != null && RuntimePoolFailureClassifier.isBuiltin(runtime)) {
-            runtime.put("model", fleetTargetModel);
-        }
-        Map<String, Object> activity = beginActivity(
-                CATEGORY_WORKER,
-                "fleet-edge [" + RUNTIME_SDK + (wtBranch != null ? " · wt" : "") + "]",
-                String.valueOf(runtime.get("id")), RUNTIME_SDK, taskId, exec.getExecutionId(),
-                "Fleet Edge Execution: " + clip(prompt, 76));
-        activity.put("ledgerKey", "remote:" + firstNonBlank(safeTrim(exec.getScopeKey()), "fleet"));
-        if (fleetTargetModel != null) {
-            activity.put("targetModel", fleetTargetModel);
-        }
-        long started = System.currentTimeMillis();
-        try {
-            String sys = "You are a Fleet Edge CodingAgent executing claimed Execution `" + exec.getExecutionId()
-                    + "` for Task `" + taskId + "`. Deliver concrete, verified changes and report concisely.";
-            String output = invokeRuntime(runtime, sys, prompt, activity, true, false, effectiveDir, DEFAULT_CODING_MAX_STEPS);
-            long elapsed = System.currentTimeMillis() - started;
-            Map<String, Object> diffInfo = captureGitDiff(effectiveDir);
-            Map<String, Object> meta = new LinkedHashMap<String, Object>();
-            meta.put("durationMs", elapsed);
-            if (wtBranch != null) {
-                meta.put("worktreeBranch", wtBranch);
-                meta.put("worktreePath", effectiveDir.toString());
-            }
-            if (diffInfo != null && Boolean.TRUE.equals(diffInfo.get("hasChanges"))) {
-                meta.put("gitDiffStat", diffInfo.get("stat"));
-                meta.put("changedFiles", diffInfo.get("files"));
-                activity.put("gitDiffStat", diffInfo.get("stat"));
-            }
-            finishActivity(activity, "completed", elapsed, output, null);
-            return new FleetEdgeWorkerRunner.ExecutionOutput(output, clip(output, 240), meta);
-        } catch (Exception ex) {
-            long elapsed = System.currentTimeMillis() - started;
-            finishActivity(activity, "failed", elapsed, null, safeErr(ex));
-            throw ex;
-        }
+        return fleetExecutionSupport.execute(exec, useWorktree, null);
     }
 
+    FleetEdgeWorkerRunner.ExecutionOutput executeFleetExecution(io.github.lnyocly.ai4j.harness.ExecutionRecord exec,
+                                                                boolean useWorktree,
+                                                                FleetEdgeWorkerRunner.ExecutionContext context) throws Exception {
+        return fleetExecutionSupport.execute(exec, useWorktree, context);
+    }
     static boolean isOrchestratorTool(String name) {
         return TOOL_GOAL_MANAGE.equals(name)
                 || TOOL_SUBAGENT_RUN.equals(name)
@@ -1641,7 +1596,7 @@ final class HarnessRuntimeOrchestrator {
         return invokeRuntime(runtime, systemPrompt, userPrompt, activity, enableTools, readOnly, workingDir, maxSteps, null);
     }
 
-    private String invokeRuntime(final Map<String, Object> runtime, final String systemPrompt, final String userPrompt,
+    String invokeRuntime(final Map<String, Object> runtime, final String systemPrompt, final String userPrompt,
                                  final Map<String, Object> activity, final boolean enableTools, final boolean readOnly,
                                  Path workingDir, final int maxSteps, final LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
         final Path effectiveDir = workingDir == null ? workspacePath : workingDir.toAbsolutePath().normalize();
@@ -1725,9 +1680,7 @@ final class HarnessRuntimeOrchestrator {
         if (handle != null) {
             workerBuilder.modelRequestHook(workerRuntimeSupport.createSteerAndCancelHook(
                     gateway, handle, activity, this::notifyUpdated));
-            if (!readOnly) {
-                workerBuilder.toolInterceptor(workerRuntimeSupport.createPreEditLeaseGuard(gateway, handle));
-            }
+            workerBuilder.toolInterceptor(workerRuntimeSupport.createPreEditLeaseGuard(gateway, handle));
         }
         CodingAgent workerAgent = workerBuilder.build();
 
@@ -1957,7 +1910,7 @@ final class HarnessRuntimeOrchestrator {
             String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
             sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
             StringBuilder collected = new StringBuilder();
-            ObjectNode promptResp = readJsonRpcResponse(stdout, nextRpcId, collected, activity);
+            ObjectNode promptResp = readJsonRpcResponse(stdout, stdin, nextRpcId, collected, activity);
             String finalText = collected.toString().trim();
             if (finalText.isEmpty()) {
                 String fallback = promptResp.path("result").path("output").asText("");
@@ -1995,10 +1948,11 @@ final class HarnessRuntimeOrchestrator {
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout, int expectedId, StringBuilder collectedChunks) throws IOException {
-        return readJsonRpcResponse(stdout, expectedId, collectedChunks, null);
+        return readJsonRpcResponse(stdout, null, expectedId, collectedChunks, null);
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout,
+                                           BufferedWriter stdin,
                                            int expectedId,
                                            StringBuilder collectedChunks,
                                            Map<String, Object> activity) throws IOException {
@@ -2013,7 +1967,27 @@ final class HarnessRuntimeOrchestrator {
             if (msg == null) {
                 continue;
             }
-            if (collectedChunks != null && "session/update".equals(msg.path("method").asText())) {
+            String rpcMethod = msg.path("method").asText("");
+            if (("session/request_permission".equals(rpcMethod) || "request_permission".equals(rpcMethod)) && msg.has("id")) {
+                FleetEdgeRuntimeHooks.RuntimeState edgeState = FleetEdgeRuntimeHooks.currentState();
+                if (edgeState != null) {
+                    String title = msg.path("params").path("toolCall").path("title").asText(rpcMethod);
+                    edgeState.bridgeEscalation("ACP unattended permission request: " + title,
+                            Arrays.asList("approve", "reject"), "reject",
+                            "Unattended ACP Edge execution requested tool permission; escalated to Hub.");
+                }
+                if (stdin != null) {
+                    Map<String, Object> reply = new LinkedHashMap<String, Object>();
+                    reply.put("jsonrpc", "2.0");
+                    reply.put("id", msg.get("id"));
+                    reply.put("result", mapOf("outcome", mapOf("outcome", "cancelled")));
+                    stdin.write(CliJson.toJson(reply));
+                    stdin.write("\n");
+                    stdin.flush();
+                }
+                continue;
+            }
+            if (collectedChunks != null && "session/update".equals(rpcMethod)) {
                 JsonNode update = msg.path("params").path("update");
                 String delta = update.path("content").path("text").asText("");
                 if (!delta.isEmpty()) {
@@ -2251,7 +2225,7 @@ final class HarnessRuntimeOrchestrator {
         return out;
     }
 
-    private Map<String, Object> beginActivity(String category,
+    Map<String, Object> beginActivity(String category,
                                               String label,
                                               String runtimeInstanceId,
                                               String runtimeType,
@@ -2327,7 +2301,7 @@ final class HarnessRuntimeOrchestrator {
         }
     }
 
-    private void finishActivity(Map<String, Object> a, String status, long durationMs, String output, String error) {
+    void finishActivity(Map<String, Object> a, String status, long durationMs, String output, String error) {
         a.put("status", status);
         a.put("durationMs", durationMs);
         a.put("finishedAtMs", System.currentTimeMillis());
@@ -2376,7 +2350,7 @@ final class HarnessRuntimeOrchestrator {
                 ? "auto" : "sdk-default";
     }
 
-    private Map<String, Object> resolveRuntimeForDispatch(String runtimeId, String poolGroup, String targetModel) {
+    Map<String, Object> resolveRuntimeForDispatch(String runtimeId, String poolGroup, String targetModel) {
         if ("auto".equalsIgnoreCase(runtimeId)) {
             List<Map<String, Object>> cands = poolRouter.selectCandidates("auto", poolGroup, null, targetModel, 0, null, null,
                     listRuntimeInstances(), true, projectPolicy, profileResolver.resolveWorkspaceActiveProfile());
