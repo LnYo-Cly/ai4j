@@ -33,6 +33,15 @@ public class HarnessHubProperties {
     /** Hub-level blob store configuration (defaults to {@code <data-dir>/blobs} local store or S3 when configured). */
     private Blob blob = new Blob();
 
+    /** Publicly reachable center URL advertised in one-time invite links (empty = fall back to mesh IP or loopback). */
+    private String externalUrl = "";
+
+    /** EasyTier Mesh virtual IP advertised in invite links when {@link #externalUrl} is blank. */
+    private String meshVirtualIp = "";
+
+    /** Optional certificate / node fingerprint embedded in invite links for join-time verification. */
+    private String certFingerprint = "";
+
     public String getDataDir() {
         return dataDir;
     }
@@ -95,6 +104,109 @@ public class HarnessHubProperties {
 
     public void setBlob(Blob blob) {
         this.blob = blob == null ? new Blob() : blob;
+    }
+
+    public String getExternalUrl() {
+        return externalUrl;
+    }
+
+    public void setExternalUrl(String externalUrl) {
+        this.externalUrl = externalUrl == null ? "" : externalUrl;
+    }
+
+    public String getMeshVirtualIp() {
+        return meshVirtualIp;
+    }
+
+    public void setMeshVirtualIp(String meshVirtualIp) {
+        this.meshVirtualIp = meshVirtualIp == null ? "" : meshVirtualIp;
+    }
+
+    public String getCertFingerprint() {
+        return certFingerprint;
+    }
+
+    public void setCertFingerprint(String certFingerprint) {
+        this.certFingerprint = certFingerprint == null ? "" : certFingerprint;
+    }
+
+    /**
+     * Resolves the center URL advertised in one-time invite links: explicit {@code externalUrl}
+     * first, then an EasyTier Mesh virtual IP on the default Hub port, then the supplied fallback.
+     */
+    public static String resolveReachableCenterUrl(String externalUrl, String meshVirtualIp, String fallbackUrl) {
+        String external = trimToNull(externalUrl);
+        if (external != null) {
+            return stripTrailingSlash(external);
+        }
+        String mesh = trimToNull(meshVirtualIp);
+        if (mesh != null) {
+            return "http://" + mesh + ":8080";
+        }
+        String fallback = trimToNull(fallbackUrl);
+        return fallback == null ? "" : stripTrailingSlash(fallback);
+    }
+
+    /** Returns {@code true} when the URL host is a loopback address unreachable from other machines. */
+    public static boolean isLoopbackUrl(String url) {
+        String value = trimToNull(url);
+        if (value == null) {
+            return false;
+        }
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        String host = extractHost(lower);
+        if (host == null) {
+            return lower.contains("127.0.0.1") || lower.contains("localhost") || lower.contains("[::1]");
+        }
+        return "127.0.0.1".equals(host)
+                || "localhost".equals(host)
+                || "::1".equals(host)
+                || "[::1]".equals(host)
+                || host.startsWith("127.");
+    }
+
+    private static String extractHost(String url) {
+        String rest = url;
+        int scheme = rest.indexOf("://");
+        if (scheme >= 0) {
+            rest = rest.substring(scheme + 3);
+        }
+        int slash = rest.indexOf('/');
+        if (slash >= 0) {
+            rest = rest.substring(0, slash);
+        }
+        int at = rest.lastIndexOf('@');
+        if (at >= 0) {
+            rest = rest.substring(at + 1);
+        }
+        if (rest.startsWith("[")) {
+            int close = rest.indexOf(']');
+            if (close > 0) {
+                return rest.substring(0, close + 1);
+            }
+            return null;
+        }
+        int colon = rest.lastIndexOf(':');
+        if (colon >= 0) {
+            rest = rest.substring(0, colon);
+        }
+        return rest.isEmpty() ? null : rest;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String stripTrailingSlash(String value) {
+        String out = value;
+        while (out.endsWith("/") && out.length() > 1) {
+            out = out.substring(0, out.length() - 1);
+        }
+        return out;
     }
 
     public static class Blob {
