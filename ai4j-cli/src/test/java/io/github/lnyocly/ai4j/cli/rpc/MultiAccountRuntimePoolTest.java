@@ -313,6 +313,7 @@ public class MultiAccountRuntimePoolTest {
         claudeRaw.put("clientKind", "claude");
         claudeRaw.put("command", "claude-code-acp");
         claudeRaw.put("baseUrl", "https://anthropic-a.example.test");
+        claudeRaw.put("model", "deepseek-v4.1-flash");
         claudeRaw.put("mcpPolicy", "none");
         claudeRaw.put("permissionMode", "read-only");
         Map<String, String> envA = new LinkedHashMap<String, String>();
@@ -348,6 +349,7 @@ public class MultiAccountRuntimePoolTest {
 
         ProcessBuilder pbA = new ProcessBuilder("echo", "a");
         pbA.environment().put("ANTHROPIC_API_KEY", "host-leaked-ant");
+        pbA.environment().put("ANTHROPIC_MODEL", "host-leaked-model");
         pbA.environment().put("OPENAI_API_KEY", "host-leaked-oai");
         pbA.environment().put("GEMINI_API_KEY", "host-leaked-gem");
         AcpProcessIsolationSupport.AcpIsolationPlan planA =
@@ -355,6 +357,7 @@ public class MultiAccountRuntimePoolTest {
 
         ProcessBuilder pbB = new ProcessBuilder("echo", "b");
         pbB.environment().put("ANTHROPIC_API_KEY", "host-leaked-ant");
+        pbB.environment().put("ANTHROPIC_MODEL", "host-leaked-model");
         pbB.environment().put("OPENAI_API_KEY", "host-leaked-oai");
         pbB.environment().put("GEMINI_API_KEY", "host-leaked-gem");
         AcpProcessIsolationSupport.AcpIsolationPlan planB =
@@ -377,6 +380,7 @@ public class MultiAccountRuntimePoolTest {
         // Account A got its own Anthropic key & decrypted secretEnv, and cleared inherited OpenAI/Gemini keys
         Assert.assertEquals("sk-ant-secret-A", pbA.environment().get("ANTHROPIC_API_KEY"));
         Assert.assertEquals("https://anthropic-a.example.test", pbA.environment().get("ANTHROPIC_BASE_URL"));
+        Assert.assertEquals("deepseek-v4.1-flash", pbA.environment().get("ANTHROPIC_MODEL"));
         Assert.assertNull(pbA.environment().get("OPENAI_API_KEY"));
         Assert.assertNull(pbA.environment().get("GEMINI_API_KEY"));
         Assert.assertEquals("a-val-secret", pbA.environment().get("A_TOKEN"));
@@ -389,6 +393,7 @@ public class MultiAccountRuntimePoolTest {
         Assert.assertEquals("sk-openai-secret-B", pbB.environment().get("OPENAI_API_KEY"));
         Assert.assertEquals("https://openai-b.example.test", pbB.environment().get("OPENAI_BASE_URL"));
         Assert.assertNull(pbB.environment().get("ANTHROPIC_API_KEY"));
+        Assert.assertNull(pbB.environment().get("ANTHROPIC_MODEL"));
         Assert.assertNull(pbB.environment().get("GEMINI_API_KEY"));
         Assert.assertTrue(planB.isInjectMcpServers());
     }

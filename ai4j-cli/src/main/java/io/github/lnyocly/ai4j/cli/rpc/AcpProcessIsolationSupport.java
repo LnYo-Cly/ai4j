@@ -37,6 +37,7 @@ public final class AcpProcessIsolationSupport {
             "GEMINI_API_KEY",
             "GOOGLE_API_KEY",
             "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_MODEL",
             "OPENAI_BASE_URL"
     ));
 
@@ -124,6 +125,7 @@ public final class AcpProcessIsolationSupport {
 
         String secretKey = firstNonBlank(safeTrim(rt.get("apiKey")), safeTrim(rt.get("token")));
         String baseUrl = safeTrim(rt.get("baseUrl"));
+        String model = safeTrim(rt.get("model"));
 
         String rawAuthMode = safeTrim(rt.get("authMode"));
         String authMode = rawAuthMode != null
@@ -159,7 +161,7 @@ public final class AcpProcessIsolationSupport {
         injectedEnv.put("AI4J_PERMISSION_MODE", permissionMode);
         injectedEnv.put("AI4J_MCP_POLICY", mcpPolicy);
 
-        mapProviderCredentials(rt, secretKey, baseUrl, injectedEnv);
+        mapProviderCredentials(rt, secretKey, baseUrl, model, injectedEnv);
         mergeEnvMap(rt.get("env"), injectedEnv);
         mergeEnvMap(rt.get("secretEnv"), injectedEnv);
 
@@ -226,8 +228,9 @@ public final class AcpProcessIsolationSupport {
     private static void mapProviderCredentials(Map<String, Object> rt,
                                                String secretKey,
                                                String baseUrl,
+                                               String model,
                                                Map<String, String> injectedEnv) {
-        if (secretKey == null && baseUrl == null) {
+        if (secretKey == null && baseUrl == null && model == null) {
             return;
         }
         String hint = buildKindHint(rt);
@@ -237,6 +240,9 @@ public final class AcpProcessIsolationSupport {
             }
             if (baseUrl != null) {
                 injectedEnv.put("ANTHROPIC_BASE_URL", baseUrl);
+            }
+            if (model != null) {
+                injectedEnv.put("ANTHROPIC_MODEL", model);
             }
             return;
         }
