@@ -66,7 +66,7 @@ public final class GovernanceReviewService {
                         task, submission, currentSub, spec.getExpectedSubmissionVersion(), spec.getSubmissionDigest());
                 ExecutionRecord execution = submission.getExecutionId() == null
                         ? null : state.getExecutions().get(submission.getExecutionId());
-                VersionedGovernanceSupport.assertIndependentReviewer(contract, task, submission, execution, effectiveActor);
+                VersionedGovernanceSupport.assertIndependentReviewer(state, contract, task, submission, execution, effectiveActor);
                 String actualDigest = ensureSubmissionDigest(submission);
                 List<ReviewFinding> findings = normalizeFindings(spec.getFindings());
                 String reviewId = HarnessSupport.valueOrGenerated(spec.getReviewId(), "exrev_");

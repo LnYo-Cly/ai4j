@@ -36,7 +36,8 @@ public final class VersionedGovernanceSupport {
             "Artifact exists only on the originating machine. Upload to Hub, push branch, or export patch to share.";
 
     private static final String[] ACTOR_PREFIXES = new String[]{
-            "human:", "owner:", "agent:", "worker:", "user:", "system:", "unknown:", "fleet-node:", "fleet-worker:"
+            "human:", "owner:", "agent:", "worker:", "user:", "system:", "unknown:",
+            "fleet-node:", "fleet-worker:", "edge-worker:", "node:"
     };
 
     private static final Pattern WINDOWS_LOCAL_PATH = Pattern.compile("^[A-Za-z]:[\\\\/].*");
@@ -45,23 +46,66 @@ public final class VersionedGovernanceSupport {
     }
 
     /**
-     * Enforces independent review separation and rejects {@code UNKNOWN} / {@code WORKER} actors.
+     * Enforces independent review separation. Same-submission self-review is rejected with
+     * {@code SELF_REVIEW_FORBIDDEN}; {@code UNKNOWN} actors fail closed, while distinct
+     * {@code AGENT} or {@code WORKER} identities (including a read-only Reviewer Agent
+     * running on an Edge node) are allowed to review.
      */
     public static void assertIndependentReviewer(HarnessContract contract,
                                                  TaskRecord task,
                                                  SubmissionRecord submission,
                                                  ExecutionRecord execution,
                                                  HarnessActor reviewer) {
+        assertIndependentReviewer(null, contract, task, submission, execution, reviewer);
+    }
+
+    /**
+     * State-aware variant that also treats the Worker that held any lease for the submission's
+     * execution as the executing identity, so a cleared {@code execution.workerId} after outcome
+     * persistence cannot be used to bypass self-review.
+     */
+    public static void assertIndependentReviewer(HarnessState state,
+                                                 HarnessContract contract,
+                                                 TaskRecord task,
+                                                 SubmissionRecord submission,
+                                                 ExecutionRecord execution,
+                                                 HarnessActor reviewer) {
         if (contract != null && FrozenTaskContract.effectiveRequiresIndependentReview(contract, task, submission)
-                && isSelfReview(reviewer, submission, execution)) {
+                && (isSelfReview(reviewer, submission, execution)
+                        || isExecutionLeaseWorker(state, submission, reviewer))) {
             throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
                     "actor is not allowed to self-review their own submission; an independent reviewer is required");
         }
-        if (reviewer == null || reviewer.isUnknown() || reviewer.isWorker()) {
+        if (reviewer == null || reviewer.isUnknown()) {
             throw new HarnessValidationException(
                     "actor kind " + (reviewer == null ? "null" : reviewer.resolveKind().wireValue())
                             + " is not allowed to review this submission");
         }
+    }
+
+    private static boolean isExecutionLeaseWorker(HarnessState state,
+                                                  SubmissionRecord submission,
+                                                  HarnessActor reviewer) {
+        if (state == null || submission == null || reviewer == null || state.getLeases() == null) {
+            return false;
+        }
+        String executionId = HarnessSupport.trimToNull(submission.getExecutionId());
+        String reviewerId = canonicalActorId(reviewer);
+        if (executionId == null || reviewerId == null) {
+            return false;
+        }
+        String reviewerKey = actorKeyOrId(reviewer);
+        for (LeaseRecord lease : state.getLeases().values()) {
+            if (lease == null || !executionId.equals(lease.getExecutionId())) {
+                continue;
+            }
+            String workerId = HarnessSupport.trimToNull(lease.getWorkerId());
+            if (workerId != null && (isSameActorIdentity(reviewerKey, workerId)
+                    || isSameActorIdentity(reviewerId, workerId))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -84,8 +128,12 @@ public final class VersionedGovernanceSupport {
     }
 
     /**
-     * Enforces submitter vs consenter separation on {@link ContentPinnedConsentRecord} signing
-     * whenever independent review is enabled and review/consent governance is active.
+     * Enforces execution-agent vs owner separation on {@link ContentPinnedConsentRecord} signing.
+     *
+     * <p>An execution Agent/Worker identity may never self-consent ({@code CONSENT_AGENT_FORBIDDEN}
+     * is raised earlier by the governance service). A human/owner task owner may sign consent on
+     * their own submission only after an independent review is {@code APPROVED}; before that an
+     * independent approver is still required ({@code SELF_REVIEW_FORBIDDEN}).</p>
      */
     public static void assertIndependentConsenter(HarnessState state,
                                                   HarnessContract contract,
@@ -97,27 +145,34 @@ public final class VersionedGovernanceSupport {
                 || !isSelfReview(consenter, submission, execution)) {
             return;
         }
+        if (consenter == null || !consenter.isHumanOrOwner()) {
+            throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                    "an execution Agent/Worker actor is not allowed to grant consent on its own submission; "
+                            + "an independent reviewer and a human owner are required");
+        }
         String submissionId = submission == null ? null : submission.getSubmissionId();
         boolean governanceActive = FrozenTaskContract.effectiveRequiresApprovedReview(contract, task, submission)
                 || FrozenTaskContract.effectiveRequiresContentPinnedConsent(contract, task, submission)
                 || GovernanceReviewService.hasExecutionReviews(state, submissionId);
-        if (governanceActive) {
-            throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
-                    "actor is not allowed to grant consent on their own submission; an independent approver is required");
+        if (!governanceActive) {
+            return;
         }
+        if (hasIndependentApprovedReview(state, submission, execution)) {
+            return;
+        }
+        throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
+                "task owner may grant consent on their own submission only after an independent review is APPROVED");
     }
 
     /**
-     * Enforces submitter vs completer separation during task completion:
+     * Enforces execution-agent vs owner separation during task completion:
      * <ul>
      *   <li>Direct / unreviewed workflows (neither approved review nor consent mode active):
      *       {@code contract.mayComplete} governs actor eligibility without blocking self-completion.</li>
-     *   <li>Strict consent mode ({@code requiresContentPinnedConsent} or any {@link ExecutionReviewRecord}
-     *       / {@link ContentPinnedConsentRecord}): submitter self-completion is strictly forbidden when
-     *       {@code requiresIndependentReview} is enabled.</li>
-     *   <li>Legacy review mode ({@code requiresApprovedReview} without consent mode): a human/owner
-     *       principal may finalize completion once an independent reviewer has already approved the
-     *       submission, while non-human/owner actors and unreviewed/self-reviewed submissions remain blocked.</li>
+     *   <li>Review / consent governed workflows: a human/owner task owner may complete once an
+     *       independent reviewer has recorded an {@code APPROVED} review; execution Agent/Worker
+     *       identities and unreviewed self-completions remain blocked with
+     *       {@code SELF_REVIEW_FORBIDDEN}.</li>
      * </ul>
      */
     public static void assertIndependentCompleter(HarnessState state,
@@ -139,22 +194,31 @@ public final class VersionedGovernanceSupport {
         if (!reviewRequired && !consentMode) {
             return;
         }
-        if (!consentMode && completer != null && completer.isHumanOrOwner()
-                && hasIndependentApprovedLegacyReview(state, submission, execution)) {
+        if (completer != null && completer.isHumanOrOwner()
+                && hasIndependentApprovedReview(state, submission, execution)) {
             return;
         }
         throw new HarnessValidationException(ERROR_SELF_REVIEW_FORBIDDEN,
-                "actor is not allowed to complete their own submission; an independent approver is required");
+                "actor is not allowed to complete their own submission; an independent reviewer approval is required");
     }
 
-    private static boolean hasIndependentApprovedLegacyReview(HarnessState state,
-                                                              SubmissionRecord submission,
-                                                              ExecutionRecord execution) {
+    private static boolean hasIndependentApprovedReview(HarnessState state,
+                                                         SubmissionRecord submission,
+                                                         ExecutionRecord execution) {
         if (state == null || submission == null) {
             return false;
         }
+        String submissionId = submission.getSubmissionId();
+        if (GovernanceReviewService.hasExecutionReviews(state, submissionId)) {
+            ExecutionReviewRecord latestExec = GovernanceReviewService.latestExecutionReviewForSubmission(
+                    state, submissionId);
+            return latestExec != null
+                    && ReviewVerdict.APPROVED.equals(latestExec.getVerdict())
+                    && latestExec.getReviewer() != null
+                    && !isSelfReview(latestExec.getReviewer(), submission, execution);
+        }
         ReviewRecord latestLegacy = GovernanceReviewService.latestLegacyReviewForSubmission(
-                state, submission.getSubmissionId());
+                state, submissionId);
         return latestLegacy != null
                 && ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())
                 && latestLegacy.getReviewer() != null
