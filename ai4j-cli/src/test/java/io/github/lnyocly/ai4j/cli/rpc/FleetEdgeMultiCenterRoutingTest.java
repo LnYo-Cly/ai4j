@@ -192,6 +192,122 @@ public class FleetEdgeMultiCenterRoutingTest {
     }
 
     @Test
+    public void crossCenterBindingResolutionFailsClosed() throws Exception {
+        Path root = tmp.newFolder("mc-cross").toPath();
+        Path wsA = Files.createDirectories(root.resolve("repo-a"));
+        Path wsB = Files.createDirectories(root.resolve("repo-b"));
+        Path state = tmp.newFolder("mc-cross-state").toPath();
+        CenterBindingRegistryStore store = new CenterBindingRegistryStore(state);
+        store.bindProject("center-a", "https://a.center.test", "tenant-a", "proj-a", wsA.toString(),
+                "repo-a", null, null, Collections.<String>emptyList(), null);
+        store.bindProject("center-b", "https://b.center.test", "tenant-b", "proj-b", wsB.toString(),
+                "repo-b", null, null, Collections.<String>emptyList(), null);
+        final List<String> handled = new java.util.ArrayList<String>();
+        FleetEdgeMultiCenterManager manager = new FleetEdgeMultiCenterManager(store,
+                new FleetEdgeMultiCenterManager.WorkspaceHandlerResolver() {
+                    @Override
+                    public FleetEdgeWorkerRunner.CancellableExecutionHandler handlerFor(String workspacePath, boolean useWorktree) {
+                        return new FleetEdgeWorkerRunner.CancellableExecutionHandler() {
+                            @Override
+                            public FleetEdgeWorkerRunner.ExecutionOutput execute(ExecutionRecord execution,
+                                                                                  FleetEdgeWorkerRunner.ExecutionContext context) {
+                                handled.add(workspacePath);
+                                return new FleetEdgeWorkerRunner.ExecutionOutput("ok", "ok", null);
+                            }
+                        };
+                    }
+                });
+        try {
+            String scopeA = CenterBindingRegistryStore.buildScopeKey("center-a", "tenant-a", "proj-a", wsA.toString());
+            ExecutionRecord execA = ExecutionRecord.builder()
+                    .executionId("exec-a").taskId("task-a").scopeKey(scopeA).agentId("worker-a").build();
+            // Claiming center-b must not resolve center-a's binding via exact scopeKey or projectId scan
+            Assert.assertNull(manager.resolveBinding("center-b", execA));
+            try {
+                manager.executeForCenter("center-b", false, execA, null);
+                Assert.fail("cross-center binding must fail closed");
+            } catch (FleetEdgeMultiCenterManager.DispatchException ex) {
+                Assert.assertEquals(FleetEdgeMultiCenterManager.ERROR_WORKSPACE_ROUTING_FAILED, ex.getErrorCode());
+            }
+            ExecutionRecord projectOnlyA = ExecutionRecord.builder()
+                    .executionId("exec-proj-a").taskId("task-proj-a").scopeKey("project:proj-a").agentId("worker-a").build();
+            Assert.assertNull(manager.resolveBinding("center-b", projectOnlyA));
+            Assert.assertTrue(handled.isEmpty());
+
+            // Same-center routing still works for both exact scopeKey and project-only scopeKey
+            Assert.assertNotNull(manager.resolveBinding("center-a", execA));
+            Assert.assertEquals("ok", manager.executeForCenter("center-a", false, execA, null).outputText);
+            Assert.assertEquals("ok", manager.executeForCenter("center-a", false, projectOnlyA, null).outputText);
+            Assert.assertEquals(2, handled.size());
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void attachOptionsApplyNodePolicyAndHttpRouteUpdatesIt() throws Exception {
+        Path root = tmp.newFolder("mc-policy").toPath();
+        Path ws = Files.createDirectories(root.resolve("repo-policy"));
+        Path state = tmp.newFolder("mc-policy-state").toPath();
+        CenterBindingRegistryStore store = new CenterBindingRegistryStore(state);
+        store.bindProject("center-p", "https://p.center.test", "t1", "proj-p", ws.toString(),
+                "repo-policy", null, null, Collections.<String>emptyList(), null);
+        FleetEdgeMultiCenterManager manager = new FleetEdgeMultiCenterManager(store, null);
+        HarnessHubRoutes routes = null;
+        try {
+            manager.attach(new FleetEdgeMultiCenterManager.AttachOptions()
+                    .centerId("center-p")
+                    .centerUrl("http://127.0.0.1:18191")
+                    .centerToken("tok")
+                    .nodeId("edge-policy-1")
+                    .stateRoot(state)
+                    .autoAccept(Boolean.FALSE)
+                    .allowedAgents(Arrays.asList("reviewer-bot"))
+                    .autoStart(false));
+            Assert.assertFalse(manager.isNodeAutoAccept());
+            Assert.assertEquals(Collections.singletonList("reviewer-bot"), manager.getAllowedAgents());
+            Map<String, Object> snapshot = manager.statusSnapshot();
+            Assert.assertEquals(Boolean.FALSE, snapshot.get("autoAccept"));
+            Assert.assertEquals(Collections.singletonList("reviewer-bot"), snapshot.get("allowedAgents"));
+
+            HarnessHubProcessManager hubManager = new HarnessHubProcessManager(
+                    Collections.<String, String>emptyMap(), tmp.newFolder("hub-policy-work").toPath(), null);
+            routes = new HarnessHubRoutes(hubManager, new HarnessHubRoutes.EdgePolicyHandler() {
+                @Override
+                public Map<String, Object> snapshot(String centerId) {
+                    return manager.statusSnapshot();
+                }
+
+                @Override
+                public Map<String, Object> update(String centerId, Boolean autoAccept, List<String> allowedAgents) {
+                    if (autoAccept != null) manager.setNodeAutoAccept(autoAccept.booleanValue());
+                    if (allowedAgents != null) manager.setAllowedAgents(allowedAgents);
+                    return manager.statusSnapshot();
+                }
+            });
+            HarnessHubRoutes.Response getResp = routes.handleHttp("GET", HarnessHubRoutes.PATH_EDGE_POLICY, null);
+            Assert.assertEquals(200, getResp.status);
+            Assert.assertEquals(Boolean.FALSE, getResp.payload.get("autoAccept"));
+
+            com.fasterxml.jackson.databind.node.ObjectNode updateBody = io.github.lnyocly.ai4j.cli.CliJson.newObject();
+            updateBody.put("autoAccept", true);
+            com.fasterxml.jackson.databind.node.ArrayNode agents = updateBody.putArray("allowedAgents");
+            agents.add("worker-a");
+            agents.add("reviewer-bot");
+            HarnessHubRoutes.Response postResp = routes.handleHttp("POST", HarnessHubRoutes.PATH_EDGE_POLICY, updateBody);
+            Assert.assertEquals(200, postResp.status);
+            Assert.assertEquals(Boolean.TRUE, postResp.payload.get("autoAccept"));
+            Assert.assertTrue(manager.isNodeAutoAccept());
+            Assert.assertEquals(Arrays.asList("worker-a", "reviewer-bot"), manager.getAllowedAgents());
+        } finally {
+            if (routes != null) {
+                routes.close();
+            }
+            manager.close();
+        }
+    }
+
+    @Test
     public void routingFailureIsReportedWithoutTriggeringHandler() throws Exception {
         Path root = tmp.newFolder("mc-missing").toPath();
         Path ws = Files.createDirectories(root.resolve("repo-x"));

@@ -97,6 +97,10 @@ public class ServeCommand {
                         values.put("fleet-worktree", value == null ? "true" : value);
                         continue;
                     }
+                    if ("fleet-auto-accept".equals(option)) {
+                        values.put("fleet-auto-accept", value == null ? "true" : value);
+                        continue;
+                    }
                     if (value == null) {
                         if (i + 1 >= args.size() || args.get(i + 1).startsWith("--")) {
                             throw new IllegalArgumentException("Missing value for --" + option);
@@ -206,7 +210,32 @@ public class ServeCommand {
                         pollMs = Long.parseLong(pollRaw.trim());
                     }
                     boolean fleetWorktree = !"false".equalsIgnoreCase(values.get("fleet-worktree"));
-                    server.attachFleetEdgeRunner(fleetCenter, fleetToken, fleetNodeId, tags, pollMs, fleetWorktree);
+                    io.github.lnyocly.ai4j.cli.config.CliFleetEdgeDescriptor fleetDescriptor = null;
+                    try {
+                        fleetDescriptor = new io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager(workspacePath).resolveFleetEdgeDescriptor();
+                    } catch (RuntimeException ignored) { }
+                    String autoAcceptRaw = firstNonBlank(values.get("fleet-auto-accept"), envValue("AI4J_FLEET_AUTO_ACCEPT"));
+                    Boolean fleetAutoAccept = autoAcceptRaw == null ? null : Boolean.valueOf("true".equalsIgnoreCase(autoAcceptRaw.trim()));
+                    if (fleetAutoAccept == null && fleetDescriptor != null) fleetAutoAccept = fleetDescriptor.getAutoAccept();
+                    String allowedRaw = firstNonBlank(values.get("fleet-allowed-agents"), envValue("AI4J_FLEET_ALLOWED_AGENTS"));
+                    List<String> fleetAllowedAgents = null;
+                    if (allowedRaw != null) {
+                        fleetAllowedAgents = new java.util.ArrayList<String>();
+                        for (String a : allowedRaw.split("[,\\s]+")) {
+                            if (!a.trim().isEmpty()) fleetAllowedAgents.add(a.trim());
+                        }
+                    } else if (fleetDescriptor != null) {
+                        fleetAllowedAgents = fleetDescriptor.getAllowedAgents();
+                    }
+                    String fleetTokenFileRaw = firstNonBlank(values.get("fleet-token-file"), envValue("AI4J_FLEET_TOKEN_FILE"));
+                    String fleetRefreshUrl = firstNonBlank(values.get("fleet-refresh-url"), envValue("AI4J_FLEET_REFRESH_URL"));
+                    FleetEdgeMultiCenterManager.AttachOptions attachOptions = new FleetEdgeMultiCenterManager.AttachOptions()
+                            .centerUrl(fleetCenter).centerToken(fleetToken).nodeId(fleetNodeId).tags(tags)
+                            .pollIntervalMs(pollMs).useWorktree(fleetWorktree)
+                            .autoAccept(fleetAutoAccept).allowedAgents(fleetAllowedAgents)
+                            .refreshUrl(fleetRefreshUrl)
+                            .tokenFile(fleetTokenFileRaw == null ? null : Paths.get(fleetTokenFileRaw).toAbsolutePath().normalize());
+                    server.attachFleetEdgeRunner(attachOptions);
                 }
                 writeLine(out, CliJson.toJson(server.buildReadyPayload()));
                 if (warmupExit) {
@@ -259,6 +288,8 @@ public class ServeCommand {
         writeLine(err, "                 [--warmup-exit] [--no-daemon-file] [--no-session]");
         writeLine(err, "                 [--fleet-center <url>] [--fleet-token <token>] [--fleet-node-id <id>] [--fleet-tags a,b]");
         writeLine(err, "                 [--fleet-poll-ms 3000] [--fleet-worktree=true|false]");
+        writeLine(err, "                 [--fleet-auto-accept=true|false] [--fleet-allowed-agents a,b]");
+        writeLine(err, "                 [--fleet-token-file <path>] [--fleet-refresh-url <url>]");
         writeLine(err, "");
         writeLine(err, "Endpoints:");
         writeLine(err, "  GET  /health             Liveness check");

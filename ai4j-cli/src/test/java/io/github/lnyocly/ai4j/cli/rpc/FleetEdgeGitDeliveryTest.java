@@ -281,6 +281,34 @@ public class FleetEdgeGitDeliveryTest {
     }
 
     @Test
+    public void worktreeGcPreservesWorktreeWithFencedConflictMarkerEvenWhenClean() throws Exception {
+        Path repo = tmp.newFolder("gc-marker-repo").toPath();
+        Path wt = repo.resolve(".worktrees").resolve("task-gc-marker");
+        Path gitDir = Files.createDirectories(wt.resolve(".git"));
+        Assert.assertTrue(EdgeFencingConflictSupport.writeFencedWorktreeMarker(wt, "task-gc-marker",
+                "exec-1", "EPOCH_FENCED", 1234L));
+        Assert.assertTrue(Files.isRegularFile(gitDir.resolve(EdgeFencingConflictSupport.FENCED_WORKTREE_MARKER)));
+        Assert.assertTrue(EdgeFencingConflictSupport.hasFencedWorktreeMarker(wt));
+
+        final AtomicInteger removeCalls = new AtomicInteger(0);
+        EdgeWorkspaceGitSupport.CommandRunner cleanRunner = new EdgeWorkspaceGitSupport.CommandRunner() {
+            @Override
+            public EdgeWorkspaceGitSupport.CommandResult run(Path dir, List<String> command, Map<String, String> env, long timeoutMs) {
+                if (command.size() >= 2 && "worktree".equals(command.get(1)) && command.contains("remove")) {
+                    removeCalls.incrementAndGet();
+                }
+                return new EdgeWorkspaceGitSupport.CommandResult(0, "");
+            }
+        };
+        Map<String, Object> result = new EdgeWorkspaceGitSupport(cleanRunner)
+                .gcWorktreeIfSafe(repo, wt, "DONE", false);
+        Assert.assertEquals(Boolean.FALSE, result.get("cleaned"));
+        Assert.assertEquals("FENCED_DRAFT_PRESERVED", result.get("reason"));
+        Assert.assertEquals(Boolean.TRUE, result.get("preservedDraft"));
+        Assert.assertEquals(0, removeCalls.get());
+    }
+
+    @Test
     public void portIsolationPosixAndCrlfNormalizationWorkAcrossWorktrees() throws Exception {
         int portA = EdgeWorkspaceGitSupport.resolvePortBase(null, "worktree/alpha");
         int portB = EdgeWorkspaceGitSupport.resolvePortBase(null, "worktree/beta");

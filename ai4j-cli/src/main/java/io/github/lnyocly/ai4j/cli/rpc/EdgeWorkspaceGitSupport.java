@@ -614,7 +614,7 @@ final class EdgeWorkspaceGitSupport {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("cleaned", Boolean.FALSE);
         out.put("taskStatus", taskStatus);
-        if (fenced) {
+        if (fenced || EdgeFencingConflictSupport.hasFencedWorktreeMarker(worktreeDir)) {
             out.put("reason", "FENCED_DRAFT_PRESERVED");
             out.put("preservedDraft", Boolean.TRUE);
             return out;

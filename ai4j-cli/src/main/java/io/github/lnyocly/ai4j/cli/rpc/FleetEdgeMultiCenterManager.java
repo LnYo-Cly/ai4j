@@ -71,6 +71,10 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
         int protocolVersion = HarnessControlPlaneProtocol.CURRENT_EDGE_PROTOCOL_VERSION;
         boolean useWorktree = true;
         boolean autoStart = true;
+        Boolean autoAccept;
+        List<String> allowedAgents;
+        Path tokenFile;
+        String refreshUrl;
         Path stateRoot;
         FleetEdgeAuthSupport.TokenRefresher tokenRefresher;
 
@@ -89,6 +93,10 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
         AttachOptions protocolVersion(int v) { this.protocolVersion = v; return this; }
         AttachOptions useWorktree(boolean v) { this.useWorktree = v; return this; }
         AttachOptions autoStart(boolean v) { this.autoStart = v; return this; }
+        AttachOptions autoAccept(Boolean v) { this.autoAccept = v; return this; }
+        AttachOptions allowedAgents(List<String> v) { this.allowedAgents = v; return this; }
+        AttachOptions tokenFile(Path v) { this.tokenFile = v; return this; }
+        AttachOptions refreshUrl(String v) { this.refreshUrl = v; return this; }
         AttachOptions stateRoot(Path v) { this.stateRoot = v; return this; }
         AttachOptions tokenRefresher(FleetEdgeAuthSupport.TokenRefresher v) { this.tokenRefresher = v; return this; }
     }
@@ -183,6 +191,19 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
                                        List<String> tags,
                                        long pollIntervalMs,
                                        boolean useWorktree) {
+        return attachRunner(centerId, centerUrl, centerToken, nodeId, tags, pollIntervalMs, useWorktree,
+                null, null);
+    }
+
+    FleetEdgeWorkerRunner attachRunner(String centerId,
+                                       String centerUrl,
+                                       String centerToken,
+                                       String nodeId,
+                                       List<String> tags,
+                                       long pollIntervalMs,
+                                       boolean useWorktree,
+                                       Boolean autoAccept,
+                                       List<String> allowedAgents) {
         return attach(new AttachOptions()
                 .centerId(centerId)
                 .centerUrl(centerUrl)
@@ -190,22 +211,33 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
                 .nodeId(nodeId)
                 .tags(tags)
                 .pollIntervalMs(pollIntervalMs)
-                .useWorktree(useWorktree));
+                .useWorktree(useWorktree)
+                .autoAccept(autoAccept)
+                .allowedAgents(allowedAgents));
     }
 
     FleetEdgeWorkerRunner attach(AttachOptions options) {
         if (options == null || trimToNull(options.centerUrl) == null) {
             throw new IllegalArgumentException("centerUrl is required to attach an Edge center runner");
         }
+        if (options.autoAccept != null) {
+            this.nodeAutoAccept = options.autoAccept.booleanValue();
+        }
+        if (options.allowedAgents != null) {
+            setAllowedAgents(options.allowedAgents);
+        }
         final String resolvedCenterId = normalizeCenterId(options.centerId, options.centerUrl);
         final String resolvedNodeId = trimToNull(options.nodeId) == null
                 ? FleetEdgeCenterClients.defaultNodeId() : options.nodeId.trim();
         final String displayName = trimToNull(options.displayName) == null ? resolvedNodeId : options.displayName.trim();
         final boolean useWorktree = options.useWorktree;
+        final FleetEdgeAuthSupport.TokenRefresher tokenRefresher = options.tokenRefresher != null
+                ? options.tokenRefresher
+                : FleetEdgeAuthSupport.defaultTokenRefresher(resolvedNodeId, options.tokenFile, options.refreshUrl);
         final FleetEdgeCenterClients.HttpControlPlaneEdgeClient client =
                 new FleetEdgeCenterClients.HttpControlPlaneEdgeClient(
                         options.centerUrl, options.basePath, options.tenantId, resolvedNodeId,
-                        options.centerToken, options.identityId, options.protocolVersion, options.tokenRefresher);
+                        options.centerToken, options.identityId, options.protocolVersion, tokenRefresher);
         Path stateDir = options.stateRoot != null
                 ? options.stateRoot.toAbsolutePath().normalize().resolve(sanitizeSegment(resolvedCenterId))
                 : FleetEdgeCenterClients.defaultStateDir(resolvedNodeId + "-" + sanitizeSegment(resolvedCenterId));
@@ -371,36 +403,34 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
         }
         String scopeKey = trimToNull(exec.getScopeKey());
         String normalizedCenter = trimToNull(centerId);
+        boolean legacy = "legacy".equalsIgnoreCase(normalizedCenter);
+        String projectId = extractProjectId(scopeKey);
         if (scopeKey != null) {
             CenterBindingRegistryStore.CenterBindingRecord exact = bindingStore.findByScopeKey(scopeKey);
-            if (exact != null) {
+            if (exact != null && (legacy || centerMatches(normalizedCenter, exact.getCenterId()))) {
                 return exact;
             }
         }
-        boolean legacy = "legacy".equalsIgnoreCase(normalizedCenter);
-        String projectId = extractProjectId(scopeKey);
-        CenterBindingRegistryStore.CenterBindingRecord matched = matchBindings(
-                bindingStore.listBindings(legacy ? null : normalizedCenter, null), scopeKey, projectId);
-        if (matched != null) {
-            return matched;
-        }
-        if (!legacy && normalizedCenter != null && projectId != null) {
-            // Allow projectId routing when centerId aliases differ (e.g. URL-derived vs registered alias)
-            // only when exactly one binding matches to avoid cross-center repository bleed.
-            CenterBindingRegistryStore.CenterBindingRecord unique = null;
-            for (CenterBindingRegistryStore.CenterBindingRecord rec : bindingStore.listBindings(null, null)) {
-                if (rec != null && projectId.equals(rec.getProjectId())) {
-                    if (unique != null && !unique.getScopeKey().equals(rec.getScopeKey())) {
-                        return null;
-                    }
-                    unique = rec;
+        List<CenterBindingRegistryStore.CenterBindingRecord> scoped = bindingStore.listBindings(
+                legacy ? null : normalizedCenter, null);
+        if (!legacy) {
+            List<CenterBindingRegistryStore.CenterBindingRecord> sameCenter =
+                    new ArrayList<CenterBindingRegistryStore.CenterBindingRecord>();
+            for (CenterBindingRegistryStore.CenterBindingRecord rec : scoped) {
+                if (rec != null && centerMatches(normalizedCenter, rec.getCenterId())) {
+                    sameCenter.add(rec);
                 }
             }
-            if (unique != null) {
-                return unique;
-            }
+            scoped = sameCenter;
         }
-        return null;
+        return matchBindings(scoped, scopeKey, projectId);
+    }
+
+    private static boolean centerMatches(String claimingCenterId, String bindingCenterId) {
+        if (claimingCenterId == null || bindingCenterId == null) {
+            return false;
+        }
+        return claimingCenterId.equalsIgnoreCase(bindingCenterId.trim());
     }
 
     private static CenterBindingRegistryStore.CenterBindingRecord matchBindings(

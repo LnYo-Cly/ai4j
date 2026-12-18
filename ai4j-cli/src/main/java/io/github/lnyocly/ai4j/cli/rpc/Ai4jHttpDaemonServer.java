@@ -233,6 +233,14 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 attachFleetEdgeRunner(hubUrl, null, nodeId, tags, 3000L, true);
                 return true;
             }
+        }, new HarnessHubRoutes.EdgePolicyHandler() {
+            @Override public Map<String, Object> snapshot(String centerId) { return fleetEdgeManager().statusSnapshot(); }
+            @Override public Map<String, Object> update(String centerId, Boolean autoAccept, List<String> allowedAgents) {
+                FleetEdgeMultiCenterManager mgr = fleetEdgeManager();
+                if (autoAccept != null) mgr.setNodeAutoAccept(autoAccept.booleanValue());
+                if (allowedAgents != null) mgr.setAllowedAgents(allowedAgents);
+                return mgr.statusSnapshot();
+            }
         });
         this.webRootDir = resolveDefaultWebRootDir(this.defaultWorkspace);
     }
@@ -321,8 +329,23 @@ public class Ai4jHttpDaemonServer implements Closeable {
         return m;
     }
     void setFleetEdgeRunner(FleetEdgeWorkerRunner runner) { fleetEdgeManager().registerLegacyRunner(runner); }
-    public void attachFleetEdgeRunner(String centerUrl, String centerToken, String nodeId, List<String> tags, long pollIntervalMs, final boolean useWorktree) { fleetEdgeManager().attachRunner(null, centerUrl, centerToken, nodeId, tags, pollIntervalMs, useWorktree); }
-    public void attachFleetEdgeRunner(String centerId, String centerUrl, String centerToken, String nodeId, List<String> tags, long pollIntervalMs, final boolean useWorktree) { fleetEdgeManager().attachRunner(centerId, centerUrl, centerToken, nodeId, tags, pollIntervalMs, useWorktree); }
+    public void attachFleetEdgeRunner(String centerUrl, String centerToken, String nodeId, List<String> tags, long pollIntervalMs, final boolean useWorktree) { attachFleetEdgeRunner(null, centerUrl, centerToken, nodeId, tags, pollIntervalMs, useWorktree); }
+    public void attachFleetEdgeRunner(String centerId, String centerUrl, String centerToken, String nodeId, List<String> tags, long pollIntervalMs, final boolean useWorktree) {
+        attachFleetEdgeRunner(new FleetEdgeMultiCenterManager.AttachOptions().centerId(centerId).centerUrl(centerUrl).centerToken(centerToken).nodeId(nodeId).tags(tags).pollIntervalMs(pollIntervalMs).useWorktree(useWorktree));
+    }
+    public void attachFleetEdgeRunner(FleetEdgeMultiCenterManager.AttachOptions options) {
+        if (options == null) throw new IllegalArgumentException("AttachOptions is required");
+        if (options.autoAccept == null || options.allowedAgents == null) {
+            try {
+                io.github.lnyocly.ai4j.cli.config.CliFleetEdgeDescriptor d = new io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager(defaultWorkspace).resolveFleetEdgeDescriptor();
+                if (d != null) {
+                    if (options.autoAccept == null) options.autoAccept(d.getAutoAccept());
+                    if (options.allowedAgents == null) options.allowedAgents(d.getAllowedAgents());
+                }
+            } catch (RuntimeException ignored) { }
+        }
+        fleetEdgeManager().attach(options);
+    }
     public Map<String, Object> buildReadyPayload() {
         TuiBridgeService defaultService = getOrCreateWorkspaceService(defaultWorkspace.toString());
         Map<String, Object> ready = new LinkedHashMap<String, Object>();

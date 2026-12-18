@@ -226,6 +226,9 @@ final class FleetEdgeExecutionSupport {
                     throw new IllegalStateException((delivery.errorCode == null ? ERROR_GIT_DELIVERY_FAILED
                             : delivery.errorCode) + ": " + delivery.errorMessage);
                 }
+                Map<String, Object> worktreeGc = gitSupport.gcWorktreeIfSafe(rootDir, effectiveDir, "DONE",
+                        context != null && (context.isFenced() || context.isAuthRevoked()));
+                meta.put("worktreeGc", worktreeGc);
             } else if (diffInfo != null && Boolean.TRUE.equals(diffInfo.get("hasChanges")) && context != null) {
                 Map<String, Object> diffEvidence = new LinkedHashMap<String, Object>();
                 diffEvidence.put("diffStat", diffInfo.get("stat"));
@@ -245,8 +248,17 @@ final class FleetEdgeExecutionSupport {
             if (!"failed".equals(activity.get("status")) && !"completed".equals(activity.get("status"))) {
                 owner.finishActivity(activity, status, elapsed, null, safeErr(ex));
             }
+            if (worktree != null && context != null
+                    && (context.isFenced() || context.isAuthRevoked() || context.isCancelled())) {
+                boolean fenced = context.isFenced() || context.isAuthRevoked();
+                gitSupport.gcWorktreeIfSafe(rootDir, effectiveDir, "CANCELLED", fenced);
+            }
             throw ex;
         } finally {
+            if (worktree != null && context != null && (context.isFenced() || context.isAuthRevoked())) {
+                EdgeFencingConflictSupport.writeFencedWorktreeMarker(effectiveDir, taskId,
+                        exec.getExecutionId(), context.getCancellationReason(), System.currentTimeMillis());
+            }
             EdgeExecutionEnvironment.end(previousEnv);
             FleetEdgeRuntimeHooks.end(previousHooks);
             owner.workerRuntimeSupport.unregisterActiveWorker(handle, owner.worktreeBindingStore);

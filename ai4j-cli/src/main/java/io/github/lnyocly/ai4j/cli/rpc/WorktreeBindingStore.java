@@ -53,6 +53,8 @@ final class WorktreeBindingStore {
             new ConcurrentHashMap<String, Map<String, String>>();
     private final ConcurrentHashMap<String, Map<String, Object>> persistedActiveWorkers =
             new ConcurrentHashMap<String, Map<String, Object>>();
+    private final java.util.Set<Path> externalConflictStoreDirs =
+            Collections.newSetFromMap(new ConcurrentHashMap<Path, Boolean>());
 
     WorktreeBindingStore(Path workspacePath) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
@@ -66,6 +68,16 @@ final class WorktreeBindingStore {
 
     String getCurrentProcessId() {
         return currentProcessId;
+    }
+
+    /**
+     * Registers an Edge runner state directory whose {@code conflicts/} sub-store must be consulted
+     * before cleaning up a task worktree (Edge state dirs live outside the workspace).
+     */
+    void registerExternalConflictStoreDir(Path stateDir) {
+        if (stateDir != null) {
+            externalConflictStoreDirs.add(stateDir.toAbsolutePath().normalize());
+        }
     }
 
     Path getBindingsFile() {
@@ -282,6 +294,11 @@ final class WorktreeBindingStore {
             return result;
         }
         try {
+            if (EdgeFencingConflictSupport.hasFencedWorktreeMarker(wtDir)) {
+                result.put("reason", "FENCED_DRAFT_PRESERVED");
+                result.put("preservedDraft", Boolean.TRUE);
+                return result;
+            }
             Map<String, Object> gitStatus = runProcess(wtDir, Arrays.asList("git", "status", "--porcelain"), 10, null);
             String dirty = gitStatus == null ? "" : String.valueOf(gitStatus.get("output")).trim();
             if (!dirty.isEmpty()) {
@@ -290,13 +307,10 @@ final class WorktreeBindingStore {
                 return result;
             }
             try {
-                EdgeFencingConflictSupport.ConflictStore cs = new EdgeFencingConflictSupport.ConflictStore(storeDir);
-                for (EdgeFencingConflictSupport.EdgeSyncConflictRecord rec : cs.listAll()) {
-                    if (rec != null && taskId.equals(rec.getTaskId()) && !EdgeFencingConflictSupport.STATUS_RESOLVED.equalsIgnoreCase(rec.getStatus())) {
-                        result.put("reason", "FENCED_DRAFT_PRESERVED");
-                        result.put("preservedDraft", Boolean.TRUE);
-                        return result;
-                    }
+                if (hasUnresolvedFencedConflict(taskId)) {
+                    result.put("reason", "FENCED_DRAFT_PRESERVED");
+                    result.put("preservedDraft", Boolean.TRUE);
+                    return result;
                 }
             } catch (RuntimeException ignored) { }
             WorktreeToolsExecutor wtExec = new WorktreeToolsExecutor(workspacePath);
@@ -312,6 +326,25 @@ final class WorktreeBindingStore {
             result.put("warning", ex.getMessage());
         }
         return result;
+    }
+
+    private boolean hasUnresolvedFencedConflict(String taskId) {
+        List<Path> dirs = new ArrayList<Path>();
+        dirs.add(storeDir);
+        dirs.addAll(externalConflictStoreDirs);
+        for (Path dir : dirs) {
+            try {
+                EdgeFencingConflictSupport.ConflictStore cs = new EdgeFencingConflictSupport.ConflictStore(dir);
+                for (EdgeFencingConflictSupport.EdgeSyncConflictRecord rec : cs.listAll()) {
+                    if (rec != null && taskId.equals(rec.getTaskId())
+                            && !EdgeFencingConflictSupport.STATUS_RESOLVED.equalsIgnoreCase(rec.getStatus())) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return false;
     }
 
     private void loadBindings() {
