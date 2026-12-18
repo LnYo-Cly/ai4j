@@ -97,6 +97,8 @@ final class HarnessAmbientDaemon implements Closeable {
     private final ProactiveSentinelBridge proactiveSentinel;
     private final HarnessDreamEngine dreamEngine;
     private final io.github.lnyocly.ai4j.ambient.duty.DutyCircuitBreakerService dutyCircuitBreaker;
+    private final ProjectResidentCeoService residentCeoService = new ProjectResidentCeoService(null);
+    ProjectResidentCeoService getResidentCeoService() { return residentCeoService; }
     private final AtomicLong lastStorageMaintenanceAtMs = new AtomicLong(0L);
     private volatile DoAnythingScheduleRunner doAnythingRunner;
 

@@ -101,7 +101,7 @@ public final class ResidentCeoAuthorizationPolicy {
                                                      String reasonCode,
                                                      String message) {
         ResidentCeoProposal proposal = ResidentCeoProposal.builder()
-                .proposalId(profile.key() + "#proposal-" + proposalSequence.incrementAndGet())
+                .proposalId(profile.key() + "-proposal-" + proposalSequence.incrementAndGet())
                 .projectId(profile.getProjectId())
                 .personId(profile.getPersonId())
                 .action(action)

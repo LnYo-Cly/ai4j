@@ -49,6 +49,32 @@ public final class ResidentCeoSessionRotator {
                 .build();
     }
 
+    /** Forces a rotation regardless of budgets (used by an explicit operator session reset). */
+    public ResidentCeoRotationResult rotateNow(ResidentCeoProfile profile,
+                                               ResidentCeoSessionState state,
+                                               long nowEpochMs,
+                                               String reason) {
+        if (profile == null || state == null) {
+            return ResidentCeoRotationResult.notRotated(REASON_NONE, state);
+        }
+        ResidentCeoSessionState next = ResidentCeoSessionState.builder()
+                .sessionId("session-" + Ambients.profileDigest(profile.key()) + "-" + (state.getTurns() + 1))
+                .lastActivityEpochMs(nowEpochMs)
+                .inputTokens(0L)
+                .turns(0)
+                .openRequestIds(new ArrayList<String>(state.getOpenRequestIds()))
+                .recentNotes(new ArrayList<String>(state.getRecentNotes()))
+                .build();
+        return ResidentCeoRotationResult.builder()
+                .rotated(true)
+                .reason(reason)
+                .previousSessionId(state.getSessionId())
+                .nextSessionId(next.getSessionId())
+                .coldStartSummary(buildColdStartSummary(profile, state, reason))
+                .nextState(next)
+                .build();
+    }
+
     private static String rotateReason(ResidentCeoProfile profile,
                                        ResidentCeoSessionState state,
                                        long nowEpochMs) {

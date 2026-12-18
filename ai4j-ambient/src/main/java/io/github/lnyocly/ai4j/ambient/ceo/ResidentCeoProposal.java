@@ -27,4 +27,9 @@ public class ResidentCeoProposal {
     @Builder.Default
     private String status = STATUS_PENDING_APPROVAL;
     private long createdAtEpochMs;
+    private String rejectionReason;
+    private String decidedByActorId;
+    private long decidedAtEpochMs;
+    private String approvedTargetNodeId;
+    private String approvedAgentId;
 }
