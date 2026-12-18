@@ -570,7 +570,7 @@ export default function App() {
                   onRefresh: iceberg.refreshGlobalInbox, onSelectWorkspace: actions.handleSwitchWorkspace, onJumpToSession: actions.handleJumpToSession, onInspectTask: iceberg.handleInspectTask,
                   onApproveItem: iceberg.handleApproveItem, onRejectItem: iceberg.handleRejectItem, onAnswerEscalation: iceberg.handleAnswerEscalation,
                   onResolveDecision: iceberg.handleResolveDecision, onSteerItem: iceberg.handleSteerItem, onCancelItem: iceberg.handleCancelItem,
-                  onResolveConflict: handleResolveConflict, onOpenControlPlane: openControlPlane,
+                  onResolveConflict: handleResolveConflict, onOpenControlPlane: openControlPlane, daemonClient: client, residentCeoPolicy: iceberg.residentCeoProfile?.policy, onApproveProposal: iceberg.handleApproveResidentProposal, onRejectProposal: iceberg.handleRejectResidentProposal, onAutoTrustSender: iceberg.handleAutoTrustResidentSender,
                 }}
               />
             </Suspense>

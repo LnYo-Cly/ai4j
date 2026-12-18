@@ -15,6 +15,7 @@ import { modernUiZh } from "./locales/viewsModernUi"
 import { overviewPanelZh } from "./locales/viewsOverviewPanel"
 import { zhCN } from "./locales/zh-CN"
 import { meshZh } from "./meshLocales"
+import { residentCeoZh } from "./residentCeoLocales"
 import { transparentHubZh } from "./transparentHubLocales"
 
 export const zhLocaleBundle: Record<string, unknown> = Object.assign(
@@ -37,5 +38,7 @@ export const zhLocaleBundle: Record<string, unknown> = Object.assign(
   a2aZh,
   centerM2Zh,
   centerW08Zh,
+  residentCeoZh,
   transparentHubZh,
 )
+

@@ -4,6 +4,9 @@ import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { FencedWorktreeRecoveryBanner } from "@/components/workbench/FencedWorktreeRecoveryBanner"
+import type { HttpTransport } from "@/api/http"
+import type { FencedDraftClient } from "@/lib/fencedDraftClient"
 import { cn } from "@/lib/utils"
 import {
   requiresLocalDiscardConfirmation,
@@ -21,6 +24,9 @@ export interface SyncConflictCardProps {
   error?: string | null
   canResolve: boolean
   navSlot?: ReactNode
+  transport?: HttpTransport | null
+  fencedDraftClient?: FencedDraftClient
+  onFencedDiscarded?: (taskId: string) => void
   onResolve: (
     conflict: AsyncSyncConflictItem,
     resolution: SyncConflictResolution,
@@ -41,6 +47,9 @@ export function SyncConflictCard({
   error,
   canResolve,
   navSlot,
+  transport,
+  fencedDraftClient,
+  onFencedDiscarded,
   onResolve,
 }: SyncConflictCardProps) {
   const { t } = useTranslation()
@@ -95,6 +104,8 @@ export function SyncConflictCard({
     || conflict.localWorkPreserved
     || conflict.code === "EPOCH_FENCED",
   )
+  const fencedCode = (conflict.code || "").toUpperCase()
+  const isFencedConflict = fencedCode === "EPOCH_FENCED" || fencedCode === "EXECUTION_HANDED_OFF"
 
   const effectiveError = error || conflict.error || ""
 
@@ -163,6 +174,16 @@ export function SyncConflictCard({
             </span>
           )}
         </div>
+      )}
+
+      {isFencedConflict && (
+        <FencedWorktreeRecoveryBanner
+          taskId={conflict.taskId || conflict.id}
+          workspacePath={conflict.workspacePath}
+          transport={transport}
+          client={fencedDraftClient}
+          onDiscarded={onFencedDiscarded}
+        />
       )}
 
       {(conflict.localBranch || conflict.remoteBranch) && (

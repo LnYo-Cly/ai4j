@@ -1,4 +1,5 @@
 import type { CenterConflictAlert, CenterPeerMessageRecord, CenterSupervisoryAgenda, CenterTaskRecord } from "@/api/centerTypes"
+import { isResidentCeoProposalPending, RESIDENT_CEO_PROPOSAL_CODE, type ResidentCeoProposal } from "@/lib/residentCeoTypes"
 import type { HarnessOverview } from "@/types"
 import type {
   IcebergEnrichedTask, IcebergGlobalInboxResponse, IcebergInboxCategory, IcebergInboxCounts, IcebergInboxItem,
@@ -195,7 +196,40 @@ export function isHighPriorityNeedsYouItem(item: IcebergInboxItem): boolean {
   if (item.category === "exception") return true
   if (item.category === "approval") return true
   const code = (item.code || "").toUpperCase()
-  return code === "EPOCH_FENCED" || code === "PEER_REQUEST"
+  return code === "EPOCH_FENCED" || code === "PEER_REQUEST" || code === RESIDENT_CEO_PROPOSAL_CODE
+}
+
+/**
+ * Merges pending Resident CEO Tier 1 proposals into the unified Needs You inbox so proposal
+ * approvals share scope counts, sidebar badges and red-dot notifications with other decisions.
+ */
+export function extractResidentCeoProposalInboxItems(input: {
+  proposals?: ResidentCeoProposal[] | null
+  workspacePath?: string | null
+  workspaceName?: string | null
+}): IcebergInboxItem[] {
+  const items: IcebergInboxItem[] = []
+  for (const proposal of input.proposals || []) {
+    if (!proposal?.proposalId || !isResidentCeoProposalPending(proposal)) continue
+    items.push({
+      id: `resident-ceo::proposal::${proposal.proposalId}`,
+      category: "approval",
+      source: "local",
+      workspacePath: proposal.workspacePath || input.workspacePath || null,
+      workspaceName: input.workspaceName || "Current Workspace",
+      title: proposal.title || proposal.intent || `Proposal ${proposal.proposalId}`,
+      summary: proposal.intent || proposal.title || null,
+      status: proposal.status || "OPEN",
+      createdAtEpochMs: proposal.createdAtEpochMs ?? undefined,
+      updatedAtEpochMs: proposal.updatedAtEpochMs ?? proposal.createdAtEpochMs ?? undefined,
+      taskId: proposal.taskId ?? null,
+      code: RESIDENT_CEO_PROPOSAL_CODE,
+      question: proposal.intent || null,
+      rationale: proposal.senderId || null,
+      proposal,
+    })
+  }
+  return items
 }
 
 export function selectNewHighPriorityNeedsYouItems(

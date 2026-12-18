@@ -6,6 +6,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SyncConflictCard } from "@/components/workbench/SyncConflictCard"
 import { ControlReceiptList } from "@/components/workbench/ControlReceiptList"
+import { ProposalApprovalCard } from "@/components/workbench/ProposalApprovalCard"
+import type { HttpTransport } from "@/api/http"
+import type { FencedDraftClient } from "@/lib/fencedDraftClient"
+import { RESIDENT_CEO_PROPOSAL_CODE, type ResidentCeoPolicyMode, type ResidentCeoProposal } from "@/lib/residentCeoTypes"
 import { receiptsForExecution, type CenterControlReceipt } from "@/lib/centerControlReceipts"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import {
@@ -46,6 +50,13 @@ export interface AsyncDecisionListProps {
   onOpenControlPlane?: () => void
   onOpenReviewDrawer?: (item: IcebergInboxItem) => void
   controlReceipts?: ReadonlyArray<CenterControlReceipt>
+  daemonClient?: HttpTransport | null
+  fencedDraftClient?: FencedDraftClient
+  residentCeoPolicy?: ResidentCeoPolicyMode
+  onApproveProposal?: (proposal: ResidentCeoProposal, input: { targetNodeId?: string; agentId?: string }) => Promise<void> | void
+  onRejectProposal?: (proposal: ResidentCeoProposal, reason: string) => Promise<void> | void
+  onAutoTrustSender?: (proposal: ResidentCeoProposal) => Promise<void> | void
+  onFencedDiscarded?: (taskId: string) => void
 }
 
 const CAT_META: Record<IcebergInboxCategory, readonly ["emerald" | "amber" | "blue" | "rose", typeof ShieldCheck, string]> = {
@@ -58,7 +69,7 @@ const FOOT_BAR = "mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[va
 const FOOT_STACK = "mt-2.5 flex flex-col gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2.5"
 
 export function AsyncDecisionList(p: AsyncDecisionListProps) {
-  const { items, syncConflicts = [], activeWorkspacePath, hasRemoteCenter = false, defaultScope = "workspace", loading = false, onRefresh, onSelectWorkspace, onJumpToSession, onInspectTask, onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onResolveConflict, onSteerItem, onCancelItem, onOpenControlPlane, onOpenReviewDrawer, controlReceipts = [] } = p
+  const { items, syncConflicts = [], activeWorkspacePath, hasRemoteCenter = false, defaultScope = "workspace", loading = false, onRefresh, onSelectWorkspace, onJumpToSession, onInspectTask, onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onResolveConflict, onSteerItem, onCancelItem, onOpenControlPlane, onOpenReviewDrawer, controlReceipts = [], daemonClient, fencedDraftClient, residentCeoPolicy, onApproveProposal, onRejectProposal, onAutoTrustSender, onFencedDiscarded } = p
   const { t } = useTranslation()
   const inWs = (wsPath?: string | null) => !wsPath || matchesWorkspacePath(wsPath, activeWorkspacePath)
   const conflictIds = useMemo(() => new Set(syncConflicts.map((c) => c.id)), [syncConflicts])
@@ -158,6 +169,9 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
       error={errors[c.id] || c.error}
       canResolve={Boolean(onResolveConflict)}
       navSlot={navActions(c.id, c.primarySessionId, c.workspacePath, c.taskId, source, `conflict-inspect-${c.id}`, cpBtn("ghost", `conflict-control-plane-${c.id}`))}
+      transport={daemonClient}
+      fencedDraftClient={fencedDraftClient}
+      onFencedDiscarded={onFencedDiscarded}
       onResolve={runConflictAction}
     />
   )
@@ -189,6 +203,22 @@ export function AsyncDecisionList(p: AsyncDecisionListProps) {
         ) : visibleItems.map((item) => {
           if (showSyncSurface && isSyncConflictInboxItem(item)) {
             return renderConflictCard(inboxItemToSyncConflict(item), item.source)
+          }
+          if (item.proposal && item.code === RESIDENT_CEO_PROPOSAL_CODE) {
+            const proposal = item.proposal
+            const isBusy = busyId === item.id
+            return (
+              <ProposalApprovalCard
+                key={item.id}
+                proposal={proposal}
+                policy={residentCeoPolicy}
+                busy={isBusy}
+                error={errors[item.id] || null}
+                onApprove={(input) => runAction(item.id, () => (onApproveProposal ? onApproveProposal(proposal, input) : Promise.reject(new Error("Resident CEO proposal dispatch is unavailable"))) )}
+                onReject={(reason) => runAction(item.id, () => (onRejectProposal ? onRejectProposal(proposal, reason) : Promise.reject(new Error("Resident CEO proposal rejection is unavailable"))) )}
+                onAutoTrustSender={onAutoTrustSender ? () => runAction(item.id, () => onAutoTrustSender(proposal)) : undefined}
+              />
+            )
           }
           const [variant, Icon, catKey] = CAT_META[item.category]
           const isBusy = busyId === item.id
