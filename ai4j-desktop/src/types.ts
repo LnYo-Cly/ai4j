@@ -358,6 +358,7 @@ export interface ChatTurn {
   tools?: ChatToolCall[]; media?: TurnMediaItem[]; timeline?: ChatTimelineItem[]
   attachments?: TypedBlock[]; streaming?: boolean; meta?: string; error?: string
   sentSnapshot?: SentMessageSnapshot; failureKind?: TurnFailureKind; serverAccepted?: boolean; reconciling?: boolean; clientRequestId?: string
+  foldSegments?: Array<{ segmentIndex: number; startedAtMs?: number; completedAtMs?: number; durationMs?: number }>
   turnUsage?: {
     totalTokens?: number; inputTokens?: number; uncachedInputTokens?: number
     cacheReadTokens?: number; outputTokens?: number; model?: string; provider?: string; durationMs?: number
@@ -448,3 +449,4 @@ export interface DoctorReportResponse {
 export interface DoctorExportResponse {
   path?: string; fileName?: string; sizeBytes?: number; redacted?: boolean; report?: DoctorReportResponse
 }
+

@@ -21,6 +21,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -113,9 +114,41 @@ public class AiHarnessWebAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(HarnessCenterInviteController.class)
+    public HarnessCenterInviteController harnessCenterInviteController(
+            HarnessCommandGateway gateway,
+            ObjectProvider<FleetCenterService> fleetCenterProvider,
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            HarnessCenterSseHub sseHub,
+            ObjectProvider<JdbcNodeOnboardingStore> nodeOnboardingStoreProvider,
+            ObjectProvider<HarnessAuthorizer> authorizerProvider,
+            ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+            ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
+            ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider,
+            Environment environment) {
+        String externalUrl = environment == null ? "" : environment.getProperty("ai4j.harness.hub.external-url", "");
+        String meshVirtualIp = environment == null ? "" : environment.getProperty("ai4j.harness.hub.mesh-virtual-ip", "");
+        String certFingerprint = environment == null ? "" : environment.getProperty("ai4j.harness.hub.cert-fingerprint", "");
+        String port = environment == null ? "8080" : environment.getProperty("server.port", "8080");
+        String fallbackUrl = "http://127.0.0.1:" + (port == null || port.trim().isEmpty() ? "8080" : port.trim());
+        return new HarnessCenterInviteController(
+                gateway,
+                fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
+                propertiesProvider == null ? null : propertiesProvider.getIfAvailable(),
+                sseHub,
+                nodeOnboardingStoreProvider == null ? null : nodeOnboardingStoreProvider.getIfAvailable(),
+                authorizerProvider == null ? null : authorizerProvider.getIfAvailable(),
+                identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
+                extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
+                externalUrl, meshVirtualIp, certFingerprint, fallbackUrl, null);
+    }
+
+    @Bean
     @ConditionalOnBean(ProjectMemberService.class)
-    @ConditionalOnMissingBean(HarnessProjectMemberController.class)
-    public HarnessProjectMemberController harnessProjectMemberController(
+    @ConditionalOnMissingBean(HarnessProjectMemberController.class)    public HarnessProjectMemberController harnessProjectMemberController(
             HarnessCommandGateway gateway,
             ObjectProvider<FleetCenterService> fleetCenterProvider,
             ObjectProvider<AiHarnessProperties> propertiesProvider,

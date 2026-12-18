@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { CenterFleetNodeRecord, CenterNodeApproveResponse, CenterNodeEnrollPayload, CenterNodeInviteResponse } from "@/api/centerTypes"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
+import { CollaborationTopologyView, type CollaborationTopologyInput } from "@/components/center/CollaborationTopologyView"
 import { AlertBanner, badgeFromMap, CopyActionButton, DashedEmpty, useClipboardCopy } from "@/components/control-plane/centerPrimitives"
 import { CompactModal, CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
 import { Badge } from "@/components/ui/badge"
@@ -19,7 +20,32 @@ export interface CenterFleetTabProps {
   onApproveNode: (nodeId: string) => Promise<CenterNodeApproveResponse | null>
   onDrainNode: (nodeId: string, reason?: string) => Promise<void>, onRevokeNode: (nodeId: string, reason?: string) => Promise<void>
   onOpenNodeWorkbench?: (node: CenterFleetNodeRecord) => void
+  topologyData?: CollaborationTopologyInput
+  onSteerTask?: (nodeId: string, taskId: string) => void
+  onCancelTask?: (nodeId: string, taskId: string) => void
+  onTakeoverTask?: (nodeId: string, taskId: string) => void
   onToast: (msg: string) => void
+}
+
+type FleetViewMode = "list" | "topology"
+
+function deriveTopologyFromNodes(nodes: CenterFleetNodeRecord[]): CollaborationTopologyInput {
+  return {
+    nodes: nodes.map((node) => {
+      const status = (node.status || "").toUpperCase()
+      const active = node.activeExecutions ?? 0
+      const heartbeatAgeMs = node.lastHeartbeatEpochMs ? Math.max(0, Date.now() - node.lastHeartbeatEpochMs) : null
+      return {
+        nodeId: node.nodeId,
+        displayName: node.displayName || node.nodeId,
+        status: status !== "ACTIVE" ? "offline" : active > 0 ? "busy" : "online",
+        latencyMs: heartbeatAgeMs,
+        runningForMs: active > 0 ? heartbeatAgeMs : 0,
+        idleForMs: active === 0 ? heartbeatAgeMs : 0,
+        activeWorkers: active,
+      }
+    }),
+  }
 }
 
 type NodeStatusFilter = "ALL" | "PENDING_APPROVAL" | "ACTIVE" | "DRAINING" | "REVOKED"
@@ -31,9 +57,11 @@ const FILTERS: ReadonlyArray<[NodeStatusFilter, string]> = [
 
 export function CenterFleetTab({
   nodes, busyAction, meshTransport, hideLocalMesh = false, hideInnerRefresh = false,
-  onRefreshNodes, onIssueInvite, onEnrollNode, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench, onToast,
+  onRefreshNodes, onIssueInvite, onEnrollNode, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench,
+  topologyData, onSteerTask, onCancelTask, onTakeoverTask, onToast,
 }: CenterFleetTabProps) {
   const { t } = useTranslation()
+  const [viewMode, setViewMode] = useState<FleetViewMode>("list")
   const [statusFilter, setStatusFilter] = useState<NodeStatusFilter>("ALL")
   const [inviteForm, setInviteForm] = useState({ nodeId: "", ttl: "30" })
   const [enrollForm, setEnrollForm] = useState({ inviteCode: "", nodeId: "", displayName: "", tags: "" })
@@ -159,9 +187,31 @@ export function CenterFleetTab({
 
       <div className="space-y-3">
         <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
+          <SegmentedControl<FleetViewMode>
+            value={viewMode}
+            onValueChange={setViewMode}
+            options={[
+              { value: "list", label: t("collabTopology.viewList"), testId: "fleet-view-list-btn" },
+              { value: "topology", label: t("collabTopology.viewTopology"), testId: "fleet-view-topology-btn" },
+            ]}
+          />
+        </div>
+        {viewMode === "topology" && (
+          <CollaborationTopologyView
+            data={topologyData ?? deriveTopologyFromNodes(nodes)}
+            busy={busyAction === "refresh-nodes"}
+            onRefresh={() => void onRefreshNodes()}
+            onSteerTask={onSteerTask}
+            onCancelTask={onCancelTask}
+            onTakeoverTask={onTakeoverTask}
+          />
+        )}
+        {viewMode === "list" && (
+        <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
           <SegmentedControl<NodeStatusFilter> value={statusFilter} onValueChange={setStatusFilter} options={FILTERS.map(([value, key]) => ({ value, label: t(key), count: value === "ALL" ? nodes.length : nodes.filter((n) => n.status === value).length }))} />
         </div>
-        {filteredNodes.length === 0 ? <DashedEmpty className="rounded-[var(--ai4j-radius-lg)] p-8 text-[12px]">{t("center.fleet.noNodes")}</DashedEmpty> : (
+        )}
+        {viewMode === "list" && (filteredNodes.length === 0 ? <DashedEmpty className="rounded-[var(--ai4j-radius-lg)] p-8 text-[12px]">{t("center.fleet.noNodes")}</DashedEmpty> : (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {filteredNodes.map((node) => {
               const status = (node.status || "").toUpperCase()
@@ -202,7 +252,7 @@ export function CenterFleetTab({
               )
             })}
           </div>
-        )}
+        ))}
       </div>
 
       <CompactModal
@@ -222,3 +272,4 @@ export function CenterFleetTab({
     </div>
   )
 }
+

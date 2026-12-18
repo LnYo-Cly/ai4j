@@ -14,6 +14,7 @@ import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { AgentLoopFoldBlock, segmentAssistantTimeline } from "@/components/workbench/AgentLoopFoldBlock"
+import { resolveFoldSegmentDurationMs } from "@/lib/foldSegmentDuration"
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
 import { partitionTurnA2uiSurfaces } from "@/lib/a2uiTimeline"
 import { mergeTurnAttachments, parseAttachmentMarkup, resolveAttachmentPreviewUrl } from "@/lib/attachmentBlocks"
@@ -201,6 +202,13 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
     (count, seg) => count + (seg.kind === "segment" && seg.loopSteps.length > 0 ? 1 : 0),
     0,
   )
+  const foldOrdinalBySegIdx = new Map<number, number>()
+  {
+    let ordinal = 0
+    segments.forEach((seg, idx) => {
+      if (seg.kind === "segment" && seg.loopSteps.length > 0) foldOrdinalBySegIdx.set(idx, ordinal++)
+    })
+  }
   const renderPluginTool = (tool: ChatToolCall) => {
     const entry = p.slotRegistry.getKeyed("chat.toolRenderer", tool.verb.toLowerCase())
     return entry ? <SlotKeyedView entry={entry} slotId="chat.toolRenderer" props={{ ...p.sharedSlotProps, tool }} onDisablePlugin={p.onDisablePlugin} fallback={isWebToolVerb(tool.verb) ? <WebSearchToolCard tool={tool} processMode={p.chatProcessMode} /> : <ToolCallCard tool={tool} processMode={p.chatProcessMode} onOpenFile={p.onOpenWorkspaceFile} />} /> : null
@@ -238,6 +246,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
           (seg.loopSteps.some((s) => s.kind === "tool" && s.tool.status === "running") || seg.replyItems.length === 0),
         )
         const segShowFold = seg.loopSteps.length > 0 || (Boolean(turn.streaming) && isFinalSeg && seg.replyItems.length === 0)
+        const foldOrdinal = foldOrdinalBySegIdx.get(segIdx)
         return (
           <React.Fragment key={seg.id}>
             {segShowFold && (
@@ -245,7 +254,14 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
                 steps={seg.loopSteps}
                 running={segLoopRunning}
                 elapsedSec={turn.streaming && isFinalSeg ? p.busyElapsedSec : undefined}
-                totalDurationMs={!turn.streaming && isFinalSeg && foldSegmentCount === 1 ? tu?.durationMs : undefined}
+                totalDurationMs={resolveFoldSegmentDurationMs({
+                  foldSegments: turn.foldSegments,
+                  foldOrdinal: foldOrdinal ?? 0,
+                  foldSegmentCount,
+                  isFinalSeg,
+                  streaming: Boolean(turn.streaming),
+                  turnDurationMs: tu?.durationMs,
+                })}
                 processMode={p.chatProcessMode}
                 renderPluginTool={renderPluginTool}
                 onOpenFile={p.onOpenWorkspaceFile}
