@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -62,6 +63,11 @@ public class HarnessCenterController {
     private final HarnessCenterEdgeHandler edgeHandler;
     private final HarnessCenterArchiveHandler archiveHandler;
     private final HarnessCenterPeerHandler peerHandler;
+    private final HarnessCenterDownlinkHandler downlinkHandler;
+    private final HarnessCenterControlAckHandler controlAckHandler;
+    private final HarnessCenterEdgeTelemetryHandler telemetryHandler;
+    private final HarnessCenterLedgerHandler ledgerHandler;
+    private final HarnessCenterTaskDocHandler taskDocHandler;
 
     public HarnessCenterController(HarnessCommandGateway gateway,
                                    FleetCenterService fleetCenter,
@@ -116,7 +122,12 @@ public class HarnessCenterController {
                 authorizer, identityProviders, directoryResolvers, extensionRegistry, wakePublisher);
         this.nodeAndAuthHandler = new HarnessCenterNodeAndAuthHandler(support);
         this.governanceHandler = new HarnessCenterGovernanceHandler(support);
-        this.edgeHandler = new HarnessCenterEdgeHandler(support);
+        this.downlinkHandler = new HarnessCenterDownlinkHandler(support);
+        this.controlAckHandler = new HarnessCenterControlAckHandler(support);
+        this.telemetryHandler = new HarnessCenterEdgeTelemetryHandler(support);
+        this.ledgerHandler = new HarnessCenterLedgerHandler(support);
+        this.taskDocHandler = new HarnessCenterTaskDocHandler(support);
+        this.edgeHandler = new HarnessCenterEdgeHandler(support, downlinkHandler, telemetryHandler);
         this.archiveHandler = new HarnessCenterArchiveHandler(
                 support, watermarkStore, distillationService, coldArchiveService);
         this.peerHandler = new HarnessCenterPeerHandler(support, peerInboxStore, bridgeService);
@@ -528,7 +539,7 @@ public class HarnessCenterController {
     }
 
     @PostMapping("${ai4j.harness.web.base-path:/api/harness}/edge/heartbeat")
-    public LeaseHeartbeatResult edgeHeartbeat(
+    public Map<String, Object> edgeHeartbeat(
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, required = false) String protocolVersionHeader,
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_NODE_ID, required = false) String nodeIdHeader,
@@ -548,6 +559,145 @@ public class HarnessCenterController {
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
             @RequestBody Map<String, Object> body) {
         return edgeHandler.edgeOutcome(protocolVersionHeader, idemHeader, authorization, nodeIdHeader, nodeTokenHeader, tenantHeader, body);
+    }
+
+    // ---- Hub Downlink Control, Runtime Reports & Server-Clock Liveness ----
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/cancel")
+    public ResponseEntity<Map<String, Object>> cancelExecution(@RequestHeader HttpHeaders headers, @PathVariable("executionId") String executionId, @RequestBody(required = false) Map<String, Object> body) {
+        return downlinkHandler.cancelExecution(HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.idempotencyHeader(headers), HarnessCenterProtocolSupport.tenantHeader(headers), executionId, body);
+    }
+
+    @PostMapping({"${ai4j.harness.web.base-path:/api/harness}/edge/control", "${ai4j.harness.web.base-path:/api/harness}/edge/control/pending"})
+    public Map<String, Object> edgeControl(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return downlinkHandler.pullControl(HarnessCenterProtocolSupport.protocolHeader(headers), HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.nodeIdHeader(headers), HarnessCenterProtocolSupport.nodeTokenHeader(headers), HarnessCenterProtocolSupport.tenantHeader(headers), body);
+    }
+
+    @PostMapping({"${ai4j.harness.web.base-path:/api/harness}/edge/control/ack", "${ai4j.harness.web.base-path:/api/harness}/edge/control/receipt", "${ai4j.harness.web.base-path:/api/harness}/edge/ack"})
+    public ResponseEntity<Map<String, Object>> edgeControlAck(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return controlAckHandler.ackControl(HarnessCenterProtocolSupport.protocolHeader(headers), HarnessCenterProtocolSupport.idempotencyHeader(headers), HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.nodeIdHeader(headers), HarnessCenterProtocolSupport.nodeTokenHeader(headers), HarnessCenterProtocolSupport.tenantHeader(headers), body);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/edge/report")
+    public ResponseEntity<Map<String, Object>> edgeReport(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return telemetryHandler.edgeReport(HarnessCenterProtocolSupport.protocolHeader(headers), HarnessCenterProtocolSupport.idempotencyHeader(headers), HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.nodeIdHeader(headers), HarnessCenterProtocolSupport.nodeTokenHeader(headers), HarnessCenterProtocolSupport.tenantHeader(headers), body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/reports")
+    public Map<String, Object> listExecutionReports(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("executionId") String executionId) {
+        return telemetryHandler.listReports(HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.tenantHeader(headers), HarnessCenterProtocolSupport.query(query, "tenantId"), executionId, HarnessCenterProtocolSupport.query(query, "kind"));
+    }
+
+    @PostMapping({"${ai4j.harness.web.base-path:/api/harness}/edge/liveness", "${ai4j.harness.web.base-path:/api/harness}/edge/capabilities"})
+    public ResponseEntity<Map<String, Object>> edgeLiveness(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return telemetryHandler.edgeLiveness(HarnessCenterProtocolSupport.protocolHeader(headers), HarnessCenterProtocolSupport.idempotencyHeader(headers), HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.nodeIdHeader(headers), HarnessCenterProtocolSupport.nodeTokenHeader(headers), HarnessCenterProtocolSupport.tenantHeader(headers), body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/nodes/{nodeId}/liveness")
+    public Map<String, Object> nodeLiveness(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("nodeId") String nodeId) {
+        return telemetryHandler.nodeLiveness(HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.tenantHeader(headers), HarnessCenterProtocolSupport.query(query, "tenantId"), nodeId);
+    }
+
+    // ---- Shared Knowledge Ledger: Escalations, Facts, Decisions, ReadSet & Task Docs ----
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/escalations")
+    public ResponseEntity<Map<String, Object>> createEscalation(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.createEscalation(headers, body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/escalations")
+    public Map<String, Object> listEscalations(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query) {
+        return ledgerHandler.listEscalations(headers, query);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/escalations/{escalationId}")
+    public Map<String, Object> getEscalation(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("escalationId") String escalationId) {
+        return ledgerHandler.getEscalation(headers, query, escalationId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/facts")
+    public ResponseEntity<Map<String, Object>> createFact(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.createFact(headers, body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/facts")
+    public Map<String, Object> listFacts(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query) {
+        return ledgerHandler.listFacts(headers, query);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/facts/{factId}")
+    public Map<String, Object> getFact(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("factId") String factId) {
+        return ledgerHandler.getFact(headers, query, factId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/facts/{factId}/invalidate")
+    public ResponseEntity<Map<String, Object>> invalidateFact(@RequestHeader HttpHeaders headers, @PathVariable("factId") String factId, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.invalidateFact(headers, factId, body);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/decisions")
+    public ResponseEntity<Map<String, Object>> createDecision(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.createDecision(headers, body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/decisions")
+    public Map<String, Object> listDecisions(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query) {
+        return ledgerHandler.listDecisions(headers, query);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/decisions/{decisionId}")
+    public Map<String, Object> getDecision(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("decisionId") String decisionId) {
+        return ledgerHandler.getDecision(headers, query, decisionId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/decisions/{decisionId}/resolve")
+    public ResponseEntity<Map<String, Object>> resolveDecision(@RequestHeader HttpHeaders headers, @PathVariable("decisionId") String decisionId, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.resolveDecision(headers, decisionId, body);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/read-set")
+    public ResponseEntity<Map<String, Object>> recordExecutionReadSet(@RequestHeader HttpHeaders headers, @PathVariable("executionId") String executionId, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.recordReadSet(headers, executionId, body);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/read-set")
+    public ResponseEntity<Map<String, Object>> recordReadSet(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.recordReadSet(headers, null, body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/read-set")
+    public Map<String, Object> listReadSet(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("executionId") String executionId) {
+        return ledgerHandler.listReadSet(headers, query, executionId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/read-set/reconfirm")
+    public ResponseEntity<Map<String, Object>> reconfirmExecutionReadSet(@RequestHeader HttpHeaders headers, @PathVariable("executionId") String executionId, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.reconfirmReadSet(headers, executionId, body);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/read-set/reconfirm")
+    public ResponseEntity<Map<String, Object>> reconfirmReadSet(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
+        return ledgerHandler.reconfirmReadSet(headers, null, body);
+    }
+
+    @PutMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/docs/{docName:.+}")
+    public ResponseEntity<Map<String, Object>> putTaskDoc(@RequestHeader HttpHeaders headers, @PathVariable("taskId") String taskId, @PathVariable("docName") String docName, @RequestBody(required = false) Map<String, Object> body) {
+        return taskDocHandler.putTaskDoc(headers, taskId, docName, body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/docs/{docName:.+}")
+    public Map<String, Object> getTaskDoc(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("taskId") String taskId, @PathVariable("docName") String docName) {
+        return taskDocHandler.getTaskDoc(headers, query, taskId, docName);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/docs")
+    public Map<String, Object> listTaskDocs(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("taskId") String taskId) {
+        return taskDocHandler.listTaskDocs(headers, query, taskId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/docs/{docName}/sync")
+    public ResponseEntity<Map<String, Object>> syncTaskDoc(@RequestHeader HttpHeaders headers, @PathVariable("taskId") String taskId, @PathVariable("docName") String docName, @RequestBody(required = false) Map<String, Object> body) {
+        return taskDocHandler.syncTaskDoc(headers, taskId, docName, body);
     }
 
     // ---- Tenant-Isolated SSE Live Stream ----
@@ -612,8 +762,7 @@ public class HarnessCenterController {
     @ExceptionHandler(HarnessValidationException.class)
     public ResponseEntity<Map<String, Object>> handleValidationException(HarnessValidationException ex) {
         String code = ex.getErrorCode() == null ? "VALIDATION_ERROR" : ex.getErrorCode();
-        int status = (JdbcNodeOnboardingStore.ERROR_NODE_NOT_FOUND.equals(code)
-                || JdbcPeerInboxStore.ERROR_MESSAGE_NOT_FOUND.equals(code)) ? 404 : 400;
+        int status = HarnessCenterProtocolSupport.isNotFoundCode(code) ? 404 : 400;
         return ResponseEntity.status(status).body(HarnessCenterSupport.errorBody(code, ex.getMessage()));
     }
 

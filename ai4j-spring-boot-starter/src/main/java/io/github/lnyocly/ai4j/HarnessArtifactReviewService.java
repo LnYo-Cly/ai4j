@@ -108,7 +108,9 @@ public final class HarnessArtifactReviewService {
                         SubmissionRecord submission = support.gateway.submitTask(
                                 taskId, executionId, spec, principal.toHarnessActor());
                         Map<String, Object> out = new LinkedHashMap<String, Object>();
-                        out.put("submission", submission);
+                        Map<String, Object> gitFields = HarnessSubmissionGitMetadataSupport.record(support, principal, submission, body);
+                        out.put("submission", HarnessSubmissionGitMetadataSupport.withMetadata(submission, gitFields));
+                        out.putAll(gitFields);
                         out.put("submissionId", submission.getSubmissionId());
                         out.put("submissionVersion", Integer.valueOf(submission.effectiveSubmissionVersion()));
                         out.put("submissionDigest", HarnessDigests.computeSubmissionDigest(submission));
@@ -178,7 +180,9 @@ public final class HarnessArtifactReviewService {
                                     .findings(HarnessCenterSupport.convertList(body.get("findings"), ReviewFinding.class))
                                     .build();
                             ExecutionReviewRecord record = support.gateway.submitExecutionReview(spec, principal.toHarnessActor());
-                            out.put("review", record);
+                            Map<String, Object> gitFields = HarnessSubmissionGitMetadataSupport.merge(support, principal, submission, body);
+                            out.put("review", HarnessSubmissionGitMetadataSupport.withMetadata(record, gitFields));
+                            out.putAll(gitFields);
                             return new HarnessCenterSupport.MutationResult(record.getReviewId(), out);
                         }
                         ReviewRecord record = support.gateway.reviewSubmission(
@@ -188,7 +192,9 @@ public final class HarnessArtifactReviewService {
                                         HarnessCenterSupport.asString(body.get("findings"))),
                                 HarnessCenterSupport.asString(body.get("rationale")),
                                 principal.toHarnessActor());
-                        out.put("review", record);
+                        Map<String, Object> gitFields = HarnessSubmissionGitMetadataSupport.merge(support, principal, submission, body);
+                            out.put("review", HarnessSubmissionGitMetadataSupport.withMetadata(record, gitFields));
+                            out.putAll(gitFields);
                         return new HarnessCenterSupport.MutationResult(record.getReviewId(), out);
                     }
                 });
@@ -403,6 +409,7 @@ public final class HarnessArtifactReviewService {
         out.put("autoMerged", Boolean.FALSE);
         out.put("autoPublished", Boolean.FALSE);
         out.put("createdAtEpochMs", Long.valueOf(submission.getCreatedAtEpochMs()));
+        out.putAll(HarnessSubmissionGitMetadataSupport.read(support, submission));
         return out;
     }
 
