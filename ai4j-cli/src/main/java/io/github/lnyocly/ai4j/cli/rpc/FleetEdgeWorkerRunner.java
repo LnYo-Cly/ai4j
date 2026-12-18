@@ -28,22 +28,8 @@ import java.util.function.LongSupplier;
 
 /**
  * Production-hardened Fleet Edge Worker daemon runner bridging a remote control plane
- * (either the new {@code /api/harness/edge/*} REST control plane or legacy {@code /fleet/*})
- * to local execution.
- *
- * <p>Key durability and safety guarantees:</p>
- * <ul>
- *   <li><b>Disk-persisted idempotent outbox</b> ({@code <stateDir>/outbox/*.json}): outcomes are
- *       written ahead with deterministic {@code Idempotency-Key} before network transmission and
- *       retried in FIFO order across center restarts or transient disconnects.</li>
- *   <li><b>Periodic lease heartbeat &amp; graceful EPOCH_FENCED stop-loss</b>: while an execution is
- *       in flight, periodic heartbeats detect lease takeover ({@code 409 EPOCH_FENCED}), immediately
- *       signal cancellation to the local execution, drop fenced outbox entries, and preserve the
- *       local workspace untouched.</li>
- *   <li><b>Protocol version handshake gate</b>: sends {@code X-Ai4j-Protocol-Version} on every
- *       request; on {@code 426 PROTOCOL_VERSION_UNSUPPORTED}, records actionable upgrade guidance
- *       and halts futile retries.</li>
- * </ul>
+ * ({@code /api/harness/edge/*} or legacy {@code /fleet/*}) to local execution with disk-persisted
+ * idempotent outbox, periodic lease heartbeat, EPOCH_FENCED stop-loss, and protocol version gate.
  */
 final class FleetEdgeWorkerRunner implements AutoCloseable {
 
@@ -71,28 +57,59 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
      * gracefully on {@code EPOCH_FENCED} while preserving local workspace files.
      */
     static final class ExecutionContext {
+        /** Synchronous lease verification probe (heartbeat) supplied by the claimed runner. */
+        interface LeaseVerifier {
+            /** Returns the new lease expiry epoch millis, or throws a fencing/transport exception. */
+            long verifyLease(ExecutionContext context) throws Exception;
+        }
+
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final AtomicBoolean fenced = new AtomicBoolean(false);
         private volatile String cancellationReason;
         private final List<Runnable> cancelCallbacks = new CopyOnWriteArrayList<Runnable>();
-        private final List<String> pendingSteers = new CopyOnWriteArrayList<String>();
+        private final java.util.Queue<String> pendingSteers = new java.util.concurrent.ConcurrentLinkedQueue<String>();
         private volatile FleetEdgeControlChannel controlChannel;
         private final EdgeReviewExecutionContext reviewContext;
+        private final String executionId;
+        private volatile String runtimeMode;
+        private volatile boolean steerDeliverySupported = true;
+        private volatile LeaseVerifier leaseVerifier;
+        private volatile EdgeAgentIdentityPackage.AgentPackageLookup agentPackageLookup;
+        private volatile long leaseExpiresAtEpochMs;
+        private volatile long lastLeaseVerifiedAtEpochMs;
 
         ExecutionContext() { this(null); }
-        ExecutionContext(ExecutionRecord exec) { this.reviewContext = EdgeReviewExecutionContext.from(exec); }
+        ExecutionContext(ExecutionRecord exec) {
+            this.reviewContext = EdgeReviewExecutionContext.from(exec);
+            this.executionId = exec == null ? null : exec.getExecutionId();
+        }
 
+        String getExecutionId() { return executionId; }
         void attachControlChannel(FleetEdgeControlChannel channel) { this.controlChannel = channel; }
         FleetEdgeControlChannel getControlChannel() { return controlChannel; }
         void enqueueSteer(String instructions) {
             if (instructions != null && !instructions.trim().isEmpty()) pendingSteers.add(instructions.trim());
         }
+        /** Atomically drains all queued steers so concurrent deliveries are never lost. */
         List<String> drainPendingSteers() {
-            List<String> drained = new ArrayList<String>(pendingSteers);
-            pendingSteers.clear();
+            List<String> drained = new ArrayList<String>();
+            for (String next = pendingSteers.poll(); next != null; next = pendingSteers.poll()) drained.add(next);
             return drained;
         }
         int pendingSteerCount() { return pendingSteers.size(); }
+        void setRuntimeMode(String mode) { this.runtimeMode = mode; this.steerDeliverySupported = !"acp".equalsIgnoreCase(mode); }
+        String getRuntimeMode() { return runtimeMode; }
+        boolean isSteerDeliverySupported() { return steerDeliverySupported; }
+        void attachLeaseVerifier(LeaseVerifier verifier) { this.leaseVerifier = verifier; }
+        LeaseVerifier getLeaseVerifier() { return leaseVerifier; }
+        void attachAgentPackageLookup(EdgeAgentIdentityPackage.AgentPackageLookup lookup) { this.agentPackageLookup = lookup; }
+        EdgeAgentIdentityPackage.AgentPackageLookup getAgentPackageLookup() { return agentPackageLookup; }
+        void recordLeaseHeartbeat(long nowEpochMs, long expiresAtEpochMs) {
+            this.lastLeaseVerifiedAtEpochMs = nowEpochMs;
+            if (expiresAtEpochMs > 0L) this.leaseExpiresAtEpochMs = expiresAtEpochMs;
+        }
+        long getLeaseExpiresAtEpochMs() { return leaseExpiresAtEpochMs; }
+        long getLastLeaseVerifiedAtEpochMs() { return lastLeaseVerifiedAtEpochMs; }
         Map<String, Object> reportProgress(String kind, String message, Map<String, Object> metadata) {
             FleetEdgeControlChannel ch = controlChannel;
             return ch == null ? Collections.<String, Object>emptyMap() : ch.reportProgress(kind, message, metadata);
@@ -251,6 +268,15 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
 
         default String raiseEscalation(String nodeId, String idempotencyKey, Map<String, Object> payload,
                                        int protocolVersion) throws Exception {
+            return null;
+        }
+
+        /**
+         * Optional Hub agent identity package lookup ({@code agent.json}) for an agentId. Returns
+         * null when the Hub does not expose agent packages (404/405/unsupported).
+         */
+        default Map<String, Object> getAgentPackage(String nodeId, String agentId, int protocolVersion)
+                throws Exception {
             return null;
         }
 
@@ -590,6 +616,38 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         final FleetEdgeControlChannel controlChannel = new FleetEdgeControlChannel(
                 centerClient, nodeId, protocolVersion, exec, context, clock);
         context.attachControlChannel(controlChannel);
+        context.attachAgentPackageLookup(new EdgeAgentIdentityPackage.AgentPackageLookup() {
+            @Override
+            public Map<String, Object> lookup(String agentId) {
+                if (centerClient instanceof FleetEdgeCenterClients.HttpControlPlaneEdgeClient) {
+                    Map<String, Object> embedded = ((FleetEdgeCenterClients.HttpControlPlaneEdgeClient) centerClient)
+                            .getClaimEmbeddedAgentPackage(exec.getExecutionId());
+                    if (embedded != null && !embedded.isEmpty()) return embedded;
+                }
+                try { return centerClient.getAgentPackage(nodeId, agentId, protocolVersion); }
+                catch (Exception ignored) { return null; }
+            }
+        });
+        final long claimNow = clock.getAsLong();
+        if (exec.getLeaseId() != null && !exec.getLeaseId().trim().isEmpty()) {
+            context.recordLeaseHeartbeat(claimNow, claimNow + leaseDurationMs);
+            context.attachLeaseVerifier(new ExecutionContext.LeaseVerifier() {
+                @Override
+                public long verifyLease(ExecutionContext ctx) throws Exception {
+                    Map<String, Object> hb = centerClient.heartbeatWithResponse(
+                            nodeId, exec.getExecutionId(), exec.getLeaseId(),
+                            exec.getFencingToken(), leaseDurationMs, protocolVersion);
+                    long now = clock.getAsLong();
+                    long expiry = now + leaseDurationMs;
+                    ctx.recordLeaseHeartbeat(now, expiry);
+                    FleetEdgeControlChannel ch = ctx.getControlChannel();
+                    if (ch != null && hb != null && !hb.isEmpty()) {
+                        ch.processHeartbeatResponse(hb);
+                    }
+                    return expiry;
+                }
+            });
+        }
         final Thread executionThread = Thread.currentThread();
         final AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<ScheduledFuture<?>>();
         ScheduledFuture<?> heartbeatFuture = startExecutionHeartbeat(exec, context, executionThread, heartbeatRef);
@@ -666,14 +724,11 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     }
 
     private void handleRevokedStopLoss(ExecutionRecord exec, FleetEdgeControlChannel channel) {
-        String reason = channel == null || channel.getAuthRevokedReason() == null
-                ? "AUTH_REVOKED" : channel.getAuthRevokedReason();
+        String reason = channel == null || channel.getAuthRevokedReason() == null ? "AUTH_REVOKED" : channel.getAuthRevokedReason();
         halt("AUTH_REVOKED: " + reason);
         conflictStore.record(EdgeFencingConflictSupport.buildFromExecution(nodeId, exec, reason, clock.getAsLong()));
-        lastError = "Execution " + exec.getExecutionId() + " stopped immediately (" + reason
-                + "); credentials revoked and local workspace preserved.";
+        lastError = "Execution " + exec.getExecutionId() + " stopped immediately (" + reason + "); credentials revoked and local workspace preserved.";
     }
-
 
     void recordProtocolUnsupported(ProtocolVersionUnsupportedException ex) {
         protocolUnsupported.set(true);
@@ -683,66 +738,38 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     }
 
     synchronized ScheduledExecutorService ensureHeartbeatExecutor() {
-        if (heartbeatExecutor == null || heartbeatExecutor.isShutdown()) {
-            heartbeatExecutor = FleetEdgeCenterClients.newDaemonScheduler("ai4j-fleet-edge-hb-" + nodeId);
-        }
+        if (heartbeatExecutor == null || heartbeatExecutor.isShutdown()) heartbeatExecutor = FleetEdgeCenterClients.newDaemonScheduler("ai4j-fleet-edge-hb-" + nodeId);
         return heartbeatExecutor;
     }
 
     Map<String, Object> statusSnapshot() {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("running", Boolean.valueOf(running.get()));
-        m.put("joined", Boolean.valueOf(joined));
-        m.put("centerUrl", centerUrl);
-        m.put("nodeId", nodeId);
-        m.put("displayName", displayName);
-        m.put("tags", tags);
-        m.put("pollIntervalMs", Long.valueOf(pollIntervalMs));
-        m.put("heartbeatIntervalMs", Long.valueOf(heartbeatIntervalMs));
-        m.put("protocolVersion", Integer.valueOf(protocolVersion));
-        m.put("protocolUnsupported", Boolean.valueOf(protocolUnsupported.get()));
-        if (protocolUpgradeGuidance != null) {
-            m.put("protocolUpgradeGuidance", protocolUpgradeGuidance);
-        }
-        m.put("claimedCount", Long.valueOf(claimedCount.get()));
-        m.put("completedCount", Long.valueOf(completedCount.get()));
-        m.put("failedCount", Long.valueOf(failedCount.get()));
-        m.put("fencedCount", Long.valueOf(fencedCount.get()));
+        m.put("running", Boolean.valueOf(running.get())); m.put("joined", Boolean.valueOf(joined));
+        m.put("centerUrl", centerUrl); m.put("nodeId", nodeId); m.put("displayName", displayName); m.put("tags", tags);
+        m.put("pollIntervalMs", Long.valueOf(pollIntervalMs)); m.put("heartbeatIntervalMs", Long.valueOf(heartbeatIntervalMs));
+        m.put("protocolVersion", Integer.valueOf(protocolVersion)); m.put("protocolUnsupported", Boolean.valueOf(protocolUnsupported.get()));
+        if (protocolUpgradeGuidance != null) m.put("protocolUpgradeGuidance", protocolUpgradeGuidance);
+        m.put("claimedCount", Long.valueOf(claimedCount.get())); m.put("completedCount", Long.valueOf(completedCount.get()));
+        m.put("failedCount", Long.valueOf(failedCount.get())); m.put("fencedCount", Long.valueOf(fencedCount.get()));
         m.put("deliveredOutboxCount", Long.valueOf(deliveredOutboxCount.get()));
-        m.put("outboxPendingCount", Integer.valueOf(outbox.size()));
-        m.put("acceptedSyncingCount", Integer.valueOf(outbox.acceptedSyncingCount()));
+        m.put("outboxPendingCount", Integer.valueOf(outbox.size())); m.put("acceptedSyncingCount", Integer.valueOf(outbox.acceptedSyncingCount()));
         m.put("pendingConflictCount", Integer.valueOf(conflictStore.pendingCount()));
-        m.put("outboxDir", outbox.getOutboxDir().toString());
-        m.put("lastPollEpochMs", Long.valueOf(lastPollEpochMs));
-        if (lastError != null) {
-            m.put("lastError", lastError);
-        }
+        m.put("outboxDir", outbox.getOutboxDir().toString()); m.put("lastPollEpochMs", Long.valueOf(lastPollEpochMs));
+        if (lastError != null) m.put("lastError", lastError);
         return m;
     }
 
     @Override
     public void close() {
         running.set(false);
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
-        if (heartbeatExecutor != null) {
-            heartbeatExecutor.shutdownNow();
-        }
-        try {
-            centerClient.close();
-        } catch (Exception ignored) {
-        }
+        if (scheduler != null) scheduler.shutdownNow();
+        if (heartbeatExecutor != null) heartbeatExecutor.shutdownNow();
+        try { centerClient.close(); } catch (Exception ignored) { }
         if (ownedHttpClient != null) {
-            try {
-                ownedHttpClient.dispatcher().executorService().shutdown();
-                ownedHttpClient.connectionPool().evictAll();
-            } catch (Exception ignored) {
-            }
+            try { ownedHttpClient.dispatcher().executorService().shutdown(); ownedHttpClient.connectionPool().evictAll(); }
+            catch (Exception ignored) { }
         }
-        if (ephemeralStateDir != null) {
-            FleetEdgeCenterClients.deleteQuietly(ephemeralStateDir);
-        }
+        if (ephemeralStateDir != null) FleetEdgeCenterClients.deleteQuietly(ephemeralStateDir);
     }
 
     static boolean isFencedException(Throwable ex) { return FleetEdgeCenterClients.isFencedException(ex); }
@@ -750,15 +777,9 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     static ProtocolVersionUnsupportedException toProtocolException(Throwable ex, int clientVersion) { return FleetEdgeCenterClients.toProtocolException(ex, clientVersion); }
 
     private static CancellableExecutionHandler adaptHandler(final ExecutionHandler legacyHandler) {
-        if (legacyHandler == null) {
-            throw new IllegalArgumentException("handler must not be null");
-        }
+        if (legacyHandler == null) throw new IllegalArgumentException("handler must not be null");
         return new CancellableExecutionHandler() {
-            @Override
-            public ExecutionOutput execute(ExecutionRecord execution, ExecutionContext context) throws Exception {
-                return legacyHandler.execute(execution);
-            }
+            @Override public ExecutionOutput execute(ExecutionRecord execution, ExecutionContext context) throws Exception { return legacyHandler.execute(execution); }
         };
     }
-
 }

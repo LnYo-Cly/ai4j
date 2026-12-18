@@ -58,7 +58,8 @@ final class FleetEdgeExecutionSupport {
                 ? exec.getInputSummary()
                 : ("Execute claimed fleet task " + taskId + " (execution " + exec.getExecutionId() + ")");
         Path rootDir = owner.workspacePath;
-        EdgeAgentIdentityPackage.AgentDispatchPlan plan = EdgeAgentIdentityPackage.resolve(exec, rootDir);
+        EdgeAgentIdentityPackage.AgentDispatchPlan plan = EdgeAgentIdentityPackage.resolve(
+                exec, rootDir, context == null ? null : context.getAgentPackageLookup());
         boolean readOnly = plan.readOnly || (context != null && context.isReviewExecution());
         boolean useWorktreeEffective = useWorktree && !readOnly;
 
@@ -99,6 +100,9 @@ final class FleetEdgeExecutionSupport {
 
         String targetModel = firstText(exec.getTargetModel(), plan.model);
         boolean useAcp = plan.isAcp() && !readOnly && plan.acpCommand != null;
+        if (context != null) {
+            context.setRuntimeMode(useAcp ? "acp" : "sdk");
+        }
         Map<String, Object> runtime = resolveRuntime(useAcp, plan, targetModel, readOnly);
         String runtimeType = String.valueOf(runtime.get("runtimeType"));
         String runtimeId = String.valueOf(runtime.get("id"));
@@ -139,7 +143,7 @@ final class FleetEdgeExecutionSupport {
         }
 
         FleetEdgeRuntimeHooks.RuntimeState previousHooks = FleetEdgeRuntimeHooks.begin(
-                context, plan, gateway, taskId, exec.getScopeKey());
+                context, plan, gateway, taskId, exec.getScopeKey(), effectiveDir);
         Map<String, String> previousEnv = EdgeExecutionEnvironment.begin(worktree == null ? null : worktree.env);
         long started = System.currentTimeMillis();
         try {
@@ -189,7 +193,20 @@ final class FleetEdgeExecutionSupport {
                         .commitMessage("feat(edge): deliver task " + taskId + " (" + plan.agentId + ")")
                         .createPr("true");
                 EdgeWorkspaceGitSupport.DeliveryResult delivery = gitSupport.deliverBranchAndDraftPr(effectiveDir, request);
-                Map<String, Object> deliveryMap = delivery.toMap();
+                Map<String, Object> deliveryMap = new LinkedHashMap<String, Object>(delivery.toMap());
+                // N4: Keep raw diff text solely in evidence/artifact upload, not in outcome metadata,
+                // so test fixtures inside diffs do not trigger false-positive ZERO_CREDENTIAL_VIOLATION.
+                deliveryMap.remove("diff");
+                if (delivery.diff != null) {
+                    Map<String, Object> diffSummary = new LinkedHashMap<String, Object>();
+                    diffSummary.put("truncated", Boolean.valueOf(delivery.diff.truncated));
+                    if (delivery.diff.truncatedReason != null) diffSummary.put("truncatedReason", delivery.diff.truncatedReason);
+                    diffSummary.put("lineCount", Integer.valueOf(delivery.diff.lineCount));
+                    diffSummary.put("byteLength", Long.valueOf(delivery.diff.byteLength));
+                    diffSummary.put("textFileCount", Integer.valueOf(delivery.diff.textFileCount));
+                    diffSummary.put("binaryFileCount", Integer.valueOf(delivery.diff.binaryFileCount));
+                    deliveryMap.put("diffSummary", diffSummary);
+                }
                 meta.put("gitDelivery", deliveryMap);
                 if (delivery.headSha != null) meta.put("headCommitSha", delivery.headSha);
                 if (delivery.prUrl != null) meta.put("prUrl", delivery.prUrl);

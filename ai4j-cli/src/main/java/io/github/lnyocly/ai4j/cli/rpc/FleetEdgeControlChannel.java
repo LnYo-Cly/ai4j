@@ -172,6 +172,11 @@ final class FleetEdgeControlChannel {
                     context.isCancelled() ? "execution cancelled" : "credentials revoked", step, seenKey);
             return false;
         }
+        if (!context.isSteerDeliverySupported()) {
+            sendAck(KIND_STEER, steerId, STATUS_REJECTED,
+                    "ACP_MID_TURN_STEER_UNSUPPORTED", step, seenKey);
+            return false;
+        }
         context.enqueueSteer(instructions);
         steersApplied.incrementAndGet();
         sendAck(KIND_STEER, steerId, STATUS_APPLIED, "queued for next model step", step, seenKey);
@@ -297,6 +302,8 @@ final class FleetEdgeControlChannel {
         payload.put("recommend", recommend);
         payload.put("reason", reason);
         payload.put("options", options == null ? Collections.<String>emptyList() : new ArrayList<String>(options));
+        // Unattended Edge escalation must not force the task into WAITING while the Edge keeps polling.
+        payload.put("createWait", Boolean.FALSE);
         Map<String, Object> metadata = new LinkedHashMap<String, Object>();
         metadata.put("source", "edge_ask_user");
         metadata.put("executionKind", exec.normalizedExecutionKind());

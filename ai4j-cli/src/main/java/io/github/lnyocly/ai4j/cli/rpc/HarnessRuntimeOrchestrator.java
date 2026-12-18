@@ -1680,9 +1680,7 @@ final class HarnessRuntimeOrchestrator {
         if (handle != null) {
             workerBuilder.modelRequestHook(workerRuntimeSupport.createSteerAndCancelHook(
                     gateway, handle, activity, this::notifyUpdated));
-            if (!readOnly) {
-                workerBuilder.toolInterceptor(workerRuntimeSupport.createPreEditLeaseGuard(gateway, handle));
-            }
+            workerBuilder.toolInterceptor(workerRuntimeSupport.createPreEditLeaseGuard(gateway, handle));
         }
         CodingAgent workerAgent = workerBuilder.build();
 
@@ -1912,7 +1910,7 @@ final class HarnessRuntimeOrchestrator {
             String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
             sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
             StringBuilder collected = new StringBuilder();
-            ObjectNode promptResp = readJsonRpcResponse(stdout, nextRpcId, collected, activity);
+            ObjectNode promptResp = readJsonRpcResponse(stdout, stdin, nextRpcId, collected, activity);
             String finalText = collected.toString().trim();
             if (finalText.isEmpty()) {
                 String fallback = promptResp.path("result").path("output").asText("");
@@ -1950,10 +1948,11 @@ final class HarnessRuntimeOrchestrator {
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout, int expectedId, StringBuilder collectedChunks) throws IOException {
-        return readJsonRpcResponse(stdout, expectedId, collectedChunks, null);
+        return readJsonRpcResponse(stdout, null, expectedId, collectedChunks, null);
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout,
+                                           BufferedWriter stdin,
                                            int expectedId,
                                            StringBuilder collectedChunks,
                                            Map<String, Object> activity) throws IOException {
@@ -1968,7 +1967,27 @@ final class HarnessRuntimeOrchestrator {
             if (msg == null) {
                 continue;
             }
-            if (collectedChunks != null && "session/update".equals(msg.path("method").asText())) {
+            String rpcMethod = msg.path("method").asText("");
+            if (("session/request_permission".equals(rpcMethod) || "request_permission".equals(rpcMethod)) && msg.has("id")) {
+                FleetEdgeRuntimeHooks.RuntimeState edgeState = FleetEdgeRuntimeHooks.currentState();
+                if (edgeState != null) {
+                    String title = msg.path("params").path("toolCall").path("title").asText(rpcMethod);
+                    edgeState.bridgeEscalation("ACP unattended permission request: " + title,
+                            Arrays.asList("approve", "reject"), "reject",
+                            "Unattended ACP Edge execution requested tool permission; escalated to Hub.");
+                }
+                if (stdin != null) {
+                    Map<String, Object> reply = new LinkedHashMap<String, Object>();
+                    reply.put("jsonrpc", "2.0");
+                    reply.put("id", msg.get("id"));
+                    reply.put("result", mapOf("outcome", mapOf("outcome", "cancelled")));
+                    stdin.write(CliJson.toJson(reply));
+                    stdin.write("\n");
+                    stdin.flush();
+                }
+                continue;
+            }
+            if (collectedChunks != null && "session/update".equals(rpcMethod)) {
                 JsonNode update = msg.path("params").path("update");
                 String delta = update.path("content").path("text").asText("");
                 if (!delta.isEmpty()) {

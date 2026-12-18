@@ -40,6 +40,8 @@ final class FleetEdgeHeartbeatSupport {
                     Map<String, Object> hb = runner.centerClient.heartbeatWithResponse(
                             runner.nodeId, exec.getExecutionId(), exec.getLeaseId(),
                             exec.getFencingToken(), runner.leaseDurationMs, runner.protocolVersion);
+                    long now = runner.clock.getAsLong();
+                    context.recordLeaseHeartbeat(now, now + runner.leaseDurationMs);
                     FleetEdgeControlChannel ch = context.getControlChannel();
                     if (ch != null && hb != null && !hb.isEmpty()) ch.processHeartbeatResponse(hb);
                 } catch (FleetEdgeWorkerRunner.ProtocolVersionUnsupportedException ex) {

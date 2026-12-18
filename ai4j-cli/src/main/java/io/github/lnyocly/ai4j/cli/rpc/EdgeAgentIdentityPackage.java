@@ -30,6 +30,12 @@ final class EdgeAgentIdentityPackage {
     static final String RUNTIME_SDK = "sdk";
     static final String RUNTIME_ACP = "acp";
 
+    /** Optional lookup for Hub-provided {@code agent.json} identity packages (e.g. {@code GET /packages/agents/{name}}). */
+    interface AgentPackageLookup {
+        /** Returns a normalized agent.json-shaped map for {@code agentId}, or null when unavailable. */
+        Map<String, Object> lookup(String agentId);
+    }
+
     private static final Set<String> READ_ONLY_TOOL_WHITELIST = Collections.unmodifiableSet(
             new LinkedHashSet<String>(Arrays.asList("read", "read_file", "glob", "grep", "list", "ls")));
 
@@ -106,6 +112,10 @@ final class EdgeAgentIdentityPackage {
     }
 
     static AgentDispatchPlan resolve(ExecutionRecord exec, Path workspaceRoot) {
+        return resolve(exec, workspaceRoot, null);
+    }
+
+    static AgentDispatchPlan resolve(ExecutionRecord exec, Path workspaceRoot, AgentPackageLookup packageLookup) {
         String agentId = trimToNull(exec == null ? null : exec.getAgentId());
         boolean review = exec != null && exec.reviewExecution();
         if (agentId == null) {
@@ -115,7 +125,23 @@ final class EdgeAgentIdentityPackage {
         Path manifestPath = findManifest(workspace, agentId);
         AgentPackageManifest manifest = null;
         Map<String, Object> metadata = new LinkedHashMap<String, Object>();
-        if (manifestPath != null) {
+        String identitySource = "default";
+        Map<String, Object> hubPackage = lookupHubPackage(packageLookup, agentId);
+        if (hubPackage != null) {
+            try {
+                manifest = HarnessJson.fromJson(CliJson.toJson(hubPackage), AgentPackageManifest.class);
+                Object hubMeta = hubPackage.get("metadata");
+                if (hubMeta instanceof Map) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> parsedMeta = (Map<String, Object>) hubMeta;
+                    metadata.putAll(parsedMeta);
+                }
+                identitySource = "hub";
+            } catch (Exception ignored) {
+                manifest = null;
+            }
+        }
+        if (manifest == null && manifestPath != null) {
             try {
                 String raw = new String(Files.readAllBytes(manifestPath), StandardCharsets.UTF_8);
                 manifest = HarnessJson.fromJson(raw, AgentPackageManifest.class);
@@ -126,9 +152,19 @@ final class EdgeAgentIdentityPackage {
                     Map<String, Object> parsedMeta = CliJson.toPlainMap(metaNode);
                     if (parsedMeta != null) metadata.putAll(parsedMeta);
                 }
+                identitySource = EdgeWorkspaceGitSupport.toPosixPath(manifestPath.toString());
             } catch (Exception ignored) {
                 manifest = null;
             }
+        } else if (manifest == null && hubPackage != null) {
+            // Hub package present but unparseable into the v1 manifest model: still use its raw metadata.
+            Object hubMeta = hubPackage.get("metadata");
+            if (hubMeta instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> parsedMeta = (Map<String, Object>) hubMeta;
+                metadata.putAll(parsedMeta);
+            }
+            identitySource = "hub";
         }
         if (manifest != null && manifest.getMetadata() != null) {
             for (Map.Entry<String, Object> e : manifest.getMetadata().entrySet()) {
@@ -188,8 +224,55 @@ final class EdgeAgentIdentityPackage {
         String model = firstText(exec == null ? null : exec.getTargetModel(),
                 manifest == null ? null : manifest.getModel(), text(metadata, "model"));
         String systemPrompt = manifest == null ? null : trimToNull(manifest.getSystemPrompt());
-        return new AgentDispatchPlan(agentId, manifestPath == null ? "default" : EdgeWorkspaceGitSupport.toPosixPath(manifestPath.toString()),
-                manifest != null, runtimeKind, readOnly, model, systemPrompt, allowedTools, acpCommand, acpArgs, metadata);
+        return new AgentDispatchPlan(agentId, identitySource,
+                manifest != null || hubPackage != null, runtimeKind, readOnly, model, systemPrompt, allowedTools, acpCommand, acpArgs, metadata);
+    }
+
+    private static Map<String, Object> lookupHubPackage(AgentPackageLookup lookup, String agentId) {
+        if (lookup == null || agentId == null || agentId.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            Map<String, Object> pkg = lookup.lookup(agentId.trim());
+            return pkg == null || pkg.isEmpty() ? null : normalizeHubPackage(pkg);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Accepts either a raw {@code agent.json} map or the Hub {@code AgentPackageDetail} envelope
+     * ({@code {name, active: AgentBlueprintRecord, versions: [...]}}) and flattens it into the
+     * agent.json shape consumed by {@link #resolve(ExecutionRecord, Path, AgentPackageLookup)}.
+     */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> normalizeHubPackage(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return null;
+        }
+        Object activeObj = raw.get("active");
+        if (!(activeObj instanceof Map)) {
+            return new LinkedHashMap<String, Object>(raw);
+        }
+        Map<String, Object> active = (Map<String, Object>) activeObj;
+        Map<String, Object> flat = new LinkedHashMap<String, Object>();
+        flat.put("name", firstText(str(active.get("name")), str(raw.get("name"))));
+        if (active.get("model") != null) flat.put("model", active.get("model"));
+        if (active.get("systemPrompt") != null) flat.put("systemPrompt", active.get("systemPrompt"));
+        if (active.get("description") != null) flat.put("description", active.get("description"));
+        if (active.get("allowedTools") != null) flat.put("allowedTools", active.get("allowedTools"));
+        if (active.get("capabilities") != null) flat.put("capabilities", active.get("capabilities"));
+        Object meta = active.get("metadata");
+        if (meta instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> metaMap = (Map<String, Object>) meta;
+            flat.put("metadata", new LinkedHashMap<String, Object>(metaMap));
+        }
+        return flat;
+    }
+
+    private static String str(Object raw) {
+        return raw == null ? null : trimToNull(String.valueOf(raw));
     }
 
     /** Node-level allowed-agent whitelist check for auto-claim gating. */

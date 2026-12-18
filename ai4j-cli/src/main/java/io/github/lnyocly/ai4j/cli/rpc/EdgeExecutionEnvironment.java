@@ -25,13 +25,19 @@ final class EdgeExecutionEnvironment {
         Map<String, String> previous = CURRENT.get();
         if (env == null || env.isEmpty()) {
             CURRENT.remove();
+            io.github.lnyocly.ai4j.coding.process.CodingProcessEnvironment.begin(null);
         } else {
-            CURRENT.set(Collections.unmodifiableMap(new LinkedHashMap<String, String>(env)));
+            Map<String, String> copy = Collections.unmodifiableMap(new LinkedHashMap<String, String>(env));
+            CURRENT.set(copy);
+            // Also propagate to built-in ai4j-coding SDK child processes (shell / background bash)
+            // so they inherit AI4J_EXEC_PORT_BASE and other worktree env vars like ACP does.
+            io.github.lnyocly.ai4j.coding.process.CodingProcessEnvironment.begin(copy);
         }
         return previous;
     }
 
     static void end(Map<String, String> previous) {
+        io.github.lnyocly.ai4j.coding.process.CodingProcessEnvironment.end(previous);
         if (previous == null || previous.isEmpty()) {
             CURRENT.remove();
         } else {

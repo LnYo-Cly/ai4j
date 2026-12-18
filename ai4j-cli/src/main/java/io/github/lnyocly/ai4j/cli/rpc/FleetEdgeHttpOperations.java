@@ -171,6 +171,84 @@ final class FleetEdgeHttpOperations {
         }
     }
 
+    /**
+     * Fetches a Hub-installed agent identity package ({@code GET {apiBase}/packages/agents/{name}})
+     * so the Edge can select SDK vs local ACP runtime from Hub-dispatched {@code agent.json}
+     * metadata. Returns null gracefully when the Hub does not expose the endpoint (404/405) or on
+     * any non-auth transport failure; revocation statuses still surface to the caller.
+     */
+    static Map<String, Object> fetchAgentPackage(FleetEdgeCenterClients.HttpControlPlaneEdgeClient client,
+                                                 String nodeId, String agentId, int protocolVersion) {
+        if (client == null || agentId == null || agentId.trim().isEmpty()) return null;
+        String encoded;
+        try {
+            encoded = java.net.URLEncoder.encode(agentId.trim(), "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException ex) {
+            return null;
+        }
+        String url = client.getApiBaseUrl() + "/packages/agents/" + encoded;
+        okhttp3.Request.Builder req = new okhttp3.Request.Builder()
+                .url(url)
+                .get()
+                .header("Accept", "application/json")
+                .header(io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION,
+                        String.valueOf(protocolVersion));
+        String token = client.getCredentialToken();
+        if (token != null && !token.trim().isEmpty()) {
+            req.header("Authorization", "Bearer " + token.trim());
+        }
+        if (nodeId != null && !nodeId.trim().isEmpty()) {
+            req.header(io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol.HEADER_NODE_ID, nodeId.trim());
+        }
+        try (okhttp3.Response resp = client.getHttpClient().newCall(req.build()).execute()) {
+            okhttp3.ResponseBody body = resp.body();
+            String raw = body == null ? "" : body.string();
+            if (resp.code() == 404 || resp.code() == 405) {
+                return null;
+            }
+            if (resp.code() == 401 || resp.code() == 403
+                    || FleetEdgeAuthSupport.isRevocationCode(FleetEdgeAuthSupport.errorCodeOf(CliJson.parseObjectOrNull(raw)))) {
+                throw new FleetEdgeAuthSupport.EdgeAuthRevokedException(
+                        FleetEdgeAuthSupport.errorCodeOf(CliJson.parseObjectOrNull(raw)) == null
+                                ? "AUTH_REVOKED" : FleetEdgeAuthSupport.errorCodeOf(CliJson.parseObjectOrNull(raw)),
+                        "agent package lookup rejected with HTTP " + resp.code());
+            }
+            if (resp.code() < 200 || resp.code() >= 300) {
+                return null;
+            }
+            JsonNode parsed = CliJson.parseObjectOrNull(raw);
+            return toMap(parsed);
+        } catch (FleetEdgeAuthSupport.EdgeAuthRevokedException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /** Extracts an embedded {@code agentPackage}/{@code agentManifest}/{@code runtimeKind}/{@code acpCommand} claim payload. */
+    static Map<String, Object> extractEmbeddedAgentPackage(JsonNode executionNode) {
+        if (executionNode == null || !executionNode.isObject()) return null;
+        for (String key : new String[]{"agentPackage", "agentManifest", "identityPackage"}) {
+            JsonNode pkg = executionNode.get(key);
+            if (pkg != null && pkg.isObject()) {
+                Map<String, Object> map = CliJson.toPlainMap(pkg);
+                if (map != null && !map.isEmpty()) return map;
+            } else if (pkg != null && pkg.isTextual() && !pkg.asText().trim().isEmpty()) {
+                Map<String, Object> parsed = toMap(CliJson.parseObjectOrNull(pkg.asText()));
+                if (!parsed.isEmpty()) return parsed;
+            }
+        }
+        String runtimeKind = executionNode.path("runtimeKind").asText("");
+        String acpCommand = executionNode.path("acpCommand").asText("");
+        if (runtimeKind.trim().isEmpty() && acpCommand.trim().isEmpty()) return null;
+        Map<String, Object> meta = new LinkedHashMap<String, Object>();
+        if (!runtimeKind.trim().isEmpty()) meta.put("runtimeType", runtimeKind.trim());
+        if (!acpCommand.trim().isEmpty()) meta.put("acpCommand", acpCommand.trim());
+        Map<String, Object> wrapper = new LinkedHashMap<String, Object>();
+        wrapper.put("metadata", meta);
+        return wrapper;
+    }
+
     static String normalizeReportKind(String raw) {
         if (raw != null) {
             String lower = raw.trim().toLowerCase(Locale.ROOT);

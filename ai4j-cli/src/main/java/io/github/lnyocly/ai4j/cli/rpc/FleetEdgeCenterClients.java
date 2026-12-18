@@ -526,10 +526,18 @@ final class FleetEdgeCenterClients {
         String getIdentityId() { return identityId; }
         String getCredentialToken() { return credentialToken; }
         OkHttpClient getHttpClient() { return httpClient; }
-        @Override
-        public boolean ensureReady() {
-            return true;
+        String getApiBaseUrl() { return apiBaseUrl; }
+        private final Map<String, Map<String, Object>> embeddedAgentPackages = new java.util.concurrent.ConcurrentHashMap<String, Map<String, Object>>();
+        Map<String, Object> getClaimEmbeddedAgentPackage(String executionId) { return executionId == null ? null : embeddedAgentPackages.get(executionId); }
+        private void captureEmbeddedAgentPackage(JsonNode item, ExecutionRecord rec) {
+            if (rec == null || rec.getExecutionId() == null) return;
+            Map<String, Object> pkg = FleetEdgeHttpOperations.extractEmbeddedAgentPackage(item);
+            if (pkg == null) return;
+            while (embeddedAgentPackages.size() > 256) embeddedAgentPackages.remove(embeddedAgentPackages.keySet().iterator().next());
+            embeddedAgentPackages.put(rec.getExecutionId(), pkg);
         }
+        @Override public Map<String, Object> getAgentPackage(String nodeId, String agentId, int protocolVersion) throws Exception { return FleetEdgeHttpOperations.fetchAgentPackage(this, nodeId, agentId, protocolVersion); }
+        @Override public boolean ensureReady() { return true; }
         @Override
         public List<ExecutionRecord> claimExecutions(String nodeId,
                                                      String workerId,
@@ -557,14 +565,17 @@ final class FleetEdgeCenterClients {
             }
             List<ExecutionRecord> out = new ArrayList<ExecutionRecord>();
             if (response.has("execution") && !response.get("execution").isNull()) {
-                ExecutionRecord rec = HarnessJson.fromJson(response.get("execution").toString(), ExecutionRecord.class);
+                JsonNode item = response.get("execution");
+                ExecutionRecord rec = HarnessJson.fromJson(item.toString(), ExecutionRecord.class);
                 if (rec != null) {
+                    captureEmbeddedAgentPackage(item, rec);
                     out.add(rec);
                 }
             } else if (response.has("executions") && response.get("executions").isArray()) {
                 for (JsonNode item : response.get("executions")) {
                     ExecutionRecord rec = HarnessJson.fromJson(item.toString(), ExecutionRecord.class);
                     if (rec != null) {
+                        captureEmbeddedAgentPackage(item, rec);
                         out.add(rec);
                     }
                 }
