@@ -33,6 +33,7 @@ public final class AcpProcessIsolationSupport {
 
     private static final List<String> CONFLICTING_PROVIDER_ENV_KEYS = Collections.unmodifiableList(Arrays.asList(
             "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
             "OPENAI_API_KEY",
             "GEMINI_API_KEY",
             "GOOGLE_API_KEY",

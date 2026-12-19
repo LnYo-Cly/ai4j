@@ -349,6 +349,7 @@ public class MultiAccountRuntimePoolTest {
 
         ProcessBuilder pbA = new ProcessBuilder("echo", "a");
         pbA.environment().put("ANTHROPIC_API_KEY", "host-leaked-ant");
+        pbA.environment().put("ANTHROPIC_AUTH_TOKEN", "host-leaked-auth-token");
         pbA.environment().put("ANTHROPIC_MODEL", "host-leaked-model");
         pbA.environment().put("OPENAI_API_KEY", "host-leaked-oai");
         pbA.environment().put("GEMINI_API_KEY", "host-leaked-gem");
@@ -357,6 +358,7 @@ public class MultiAccountRuntimePoolTest {
 
         ProcessBuilder pbB = new ProcessBuilder("echo", "b");
         pbB.environment().put("ANTHROPIC_API_KEY", "host-leaked-ant");
+        pbB.environment().put("ANTHROPIC_AUTH_TOKEN", "host-leaked-auth-token");
         pbB.environment().put("ANTHROPIC_MODEL", "host-leaked-model");
         pbB.environment().put("OPENAI_API_KEY", "host-leaked-oai");
         pbB.environment().put("GEMINI_API_KEY", "host-leaked-gem");
@@ -379,6 +381,7 @@ public class MultiAccountRuntimePoolTest {
 
         // Account A got its own Anthropic key & decrypted secretEnv, and cleared inherited OpenAI/Gemini keys
         Assert.assertEquals("sk-ant-secret-A", pbA.environment().get("ANTHROPIC_API_KEY"));
+        Assert.assertNull(pbA.environment().get("ANTHROPIC_AUTH_TOKEN"));
         Assert.assertEquals("https://anthropic-a.example.test", pbA.environment().get("ANTHROPIC_BASE_URL"));
         Assert.assertEquals("deepseek-v4.1-flash", pbA.environment().get("ANTHROPIC_MODEL"));
         Assert.assertNull(pbA.environment().get("OPENAI_API_KEY"));
@@ -393,6 +396,7 @@ public class MultiAccountRuntimePoolTest {
         Assert.assertEquals("sk-openai-secret-B", pbB.environment().get("OPENAI_API_KEY"));
         Assert.assertEquals("https://openai-b.example.test", pbB.environment().get("OPENAI_BASE_URL"));
         Assert.assertNull(pbB.environment().get("ANTHROPIC_API_KEY"));
+        Assert.assertNull(pbB.environment().get("ANTHROPIC_AUTH_TOKEN"));
         Assert.assertNull(pbB.environment().get("ANTHROPIC_MODEL"));
         Assert.assertNull(pbB.environment().get("GEMINI_API_KEY"));
         Assert.assertTrue(planB.isInjectMcpServers());
