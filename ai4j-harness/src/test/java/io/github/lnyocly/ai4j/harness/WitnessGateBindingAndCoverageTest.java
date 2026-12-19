@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Deterministic negative-control tests for witness gate digest pinning,
@@ -384,6 +385,155 @@ public class WitnessGateBindingAndCoverageTest {
             HarnessContract optIn = witnessContract().allowLegacyGateRunFallback(true).build();
             GovernanceReviewService optInService = new GovernanceReviewService(null, optIn, null, null, owner);
             optInService.validateCompletionGovernance(state, task, sub);
+        } finally {
+            gw.close();
+        }
+    }
+
+    @Test
+    public void legacyCallerWithoutSubmissionIdImplicitlyBindsCurrentSubmission() {
+        HarnessContract contract = witnessContract().build();
+        HarnessCommandGateway gw = gateway("legacy-implicit-binding", contract);
+        try {
+            HarnessActor agent = HarnessActor.agent("agent-implicit");
+            HarnessActor owner = HarnessActor.owner("owner-implicit");
+            SubmissionRecord sub = submitSimple(gw, agent, "task-implicit-1", "exec-implicit-1");
+            TaskRecord task = gw.getTask("task-implicit-1");
+            String frozenDigest = WitnessGatePolicy.currentContractDigest(task);
+            String expectedSubmissionDigest = HarnessDigests.computeSubmissionDigest(sub);
+
+            // Legacy caller supplies only taskId/executionId; the kernel binds the current submission and digests.
+            final AtomicReference<WitnessRequest> captured = new AtomicReference<WitnessRequest>();
+            GateRunRecord implicitRun = gw.witnessRerun(WitnessRunSpec.builder()
+                    .taskId("task-implicit-1")
+                    .executionId("exec-implicit-1")
+                    .gateName("verify")
+                    .command("verify")
+                    .build(), req -> {
+                        captured.set(req);
+                        return WitnessResult.builder()
+                                .exitCode(0).passed(true).output("ok").summary("verify passed").build();
+                    }, HarnessActor.system("ci-witness"));
+            Assert.assertEquals(sub.getSubmissionId(), implicitRun.getSubmissionId());
+            Assert.assertEquals(expectedSubmissionDigest, implicitRun.getSubmissionDigest());
+            Assert.assertEquals(frozenDigest, implicitRun.getContractDigest());
+            Assert.assertNotNull(captured.get());
+            Assert.assertEquals(sub.getSubmissionId(), captured.get().getSubmissionId());
+            Assert.assertEquals(expectedSubmissionDigest, captured.get().getSubmissionDigest());
+            Assert.assertEquals(frozenDigest, captured.get().getContractDigest());
+
+            // A taskId-only legacy caller resolves the same current submission.
+            GateRunRecord taskOnlyCaller = gw.witnessRerun(WitnessRunSpec.builder()
+                    .taskId("task-implicit-1")
+                    .gateName("verify")
+                    .command("verify")
+                    .build(), passingRunner(), HarnessActor.system("ci-witness"));
+            Assert.assertEquals(sub.getSubmissionId(), taskOnlyCaller.getSubmissionId());
+            Assert.assertEquals(expectedSubmissionDigest, taskOnlyCaller.getSubmissionDigest());
+            Assert.assertEquals(frozenDigest, taskOnlyCaller.getContractDigest());
+
+            Assert.assertEquals(TaskStatus.DONE,
+                    gw.completeTask("task-implicit-1", sub.getSubmissionId(), owner).getStatus());
+        } finally {
+            gw.close();
+        }
+    }
+
+    @Test
+    public void legacyCallerImplicitBindingRejectsStaleExplicitIdAndTaskOnlyRecords() {
+        HarnessContract contract = witnessContract().build();
+        HarnessCommandGateway gw = gateway("legacy-implicit-resubmit", contract);
+        try {
+            HarnessActor agent = HarnessActor.agent("agent-implicit-2");
+            HarnessActor owner = HarnessActor.owner("owner-implicit-2");
+            SubmissionRecord sub1 = submitSimple(gw, agent, "task-implicit-2", "exec-implicit-2");
+            gw.reviewSubmission(sub1.getSubmissionId(), ReviewVerdict.CHANGES_REQUESTED,
+                    "rework", "needs new submission", owner);
+            SubmissionRecord sub2 = gw.submitTask("task-implicit-2", "exec-implicit-2",
+                    HarnessSubmissionSpec.builder()
+                            .completionClaim("second submission")
+                            .evidenceIds(Collections.singletonList("ev-task-implicit-2"))
+                            .build(), agent);
+            TaskRecord task = gw.getTask("task-implicit-2");
+
+            // Old task-only green record (no submissionId) remains unselectable and cannot satisfy completion.
+            GateRunRecord legacyTaskOnly = GateRunRecord.builder()
+                    .gateRunId("gr-legacy-task-only-implicit")
+                    .taskId(task.getTaskId())
+                    .gateName("verify")
+                    .command("verify")
+                    .exitCode(0)
+                    .passed(true)
+                    .digest("legacy-digest")
+                    .evidenceId("ev-shared")
+                    .summary("legacy task-level pass")
+                    .createdAtEpochMs(5L)
+                    .build();
+            HarnessState legacyState = stateFor(task, sub2, legacyTaskOnly);
+            Assert.assertNull(GovernanceReviewService.latestGateRun(legacyState,
+                    task.getTaskId(), sub2.getExecutionId(), sub2.getSubmissionId(), "verify"));
+            GovernanceReviewService service = new GovernanceReviewService(null, contract, null, null, owner);
+            assertGateUnsatisfied("missing",
+                    () -> service.validateCompletionGovernance(legacyState, task, sub2));
+
+            // Explicit stale submissionId is rejected before the runner executes.
+            final AtomicBoolean invoked = new AtomicBoolean(false);
+            try {
+                gw.witnessRerun(WitnessRunSpec.builder()
+                        .taskId(task.getTaskId())
+                        .executionId("exec-implicit-2")
+                        .submissionId(sub1.getSubmissionId())
+                        .gateName("verify")
+                        .command("verify")
+                        .build(), req -> {
+                            invoked.set(true);
+                            return WitnessResult.builder().exitCode(0).passed(true).summary("ok").build();
+                        }, HarnessActor.system("ci-witness"));
+                Assert.fail("explicit stale submissionId must be rejected");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_STALE_SUBMISSION_VERSION,
+                        expected.getErrorCode());
+            }
+            Assert.assertFalse("stale explicit submission must be rejected before running the witness command",
+                    invoked.get());
+
+            // Explicit current submission with a stale digest is also rejected before the runner executes.
+            try {
+                gw.witnessRerun(WitnessRunSpec.builder()
+                        .taskId(task.getTaskId())
+                        .executionId("exec-implicit-2")
+                        .submissionId(sub2.getSubmissionId())
+                        .submissionDigest(sub1.getSubmissionDigest())
+                        .gateName("verify")
+                        .command("verify")
+                        .build(), req -> {
+                            invoked.set(true);
+                            return WitnessResult.builder().exitCode(0).passed(true).summary("ok").build();
+                        }, HarnessActor.system("ci-witness"));
+                Assert.fail("stale explicit submissionDigest must be rejected");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_STALE_SUBMISSION_VERSION,
+                        expected.getErrorCode());
+            }
+            Assert.assertFalse(invoked.get());
+
+            // Legacy caller omitting submissionId binds the new current submission, not the superseded one.
+            GateRunRecord implicitRun = gw.witnessRerun(WitnessRunSpec.builder()
+                    .taskId(task.getTaskId())
+                    .executionId("exec-implicit-2")
+                    .gateName("verify")
+                    .command("verify")
+                    .build(), passingRunner(), HarnessActor.system("ci-witness"));
+            Assert.assertEquals(sub2.getSubmissionId(), implicitRun.getSubmissionId());
+            Assert.assertEquals(HarnessDigests.computeSubmissionDigest(sub2), implicitRun.getSubmissionDigest());
+            Assert.assertNotEquals(sub1.getSubmissionId(), implicitRun.getSubmissionId());
+
+            // The old task-only record is still not selected after the new implicit binding exists.
+            Assert.assertNull(GovernanceReviewService.latestGateRun(stateFor(task, sub2, legacyTaskOnly),
+                    task.getTaskId(), sub2.getExecutionId(), sub2.getSubmissionId(), "verify"));
+
+            Assert.assertEquals(TaskStatus.DONE,
+                    gw.completeTask(task.getTaskId(), sub2.getSubmissionId(), owner).getStatus());
         } finally {
             gw.close();
         }
