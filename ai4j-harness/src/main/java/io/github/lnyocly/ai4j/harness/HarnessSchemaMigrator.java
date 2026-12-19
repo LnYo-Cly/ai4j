@@ -20,7 +20,7 @@ import java.util.Map;
 public final class HarnessSchemaMigrator {
 
     public static final String TABLE_SCHEMA_MIGRATIONS = "ai4j_harness_schema_migrations";
-    public static final int LATEST_VERSION = 2;
+    public static final int LATEST_VERSION = 3;
 
     private static final String DDL_SCHEMA_MIGRATIONS =
             "CREATE TABLE IF NOT EXISTS ai4j_harness_schema_migrations ("
@@ -101,8 +101,24 @@ public final class HarnessSchemaMigrator {
     private static final String UPDATE_HEADS_SCHEMA_VERSION_V2 =
             "UPDATE ai4j_harness_heads SET schema_version = 2 WHERE schema_version < 2";
 
+    private static final String ALTER_EVENTS_ADD_SCHEMA_VERSION =
+            "ALTER TABLE ai4j_harness_events ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 1";
+
+    private static final String PG_COLUMN_EXISTS_EVENTS_SCHEMA_VERSION =
+            "SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_schema = current_schema() AND table_name = 'ai4j_harness_events' "
+                    + "AND column_name = 'schema_version'";
+
+    private static final String H2_COLUMN_EXISTS_EVENTS_SCHEMA_VERSION =
+            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS "
+                    + "WHERE TABLE_SCHEMA = SCHEMA() AND UPPER(TABLE_NAME) = 'AI4J_HARNESS_EVENTS' "
+                    + "AND UPPER(COLUMN_NAME) = 'SCHEMA_VERSION'";
+
+    private static final String SQLITE_TABLE_INFO_EVENTS = "PRAGMA table_info(ai4j_harness_events)";
+
     private static final String DESC_V1 = "v1_core_harness_schema";
     private static final String DESC_V2 = "v2_indexed_queries_and_column_evolution";
+    private static final String DESC_V3 = "v3_event_schema_version_column";
 
     private static final String CHECKSUM_V1 = HarnessDigests.sha256Hex(
             "1:" + DESC_V1 + ":heads,events,entities,leases,relations,blobs,nodes");
@@ -114,6 +130,8 @@ public final class HarnessSchemaMigrator {
                     + IDX_V2_EVENTS_TYPE_SEQ + ";"
                     + IDX_V2_LEASES_TASK + ";"
                     + UPDATE_HEADS_SCHEMA_VERSION_V2);
+    private static final String CHECKSUM_V3 = HarnessDigests.sha256Hex(
+            "3:" + DESC_V3 + ":" + ALTER_EVENTS_ADD_SCHEMA_VERSION);
 
     private HarnessSchemaMigrator() {
     }
@@ -176,6 +194,13 @@ public final class HarnessSchemaMigrator {
                 applyVersion2(connection, dialect);
                 recordApplied(connection, dialect, 2, DESC_V2, CHECKSUM_V2, HarnessSupport.now());
                 newlyApplied.add(Integer.valueOf(2));
+            }
+
+            // Step 3: event envelope schema_version column (existing rows default to legacy v1)
+            if (verifyOrNeedsApply(existing, 3, DESC_V3, CHECKSUM_V3)) {
+                applyVersion3(connection, dialect);
+                recordApplied(connection, dialect, 3, DESC_V3, CHECKSUM_V3, HarnessSupport.now());
+                newlyApplied.add(Integer.valueOf(3));
             }
 
             if (useTransaction && originalAutoCommit) {
@@ -273,6 +298,37 @@ public final class HarnessSchemaMigrator {
             if (!dialect.supportsRowLevelSecurity()) {
                 st.executeUpdate(UPDATE_HEADS_SCHEMA_VERSION_V2);
             }
+        }
+    }
+
+    private static void applyVersion3(Connection connection, HarnessSqlDialect dialect) throws SQLException {
+        if (!hasEventsSchemaVersionColumn(connection, dialect)) {
+            try (Statement st = connection.createStatement()) {
+                executeIdempotentDdl(st, ALTER_EVENTS_ADD_SCHEMA_VERSION);
+            }
+        }
+    }
+
+    private static boolean hasEventsSchemaVersionColumn(Connection connection,
+                                                        HarnessSqlDialect dialect) throws SQLException {
+        if (dialect == HarnessSqlDialect.SQLITE) {
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery(SQLITE_TABLE_INFO_EVENTS)) {
+                while (rs.next()) {
+                    String name = rs.getString("name");
+                    if (name != null && "schema_version".equals(name.toLowerCase(Locale.ROOT))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        String sql = dialect == HarnessSqlDialect.POSTGRESQL
+                ? PG_COLUMN_EXISTS_EVENTS_SCHEMA_VERSION
+                : H2_COLUMN_EXISTS_EVENTS_SCHEMA_VERSION;
+        try (PreparedStatement st = connection.prepareStatement(sql);
+             ResultSet rs = st.executeQuery()) {
+            return rs.next() && rs.getInt(1) > 0;
         }
     }
 

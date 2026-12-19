@@ -45,6 +45,9 @@ public final class HarnessProjectionEngine {
             return HarnessState.empty("default");
         }
         state.ensureCollections();
+        if (state.getEvents() != null) {
+            state.setEvents(HarnessEventUpcasterChain.standard().upcastAll(state.getEvents()));
+        }
         return state.copy();
     }
 
@@ -389,6 +392,22 @@ public final class HarnessProjectionEngine {
         return result;
     }
 
+    /** Active execution-context facts: valid and not superseded/invalidated. */
+    public List<FactRecord> listActiveFactsInScope(String scopeKey) {
+        return ActiveKnowledgeContext.activeFacts(listFactsInScope(scopeKey));
+    }
+
+    /** Active execution-context decisions: excludes SUPERSEDED, FALSIFIED, REJECTED. */
+    public List<DecisionRecord> listActiveDecisionsInScope(String scopeKey) {
+        return ActiveKnowledgeContext.activeDecisions(listDecisionsInScope(scopeKey));
+    }
+
+    /** Active execution-context learned rules: enabled and backed by an active decision. */
+    public List<HarnessRule> listActiveLearnedRulesInScope(String scopeKey) {
+        List<DecisionRecord> decisions = listDecisionsInScope(scopeKey);
+        return ActiveKnowledgeContext.activeRules(listLearnedRulesInScope(scopeKey), decisions);
+    }
+
     public List<AcceptanceRecord> listAcceptances(String executionId) {
         HarnessIncrementalStore inc = HarnessIncrementalAccess.of(store);
         List<HarnessEntityRecord> rows = executionId == null
@@ -450,11 +469,7 @@ public final class HarnessProjectionEngine {
             String scope = execution.getScopeKey();
             for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_RULE, scope, "ENABLED")) {
                 HarnessRule rule = row == null ? null : row.decode(HarnessRule.class);
-                if (rule != null && rule.isEnabled() && rule.getKind() == kind
-                        && tool.equals(rule.getPayload())
-                        && HarnessSupport.safeEquals(HarnessSupport.normalizeScope(rule.getScopeKey()),
-                                HarnessSupport.normalizeScope(scope))
-                        && rule.appliesTo(task)) {
+                if (ActiveKnowledgeContext.isActiveToolRule(ctx, rule, task, scope, tool, kind)) {
                     return Boolean.TRUE;
                 }
             }
@@ -573,20 +588,7 @@ public final class HarnessProjectionEngine {
         if (task == null || ctx == null) {
             return required;
         }
-        for (HarnessEntityRecord row : ctx.listEntitiesByType(
-                HarnessEntityIndex.TYPE_RULE, task.getScopeKey(), "ENABLED")) {
-            HarnessRule rule = row == null ? null : row.decode(HarnessRule.class);
-            if (rule != null && rule.isEnabled()
-                    && rule.getKind() == RuleKind.REQUIRE_ACCEPTANCE_CHECK
-                    && HarnessSupport.safeEquals(HarnessSupport.normalizeScope(rule.getScopeKey()),
-                    HarnessSupport.normalizeScope(task.getScopeKey()))
-                    && rule.appliesTo(task)) {
-                String payload = HarnessSupport.trimToNull(rule.getPayload());
-                if (payload != null) {
-                    required.add(payload);
-                }
-            }
-        }
+        required.addAll(ActiveKnowledgeContext.activeAcceptanceChecks(ctx, task));
         return required;
     }
 
@@ -598,18 +600,7 @@ public final class HarnessProjectionEngine {
         if (task == null) {
             return required;
         }
-        for (HarnessRule rule : state.getLearnedRules().values()) {
-            if (rule != null && rule.isEnabled()
-                    && rule.getKind() == RuleKind.REQUIRE_ACCEPTANCE_CHECK
-                    && HarnessSupport.safeEquals(HarnessSupport.normalizeScope(rule.getScopeKey()),
-                    HarnessSupport.normalizeScope(task.getScopeKey()))
-                    && rule.appliesTo(task)) {
-                String payload = HarnessSupport.trimToNull(rule.getPayload());
-                if (payload != null) {
-                    required.add(payload);
-                }
-            }
-        }
+        required.addAll(ActiveKnowledgeContext.activeAcceptanceChecks(state, task));
         return required;
     }
 
@@ -889,7 +880,8 @@ public final class HarnessProjectionEngine {
         if (events == null || events.isEmpty()) {
             return projection;
         }
-        List<HarnessEventRecord> sorted = new ArrayList<HarnessEventRecord>(events);
+        List<HarnessEventRecord> sorted = new ArrayList<HarnessEventRecord>(
+                HarnessEventUpcasterChain.standard().upcastAll(events));
         Collections.sort(sorted, new Comparator<HarnessEventRecord>() {
             @Override
             public int compare(HarnessEventRecord left, HarnessEventRecord right) {
@@ -1490,7 +1482,7 @@ public final class HarnessProjectionEngine {
             eventId = "evt_" + seq + "_" + HarnessSupport.valueOrGenerated(null, "");
         }
         return HarnessEventRecord.builder()
-                .seq(seq)
+                .seq(seq).schemaVersion(source.getSchemaVersion())
                 .eventId(eventId)
                 .harnessId(harnessId)
                 .entityType(entityType == null ? "HARNESS" : entityType)

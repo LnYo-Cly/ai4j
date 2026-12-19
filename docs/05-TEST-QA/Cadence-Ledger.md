@@ -349,3 +349,10 @@ When changing the desktop startup snapshot or active model metadata, run `mvn -p
 
 - `node --test scripts/code-health/checkCodeHealth.test.mjs` covers temp-fixture positive/negative cases for TS/Java module boundaries, layer rules, file-size ratchet refusal, `--json` determinism/parseability, config-driven hygiene rules, and repository-root config auto-detection.
 - `node scripts/check-code-health.mjs` and `cd ai4j-desktop && npm run guard` remain required for `scripts/**`, `code-health.config.json`, `scripts/code-health-baseline.json`, and any source change governed by configured rules.
+
+## Event Ledger Schema Evolution & Active Context Hygiene (2026-12-19)
+
+| Surface | Required Local Gates | Cadence | Evidence Depth | Trigger |
+|---------|----------------------|---------|----------------|---------|
+| `ai4j-harness/**/HarnessEvent*` (`HarnessEventRecord`, `HarnessEventUpcaster*`, `ArchiveBundleCodec`, `FileHarnessStore`, `JdbcHarness*`, `HarnessSchemaMigrator`) | `mvn -pl ai4j-harness -Dtest=HarnessEventUpcasterGoldenHistoryTest,HarnessEventLedgerAndFencingTest,HarnessEventTailAndScopeNormalizationTest,HarnessDistillationAndColdArchiveTest,SqliteHarnessStoreAndMigratorTest -DskipTests=false test` | touched-surface | L1 tests | Event envelope/schema version, upcaster chain, archive restore, or event DDL evolution changed |
+| Active context / distillation reads (`ActiveKnowledgeContext`, `HarnessProjectionEngine`, `HarnessManagementToolExecutor`, `HarnessDistillationService`) | `mvn -pl ai4j-harness -Dtest=ActiveKnowledgeContextHygieneTest,HarnessDistillationAndColdArchiveTest,LearnedRulePromotionTest,HarnessManagementToolExecutorTest,HarnessGovernance2Test -DskipTests=false test` | touched-surface | L1 tests | Fact/Decision/Rule status filtering or agent context assembly changed |

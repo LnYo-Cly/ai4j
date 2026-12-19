@@ -34,6 +34,13 @@ public class DistillationOptions {
     @Builder.Default
     private boolean dryRun = false;
 
+    /**
+     * When false (default), distilled summaries exclude SUPERSEDED/FALSIFIED/REJECTED
+     * decisions. Set true only to include the full audit history.
+     */
+    @Builder.Default
+    private boolean includeHistorical = false;
+
     /** Optional actor recorded on distilled Facts and events. */
     private HarnessActor actor;
 

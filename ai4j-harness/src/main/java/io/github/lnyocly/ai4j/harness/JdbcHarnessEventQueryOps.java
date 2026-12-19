@@ -17,7 +17,7 @@ final class JdbcHarnessEventQueryOps {
     private static final String EVENT_COLS =
             "tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json";
+                    + "timestamp_epoch_ms, payload_json, schema_version";
 
     private static final String SQL_EVENT_LIST_SINCE =
             "SELECT " + EVENT_COLS + " FROM ai4j_harness_events "

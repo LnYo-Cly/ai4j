@@ -79,6 +79,7 @@ public final class HarnessDistillationService {
         final String pipelineName = resolveEffectivePipelineName(
                 opts.getPipelineName(), scopeFilter, includeWorks, includeTasks);
         final boolean dryRun = opts.isDryRun();
+        final boolean includeHistorical = opts.isIncludeHistorical();
         final HarnessActor actor = HarnessSupport.normalizeActor(opts.getActor(), defaultActor);
         final DistillationSummarizer summarizer = opts.getSummarizer() == null
                 ? defaultSummarizer : opts.getSummarizer();
@@ -160,7 +161,8 @@ public final class HarnessDistillationService {
                             long effectiveWatermarkForFact = Math.max(prevWatermarkSeq, Math.max(headSeq, scannedMaxSeq));
                             FactRecord fact = buildDistilledFact(
                                     connection, activeTenant, harnessId, candidate, deterministicFactId,
-                                    idemKey, pipelineName, effectiveWatermarkForFact, actor, summarizer, now);
+                                    idemKey, pipelineName, effectiveWatermarkForFact, actor, summarizer,
+                                    includeHistorical, now);
 
                             if (!dryRun) {
                                 HarnessEntityRecord factEntity = HarnessEntityIndex.fromFact(
@@ -454,6 +456,7 @@ public final class HarnessDistillationService {
                                           long watermarkSeq,
                                           HarnessActor actor,
                                           DistillationSummarizer summarizer,
+                                          boolean includeHistorical,
                                           long now) throws SQLException {
         List<String> sourceRefs = new ArrayList<String>();
         sourceRefs.add(candidate.entityType + ":" + candidate.entityId);
@@ -472,6 +475,9 @@ public final class HarnessDistillationService {
                 sourceRefs.add(HarnessEntityIndex.TYPE_TASK + ":" + t.getTaskId());
                 collectTaskLinkedRecords(connection, tenantId, harnessId, t.getTaskId(), decisions, evidence);
             }
+            if (!includeHistorical) {
+                decisions = ActiveKnowledgeContext.activeDecisions(decisions);
+            }
             statement = summarizer.summarizeWork(work, tasks, decisions, evidence);
         } else {
             TaskRecord task = candidate.task;
@@ -481,6 +487,9 @@ public final class HarnessDistillationService {
                 sourceRefs.add(HarnessEntityIndex.TYPE_WORK + ":" + task.getWorkId().trim());
             }
             collectTaskLinkedRecords(connection, tenantId, harnessId, task.getTaskId(), decisions, evidence);
+            if (!includeHistorical) {
+                decisions = ActiveKnowledgeContext.activeDecisions(decisions);
+            }
             statement = summarizer.summarizeTask(task, decisions, evidence);
         }
 

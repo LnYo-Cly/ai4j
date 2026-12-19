@@ -46,8 +46,8 @@ public final class SqliteHarnessSqlDialectSupport {
             "INSERT INTO ai4j_harness_events "
                     + "(tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "timestamp_epoch_ms, payload_json, schema_version) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private static final String SQLITE_INSERT_EVENT_IF_ABSENT =
             SQLITE_INSERT_EVENT + " ON CONFLICT (tenant_id, harness_id, seq) DO NOTHING";
