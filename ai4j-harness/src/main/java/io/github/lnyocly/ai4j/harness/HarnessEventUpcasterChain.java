@@ -132,6 +132,9 @@ public final class HarnessEventUpcasterChain {
     /**
      * Built-in deterministic upgrade from legacy 1.x alias events to the 2.0 event
      * envelope. Only fills blank derived fields and never rewrites physical storage.
+     * Legacy events without an explicit {@code entityVersion} keep {@code 0} so
+     * projections increment the entity version once per event instead of pinning
+     * every legacy event for the same entity to version 1.
      */
     static final class LegacyEventV1ToV2Upcaster implements HarnessEventUpcaster {
 
@@ -165,12 +168,10 @@ public final class HarnessEventUpcasterChain {
                         ? "{}" : HarnessJson.toJson(payload);
             }
             String eventType = HarnessSupport.trimToNull(event.getEventType());
-            long entityVersion = event.getEntityVersion() > 0L ? event.getEntityVersion() : 1L;
             return event.toBuilder()
                     .eventId(eventId)
                     .entityType(entityType)
                     .eventType(eventType == null ? "event" : eventType)
-                    .entityVersion(entityVersion)
                     .writerEpoch(Math.max(0L, event.getWriterEpoch()))
                     .payloadJson(payloadJson)
                     .schemaVersion(toVersion())

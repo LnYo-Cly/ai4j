@@ -36,7 +36,9 @@ public class DistillationOptions {
 
     /**
      * When false (default), distilled summaries exclude SUPERSEDED/FALSIFIED/REJECTED
-     * decisions. Set true only to include the full audit history.
+     * decisions and produce active Facts. When true, the run distills the full audit
+     * history into isolated audit-only Facts (separate watermark, fact id, and
+     * idempotency key) that never enter the active execution context.
      */
     @Builder.Default
     private boolean includeHistorical = false;

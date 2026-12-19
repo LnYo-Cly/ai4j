@@ -18,10 +18,29 @@ public final class ActiveKnowledgeContext {
     private ActiveKnowledgeContext() {
     }
 
-    /** Active facts are valid and not superseded or invalidated. */
+    /**
+     * Metadata key marking a Fact distilled from the full audit history
+     * ({@code includeHistorical=true}). Such facts stay in the audit ledger but
+     * never enter the active execution context.
+     */
+    static final String FACT_METADATA_AUDIT_MODE = "auditMode";
+
+    /** Active facts are valid and not superseded, invalidated, or audit-only. */
     public static boolean isActiveFact(FactRecord fact) {
         return fact != null && fact.isValid()
-                && HarnessSupport.trimToNull(fact.getSupersededByFactId()) == null;
+                && HarnessSupport.trimToNull(fact.getSupersededByFactId()) == null
+                && !isAuditOnlyFact(fact);
+    }
+
+    static boolean isAuditOnlyFact(FactRecord fact) {
+        if (fact == null || fact.getMetadata() == null) {
+            return false;
+        }
+        Object flag = fact.getMetadata().get(FACT_METADATA_AUDIT_MODE);
+        if (flag instanceof Boolean) {
+            return ((Boolean) flag).booleanValue();
+        }
+        return flag != null && "true".equalsIgnoreCase(String.valueOf(flag));
     }
 
     /** Active decisions exclude SUPERSEDED, FALSIFIED, and REJECTED history. */

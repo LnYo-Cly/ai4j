@@ -26,6 +26,7 @@ import java.util.UUID;
 public final class HarnessDistillationService {
 
     public static final String SOURCE_DISTILLATION_WATERMARK = "distillation:watermark";
+    static final String AUDIT_PIPELINE_SUFFIX = ":audit";
     private static final int EVENT_SCAN_BATCH_SIZE = 500;
     private static final int MAX_ITEMS_CEILING = 1000;
 
@@ -76,10 +77,10 @@ public final class HarnessDistillationService {
         final int maxItems = clampMaxItems(opts.getMaxItems());
         final boolean includeWorks = opts.isIncludeWorks();
         final boolean includeTasks = opts.isIncludeTasks();
-        final String pipelineName = resolveEffectivePipelineName(
-                opts.getPipelineName(), scopeFilter, includeWorks, includeTasks);
         final boolean dryRun = opts.isDryRun();
         final boolean includeHistorical = opts.isIncludeHistorical();
+        final String pipelineName = resolveEffectivePipelineName(
+                opts.getPipelineName(), scopeFilter, includeWorks, includeTasks, includeHistorical);
         final HarnessActor actor = HarnessSupport.normalizeActor(opts.getActor(), defaultActor);
         final DistillationSummarizer summarizer = opts.getSummarizer() == null
                 ? defaultSummarizer : opts.getSummarizer();
@@ -133,9 +134,11 @@ public final class HarnessDistillationService {
                         List<Candidate> pending = new ArrayList<Candidate>();
                         int skippedAlready = 0;
                         for (Candidate candidate : eligible) {
-                            String idemKey = distillationIdempotencyKey(candidate.entityType, candidate.entityId);
+                            String idemKey = distillationIdempotencyKey(
+                                    candidate.entityType, candidate.entityId, includeHistorical);
                             String deterministicFactId = deterministicFactId(
-                                    activeTenant, harnessId, candidate.entityType, candidate.entityId);
+                                    activeTenant, harnessId, candidate.entityType, candidate.entityId,
+                                    includeHistorical);
                             if (isAlreadyDistilled(connection, activeTenant, harnessId, idemKey, deterministicFactId)) {
                                 skippedAlready++;
                                 continue;
@@ -154,9 +157,11 @@ public final class HarnessDistillationService {
 
                         for (int i = 0; i < limit; i++) {
                             Candidate candidate = pending.get(i);
-                            String idemKey = distillationIdempotencyKey(candidate.entityType, candidate.entityId);
+                            String idemKey = distillationIdempotencyKey(
+                                    candidate.entityType, candidate.entityId, includeHistorical);
                             String deterministicFactId = deterministicFactId(
-                                    activeTenant, harnessId, candidate.entityType, candidate.entityId);
+                                    activeTenant, harnessId, candidate.entityType, candidate.entityId,
+                                    includeHistorical);
 
                             long effectiveWatermarkForFact = Math.max(prevWatermarkSeq, Math.max(headSeq, scannedMaxSeq));
                             FactRecord fact = buildDistilledFact(
@@ -285,39 +290,61 @@ public final class HarnessDistillationService {
     }
 
     /**
+     * Audit-mode distillation (includeHistorical=true) uses a distinct idempotency
+     * key so audit facts never collide with or block the active pipeline's facts.
+     */
+    static String distillationIdempotencyKey(String entityType, String entityId, boolean includeHistorical) {
+        if (!includeHistorical) {
+            return distillationIdempotencyKey(entityType, entityId);
+        }
+        return "distillation:audit:" + entityType + ":" + entityId;
+    }
+
+    /**
      * Resolves the watermark pipeline key for a distillation run.
      * Filtered runs using the shared default pipeline derive an isolated, bounded pipeline key
      * so they never advance the shared unfiltered {@code "distillation"} watermark past excluded
-     * scopes or entity types.
+     * scopes or entity types. Audit runs ({@code includeHistorical=true}) always append
+     * {@code :audit} so they keep a separate watermark and never advance the active
+     * pipeline's watermark.
      */
     static String resolveEffectivePipelineName(String rawPipelineName,
                                                String normalizedScope,
                                                boolean includeWorks,
-                                               boolean includeTasks) {
+                                               boolean includeTasks,
+                                               boolean includeHistorical) {
         String base = HarnessSupport.trimToNull(rawPipelineName);
         if (base == null) {
             base = JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION;
         }
         boolean filtered = normalizedScope != null || !includeWorks || !includeTasks;
+        String resolved;
         if (!filtered || !JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION.equals(base)) {
-            return base;
-        }
-        if (normalizedScope == null) {
+            resolved = base;
+        } else if (normalizedScope == null) {
             if (includeWorks && !includeTasks) {
-                return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":works";
+                resolved = JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":works";
+            } else if (!includeWorks && includeTasks) {
+                resolved = JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":tasks";
+            } else {
+                resolved = JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":none";
             }
-            if (!includeWorks && includeTasks) {
-                return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":tasks";
-            }
-            return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":none";
+        } else {
+            String descriptor = "w=" + includeWorks + "|t=" + includeTasks + "|s=" + normalizedScope;
+            String digest = HarnessBlobKeys.sha256Hex(descriptor.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+            resolved = JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":scope:" + digest;
         }
-        String descriptor = "w=" + includeWorks + "|t=" + includeTasks + "|s=" + normalizedScope;
-        String digest = HarnessBlobKeys.sha256Hex(descriptor.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
-        return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":scope:" + digest;
+        return includeHistorical ? resolved + AUDIT_PIPELINE_SUFFIX : resolved;
     }
 
     static String deterministicFactId(String tenantId, String harnessId, String entityType, String entityId) {
-        String raw = tenantId + "|" + harnessId + "|" + entityType + "|" + entityId;
+        return deterministicFactId(tenantId, harnessId, entityType, entityId, false);
+    }
+
+    static String deterministicFactId(String tenantId, String harnessId, String entityType, String entityId,
+                                      boolean includeHistorical) {
+        String raw = tenantId + "|" + harnessId + "|" + (includeHistorical ? "audit|" : "")
+                + entityType + "|" + entityId;
         return "fact_distill_" + HarnessBlobKeys.sha256Hex(raw.getBytes(StandardCharsets.UTF_8)).substring(0, 24);
     }
 
@@ -510,6 +537,9 @@ public final class HarnessDistillationService {
         metadata.put("idempotencyKey", idemKey);
         metadata.put("pipelineName", pipelineName);
         metadata.put("watermarkSeq", Long.valueOf(watermarkSeq));
+        if (includeHistorical) {
+            metadata.put(ActiveKnowledgeContext.FACT_METADATA_AUDIT_MODE, Boolean.TRUE);
+        }
 
         return FactRecord.builder()
                 .factId(factId)

@@ -98,6 +98,50 @@ public class HarnessEventUpcasterGoldenHistoryTest {
     }
 
     @Test
+    public void legacyMultiEventSameEntityColdRebuildIncrementsEntityVersion() throws Exception {
+        Path storeDir = Files.createTempDirectory("ai4j-golden-multi-event-");
+        StringBuilder jsonl = new StringBuilder();
+        jsonl.append("{\"sequence\":1,\"type\":\"task.created\",\"entityId\":\"task-legacy-multi\",")
+                .append("\"actorId\":\"human:legacy\",\"recordedAtEpochMs\":1700000010000,")
+                .append("\"payload\":{\"taskId\":\"task-legacy-multi\",\"scopeKey\":\"legacy-scope\",")
+                .append("\"title\":\"Legacy multi-event\",\"status\":\"PLANNED\",\"version\":1}}\n");
+        jsonl.append("{\"sequence\":2,\"type\":\"task.status_updated\",\"entityId\":\"task-legacy-multi\",")
+                .append("\"actorId\":\"human:legacy\",\"recordedAtEpochMs\":1700000011000,")
+                .append("\"payload\":{\"status\":\"DONE\",\"version\":2}}\n");
+        Path eventsFile = storeDir.resolve("events.jsonl");
+        Files.write(eventsFile, jsonl.toString().getBytes(StandardCharsets.UTF_8));
+        String sourceSha = HarnessDigests.sha256Hex(Files.readAllBytes(eventsFile));
+        FileHarnessStore store = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(storeDir)
+                .harnessId("golden-multi-event")
+                .build());
+        try {
+            List<HarnessEventRecord> read = store.listEventsSince(0L, 100);
+            Assert.assertEquals(2, read.size());
+            for (HarnessEventRecord event : read) {
+                Assert.assertEquals(HarnessEventRecord.CURRENT_SCHEMA_VERSION, event.getSchemaVersion());
+                Assert.assertEquals("legacy events without entityVersion must stay unpinned",
+                        0L, event.getEntityVersion());
+            }
+            int rebuilt = store.rebuildEntitiesFromEvents();
+            Assert.assertTrue("cold rebuild must project the legacy entity", rebuilt >= 1);
+            CursorPage<HarnessEntityRecord> tasks = store.listEntitiesPage(
+                    HarnessEntityIndex.TYPE_TASK, null, null, 10);
+            Assert.assertEquals(1, tasks.size());
+            HarnessEntityRecord entity = tasks.getItems().get(0);
+            Assert.assertEquals("task-legacy-multi", entity.getEntityId());
+            Assert.assertEquals("two legacy events for one entity must project versions 1 then 2",
+                    2L, entity.getEntityVersion());
+            Assert.assertEquals("DONE", entity.getStatus());
+            Assert.assertEquals("Legacy multi-event", entity.decode(TaskRecord.class).getTitle());
+        } finally {
+            store.close();
+        }
+        Assert.assertEquals("physical legacy sample must stay untouched",
+                sourceSha, HarnessDigests.sha256Hex(Files.readAllBytes(eventsFile)));
+    }
+
+    @Test
     public void newWritesPersistCurrentSchemaVersionAndLegacyRowsUpcastOnRead() throws Exception {
         Path storeDir = Files.createTempDirectory("ai4j-event-version-file-");
         FileHarnessStore store = new FileHarnessStore(FileHarnessConfig.builder()

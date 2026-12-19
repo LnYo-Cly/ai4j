@@ -204,6 +204,190 @@ public class ActiveKnowledgeContextHygieneTest {
         }
     }
 
+    @Test
+    public void auditDistillationIsIsolatedFromActivePipelineAndActiveContext() throws Exception {
+        // --- Scenario 1: active default pipeline runs first, then an audit run ---
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:distill_audit_isolated_" + System.nanoTime()
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        try (JdbcHarnessStore store = JdbcHarnessStore.multiTenant(ds, "h-distill-audit")) {
+            JdbcHarnessWatermarkStore wmStore = new JdbcHarnessWatermarkStore(store);
+            HarnessCommandGateway gateway = newDistillationGateway(store);
+            HarnessDistillationService distiller = new HarnessDistillationService(store, wmStore);
+            final HarnessActor owner = HarnessActor.human("owner-audit");
+            final HarnessActor agent = HarnessActor.agent("worker-audit");
+
+            TenantContext.runWithTenant("tenant-audit", new Runnable() {
+                @Override
+                public void run() {
+                    ExecutionRecord execution = seedTerminalTaskWithSupersededDecision(
+                            gateway, owner, "task-audit-1", "scope-audit",
+                            "dec-audit-stale-1", "dec-audit-current-1");
+
+                    // 1. Active default pipeline writes the active fact and advances its watermark.
+                    DistillationResult active = distiller.distill();
+                    Assert.assertEquals(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION, active.getPipelineName());
+                    Assert.assertEquals(1, active.getCreatedFacts().size());
+                    String activeStatement = active.getCreatedFacts().get(0).getStatement();
+                    Assert.assertTrue("active statement keeps current decision: " + activeStatement,
+                            activeStatement.contains("dec-audit-current-1"));
+                    Assert.assertFalse("active statement drops superseded decision: " + activeStatement,
+                            activeStatement.contains("dec-audit-stale-1"));
+                    Assert.assertFalse("active statement drops old preference: " + activeStatement,
+                            activeStatement.contains("old-preference"));
+
+                    // 2. A later audit run (even with a distinct explicit pipeline) still distills the entity.
+                    DistillationResult audit = distiller.distill(DistillationOptions.builder()
+                            .pipelineName("pipeline-audit").includeHistorical(true).build());
+                    Assert.assertEquals(1, audit.getCreatedFacts().size());
+                    String auditStatement = audit.getCreatedFacts().get(0).getStatement();
+                    Assert.assertTrue("audit statement keeps superseded decision: " + auditStatement,
+                            auditStatement.contains("dec-audit-stale-1"));
+                    Assert.assertTrue(auditStatement.contains("old-preference"));
+                    Assert.assertNotEquals(active.getCreatedFacts().get(0).getFactId(),
+                            audit.getCreatedFacts().get(0).getFactId());
+
+                    // 3. The audit fact stays in the audit ledger but never enters active context.
+                    Assert.assertEquals(2, gateway.listFactsInScope("scope-audit").size());
+                    List<FactRecord> activeFacts =
+                            gateway.getProjectionEngine().listActiveFactsInScope("scope-audit");
+                    Assert.assertEquals(1, activeFacts.size());
+                    Assert.assertEquals(active.getCreatedFacts().get(0).getFactId(),
+                            activeFacts.get(0).getFactId());
+                    HarnessExecutionContext context = new HarnessExecutionContext(
+                            gateway, execution.getExecutionId(), execution.getTaskId(),
+                            execution.getSessionId(), "scope-audit", execution.getRunId(), agent, null);
+                    HarnessManagementToolExecutor tools = new HarnessManagementToolExecutor(context);
+                    String activeViewJson = invoke(tools, HarnessToolNames.CONTEXT_GET, "{}");
+                    Map<String, Object> activeView = HarnessJson.parseMap(activeViewJson);
+                    Assert.assertEquals(1, ((List<?>) activeView.get("facts")).size());
+                    Assert.assertFalse("active context view must not contain audit-only facts: " + activeViewJson,
+                            activeViewJson.contains("dec-audit-stale-1"));
+                    Assert.assertFalse(activeViewJson.contains("old-preference"));
+                    Map<String, Object> auditView = HarnessJson.parseMap(
+                            invoke(tools, HarnessToolNames.CONTEXT_GET, "{\"includeHistorical\":true}"));
+                    Assert.assertEquals(2, ((List<?>) auditView.get("facts")).size());
+
+                    // 4. Repeating the audit run is idempotent.
+                    DistillationResult auditRepeat = distiller.distill(DistillationOptions.builder()
+                            .pipelineName("pipeline-audit").includeHistorical(true).build());
+                    Assert.assertEquals(0, auditRepeat.getCreatedFacts().size());
+                    Assert.assertEquals(2, gateway.listFactsInScope("scope-audit").size());
+                }
+            });
+        }
+
+        // --- Scenario 2: audit default-pipeline run first, then the active default pipeline ---
+        JdbcDataSource ds2 = new JdbcDataSource();
+        ds2.setURL("jdbc:h2:mem:distill_audit_first_" + System.nanoTime()
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
+        ds2.setUser("sa");
+        ds2.setPassword("");
+        try (JdbcHarnessStore store = JdbcHarnessStore.multiTenant(ds2, "h-distill-audit-first")) {
+            final JdbcHarnessWatermarkStore wmStore = new JdbcHarnessWatermarkStore(store);
+            final HarnessCommandGateway gateway = newDistillationGateway(store);
+            final HarnessDistillationService distiller = new HarnessDistillationService(store, wmStore);
+            final HarnessActor owner = HarnessActor.human("owner-audit-first");
+            final HarnessActor agent = HarnessActor.agent("worker-audit-first");
+
+            TenantContext.runWithTenant("tenant-audit-first", new Runnable() {
+                @Override
+                public void run() {
+                    ExecutionRecord execution = seedTerminalTaskWithSupersededDecision(
+                            gateway, owner, "task-audit-first", "scope-audit-first",
+                            "dec-audit-first-stale", "dec-audit-first-current");
+
+                    // 1. Audit run with the default pipeline name must NOT advance the active watermark.
+                    DistillationResult auditFirst = distiller.distill(DistillationOptions.builder()
+                            .includeHistorical(true).build());
+                    Assert.assertNotEquals(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION,
+                            auditFirst.getPipelineName());
+                    Assert.assertEquals(1, auditFirst.getCreatedFacts().size());
+                    Assert.assertTrue(auditFirst.getCreatedFacts().get(0).getStatement().contains("old-preference"));
+                    Assert.assertNull("audit run must not advance the shared active watermark",
+                            wmStore.getWatermark(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION));
+                    Assert.assertEquals(1, gateway.listFactsInScope("scope-audit-first").size());
+                    Assert.assertTrue("audit-only fact must not enter the active fact set",
+                            gateway.getProjectionEngine().listActiveFactsInScope("scope-audit-first").isEmpty());
+
+                    // 2. The active default pipeline still distills the entity afterwards.
+                    DistillationResult active = distiller.distill();
+                    Assert.assertEquals(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION, active.getPipelineName());
+                    Assert.assertEquals(1, active.getCreatedFacts().size());
+                    String activeStatement = active.getCreatedFacts().get(0).getStatement();
+                    Assert.assertTrue("active statement keeps current decision: " + activeStatement,
+                            activeStatement.contains("dec-audit-first-current"));
+                    Assert.assertFalse("active statement drops superseded decision: " + activeStatement,
+                            activeStatement.contains("dec-audit-first-stale"));
+                    Assert.assertFalse(activeStatement.contains("old-preference"));
+                    Assert.assertNotNull(wmStore.getWatermark(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION));
+
+                    // 3. Active context exposes only the active fact; audit ledger keeps both.
+                    List<FactRecord> activeFacts =
+                            gateway.getProjectionEngine().listActiveFactsInScope("scope-audit-first");
+                    Assert.assertEquals(1, activeFacts.size());
+                    Assert.assertEquals(active.getCreatedFacts().get(0).getFactId(),
+                            activeFacts.get(0).getFactId());
+                    Assert.assertEquals(2, gateway.listFactsInScope("scope-audit-first").size());
+                    HarnessExecutionContext context = new HarnessExecutionContext(
+                            gateway, execution.getExecutionId(), execution.getTaskId(),
+                            execution.getSessionId(), "scope-audit-first", execution.getRunId(), agent, null);
+                    HarnessManagementToolExecutor tools = new HarnessManagementToolExecutor(context);
+                    String activeViewJson = invoke(tools, HarnessToolNames.CONTEXT_GET, "{}");
+                    Assert.assertFalse("active context view must not contain superseded preference: " + activeViewJson,
+                            activeViewJson.contains("old-preference"));
+                    Assert.assertTrue(activeViewJson.contains("dec-audit-first-current"));
+                }
+            });
+        }
+    }
+
+    private static HarnessCommandGateway newDistillationGateway(JdbcHarnessStore store) {
+        return new HarnessCommandGateway(store, new HarnessContract() {
+            @Override
+            public boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
+                return false;
+            }
+        }, HarnessActor.agent("test-agent"));
+    }
+
+    private static ExecutionRecord seedTerminalTaskWithSupersededDecision(HarnessCommandGateway gateway,
+                                                                         HarnessActor owner,
+                                                                         String taskId,
+                                                                         String scopeKey,
+                                                                         String staleDecisionId,
+                                                                         String currentDecisionId) {
+        gateway.createTask(HarnessTaskSpec.builder()
+                .taskId(taskId).scopeKey(scopeKey).title("Terminal task " + taskId).build(), owner);
+        DecisionRecord stale = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId(staleDecisionId).taskId(taskId).scopeKey(scopeKey)
+                .question("Old question").chosenOption("old-preference").build(), owner);
+        gateway.resolveDecision(stale.getDecisionId(), DecisionStatus.ACCEPTED, "old", owner);
+        markDecisionStatus(gateway, stale.getDecisionId(), DecisionStatus.SUPERSEDED);
+        DecisionRecord current = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId(currentDecisionId).taskId(taskId).scopeKey(scopeKey)
+                .question("Current question").chosenOption("new-preference").build(), owner);
+        gateway.resolveDecision(current.getDecisionId(), DecisionStatus.ACCEPTED, "new", owner);
+
+        ExecutionRecord exe = gateway.createExecution(HarnessExecutionSpec.builder()
+                .executionId("exe_" + taskId).taskId(taskId).scopeKey(scopeKey).build(), owner);
+        ExecutionRecord claimed = gateway.claimExecution(exe.getExecutionId(), "worker-1", 60_000L);
+        gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                .executionId(claimed.getExecutionId())
+                .leaseId(claimed.getLeaseId())
+                .fencingToken(claimed.getFencingToken())
+                .status(ExecutionStatus.SUCCEEDED).outputText("done").build());
+        SubmissionRecord sub = gateway.submitTask(taskId, exe.getExecutionId(),
+                HarnessSubmissionSpec.builder().completionClaim("done").build(),
+                HarnessActor.agent("worker-1"));
+        gateway.reviewSubmission(sub.getSubmissionId(), ReviewVerdict.APPROVED, "ok", "ok",
+                HarnessActor.human("reviewer-1"));
+        gateway.completeTask(taskId, sub.getSubmissionId(), owner);
+        return gateway.getExecution(exe.getExecutionId());
+    }
+
     private static void markDecisionStatus(final HarnessCommandGateway gateway,
                                            final String decisionId,
                                            final DecisionStatus status) {
