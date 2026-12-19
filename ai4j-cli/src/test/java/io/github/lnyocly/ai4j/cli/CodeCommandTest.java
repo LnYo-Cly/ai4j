@@ -1905,7 +1905,8 @@ public class CodeCommandTest {
 
         String output = out.toString(StandardCharsets.UTF_8.name());
         Assert.assertEquals(0, exitCode);
-        Assert.assertTrue(output.contains("Conversation interrupted by user."));
+        Assert.assertTrue("Missing interrupt notice in: " + output,
+                output.contains("Conversation interrupted by user."));
         Assert.assertFalse(output.contains("Slow hello done."));
     }
 
