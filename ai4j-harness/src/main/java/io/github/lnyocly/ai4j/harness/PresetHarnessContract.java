@@ -116,6 +116,26 @@ public final class PresetHarnessContract implements HarnessContract {
     }
 
     @Override
+    public boolean allowLegacyGateRunFallback() {
+        return base.allowLegacyGateRunFallback();
+    }
+
+    @Override
+    public boolean requireFullCoverage(TaskRecord task, SubmissionRecord submission) {
+        return resolve(task).requireFullCoverage(task, submission);
+    }
+
+    @Override
+    public Set<String> affectedModules(TaskRecord task, SubmissionRecord submission) {
+        return resolve(task).affectedModules(task, submission);
+    }
+
+    @Override
+    public Set<String> globalCoverageTriggers(TaskRecord task, SubmissionRecord submission) {
+        return resolve(task).globalCoverageTriggers(task, submission);
+    }
+
+    @Override
     public boolean requiresFalsifiableDecisions() {
         return base.requiresFalsifiableDecisions();
     }

@@ -70,6 +70,39 @@ public interface HarnessContract {
     }
 
     /**
+     * Explicit opt-in for legacy task/execution-level witness gate run fallback when no
+     * submissionId is bound. Disabled by default: stale green runs must not satisfy new
+     * submissions or migrated contracts.
+     */
+    default boolean allowLegacyGateRunFallback() {
+        return false;
+    }
+
+    /**
+     * When true, every required witness gate must declare {@link CoverageScope#FULL};
+     * {@code PARTIAL} runs are rejected even if they cover all affected modules.
+     */
+    default boolean requireFullCoverage(TaskRecord task, SubmissionRecord submission) {
+        return false;
+    }
+
+    /**
+     * Transparent module identifiers affected by the submission. Used only for
+     * {@code PARTIAL} coverage admission; the kernel does not interpret module names.
+     */
+    default Set<String> affectedModules(TaskRecord task, SubmissionRecord submission) {
+        return Collections.emptySet();
+    }
+
+    /**
+     * Transparent module identifiers that force {@link CoverageScope#FULL} coverage when
+     * any of them is affected by the submission.
+     */
+    default Set<String> globalCoverageTriggers(TaskRecord task, SubmissionRecord submission) {
+        return Collections.emptySet();
+    }
+
+    /**
      * When true, decisions must declare chosen, rejected alternatives, and falsifiable claims.
      */
     default boolean requiresFalsifiableDecisions() {
@@ -173,11 +206,15 @@ public interface HarnessContract {
         private final List<HarnessGate> completionGates = new ArrayList<HarnessGate>();
         private final Set<String> requiredAcceptanceChecks = new LinkedHashSet<String>();
         private final Set<String> requiredWitnessGates = new LinkedHashSet<String>();
+        private final Set<String> affectedModules = new LinkedHashSet<String>();
+        private final Set<String> globalCoverageTriggers = new LinkedHashSet<String>();
         private boolean approvedReviewRequired = true;
         private boolean independentReviewRequired = true;
         private boolean completionEvidenceRequired = true;
         private boolean contentPinnedConsentRequired = false;
         private boolean falsifiableDecisionsRequired = false;
+        private boolean allowLegacyGateRunFallback = false;
+        private boolean requireFullCoverage = false;
         private boolean allowSystemApproval = true;
         private boolean allowSystemCompletion = true;
         private boolean allowSystemReconciliation = true;
@@ -238,6 +275,30 @@ public interface HarnessContract {
             return this;
         }
 
+        public Builder affectedModule(String module) {
+            if (module != null && !module.trim().isEmpty()) {
+                affectedModules.add(module.trim());
+            }
+            return this;
+        }
+
+        public Builder globalCoverageTrigger(String module) {
+            if (module != null && !module.trim().isEmpty()) {
+                globalCoverageTriggers.add(module.trim());
+            }
+            return this;
+        }
+
+        public Builder allowLegacyGateRunFallback(boolean value) {
+            allowLegacyGateRunFallback = value;
+            return this;
+        }
+
+        public Builder requireFullCoverage(boolean value) {
+            requireFullCoverage = value;
+            return this;
+        }
+
         public Builder requiresFalsifiableDecisions(boolean value) {
             falsifiableDecisionsRequired = value;
             return this;
@@ -275,6 +336,10 @@ public interface HarnessContract {
             final List<HarnessGate> gates = new ArrayList<HarnessGate>(completionGates);
             final Set<String> requiredChecks = new LinkedHashSet<String>(requiredAcceptanceChecks);
             final Set<String> requiredWitnesses = new LinkedHashSet<String>(requiredWitnessGates);
+            final Set<String> affected = new LinkedHashSet<String>(affectedModules);
+            final Set<String> coverageTriggers = new LinkedHashSet<String>(globalCoverageTriggers);
+            final boolean legacyFallback = allowLegacyGateRunFallback;
+            final boolean fullCoverageRequired = requireFullCoverage;
             final boolean reviewRequired = approvedReviewRequired;
             final boolean independentRequired = independentReviewRequired;
             final boolean evidenceRequired = completionEvidenceRequired;
@@ -334,6 +399,26 @@ public interface HarnessContract {
                 public Set<String> requiredWitnessGates(TaskRecord task,
                                                         SubmissionRecord submission) {
                     return new LinkedHashSet<String>(requiredWitnesses);
+                }
+
+                @Override
+                public boolean allowLegacyGateRunFallback() {
+                    return legacyFallback;
+                }
+
+                @Override
+                public boolean requireFullCoverage(TaskRecord task, SubmissionRecord submission) {
+                    return fullCoverageRequired;
+                }
+
+                @Override
+                public Set<String> affectedModules(TaskRecord task, SubmissionRecord submission) {
+                    return new LinkedHashSet<String>(affected);
+                }
+
+                @Override
+                public Set<String> globalCoverageTriggers(TaskRecord task, SubmissionRecord submission) {
+                    return new LinkedHashSet<String>(coverageTriggers);
                 }
 
                 @Override
