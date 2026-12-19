@@ -1,6 +1,6 @@
 # Regression SSoT - ai4j-sdk
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-19
 > Control tower for fixed regression surfaces in the `ai4j-sdk` monorepo.
 
 ## Regression Layers
@@ -219,3 +219,13 @@ Studio first-launch coverage in `TuiBridgeModelMetaAndBreakdownTest` checks that
 - **Structured diagnostics**: `GateResult` exposes `violations: List<GateViolation>` plus read-only `unresolvedViolations()` / `collectUnresolvedViolations(...)`; `ArtifactContractGate` fills structured violations while preserving legacy `reason` text.
 - **Verification**: `mvn -o -pl ai4j-harness -DskipTests=false "-Dtest=WitnessGateBindingAndCoverageTest,HarnessGovernance2Test,ArtifactAndVersionedReviewTest,HarnessCoreInvariantsTest,HarnessAuditOfflineVerifierTest,PeerContinuationAndFrozenContractTest,RuntimeInstanceAndProjectionTest" test` PASS (9/9 witness binding tests); `mvn -o -pl ai4j-spring-boot-starter,ai4j-cli -am "-Dtest=HarnessArtifactReviewControllerMockMvcTest,TuiA2uiBridgeTest" "-Dsurefire.failIfNoSpecifiedTests=false" -DskipTests=false test` PASS (`HarnessArtifactReviewControllerMockMvcTest` 4/4, `TuiA2uiBridgeTest` 7/7, reactor `ai4j-harness` 34.754 s); `node scripts/check-code-health.mjs` PASS (0 violations). Changes to `WitnessGatePolicy`, `GovernanceReviewService`, `GateRunRecord`/`GateResult`/`GateViolation`, `ArtifactContractGate`, or `HarnessContract` witness/coverage hooks trigger `RG-045`.
 - **2026-12-20 review hardening**: Worker self-witness exclusion always resolves the submission's own `executionId` (owner/historical lease holder) and rejects a caller-supplied `executionId` that disagrees with the submission; `requireFullCoverage` or a `globalCoverageTriggers` hit rejects any non-`FULL` scope including `null`; `GateResult.getViolations()` is null-safe for legacy JSON. Verification: `mvn -o -pl ai4j-harness -DskipTests=false test` PASS (335 tests, 0 failures, 0 errors, 14 skipped; `WitnessGateBindingAndCoverageTest` 11/11); `mvn -o -pl ai4j-spring-boot-starter,ai4j-cli -am "-Dtest=HarnessArtifactReviewControllerMockMvcTest,TuiA2uiBridgeTest" "-Dsurefire.failIfNoSpecifiedTests=false" -DskipTests=false test` PASS (4/4 and 7/7); `node scripts/check-code-health.mjs` PASS (0 violations). Rebased onto `origin/main` `5c103f4d`.
+
+## Harness Execution Finalization & Post-Turn Auto-Compact Regression (2026-12-19)
+
+2026-12-19 fixed regression coverage in `ai4j-harness` (`AgentHarnessTest`) and `ai4j-coding` (`CodingSessionTest`), inside the default `RG-013` / `RG-003` module test surfaces:
+- Lease-valid outcome persistence failure no longer leaves a zombie `RUNNING` execution: `persistFailureDegradesLargeOutcomeAndStillCompletes` verifies the degraded retry succeeds with `SUCCEEDED` and a finished lease-released record, while `persistFailureFallsBackToMinimalFailedTerminalOutcome` verifies the minimal `FAILED` terminal fallback and returned error.
+- Fencing safety: `expiredLeasePersistFailureMarksExecutionUnknownWithoutFencingViolation` verifies that a genuinely expired lease still resolves to `UNKNOWN` without overwriting another worker's state.
+- Fatal `Error` finalization: `adapterErrorDuringRunRethrowsOriginalErrorAndFinalizesExecution` and `adapterErrorDuringSnapshotRethrowsOriginalErrorAndFinalizesExecution` verify the original `Error` is rethrown after a durable `FAILED` terminal record with released lease.
+- Heartbeat coverage: `heartbeatCoversSlowOutcomeFinalizationBeyondLeaseWindow` keeps renewing the lease through slow snapshot/serialization/persistence so finalization does not hit a false `EPOCH_FENCED`.
+- Post-turn auto-compaction guard: `shouldReturnTurnResultWhenAutoCompactTimesOut` verifies a blocked compaction no longer stalls the completed turn; the `CodingAgentResult` returns and the timeout is observable via `drainLastAutoCompactError()`.
+- Verification command: `mvn -pl ai4j-harness,ai4j-coding -am -Dtest=AgentHarnessTest,CodingSessionTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed `AgentHarnessTest` 33/0/0/0 and `CodingSessionTest` 20/0/0/0 (BUILD SUCCESS, exit 0); `node scripts/check-code-health.mjs` PASS (0 violations, exit 0). Any regression to these invariants triggers `AgentHarnessTest` / `CodingSessionTest`.

@@ -461,14 +461,34 @@ public final class AgentHarness implements AutoCloseable {
                                                       AgentRequest request,
                                                       HarnessRunBudget budget,
                                                       ScheduledFuture<?> heartbeat) {
+        try {
+            return executeAdaptedExecutionWithLiveHeartbeat(claimed, executionContext, request, budget);
+        } catch (Error fatal) {
+            HarnessOutcomePersistenceSupport.persistErrorTerminal(gateway, claimed,
+                    "execution failed before its outcome was persisted: "
+                            + HarnessOutcomePersistenceSupport.failureMessage(fatal));
+            throw fatal;
+        } finally {
+            // Renew the lease through snapshot, serialization and persistence.
+            if (heartbeat != null) {
+                heartbeat.cancel(false);
+            }
+        }
+    }
+
+    private HarnessRunResult executeAdaptedExecutionWithLiveHeartbeat(ExecutionRecord claimed,
+                                                                      HarnessExecutionContext executionContext,
+                                                                      AgentRequest request,
+                                                                      HarnessRunBudget budget) {
         HarnessAdapterExecution adapterExecution = null;
         HarnessExecutionAdapterSession adapterSession = null;
         HarnessAdapterState adapterState = null;
-        ExecutionStatus executionStatus;
+        ExecutionStatus executionStatus = null;
         String outputText = null;
         String errorText = null;
         String waitId = null;
         String operationId = null;
+        Error cleanupError = null;
         long sliceStartedAt = System.currentTimeMillis();
         try {
             HarnessAdapterState previousState = previousAdapterState(claimed);
@@ -517,24 +537,17 @@ public final class AgentHarness implements AutoCloseable {
             errorText = "execution adapter interrupted; side effects require reconciliation";
         } catch (Exception failure) {
             executionStatus = ExecutionStatus.FAILED;
-            errorText = failure.getMessage() == null ? failure.toString() : failure.getMessage();
+            errorText = HarnessOutcomePersistenceSupport.failureMessage(failure);
         } finally {
             if (adapterSession != null) {
-                try {
-                    adapterState = adapterSession.snapshot();
-                } catch (RuntimeException ignored) {
-                    // The execution result remains authoritative when an
-                    // adapter cannot export a late recovery snapshot.
-                }
-                try {
-                    adapterSession.close();
-                } catch (RuntimeException ignored) {
-                    // Resource cleanup must not hide the durable outcome.
-                }
+                HarnessOutcomePersistenceSupport.AdapterCleanup cleanup =
+                        HarnessOutcomePersistenceSupport.closeAdapterSession(adapterSession);
+                adapterState = cleanup.state;
+                cleanupError = cleanup.error;
             }
-            if (heartbeat != null) {
-                heartbeat.cancel(false);
-            }
+        }
+        if (cleanupError != null) {
+            throw cleanupError;
         }
         long sliceElapsedMs = Math.max(0L, System.currentTimeMillis() - sliceStartedAt);
         HarnessSliceUsage sliceUsage = buildSliceUsage(adapterExecution, executionStatus, errorText, sliceElapsedMs);
@@ -584,32 +597,18 @@ public final class AgentHarness implements AutoCloseable {
                 .sessionSnapshot(legacySessionSnapshot)
                 .sliceUsage(sliceUsage)
                 .build();
-        ExecutionRecord persisted;
-        try {
-            persisted = gateway.persistExecutionOutcome(outcome);
-        } catch (RuntimeException persistenceFailure) {
-            ExecutionRecord durable = null;
-            try {
-                durable = gateway.markExecutionUnknownIfLeaseLost(
-                        claimed.getExecutionId(), claimed.getLeaseId(), claimed.getFencingToken(),
-                        claimed.getWorkerId(), "execution outcome could not be persisted: "
-                                + persistenceFailure.getMessage());
-            } catch (RuntimeException ignored) {
-                // A newer worker may have reclaimed the execution, or the
-                // store may be temporarily unavailable. The durable state is
-                // authoritative; report its current view below.
-            }
-            if (durable == null) {
-                durable = gateway.getExecution(claimed.getExecutionId());
-            }
-            if (durable == null) {
-                return result(HarnessRunStatus.UNKNOWN, null, null, outputText,
-                        waitId, operationId, persistenceFailure.getMessage());
-            }
-            HarnessRunResult durableResult = resultForExecution(durable);
-            durableResult.setError(persistenceFailure.getMessage());
-            return durableResult;
+        HarnessOutcomePersistenceSupport.PersistResult persistedResult =
+                HarnessOutcomePersistenceSupport.persist(gateway, claimed, outcome);
+        if (persistedResult.recovery != null) {
+            HarnessOutcomePersistenceSupport.Recovery recovery = persistedResult.recovery;
+            HarnessRunResult recoveryResult = recovery.record == null
+                    ? result(HarnessRunStatus.UNKNOWN, null, null, outputText,
+                    waitId, operationId, recovery.errorMessage)
+                    : resultForExecution(recovery.record);
+            recoveryResult.setError(recovery.errorMessage);
+            return recoveryResult;
         }
+        ExecutionRecord persisted = persistedResult.persisted;
         activateAsyncCompletions(executionContext);
         String exposedOutput = persisted.getStatus() == ExecutionStatus.CANCELLED ? null : outputText;
         TaskRecord persistedTask = task(persisted);

@@ -451,16 +451,7 @@ public class CodingSession implements AutoCloseable {
                 resetAutoCompactFailureTracking();
                 return;
             }
-            lastAutoCompactResult = COMPACTOR.compact(
-                    sessionId,
-                    delegate == null ? null : delegate.getContext(),
-                    inMemoryMemory,
-                    options,
-                    null,
-                    exportProcessSnapshots(),
-                    checkpoint,
-                    false
-            );
+            lastAutoCompactResult = compactWithTimeout(inMemoryMemory, options.getAutoCompactTimeoutMs());
             checkpoint = lastAutoCompactResult == null ? checkpoint : lastAutoCompactResult.getCheckpoint();
             latestCompactResult = copyCompactResult(lastAutoCompactResult);
             if (lastAutoCompactResult != null) {
@@ -470,6 +461,19 @@ public class CodingSession implements AutoCloseable {
         } catch (Exception ex) {
             recordAutoCompactFailure(ex);
         }
+    }
+
+    private CodingSessionCompactResult compactWithTimeout(final InMemoryAgentMemory inMemoryMemory,
+                                                          final long timeoutMs) throws Exception {
+        return CodingSessionAutoCompactGuard.compact(
+                sessionId,
+                delegate == null ? null : delegate.getContext(),
+                inMemoryMemory,
+                options,
+                checkpoint,
+                exportProcessSnapshots(),
+                timeoutMs
+        );
     }
 
     private InMemoryAgentMemory requireInMemoryMemory() {
@@ -644,19 +648,7 @@ public class CodingSession implements AutoCloseable {
     }
 
     private CodingSessionCheckpoint copyCheckpoint(CodingSessionCheckpoint source) {
-        if (source == null) {
-            return null;
-        }
-        return source.toBuilder()
-                .constraints(source.getConstraints() == null ? new ArrayList<String>() : new ArrayList<String>(source.getConstraints()))
-                .doneItems(source.getDoneItems() == null ? new ArrayList<String>() : new ArrayList<String>(source.getDoneItems()))
-                .inProgressItems(source.getInProgressItems() == null ? new ArrayList<String>() : new ArrayList<String>(source.getInProgressItems()))
-                .blockedItems(source.getBlockedItems() == null ? new ArrayList<String>() : new ArrayList<String>(source.getBlockedItems()))
-                .keyDecisions(source.getKeyDecisions() == null ? new ArrayList<String>() : new ArrayList<String>(source.getKeyDecisions()))
-                .nextSteps(source.getNextSteps() == null ? new ArrayList<String>() : new ArrayList<String>(source.getNextSteps()))
-                .criticalContext(source.getCriticalContext() == null ? new ArrayList<String>() : new ArrayList<String>(source.getCriticalContext()))
-                .processSnapshots(copyProcesses(source.getProcessSnapshots()))
-                .build();
+        return CodingSessionAutoCompactGuard.copyCheckpoint(source);
     }
 
     public CodingAgentResult runSingleTurn(CodingAgentRequest request, String hiddenInstructions) throws Exception {
