@@ -115,11 +115,17 @@ final class ArchiveBundleCodec {
                     entities.add(entity);
                 } else if (TYPE_EVENT.equals(recordType)) {
                     HarnessEventRecord event = HarnessJson.convert(data, HarnessEventRecord.class);
-                    if (event == null || event.getEntityType() == null || event.getEntityId() == null) {
+                    if (event == null) {
                         throw new HarnessConflictException(HarnessColdArchiveService.ERROR_ARCHIVE_INTEGRITY_FAILED,
                                 "malformed EVENT record in archive JSONL at line " + lineNo);
                     }
-                    events.add(event);
+                    // Restore/read boundary upcasts in memory only; source archive bytes stay untouched.
+                    HarnessEventRecord upgraded = HarnessEventUpcasterChain.standard().upcast(event);
+                    if (upgraded.getEntityType() == null || upgraded.getEntityId() == null) {
+                        throw new HarnessConflictException(HarnessColdArchiveService.ERROR_ARCHIVE_INTEGRITY_FAILED,
+                                "malformed EVENT record in archive JSONL at line " + lineNo);
+                    }
+                    events.add(upgraded);
                 } else if (TYPE_RELATION.equals(recordType)) {
                     RelationRecord relation = HarnessJson.convert(data, RelationRecord.class);
                     if (relation == null || relation.getRelationId() == null) {

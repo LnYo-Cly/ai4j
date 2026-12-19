@@ -425,6 +425,29 @@ public class SqliteToPostgresMigratorTest {
                 Assert.assertFalse(pgGateway.eventsSince(0L, 100).isEmpty());
             });
 
+            // 4b. Event envelope schema_version must survive migration at rest
+            try (Connection conn = appPgDs.getConnection()) {
+                conn.setAutoCommit(false);
+                try {
+                    try (PreparedStatement ps = conn.prepareStatement("SELECT set_config('app.tenant_id', ?, true)")) {
+                        ps.setString(1, "tenant-alpha");
+                        ps.executeQuery();
+                    }
+                    try (Statement st = conn.createStatement();
+                         ResultSet rs = st.executeQuery(
+                                 "SELECT COUNT(*), MIN(schema_version), MAX(schema_version) FROM ai4j_harness_events")) {
+                        Assert.assertTrue(rs.next());
+                        Assert.assertTrue("migrated ledger must contain events", rs.getLong(1) > 0L);
+                        Assert.assertEquals("migrated events must persist schema_version=2 at rest",
+                                2, rs.getInt(2));
+                        Assert.assertEquals(2, rs.getInt(3));
+                    }
+                } finally {
+                    conn.rollback();
+                    conn.setAutoCommit(true);
+                }
+            }
+
             TenantContext.runWithTenant("tenant-beta", () -> {
                 List<TaskRecord> betaTasks = pgGateway.listTasks();
                 Assert.assertEquals(2, betaTasks.size());

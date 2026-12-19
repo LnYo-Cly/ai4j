@@ -443,7 +443,9 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
         int effectiveLimit = limit <= 0 ? 100 : limit;
         List<HarnessEventRecord> out = new ArrayList<HarnessEventRecord>();
         for (HarnessEventRecord e : loadSnapshot().getEvents()) {
-            if (e != null && e.getSeq() > afterSeq) out.add(e.copy());
+            if (e != null && e.getSeq() > afterSeq) {
+                out.add(HarnessEventUpcasterChain.standard().upcast(e));
+            }
         }
         Collections.sort(out, Comparator.comparingLong(HarnessEventRecord::getSeq));
         return out.size() > effectiveLimit ? new ArrayList<HarnessEventRecord>(out.subList(0, effectiveLimit)) : out;
@@ -457,7 +459,7 @@ final class StateBackedIncrementalStore implements HarnessIncrementalStore {
         int effectiveLimit = limit <= 0 ? 100 : limit;
         List<HarnessEventRecord> out = new ArrayList<HarnessEventRecord>();
         for (HarnessEventRecord e : loadSnapshot().getEvents()) {
-            if (e != null) out.add(e.copy());
+            if (e != null) out.add(HarnessEventUpcasterChain.standard().upcast(e));
         }
         Collections.sort(out, Comparator.comparingLong(HarnessEventRecord::getSeq));
         return out.size() > effectiveLimit

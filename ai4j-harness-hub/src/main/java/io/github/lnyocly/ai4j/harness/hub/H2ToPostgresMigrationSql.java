@@ -82,24 +82,24 @@ final class H2ToPostgresMigrationSql {
             "SELECT DISTINCT tenant_id FROM ai4j_harness_events ORDER BY tenant_id ASC",
             "SELECT tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json "
+                    + "timestamp_epoch_ms, payload_json, schema_version "
                     + "FROM ai4j_harness_events WHERE tenant_id = ? ORDER BY harness_id ASC, seq ASC",
             "SELECT COUNT(*) FROM ai4j_harness_events WHERE tenant_id = ?",
             "INSERT INTO ai4j_harness_events "
                     + "(tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb)) "
+                    + "timestamp_epoch_ms, payload_json, schema_version) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?) "
                     + "ON CONFLICT (tenant_id, harness_id, seq) DO UPDATE SET "
                     + "event_id = EXCLUDED.event_id, entity_type = EXCLUDED.entity_type, "
                     + "entity_id = EXCLUDED.entity_id, event_type = EXCLUDED.event_type, "
                     + "expected_version = EXCLUDED.expected_version, entity_version = EXCLUDED.entity_version, "
                     + "writer_epoch = EXCLUDED.writer_epoch, actor = EXCLUDED.actor, "
                     + "idempotency_key = EXCLUDED.idempotency_key, timestamp_epoch_ms = EXCLUDED.timestamp_epoch_ms, "
-                    + "payload_json = EXCLUDED.payload_json",
+                    + "payload_json = EXCLUDED.payload_json, schema_version = EXCLUDED.schema_version",
             ColumnType.STRING, ColumnType.STRING, ColumnType.LONG, ColumnType.STRING, ColumnType.STRING,
             ColumnType.STRING, ColumnType.STRING, ColumnType.LONG, ColumnType.LONG, ColumnType.LONG,
-            ColumnType.STRING, ColumnType.STRING, ColumnType.LONG, ColumnType.JSON
+            ColumnType.STRING, ColumnType.STRING, ColumnType.LONG, ColumnType.JSON, ColumnType.INT
     );
 
     private static final TableSpec SPEC_ENTITIES = new TableSpec(

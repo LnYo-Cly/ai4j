@@ -62,7 +62,9 @@ public final class HarnessToolRegistry implements AgentToolRegistry {
         tools.add(tool(HarnessToolNames.CONTEXT_GET,
                 "Read the durable Harness context for this execution: current task, runnable tasks, waits, facts, decisions and evidence.",
                 properties(
-                        property("taskId", "string", "Optional task to focus on.")
+                        property("taskId", "string", "Optional task to focus on."),
+                        property("includeHistorical", "boolean",
+                                "Optional; when true, include the full audit history of superseded, falsified, rejected, or invalidated records.")
                 ),
                 Collections.<String>emptyList()));
         tools.add(tool(HarnessToolNames.TASK_MANAGE,

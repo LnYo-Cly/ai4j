@@ -641,7 +641,7 @@ public final class FileHarnessStore implements HarnessEventStore {
                 if (record == null) {
                     throw new IllegalArgumentException("empty event line");
                 }
-                result.add(record);
+                result.add(HarnessEventUpcasterChain.standard().upcast(record));
             } catch (RuntimeException error) {
                 if (i == lastNonBlank) {
                     // Only the trailing line may be torn by an abrupt crash mid-append.
@@ -659,7 +659,7 @@ public final class FileHarnessStore implements HarnessEventStore {
 
     private String encodeEventLine(HarnessEventRecord event) {
         HarnessEventRecord toStore = HarnessEventRecord.builder()
-                .seq(event.getSeq()).eventId(event.getEventId()).harnessId(harnessId)
+                .seq(event.getSeq()).eventId(event.getEventId()).schemaVersion(event.getSchemaVersion()).harnessId(harnessId)
                 .entityType(event.getEntityType()).entityId(event.getEntityId()).eventType(event.getEventType())
                 .expectedVersion(event.getExpectedVersion()).entityVersion(event.getEntityVersion())
                 .writerEpoch(event.getWriterEpoch()).actor(event.getActor())

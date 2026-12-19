@@ -66,6 +66,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
@@ -233,6 +236,18 @@ public class DisasterRecoveryAndThreeStoriesTest {
             ArtifactStoreService.ArtifactContentResult restoredBlob = dstArtifacts.readArtifactContent("art-dr-01");
             Assert.assertArrayEquals(migrationSql, restoredBlob.getBytes());
             Assert.assertEquals(art.getSha256(), restoredBlob.getSha256());
+
+            // 5b. Event envelope schema_version survives the backup/restore round-trip at rest
+            try (Connection conn = dstDs.getConnection();
+                 Statement st = conn.createStatement();
+                 ResultSet rs = st.executeQuery(
+                         "SELECT COUNT(*), MIN(schema_version), MAX(schema_version) FROM ai4j_harness_events")) {
+                Assert.assertTrue(rs.next());
+                Assert.assertTrue("restored ledger must contain events", rs.getLong(1) > 0L);
+                Assert.assertEquals("restored events must persist schema_version=2 at rest",
+                        2, rs.getInt(2));
+                Assert.assertEquals(2, rs.getInt(3));
+            }
 
             // 6. Stale pre-restore epoch and node authority MUST be rejected with EPOCH_FENCED / STALE_AUTHORITY_AFTER_RESTORE
             try {

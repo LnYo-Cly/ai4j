@@ -4,6 +4,7 @@ import io.github.lnyocly.ai4j.harness.HarnessBlobKeys;
 import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
+import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
 import io.github.lnyocly.ai4j.harness.WriterEpochFence;
@@ -46,6 +47,7 @@ public final class HarnessDisasterRecoveryService {
     public static final String ERROR_BACKUP_CORRUPTED = "BACKUP_CORRUPTED";
 
     private static final String TABLE_HEADS = "ai4j_harness_heads";
+    private static final String TABLE_EVENTS = "ai4j_harness_events";
     private static final String TABLE_ENTITIES = "ai4j_harness_entities";
     private static final String TABLE_LEASES = "ai4j_harness_leases";
     private static final String TABLE_BLOBS = "ai4j_harness_blobs";
@@ -323,6 +325,12 @@ public final class HarnessDisasterRecoveryService {
             row.set(6, "restore-authority:" + backupId);
             row.set(7, Long.valueOf(restoreNow));
             row.set(9, Long.valueOf(restoreNow));
+        } else if (TABLE_EVENTS.equals(tableName)) {
+            // Backups exported before the event schema_version column existed carry 14
+            // columns; restore them as legacy v1 events instead of binding NULL.
+            if (row.size() < 15) {
+                row.add(Integer.valueOf(HarnessEventRecord.LEGACY_SCHEMA_VERSION));
+            }
         } else if (TABLE_LEASES.equals(tableName)) {
             String status = asString(row.get(8));
             if (!"RELEASED".equalsIgnoreCase(status) && !"EXPIRED".equalsIgnoreCase(status)) {
