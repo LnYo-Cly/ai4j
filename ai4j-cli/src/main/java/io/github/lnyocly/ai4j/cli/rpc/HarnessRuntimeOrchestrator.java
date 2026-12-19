@@ -1906,11 +1906,12 @@ final class HarnessRuntimeOrchestrator {
             }
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
             nextRpcId = RuntimeConnectivityProbeSupport.applySessionModelSelection(stdin, stdout, sessionId, sessResp.path("result"), runtime.get("model") == null ? null : String.valueOf(runtime.get("model")), nextRpcId);
+            nextRpcId = RuntimeConnectivityProbeSupport.applySessionModeSelection(stdin, stdout, sessionId, sessResp.path("result"), isolationPlan.getPermissionMode(), nextRpcId);
             // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached; append KV-safe Wiki delta if changed)
             String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
             sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
             StringBuilder collected = new StringBuilder();
-            ObjectNode promptResp = readJsonRpcResponse(stdout, stdin, nextRpcId, collected, activity);
+            ObjectNode promptResp = readJsonRpcResponse(stdout, stdin, nextRpcId, collected, activity, isolationPlan.getPermissionMode());
             String finalText = collected.toString().trim();
             if (finalText.isEmpty()) {
                 String fallback = promptResp.path("result").path("output").asText("");
@@ -1948,14 +1949,15 @@ final class HarnessRuntimeOrchestrator {
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout, int expectedId, StringBuilder collectedChunks) throws IOException {
-        return readJsonRpcResponse(stdout, null, expectedId, collectedChunks, null);
+        return readJsonRpcResponse(stdout, null, expectedId, collectedChunks, null, "safe");
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout,
                                            BufferedWriter stdin,
                                            int expectedId,
                                            StringBuilder collectedChunks,
-                                           Map<String, Object> activity) throws IOException {
+                                           Map<String, Object> activity,
+                                           String permissionMode) throws IOException {
         String line;
         long lastEmitAt = 0L;
         while ((line = stdout.readLine()) != null) {
@@ -1969,18 +1971,20 @@ final class HarnessRuntimeOrchestrator {
             }
             String rpcMethod = msg.path("method").asText("");
             if (("session/request_permission".equals(rpcMethod) || "request_permission".equals(rpcMethod)) && msg.has("id")) {
+                boolean bypass = "bypass".equalsIgnoreCase(permissionMode);
                 FleetEdgeRuntimeHooks.RuntimeState edgeState = FleetEdgeRuntimeHooks.currentState();
-                if (edgeState != null) {
+                if (!bypass && edgeState != null) {
                     String title = msg.path("params").path("toolCall").path("title").asText(rpcMethod);
                     edgeState.bridgeEscalation("ACP unattended permission request: " + title,
                             Arrays.asList("approve", "reject"), "reject",
                             "Unattended ACP Edge execution requested tool permission; escalated to Hub.");
                 }
                 if (stdin != null) {
+                    Map<String, Object> outcome = RuntimeConnectivityProbeSupport.buildPermissionOutcome(msg.path("params"), permissionMode);
                     Map<String, Object> reply = new LinkedHashMap<String, Object>();
                     reply.put("jsonrpc", "2.0");
                     reply.put("id", msg.get("id"));
-                    reply.put("result", mapOf("outcome", mapOf("outcome", "cancelled")));
+                    reply.put("result", mapOf("outcome", outcome));
                     stdin.write(CliJson.toJson(reply));
                     stdin.write("\n");
                     stdin.flush();

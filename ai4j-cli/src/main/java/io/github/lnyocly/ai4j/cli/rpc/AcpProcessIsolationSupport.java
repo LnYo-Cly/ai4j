@@ -335,10 +335,13 @@ public final class AcpProcessIsolationSupport {
     }
 
     private static String normalizePermissionMode(String raw) {
+        if ("bypass".equalsIgnoreCase(raw) || "bypasspermissions".equalsIgnoreCase(raw)) {
+            return "bypass";
+        }
         if ("auto".equalsIgnoreCase(raw)) {
             return "auto";
         }
-        if ("read-only".equalsIgnoreCase(raw) || "readonly".equalsIgnoreCase(raw)) {
+        if ("read-only".equalsIgnoreCase(raw) || "readonly".equalsIgnoreCase(raw) || "read_only".equalsIgnoreCase(raw)) {
             return "read-only";
         }
         return "safe";

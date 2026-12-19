@@ -119,6 +119,98 @@ final class RuntimeConnectivityProbeSupport {
         return nextRpcId;
     }
 
+    static int applySessionModeSelection(java.io.BufferedWriter stdin,
+                                         java.io.BufferedReader stdout,
+                                         String sessionId,
+                                         JsonNode sessResult,
+                                         String permissionMode,
+                                         int nextRpcId) {
+        if (sessionId == null || stdin == null || stdout == null || sessResult == null || !sessResult.isObject()) {
+            return nextRpcId;
+        }
+        String target = resolveAdvertisedModeId(sessResult.path("modes"), permissionMode);
+        String current = trimToNull(sessResult.path("modes").path("currentModeId").asText(null));
+        if (target == null || target.equals(current)) {
+            return nextRpcId;
+        }
+        Map<String, Object> params = new LinkedHashMap<String, Object>();
+        params.put("sessionId", sessionId);
+        params.put("modeId", target);
+        trySingleRpc(stdin, stdout, nextRpcId++, "session/set_mode", params);
+        return nextRpcId;
+    }
+
+    static String resolveAdvertisedModeId(JsonNode modesNode, String permissionMode) {
+        if (modesNode == null || !modesNode.isObject()) {
+            return null;
+        }
+        String[] candidates = modeCandidatesForPermission(permissionMode);
+        if (candidates.length == 0) {
+            return null;
+        }
+        JsonNode available = modesNode.path("availableModes");
+        if (!available.isArray() || available.size() == 0) {
+            return null;
+        }
+        for (String candidate : candidates) {
+            for (JsonNode item : available) {
+                String id = trimToNull(item.isTextual() ? item.asText(null) : item.path("id").asText(null));
+                if (id != null && id.equalsIgnoreCase(candidate)) {
+                    return id;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String[] modeCandidatesForPermission(String permissionMode) {
+        if ("bypass".equalsIgnoreCase(permissionMode)) {
+            return new String[]{"bypassPermissions", "bypass"};
+        }
+        if ("auto".equalsIgnoreCase(permissionMode)) {
+            return new String[]{"auto", "acceptEdits"};
+        }
+        if ("read-only".equalsIgnoreCase(permissionMode)) {
+            return new String[]{"plan", "read-only", "readonly"};
+        }
+        return new String[0];
+    }
+
+    static Map<String, Object> buildPermissionOutcome(JsonNode reqParams, String permissionMode) {
+        Map<String, Object> outcome = new LinkedHashMap<String, Object>();
+        if ("bypass".equalsIgnoreCase(permissionMode) && reqParams != null) {
+            JsonNode options = reqParams.path("options");
+            String chosen = pickAllowOptionId(options, "allow_once");
+            if (chosen == null) {
+                chosen = pickAllowOptionId(options, "allow_always");
+            }
+            if (chosen == null) {
+                chosen = pickAllowOptionId(options, "allow");
+            }
+            if (chosen != null) {
+                outcome.put("outcome", "selected");
+                outcome.put("optionId", chosen);
+                return outcome;
+            }
+        }
+        outcome.put("outcome", "cancelled");
+        return outcome;
+    }
+
+    private static String pickAllowOptionId(JsonNode options, String kindNeedle) {
+        if (options == null || !options.isArray()) {
+            return null;
+        }
+        for (JsonNode opt : options) {
+            String optId = trimToNull(opt.path("optionId").asText(null));
+            String kind = opt.path("kind").asText("").toLowerCase(Locale.ROOT);
+            if (optId != null && kind.contains(kindNeedle)) {
+                return optId;
+            }
+        }
+        return null;
+    }
+
     private static boolean trySingleRpc(java.io.BufferedWriter stdin,
                                         java.io.BufferedReader stdout,
                                         int reqId,
