@@ -349,3 +349,9 @@ When changing the desktop startup snapshot or active model metadata, run `mvn -p
 
 - `node --test scripts/code-health/checkCodeHealth.test.mjs` covers temp-fixture positive/negative cases for TS/Java module boundaries, layer rules, file-size ratchet refusal, `--json` determinism/parseability, config-driven hygiene rules, and repository-root config auto-detection.
 - `node scripts/check-code-health.mjs` and `cd ai4j-desktop && npm run guard` remain required for `scripts/**`, `code-health.config.json`, `scripts/code-health-baseline.json`, and any source change governed by configured rules.
+
+## Harness Execution Finalization & Post-Turn Auto-Compact Guard verification (2026-12-19)
+
+- Hardened `AgentHarness` outcome finalization: heartbeat cancellation now happens only after persistence/fallback completes; `HarnessOutcomePersistenceSupport` retries with a degraded checkpoint, falls back to a minimal `FAILED` terminal record or lease-loss `UNKNOWN` recovery with fencing preserved, and finalizes `FAILED` before rethrowing fatal `Error`; `CodingSession` post-turn auto-compaction runs under `CodingSessionAutoCompactGuard` with a bounded timeout and observable error so an already-produced `CodingAgentResult` returns.
+- Added deterministic regression coverage in `AgentHarnessTest` (large-outcome degraded retry, minimal `FAILED` fallback, expired-lease fencing `UNKNOWN`, `Error` during run and snapshot rethrow, slow finalization heartbeat coverage) and `CodingSessionTest` (`shouldReturnTurnResultWhenAutoCompactTimesOut`).
+- Verification: `mvn -pl ai4j-harness,ai4j-coding -am -Dtest=AgentHarnessTest,CodingSessionTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed `AgentHarnessTest` 33/0/0/0 and `CodingSessionTest` 20/0/0/0 (BUILD SUCCESS, exit 0); `node scripts/check-code-health.mjs` PASS (0 violations, exit 0). Affected fixed gate surfaces: `RG-013` (`AgentHarnessTest`) and `RG-003` (`CodingSessionTest`).

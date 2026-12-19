@@ -344,6 +344,97 @@ public class CodingSessionTest {
     }
 
     @Test
+    public void shouldReturnTurnResultWhenAutoCompactTimesOut() throws Exception {
+        Path workspaceRoot = temporaryFolder.newFolder("workspace-session-timeout").toPath();
+        WorkspaceContext workspaceContext = WorkspaceContext.builder()
+                .rootPath(workspaceRoot.toString())
+                .description("JUnit coding session auto compact timeout workspace")
+                .build();
+
+        BlockingCompactionModelClient modelClient = new BlockingCompactionModelClient(5_000L);
+        CodingAgent agent = CodingAgents.builder()
+                .modelClient(modelClient)
+                .model("glm-4.5-flash")
+                .workspaceContext(workspaceContext)
+                .codingOptions(CodingAgentOptions.builder()
+                        .autoCompactEnabled(true)
+                        .compactContextWindowTokens(160)
+                        .compactReserveTokens(40)
+                        .compactKeepRecentTokens(40)
+                        .compactSummaryMaxOutputTokens(80)
+                        .autoCompactTimeoutMs(200L)
+                        .build())
+                .build();
+
+        try (CodingSession session = agent.newSession()) {
+            long startedAt = System.currentTimeMillis();
+            CodingAgentResult result = session.runSingleTurn(
+                    CodingAgentRequest.builder()
+                            .input("Please write a very long analysis about the workspace state and repeat details many times.")
+                            .build(),
+                    null);
+            long elapsedMs = System.currentTimeMillis() - startedAt;
+
+            assertNotNull(result);
+            assertNotNull(result.getOutputText());
+            assertTrue(result.getOutputText().contains("long-output-"));
+            assertTrue("expected bounded turn completion, elapsed=" + elapsedMs, elapsedMs < 3_000L);
+            Exception error = session.drainLastAutoCompactError();
+            assertNotNull(error);
+            assertTrue(String.valueOf(error.getMessage()).contains("timed out"));
+            assertTrue(modelClient.getSummaryPromptCount() > 0);
+        }
+    }
+
+    private final class BlockingCompactionModelClient implements AgentModelClient {
+
+        private final long blockMillis;
+        private int summaryPromptCount;
+
+        private BlockingCompactionModelClient(long blockMillis) {
+            this.blockMillis = blockMillis;
+        }
+
+        @Override
+        public AgentModelResult create(AgentPrompt prompt) {
+            if (isCompactionPrompt(prompt)) {
+                summaryPromptCount += 1;
+                long deadline = System.currentTimeMillis() + blockMillis;
+                while (System.currentTimeMillis() < deadline) {
+                    try {
+                        Thread.sleep(50L);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                return AgentModelResult.builder()
+                        .outputText("## Goal\nTimed out summary.\n")
+                        .build();
+            }
+            String output = repeat("long-output-", 40);
+            return AgentModelResult.builder()
+                    .outputText(output)
+                    .memoryItems(Collections.<Object>singletonList(AgentInputItem.message("assistant", output)))
+                    .build();
+        }
+
+        @Override
+        public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+            AgentModelResult result = create(prompt);
+            if (listener != null && result != null && result.getOutputText() != null) {
+                listener.onDeltaText(result.getOutputText());
+                listener.onComplete(result);
+            }
+            return result;
+        }
+
+        private int getSummaryPromptCount() {
+            return summaryPromptCount;
+        }
+    }
+
+    @Test
     public void shouldRetryCompactSummaryAfterPromptTooLong() throws Exception {
         Path workspaceRoot = temporaryFolder.newFolder("workspace-session-ptl-retry").toPath();
         WorkspaceContext workspaceContext = WorkspaceContext.builder()
