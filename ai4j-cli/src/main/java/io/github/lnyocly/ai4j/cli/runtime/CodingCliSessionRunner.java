@@ -931,7 +931,11 @@ public class CodingCliSessionRunner {
             }
             return;
         }
-        beginTuiTurn(input);
+        if (activeTurn == null) {
+            // Async TUI turns initialize their live state before the worker starts so an
+            // immediate ESC interrupt cannot be overwritten by beginTurn on the worker.
+            beginTuiTurn(input);
+        }
         if (useMainBufferInteractiveShell()) {
             mainBufferTurnPrinter.beginTurn(input);
         } else {
@@ -4668,6 +4672,7 @@ public class CodingCliSessionRunner {
             return;
         }
         ActiveTuiTurn turn = new ActiveTuiTurn(session, input);
+        beginTuiTurn(input);
         activeTuiTurn = turn;
         turn.start();
     }

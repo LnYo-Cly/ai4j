@@ -64,6 +64,10 @@ public class CodingAgentOptions {
     private int autoCompactMaxConsecutiveFailures = 3;
 
     @Builder.Default
+    /** Zero or negative waits for automatic compaction inline without a timeout guard. */
+    private long autoCompactTimeoutMs = 60000L;
+
+    @Builder.Default
     private boolean autoContinueEnabled = true;
 
     @Builder.Default
