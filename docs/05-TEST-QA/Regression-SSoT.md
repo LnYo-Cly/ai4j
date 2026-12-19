@@ -212,3 +212,8 @@ Studio first-launch coverage in `TuiBridgeModelMetaAndBreakdownTest` checks that
 - Heartbeat coverage: `heartbeatCoversSlowOutcomeFinalizationBeyondLeaseWindow` keeps renewing the lease through slow snapshot/serialization/persistence so finalization does not hit a false `EPOCH_FENCED`.
 - Post-turn auto-compaction guard: `shouldReturnTurnResultWhenAutoCompactTimesOut` verifies a blocked compaction no longer stalls the completed turn; the `CodingAgentResult` returns and the timeout is observable via `drainLastAutoCompactError()`.
 - Verification command: `mvn -pl ai4j-harness,ai4j-coding -am -Dtest=AgentHarnessTest,CodingSessionTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed `AgentHarnessTest` 33/0/0/0 and `CodingSessionTest` 20/0/0/0 (BUILD SUCCESS, exit 0); `node scripts/check-code-health.mjs` PASS (0 violations, exit 0). Any regression to these invariants triggers `AgentHarnessTest` / `CodingSessionTest`.
+
+## PR #589 Async Raw-TUI Interrupt Race Fix (2026-12-19)
+
+- `RG-004` (`CodeCommandTest` inside `mvn -pl ai4j-cli -am -DskipTests=false test`) covers the async raw-TUI ESC interrupt path: live turn state is initialized before the worker starts so an immediate interrupt notice cannot be overwritten by the worker's turn-start reset.
+- Verification: `mvn -pl ai4j-cli -am -Dtest=CodeCommandTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed `CodeCommandTest` 54/0/0/0; `mvn -pl ai4j-cli -am -Dtest=TuiA2uiBridgeTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed 7/0/0/0; `node scripts/check-code-health.mjs` PASS (0 violations, exit 0).
