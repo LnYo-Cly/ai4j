@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "root": ".",
+  "baselinePath": "code-health-baseline.json",
+  "limits": {
+    "ts": 600,
+    "tsx": 600,
+    "java": 800
+  },
+  "scanTargets": [
+    {
+      "id": "web-ts",
+      "extensions": [".ts", ".tsx"],
+      "includePrefixes": ["packages/web/src/", "packages/shared/src/"],
+      "excludeSuffixes": [".d.ts"]
+    },
+    {
+      "id": "java-main",
+      "extensions": [".java"],
+      "includePathSegments": ["/src/main/java/"]
+    }
+  ],
+  "skipDirs": {
+    "root": [".git", "dist", ".worktrees"],
+    "anyDepth": [".git", "node_modules", "target", "dist", "build"]
+  },
+  "filenameHygieneTargets": ["packages/*/src/", "scripts/"],
+  "layerRules": [
+    {
+      "id": "web-layering",
+      "description": "Pure lib modules must not import UI components or App.",
+      "from": ["packages/web/src/lib/"],
+      "forbidImports": ["@/components/", "@/App"],
+      "message": "Layering violation: pure lib module must not import UI components ({target}).",
+      "hint": "Move shared logic into lib or invert the dependency via props/callbacks."
+    }
+  ],
+  "moduleBoundaries": [
+    {
+      "id": "billing",
+      "description": "Billing exposes only its public contract; internal implementation paths are protected.",
+      "roots": ["packages/web/src/modules/billing/"],
+      "extensions": [".ts", ".tsx", ".js"],
+      "publicPaths": ["packages/web/src/modules/billing/public/"],
+      "internalPaths": ["packages/web/src/modules/billing/internal/"],
+      "forbidImports": ["packages/web/src/legacy/"],
+      "hint": "Import billing contracts from packages/web/src/modules/billing/public only."
+    },
+    {
+      "id": "orders",
+      "roots": ["packages/web/src/modules/orders/"],
+      "extensions": [".ts", ".tsx", ".js"]
+    },
+    {
+      "id": "java-kernel",
+      "description": "Domain-neutral kernel must not import CLI or da domain packages.",
+      "roots": ["kernel/src/main/java/"],
+      "extensions": [".java"],
+      "publicPaths": ["kernel/src/main/java/com/example/kernel/api/"],
+      "internalPaths": ["kernel/src/main/java/com/example/kernel/internal/"],
+      "forbidImports": ["com.example.cli.", "io.github.lnyocly.doanything.", "/doanything/i"],
+      "hint": "Keep the kernel domain-neutral; move CLI/da integration to adapter modules."
+    },
+    {
+      "id": "java-app",
+      "roots": ["app/src/main/java/"],
+      "extensions": [".java"]
+    }
+  ],
+  "ratchets": [],
+  "contentRules": [],
+  "importAliases": [{ "prefix": "@/", "target": "packages/web/src/" }],
+  "javaSourceRoots": []
+}

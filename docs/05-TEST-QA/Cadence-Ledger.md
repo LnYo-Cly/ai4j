@@ -344,3 +344,8 @@ When changing the desktop startup snapshot or active model metadata, run `mvn -p
   6. High-confidence surface overlap blocking blind CEO auto-dispatch (`409 SURFACE_OVERLAP_BLOCKED`) + member revocation kill-switch halting Edge B & Teammate B Resident CEO (`403 MEMBER_REVOKED`, `edge-b:REVOKED:STOPPED`) and wiping Edge B's local cache directory (`cacheCleared: true` persisted to SQLite).
   7. Real `>2000`-line file diff returning `truncated: true` + `previewLines: 200` without freezing browser + post-completion GC removing clean worktree while preserving dirty uncommitted worktree untouched.
 - **Verification**: `node scripts/check-code-health.mjs` PASS (0 violations); `da lint e2e/da/cases/07-hub-multi-edge-collab-e2e.yaml` PASS (1 file / 0 errors); `node scripts/run-da-e2e.mjs --mode hub-collab --skip-build` PASS (1/1 case, 70/70 steps, exit 0, Chromium `/collab-e2e-status` + compiled `ai4j-desktop/dist` `web-hosted-hub-shell`/`center-auth-shell` + SQLite `db.query` assertions); `--mode sqlite --skip-build` isolated & green with zero `.da/` or evidence residue. Changes to `e2e/da/**`, `scripts/run-da-e2e.mjs`, or cross-edge collaboration protocols trigger `RG-044`.
+
+## Configurable Code-Health Guard verification (2026-12-19)
+
+- `node --test scripts/code-health/checkCodeHealth.test.mjs` covers temp-fixture positive/negative cases for TS/Java module boundaries, layer rules, file-size ratchet refusal, `--json` determinism/parseability, config-driven hygiene rules, and repository-root config auto-detection.
+- `node scripts/check-code-health.mjs` and `cd ai4j-desktop && npm run guard` remain required for `scripts/**`, `code-health.config.json`, `scripts/code-health-baseline.json`, and any source change governed by configured rules.
