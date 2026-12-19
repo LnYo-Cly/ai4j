@@ -213,10 +213,13 @@ public final class GovernanceReviewService {
             throw new HarnessValidationException(
                     "an Agent or unknown actor cannot execute an independent Witness gate run; host/system/human witness principal required");
         }
+        final WitnessGatePolicy.WitnessBinding precheckBinding = WitnessGatePolicy.resolveWitnessPrecheckBinding(
+                HarnessIncrementalAccess.of(store), spec.getTaskId(), spec.getExecutionId(),
+                spec.getSubmissionId(), spec.getSubmissionDigest(), spec.getContractDigest());
         WitnessGatePolicy.assertIndependentWitnessPrecheck(HarnessIncrementalAccess.of(store),
-                spec.getSubmissionId(), spec.getExecutionId(), effectiveActor);
+                precheckBinding.getSubmissionId(), spec.getExecutionId(), effectiveActor);
 
-        WitnessRequest request = WitnessGatePolicy.buildWitnessRequest(gateName, spec);
+        WitnessRequest request = WitnessGatePolicy.buildWitnessRequest(gateName, spec, precheckBinding);
 
         long startedAt = System.currentTimeMillis();
         WitnessResult rawResult;
@@ -247,15 +250,32 @@ public final class GovernanceReviewService {
             public GateRunRecord apply(HarnessState state) {
                 String taskId = HarnessSupport.trimToNull(spec.getTaskId());
                 String executionId = HarnessSupport.trimToNull(spec.getExecutionId());
-                String submissionId = HarnessSupport.trimToNull(spec.getSubmissionId());
+                String explicitSubmissionId = HarnessSupport.trimToNull(spec.getSubmissionId());
+                String submissionId = explicitSubmissionId;
                 SubmissionRecord submission = null;
                 ExecutionRecord execution = null;
                 TaskRecord task = null;
                 String scopeKey = null;
+                if (submissionId == null) {
+                    submission = WitnessGatePolicy.resolveCurrentSubmission(state, taskId, executionId);
+                    if (submission != null) {
+                        submissionId = submission.getSubmissionId();
+                    }
+                }
                 if (submissionId != null) {
-                    submission = state.getSubmissions().get(submissionId);
+                    if (submission == null) {
+                        submission = state.getSubmissions().get(submissionId);
+                    }
                     if (submission == null) {
                         throw new HarnessValidationException("submission not found: " + submissionId);
+                    }
+                    if (explicitSubmissionId != null) {
+                        TaskRecord submissionTask = state.getTasks().get(submission.getTaskId());
+                        SubmissionRecord currentSub = submissionTask == null
+                                || submissionTask.getSubmissionId() == null ? null
+                                : state.getSubmissions().get(submissionTask.getSubmissionId());
+                        VersionedGovernanceSupport.assertCurrentSubmission(
+                                submissionTask, submission, currentSub, null, spec.getSubmissionDigest());
                     }
                     if (taskId == null) taskId = submission.getTaskId();
                     if (executionId == null) executionId = submission.getExecutionId();

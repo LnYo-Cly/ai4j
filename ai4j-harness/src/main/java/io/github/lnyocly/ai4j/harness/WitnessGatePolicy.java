@@ -19,13 +19,25 @@ public final class WitnessGatePolicy {
     }
 
     public static WitnessRequest buildWitnessRequest(String gateName, WitnessRunSpec spec) {
+        return buildWitnessRequest(gateName, spec, null);
+    }
+
+    public static WitnessRequest buildWitnessRequest(String gateName,
+                                                     WitnessRunSpec spec,
+                                                     WitnessBinding binding) {
+        String submissionId = binding != null && binding.getSubmissionId() != null
+                ? binding.getSubmissionId() : HarnessSupport.trimToNull(spec.getSubmissionId());
+        String submissionDigest = binding != null && binding.getSubmissionDigest() != null
+                ? binding.getSubmissionDigest() : HarnessSupport.trimToNull(spec.getSubmissionDigest());
+        String contractDigest = binding != null && binding.getContractDigest() != null
+                ? binding.getContractDigest() : HarnessSupport.trimToNull(spec.getContractDigest());
         return WitnessRequest.builder()
                 .gateName(gateName)
                 .taskId(HarnessSupport.trimToNull(spec.getTaskId()))
                 .executionId(HarnessSupport.trimToNull(spec.getExecutionId()))
-                .submissionId(HarnessSupport.trimToNull(spec.getSubmissionId()))
-                .submissionDigest(HarnessSupport.trimToNull(spec.getSubmissionDigest()))
-                .contractDigest(HarnessSupport.trimToNull(spec.getContractDigest()))
+                .submissionId(submissionId)
+                .submissionDigest(submissionDigest)
+                .contractDigest(contractDigest)
                 .specDigest(HarnessSupport.trimToNull(spec.getSpecDigest()))
                 .coverageScope(spec.getCoverageScope())
                 .coveredModules(normalizeModules(spec.getCoveredModules()))
@@ -120,6 +132,225 @@ public final class WitnessGatePolicy {
             }
         }
         return normalized;
+    }
+
+    /**
+     * Resolved submission/contract binding used to build the witness request before the
+     * runner executes. The write transaction still re-resolves authoritative state.
+     */
+    public static final class WitnessBinding {
+        private final String submissionId;
+        private final String submissionDigest;
+        private final String contractDigest;
+
+        WitnessBinding(String submissionId, String submissionDigest, String contractDigest) {
+            this.submissionId = submissionId;
+            this.submissionDigest = submissionDigest;
+            this.contractDigest = contractDigest;
+        }
+
+        public String getSubmissionId() {
+            return submissionId;
+        }
+
+        public String getSubmissionDigest() {
+            return submissionDigest;
+        }
+
+        public String getContractDigest() {
+            return contractDigest;
+        }
+    }
+
+    /**
+     * Validates an explicit witness submission binding or resolves the current
+     * non-superseded submission for a legacy caller that omitted {@code submissionId}.
+     * Explicit stale submission ids are rejected before any witness command runs.
+     */
+    public static WitnessBinding resolveWitnessPrecheckBinding(HarnessIncrementalStore store,
+                                                               final String taskId,
+                                                               final String executionId,
+                                                               final String explicitSubmissionId,
+                                                               final String requestedSubmissionDigest,
+                                                               final String requestedContractDigest) {
+        final String explicit = HarnessSupport.trimToNull(explicitSubmissionId);
+        if (store == null) {
+            return new WitnessBinding(explicit, HarnessSupport.trimToNull(requestedSubmissionDigest),
+                    HarnessSupport.trimToNull(requestedContractDigest));
+        }
+        return store.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<WitnessBinding>() {
+            @Override
+            public WitnessBinding execute(HarnessIncrementalStore.ReadContext ctx) {
+                String taskKey = HarnessSupport.trimToNull(taskId);
+                String execKey = HarnessSupport.trimToNull(executionId);
+                SubmissionRecord submission;
+                TaskRecord task = null;
+                if (explicit != null) {
+                    submission = ctx.getEntityAs(
+                            HarnessEntityIndex.TYPE_SUBMISSION, explicit, SubmissionRecord.class);
+                    if (submission == null) {
+                        throw new HarnessValidationException("submission not found: " + explicit);
+                    }
+                    String submissionTaskId = HarnessSupport.trimToNull(submission.getTaskId());
+                    task = submissionTaskId == null ? null
+                            : ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, submissionTaskId, TaskRecord.class);
+                    String currentId = task == null ? null : HarnessSupport.trimToNull(task.getSubmissionId());
+                    SubmissionRecord current = currentId == null ? null
+                            : ctx.getEntityAs(HarnessEntityIndex.TYPE_SUBMISSION, currentId, SubmissionRecord.class);
+                    VersionedGovernanceSupport.assertCurrentSubmission(
+                            task, submission, current, null, requestedSubmissionDigest);
+                } else {
+                    submission = resolveCurrentSubmission(ctx, taskKey, execKey);
+                }
+                if (task == null) {
+                    String lookupTask = submission != null ? HarnessSupport.trimToNull(submission.getTaskId()) : taskKey;
+                    if (lookupTask == null && execKey != null) {
+                        ExecutionRecord execution = ctx.getEntityAs(
+                                HarnessEntityIndex.TYPE_EXECUTION, execKey, ExecutionRecord.class);
+                        lookupTask = execution == null ? null : HarnessSupport.trimToNull(execution.getTaskId());
+                    }
+                    if (lookupTask != null) {
+                        task = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, lookupTask, TaskRecord.class);
+                    }
+                }
+                String submissionDigest = resolveSubmissionDigest(submission, requestedSubmissionDigest);
+                String contractDigest = resolveContractDigest(task, requestedContractDigest);
+                return new WitnessBinding(
+                        submission == null ? null : submission.getSubmissionId(),
+                        submissionDigest,
+                        contractDigest);
+            }
+        });
+    }
+
+    /**
+     * Resolves the current non-superseded submission matching a task and/or execution
+     * reference. Used only to bind legacy witness callers that omit {@code submissionId};
+     * old task/execution-only {@link GateRunRecord}s remain unselectable by default.
+     */
+    public static SubmissionRecord resolveCurrentSubmission(HarnessIncrementalStore.ReadContext ctx,
+                                                            String taskId,
+                                                            String executionId) {
+        if (ctx == null) {
+            return null;
+        }
+        String taskKey = HarnessSupport.trimToNull(taskId);
+        String execKey = HarnessSupport.trimToNull(executionId);
+        if (taskKey == null && execKey == null) {
+            return null;
+        }
+        if (taskKey == null) {
+            ExecutionRecord execution = ctx.getEntityAs(
+                    HarnessEntityIndex.TYPE_EXECUTION, execKey, ExecutionRecord.class);
+            taskKey = execution == null ? null : HarnessSupport.trimToNull(execution.getTaskId());
+        }
+        if (taskKey != null) {
+            TaskRecord task = ctx.getEntityAs(HarnessEntityIndex.TYPE_TASK, taskKey, TaskRecord.class);
+            if (task != null) {
+                String currentId = HarnessSupport.trimToNull(task.getSubmissionId());
+                if (currentId != null) {
+                    SubmissionRecord current = ctx.getEntityAs(
+                            HarnessEntityIndex.TYPE_SUBMISSION, currentId, SubmissionRecord.class);
+                    return matchesCurrentSubmission(current, taskKey, execKey) ? current : null;
+                }
+            }
+            List<SubmissionRecord> candidates = new ArrayList<SubmissionRecord>();
+            for (HarnessEntityRecord row : ctx.listEntitiesByTask(
+                    HarnessEntityIndex.TYPE_SUBMISSION, taskKey)) {
+                SubmissionRecord candidate = row == null ? null : row.decode(SubmissionRecord.class);
+                if (candidate != null) {
+                    candidates.add(candidate);
+                }
+            }
+            return pickCurrentSubmission(candidates, taskKey, execKey);
+        }
+        List<SubmissionRecord> candidates = new ArrayList<SubmissionRecord>();
+        for (HarnessEntityRecord row : ctx.listEntitiesByExecution(
+                HarnessEntityIndex.TYPE_SUBMISSION, execKey)) {
+            SubmissionRecord candidate = row == null ? null : row.decode(SubmissionRecord.class);
+            if (candidate != null) {
+                candidates.add(candidate);
+            }
+        }
+        return pickCurrentSubmission(candidates, null, execKey);
+    }
+
+    public static SubmissionRecord resolveCurrentSubmission(HarnessState state,
+                                                            String taskId,
+                                                            String executionId) {
+        if (state == null || state.getSubmissions() == null) {
+            return null;
+        }
+        state.ensureCollections();
+        String taskKey = HarnessSupport.trimToNull(taskId);
+        String execKey = HarnessSupport.trimToNull(executionId);
+        if (taskKey == null && execKey == null) {
+            return null;
+        }
+        if (taskKey == null) {
+            ExecutionRecord execution = state.getExecutions().get(execKey);
+            taskKey = execution == null ? null : HarnessSupport.trimToNull(execution.getTaskId());
+        }
+        if (taskKey != null) {
+            TaskRecord task = state.getTasks().get(taskKey);
+            if (task != null) {
+                String currentId = HarnessSupport.trimToNull(task.getSubmissionId());
+                if (currentId != null) {
+                    SubmissionRecord current = state.getSubmissions().get(currentId);
+                    return matchesCurrentSubmission(current, taskKey, execKey) ? current : null;
+                }
+            }
+            return pickCurrentSubmission(state.getSubmissions().values(), taskKey, execKey);
+        }
+        return pickCurrentSubmission(state.getSubmissions().values(), null, execKey);
+    }
+
+    private static SubmissionRecord pickCurrentSubmission(Collection<SubmissionRecord> candidates,
+                                                          String taskKey,
+                                                          String execKey) {
+        if (candidates == null) {
+            return null;
+        }
+        SubmissionRecord latest = null;
+        for (SubmissionRecord candidate : candidates) {
+            if (!matchesCurrentSubmission(candidate, taskKey, execKey)) {
+                continue;
+            }
+            if (latest == null || isNewerSubmission(candidate, latest)) {
+                latest = candidate;
+            }
+        }
+        return latest;
+    }
+
+    private static boolean matchesCurrentSubmission(SubmissionRecord candidate,
+                                                    String taskKey,
+                                                    String execKey) {
+        if (candidate == null || HarnessSupport.trimToNull(candidate.getSubmissionId()) == null
+                || HarnessSupport.trimToNull(candidate.getSupersededBySubmissionId()) != null) {
+            return false;
+        }
+        if (taskKey != null && !taskKey.equals(HarnessSupport.trimToNull(candidate.getTaskId()))) {
+            return false;
+        }
+        if (execKey != null && !execKey.equals(HarnessSupport.trimToNull(candidate.getExecutionId()))) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean isNewerSubmission(SubmissionRecord candidate, SubmissionRecord latest) {
+        int candidateVersion = candidate.effectiveSubmissionVersion();
+        int latestVersion = latest.effectiveSubmissionVersion();
+        if (candidateVersion != latestVersion) {
+            return candidateVersion > latestVersion;
+        }
+        if (candidate.getCreatedAtEpochMs() != latest.getCreatedAtEpochMs()) {
+            return candidate.getCreatedAtEpochMs() > latest.getCreatedAtEpochMs();
+        }
+        String candidateId = String.valueOf(candidate.getSubmissionId());
+        String latestId = String.valueOf(latest.getSubmissionId());
+        return candidateId.compareTo(latestId) > 0;
     }
 
     public static void assertIndependentWitnessPrecheck(HarnessIncrementalStore store,
