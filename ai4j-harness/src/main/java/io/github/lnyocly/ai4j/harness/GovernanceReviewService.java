@@ -213,16 +213,10 @@ public final class GovernanceReviewService {
             throw new HarnessValidationException(
                     "an Agent or unknown actor cannot execute an independent Witness gate run; host/system/human witness principal required");
         }
+        WitnessGatePolicy.assertIndependentWitnessPrecheck(HarnessIncrementalAccess.of(store),
+                spec.getSubmissionId(), spec.getExecutionId(), effectiveActor);
 
-        WitnessRequest request = WitnessRequest.builder()
-                .gateName(gateName)
-                .taskId(HarnessSupport.trimToNull(spec.getTaskId()))
-                .executionId(HarnessSupport.trimToNull(spec.getExecutionId()))
-                .submissionId(HarnessSupport.trimToNull(spec.getSubmissionId()))
-                .command(spec.getCommand())
-                .workspaceRef(spec.getWorkspaceRef())
-                .parameters(HarnessSupport.copyMap(spec.getParameters()))
-                .build();
+        WitnessRequest request = WitnessGatePolicy.buildWitnessRequest(gateName, spec);
 
         long startedAt = System.currentTimeMillis();
         WitnessResult rawResult;
@@ -247,18 +241,6 @@ public final class GovernanceReviewService {
                 ? rawResult.getDurationMillis() : Math.max(0L, System.currentTimeMillis() - startedAt);
         final WitnessResult result = rawResult;
         final long durationMillis = elapsed;
-        String computedDigest = HarnessSupport.trimToNull(result.getDigest());
-        if (computedDigest == null) {
-            Map<String, Object> digestInput = new LinkedHashMap<String, Object>();
-            digestInput.put("gateName", gateName);
-            digestInput.put("command", spec.getCommand());
-            digestInput.put("exitCode", result.getExitCode());
-            digestInput.put("passed", result.isPassed());
-            digestInput.put("output", result.getOutput());
-            digestInput.put("artifacts", result.getArtifacts());
-            computedDigest = HarnessDigests.sha256Hex(HarnessJson.toJson(digestInput));
-        }
-        final String digest = computedDigest;
 
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<GateRunRecord>() {
             @Override
@@ -266,9 +248,12 @@ public final class GovernanceReviewService {
                 String taskId = HarnessSupport.trimToNull(spec.getTaskId());
                 String executionId = HarnessSupport.trimToNull(spec.getExecutionId());
                 String submissionId = HarnessSupport.trimToNull(spec.getSubmissionId());
+                SubmissionRecord submission = null;
+                ExecutionRecord execution = null;
+                TaskRecord task = null;
                 String scopeKey = null;
                 if (submissionId != null) {
-                    SubmissionRecord submission = state.getSubmissions().get(submissionId);
+                    submission = state.getSubmissions().get(submissionId);
                     if (submission == null) {
                         throw new HarnessValidationException("submission not found: " + submissionId);
                     }
@@ -276,16 +261,23 @@ public final class GovernanceReviewService {
                     if (executionId == null) executionId = submission.getExecutionId();
                 }
                 if (executionId != null) {
-                    ExecutionRecord execution = HarnessSupport.requireExecution(state, executionId);
+                    execution = HarnessSupport.requireExecution(state, executionId);
                     if (taskId == null) taskId = execution.getTaskId();
                     scopeKey = execution.getScopeKey();
                 }
                 if (taskId != null) {
-                    TaskRecord task = HarnessSupport.requireTask(state, taskId);
+                    task = HarnessSupport.requireTask(state, taskId);
                     HarnessSupport.assertCompatibleScope(scopeKey, task.getScopeKey(),
                             "witness task and execution scopes must match");
                     if (scopeKey == null) scopeKey = task.getScopeKey();
                 }
+                WitnessGatePolicy.assertIndependentWitness(state, submission, execution, effectiveActor);
+                String submissionDigest = WitnessGatePolicy.resolveSubmissionDigest(submission, spec.getSubmissionDigest());
+                String contractDigest = WitnessGatePolicy.resolveContractDigest(task, spec.getContractDigest());
+                String specDigest = HarnessSupport.trimToNull(spec.getSpecDigest());
+                List<String> coveredModules = WitnessGatePolicy.normalizeModules(spec.getCoveredModules());
+                String digest = WitnessGatePolicy.computeDigest(gateName, spec, result, submissionDigest,
+                        contractDigest, specDigest, spec.getCoverageScope(), coveredModules);
 
                 long now = HarnessSupport.now();
                 String gateRunId = HarnessSupport.valueOrGenerated(spec.getGateRunId(), "gaterun_");
@@ -318,6 +310,11 @@ public final class GovernanceReviewService {
                         .taskId(taskId)
                         .executionId(executionId)
                         .submissionId(submissionId)
+                        .submissionDigest(submissionDigest)
+                        .contractDigest(contractDigest)
+                        .specDigest(specDigest)
+                        .coverageScope(spec.getCoverageScope())
+                        .coveredModules(coveredModules)
                         .gateName(gateName)
                         .command(spec.getCommand())
                         .exitCode(result.getExitCode())
@@ -462,20 +459,12 @@ public final class GovernanceReviewService {
                     continue;
                 }
                 GateRunRecord latest = latestGateRun(ctx, task.getTaskId(),
-                        submission.getExecutionId(), submissionId, normalizedGate);
-                if (latest == null) {
-                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
-                            "required Witness gate run is missing: " + normalizedGate);
-                }
-                if (!latest.isPassed()) {
-                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
-                            "required Witness gate run failed: " + normalizedGate + " (" + latest.getSummary() + ")");
-                }
-                if (latest.getEvidenceId() == null
-                        || !ctx.entityExists(HarnessEntityIndex.TYPE_EVIDENCE, latest.getEvidenceId())) {
-                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
-                            "required Witness gate run evidence is missing for: " + normalizedGate);
-                }
+                        submission.getExecutionId(), submissionId, normalizedGate,
+                        contract.allowLegacyGateRunFallback());
+                WitnessGatePolicy.validateRequiredWitnessRun(contract, task, submission, normalizedGate, latest,
+                        latest != null && latest.getEvidenceId() != null
+                                && ctx.entityExists(HarnessEntityIndex.TYPE_EVIDENCE, latest.getEvidenceId()),
+                        contract.allowLegacyGateRunFallback());
             }
         }
     }
@@ -557,19 +546,12 @@ public final class GovernanceReviewService {
                     continue;
                 }
                 GateRunRecord latest = latestGateRun(state, task.getTaskId(),
-                        submission.getExecutionId(), submissionId, normalizedGate);
-                if (latest == null) {
-                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
-                            "required Witness gate run is missing: " + normalizedGate);
-                }
-                if (!latest.isPassed()) {
-                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
-                            "required Witness gate run failed: " + normalizedGate + " (" + latest.getSummary() + ")");
-                }
-                if (latest.getEvidenceId() == null || state.getEvidence().get(latest.getEvidenceId()) == null) {
-                    throw new HarnessConflictException(ERROR_GATE_UNSATISFIED,
-                            "required Witness gate run evidence is missing for: " + normalizedGate);
-                }
+                        submission.getExecutionId(), submissionId, normalizedGate,
+                        contract.allowLegacyGateRunFallback());
+                WitnessGatePolicy.validateRequiredWitnessRun(contract, task, submission, normalizedGate, latest,
+                        latest != null && latest.getEvidenceId() != null
+                                && state.getEvidence().get(latest.getEvidenceId()) != null,
+                        contract.allowLegacyGateRunFallback());
             }
         }
     }
@@ -738,6 +720,15 @@ public final class GovernanceReviewService {
                                               String executionId,
                                               String submissionId,
                                               String gateName) {
+        return latestGateRun(ctx, taskId, executionId, submissionId, gateName, false);
+    }
+
+    public static GateRunRecord latestGateRun(HarnessIncrementalStore.ReadContext ctx,
+                                              String taskId,
+                                              String executionId,
+                                              String submissionId,
+                                              String gateName,
+                                              boolean allowLegacyFallback) {
         if (ctx == null || gateName == null) {
             return null;
         }
@@ -749,25 +740,15 @@ public final class GovernanceReviewService {
         } else if (submissionId != null) {
             candidates.addAll(ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_GATE_RUN, submissionId));
         }
-        GateRunRecord latest = null;
+        List<GateRunRecord> decoded = new ArrayList<GateRunRecord>();
         for (HarnessEntityRecord row : candidates) {
-            GateRunRecord candidate = row == null ? null : row.decode(GateRunRecord.class);
-            if (candidate == null || !gateName.equals(HarnessSupport.trimToNull(candidate.getGateName()))) {
-                continue;
-            }
-            boolean matchesSubmission = submissionId != null && submissionId.equals(candidate.getSubmissionId());
-            boolean matchesExecution = executionId != null && executionId.equals(candidate.getExecutionId())
-                    && candidate.getSubmissionId() == null;
-            boolean matchesTask = taskId != null && taskId.equals(candidate.getTaskId())
-                    && candidate.getExecutionId() == null && candidate.getSubmissionId() == null;
-            if (!matchesSubmission && !matchesExecution && !matchesTask) {
-                continue;
-            }
-            if (latest == null || candidate.getCreatedAtEpochMs() >= latest.getCreatedAtEpochMs()) {
-                latest = candidate;
+            GateRunRecord run = row == null ? null : row.decode(GateRunRecord.class);
+            if (run != null) {
+                decoded.add(run);
             }
         }
-        return latest;
+        return WitnessGatePolicy.selectLatest(decoded, taskId, executionId, submissionId, gateName,
+                allowLegacyFallback);
     }
 
     public static boolean hasExecutionReviews(HarnessState state, String submissionId) {
@@ -852,27 +833,20 @@ public final class GovernanceReviewService {
                                               String executionId,
                                               String submissionId,
                                               String gateName) {
+        return latestGateRun(state, taskId, executionId, submissionId, gateName, false);
+    }
+
+    public static GateRunRecord latestGateRun(HarnessState state,
+                                              String taskId,
+                                              String executionId,
+                                              String submissionId,
+                                              String gateName,
+                                              boolean allowLegacyFallback) {
         if (state == null || state.getGateRuns() == null) {
             return null;
         }
-        GateRunRecord latest = null;
-        for (GateRunRecord candidate : state.getGateRuns().values()) {
-            if (candidate == null || !gateName.equals(HarnessSupport.trimToNull(candidate.getGateName()))) {
-                continue;
-            }
-            boolean matchesSubmission = submissionId != null && submissionId.equals(candidate.getSubmissionId());
-            boolean matchesExecution = executionId != null && executionId.equals(candidate.getExecutionId())
-                    && candidate.getSubmissionId() == null;
-            boolean matchesTask = taskId != null && taskId.equals(candidate.getTaskId())
-                    && candidate.getExecutionId() == null && candidate.getSubmissionId() == null;
-            if (!matchesSubmission && !matchesExecution && !matchesTask) {
-                continue;
-            }
-            if (latest == null || candidate.getCreatedAtEpochMs() >= latest.getCreatedAtEpochMs()) {
-                latest = candidate;
-            }
-        }
-        return latest;
+        return WitnessGatePolicy.selectLatest(state.getGateRuns().values(),
+                taskId, executionId, submissionId, gateName, allowLegacyFallback);
     }
 
     private static String ensureSubmissionDigest(SubmissionRecord submission) {

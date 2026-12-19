@@ -5,6 +5,9 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Immutable independent verification record emitted by {@code witnessRerun}.
  */
@@ -19,6 +22,14 @@ public class GateRunRecord {
     private String taskId;
     private String executionId;
     private String submissionId;
+    private String submissionDigest;
+    private String contractDigest;
+    private String specDigest;
+    private CoverageScope coverageScope;
+
+    @Builder.Default
+    private List<String> coveredModules = new ArrayList<String>();
+
     private String gateName;
     private String command;
     private int exitCode;

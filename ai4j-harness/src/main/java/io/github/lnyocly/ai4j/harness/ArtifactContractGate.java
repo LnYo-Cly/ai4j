@@ -41,13 +41,17 @@ public class ArtifactContractGate implements HarnessGate {
             return GateResult.pass(name);
         }
         if (reader == null) {
-            return GateResult.fail(name, "no ArtifactReader configured");
+            List<GateViolation> violations = new ArrayList<GateViolation>();
+            addViolation(violations, "no ArtifactReader configured", "ARTIFACT_READER_MISSING", name,
+                    "ArtifactReader", "null", "configure an ArtifactReader for artifact contract gate");
+            return GateResult.fail(name, "no ArtifactReader configured", violations);
         }
         List<String> failures = new ArrayList<String>();
+        List<GateViolation> violations = new ArrayList<GateViolation>();
         Map<String, String> sourceText = new LinkedHashMap<String, String>();
         Map<String, ParsedArtifact> sourceParsed = new LinkedHashMap<String, ParsedArtifact>();
         for (ArtifactContract.ArtifactSpec spec : contract.getArtifacts()) {
-            checkArtifact(spec, submission, state, sourceText, sourceParsed, failures);
+            checkArtifact(spec, submission, state, sourceText, sourceParsed, failures, violations);
         }
         if (!failures.isEmpty()) {
             StringBuilder reason = new StringBuilder();
@@ -57,9 +61,20 @@ public class ArtifactContractGate implements HarnessGate {
                 }
                 reason.append(failure);
             }
-            return GateResult.fail(name, reason.toString());
+            return GateResult.fail(name, reason.toString(), violations);
         }
         return GateResult.pass(name);
+    }
+
+    private void addViolation(List<GateViolation> violations, String message, String code, String target,
+                              String expected, String actual, String remediationHint) {
+        violations.add(GateViolation.builder()
+                .code(code)
+                .target(target)
+                .expected(expected)
+                .actual(actual)
+                .remediationHint(remediationHint)
+                .build());
     }
 
     private void checkArtifact(ArtifactContract.ArtifactSpec spec,
@@ -67,29 +82,42 @@ public class ArtifactContractGate implements HarnessGate {
                                HarnessState state,
                                Map<String, String> sourceText,
                                Map<String, ParsedArtifact> sourceParsed,
-                               List<String> failures) {
+                               List<String> failures,
+                               List<GateViolation> violations) {
         String label = spec.getName() == null ? spec.getLocation() : spec.getName();
         String content = resolve(spec, submission, state);
         if (content == null) {
-            failures.add(label + ": artifact not found at " + spec.getLocation());
+            String message = label + ": artifact not found at " + spec.getLocation();
+            failures.add(message);
+            addViolation(violations, message, "ARTIFACT_NOT_FOUND", label, spec.getLocation(), "missing",
+                    "provide artifact at the declared location");
             return;
         }
         ParsedArtifact parsed = parse(content);
         if (parsed == null) {
-            failures.add(label + ": content is neither csv nor json");
+            String message = label + ": content is neither csv nor json";
+            failures.add(message);
+            addViolation(violations, message, "ARTIFACT_UNPARSABLE", label, "csv or json", "unparsable",
+                    "emit the artifact as csv or json");
             return;
         }
         Set<String> required = spec.getRequiredFields();
         for (String field : required) {
             if (!parsed.fields.contains(field)) {
-                failures.add(label + ": missing required field '" + field + "'");
+                String message = label + ": missing required field '" + field + "'";
+                failures.add(message);
+                addViolation(violations, message, "MISSING_REQUIRED_FIELD", label + "." + field, field, "missing",
+                        "include the required field in the artifact");
             }
         }
         Set<String> allowed = spec.getAllowedFields();
         if (allowed != null) {
             for (String field : parsed.fields) {
                 if (!allowed.contains(field)) {
-                    failures.add(label + ": undeclared field '" + field + "'");
+                    String message = label + ": undeclared field '" + field + "'";
+                    failures.add(message);
+                    addViolation(violations, message, "UNDECLARED_FIELD", label + "." + field,
+                            String.valueOf(allowed), field, "remove undeclared fields or extend the contract whitelist");
                 }
             }
         }
@@ -103,13 +131,20 @@ public class ArtifactContractGate implements HarnessGate {
                 sourceText.put(sourceName, text);
             }
             if (text == null) {
-                failures.add(label + ": source '" + sourceName + "' unavailable for field '" + field + "'");
+                String message = label + ": source '" + sourceName + "' unavailable for field '" + field + "'";
+                failures.add(message);
+                addViolation(violations, message, "SOURCE_UNAVAILABLE", label + "." + field, sourceName,
+                        "unavailable", "provide the declared source for identifier verification");
                 continue;
             }
             for (String value : parsed.columnValues(field)) {
                 if (!value.isEmpty() && !text.contains(value)) {
-                    failures.add(label + ": identifier '" + value + "' in field '" + field
-                            + "' not found verbatim in source '" + sourceName + "'");
+                    String message = label + ": identifier '" + value + "' in field '" + field
+                            + "' not found verbatim in source '" + sourceName + "'";
+                    failures.add(message);
+                    addViolation(violations, message, "IDENTIFIER_NOT_IN_SOURCE", label + "." + field,
+                            "verbatim match in source '" + sourceName + "'", value,
+                            "use an identifier present verbatim in the declared source");
                 }
             }
         }
@@ -129,15 +164,22 @@ public class ArtifactContractGate implements HarnessGate {
                 sourceParsed.put(sourceName, source);
             }
             if (source == null) {
-                failures.add(label + ": source '" + sourceName
-                        + "' unavailable or unparsable for coverage of field '" + field + "'");
+                String message = label + ": source '" + sourceName
+                        + "' unavailable or unparsable for coverage of field '" + field + "'";
+                failures.add(message);
+                addViolation(violations, message, "COVERAGE_SOURCE_UNAVAILABLE", label + "." + field, sourceName,
+                        "unavailable or unparsable", "provide a parsable source for coverage verification");
                 continue;
             }
             Set<String> present = parsed.columnValues(field);
             for (String expected : source.columnValues(sourceField)) {
                 if (!expected.isEmpty() && !present.contains(expected)) {
-                    failures.add(label + ": missing '" + expected + "' from source '"
-                            + sourceName + "' field '" + sourceField + "'");
+                    String message = label + ": missing '" + expected + "' from source '"
+                            + sourceName + "' field '" + sourceField + "'";
+                    failures.add(message);
+                    addViolation(violations, message, "MISSING_COVERAGE_VALUE", label + "." + field,
+                            expected, "missing", "cover every value from source '" + sourceName
+                                    + "' field '" + sourceField + "'");
                 }
             }
         }
@@ -146,8 +188,11 @@ public class ArtifactContractGate implements HarnessGate {
             Set<String> terms = entry.getValue();
             for (String value : parsed.columnValues(field)) {
                 if (!value.isEmpty() && !terms.contains(value)) {
-                    failures.add(label + ": value '" + value + "' in field '" + field
-                            + "' outside declared vocabulary");
+                    String message = label + ": value '" + value + "' in field '" + field
+                            + "' outside declared vocabulary";
+                    failures.add(message);
+                    addViolation(violations, message, "VOCABULARY_VIOLATION", label + "." + field,
+                            String.valueOf(terms), value, "use a value from the declared controlled vocabulary");
                 }
             }
         }

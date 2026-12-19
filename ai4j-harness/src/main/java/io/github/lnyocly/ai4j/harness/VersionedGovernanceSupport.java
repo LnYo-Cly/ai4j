@@ -497,19 +497,16 @@ public final class VersionedGovernanceSupport {
                     continue;
                 }
                 String gateKey = "witness:" + normalizedGate;
+                boolean allowLegacy = effectiveContract.allowLegacyGateRunFallback();
                 GateRunRecord latest = GovernanceReviewService.latestGateRun(
-                        state, task.getTaskId(), submission.getExecutionId(), submissionId, normalizedGate);
+                        state, task.getTaskId(), submission.getExecutionId(), submissionId, normalizedGate, allowLegacy);
                 boolean hasEvidence = latest != null && latest.getEvidenceId() != null
                         && state.getEvidence().get(latest.getEvidenceId()) != null;
-                boolean ok = latest != null && latest.isPassed() && hasEvidence;
+                String problem = WitnessGatePolicy.findWitnessRunProblem(effectiveContract, task, submission,
+                        normalizedGate, latest, hasEvidence, allowLegacy);
+                boolean ok = problem == null;
                 String status = latest == null ? "MISSING" : (ok ? "PASS" : "FAIL");
-                String reason = latest == null
-                        ? "required Witness gate run is missing: " + normalizedGate
-                        : (!latest.isPassed()
-                                ? "required Witness gate run failed: " + normalizedGate
-                                : (!hasEvidence
-                                        ? "required Witness gate run evidence is missing for: " + normalizedGate
-                                        : latest.getSummary()));
+                String reason = ok ? latest.getSummary() : problem;
                 items.add(new GateCheckItem(gateKey, "witness", true, ok, status, reason,
                         latest == null ? null : latest.getEvidenceId()));
                 if (!ok) {

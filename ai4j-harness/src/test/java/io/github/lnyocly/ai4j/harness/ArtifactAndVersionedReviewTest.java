@@ -376,6 +376,7 @@ public class ArtifactAndVersionedReviewTest {
         gw.witnessRerun(WitnessRunSpec.builder()
                 .taskId(task.getTaskId())
                 .executionId(exec.getExecutionId())
+                .submissionId(sub.getSubmissionId())
                 .gateName("mvn-verify")
                 .command("mvn test")
                 .build(), req -> WitnessResult.builder()
