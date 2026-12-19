@@ -817,5 +817,212 @@ public class WitnessGateBindingAndCoverageTest {
         GateResult roundTripped = HarnessJson.copy(result, GateResult.class);
         Assert.assertEquals(result.getViolations().size(), roundTripped.getViolations().size());
         Assert.assertEquals(result.getReason(), roundTripped.getReason());
+
+        GateResult legacyPayload = HarnessJson.fromJson(
+                "{\"name\":\"legacy-gate\",\"status\":\"FAIL\",\"reason\":\"legacy failure\"}", GateResult.class);
+        Assert.assertNotNull(legacyPayload.getViolations());
+        Assert.assertTrue(legacyPayload.getViolations().isEmpty());
+        Assert.assertEquals(1, legacyPayload.unresolvedViolations().size());
+    }
+
+    @Test
+    public void workerSelfWitnessCannotBypassIndependenceWithAnotherExecutionId() {
+        HarnessContract contract = witnessContract().build();
+        HarnessCommandGateway gw = gateway("worker-sod-bypass", contract);
+        try {
+            HarnessActor submitter = HarnessActor.agent("submitter-bypass");
+            HarnessActor owner = HarnessActor.owner("owner-bypass");
+            gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-sod-bypass")
+                    .scopeKey("scope-witness")
+                    .title("Worker independence bypass")
+                    .build(), submitter);
+            gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exec-sod-bypass-main")
+                    .taskId("task-sod-bypass")
+                    .scopeKey("scope-witness")
+                    .agentId("exec-owner-bypass")
+                    .build(), submitter);
+            gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-sod-bypass-alias")
+                    .scopeKey("scope-witness")
+                    .title("Scope-compatible alias task")
+                    .build(), submitter);
+            gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exec-sod-bypass-alias")
+                    .taskId("task-sod-bypass-alias")
+                    .scopeKey("scope-witness")
+                    .build(), submitter);
+            ExecutionRecord claimed = gw.claimExecution("exec-sod-bypass-main", "lease-worker-bypass", 60_000L);
+            gw.recordEvidence(HarnessEvidenceSpec.builder()
+                    .evidenceId("ev-sod-bypass")
+                    .scopeKey("scope-witness")
+                    .taskId("task-sod-bypass")
+                    .executionId("exec-sod-bypass-main")
+                    .kind("log")
+                    .location("ci")
+                    .summary("build log")
+                    .build(), submitter);
+            gw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("done")
+                    .build());
+            SubmissionRecord sub = gw.submitTask("task-sod-bypass", "exec-sod-bypass-main",
+                    HarnessSubmissionSpec.builder()
+                            .completionClaim("done")
+                            .evidenceIds(Collections.singletonList("ev-sod-bypass"))
+                            .build(), submitter);
+
+            List<HarnessActor> selfWorkers = Arrays.asList(
+                    HarnessActor.worker("submitter-bypass"),
+                    HarnessActor.worker("exec-owner-bypass"),
+                    HarnessActor.worker("lease-worker-bypass"));
+            for (HarnessActor selfWorker : selfWorkers) {
+                try {
+                    WitnessGatePolicy.assertIndependentWitnessPrecheck(gw.incrementalStore(),
+                            sub.getSubmissionId(), "exec-sod-bypass-alias", selfWorker);
+                    Assert.fail("precheck must reject self witness via alias executionId for "
+                            + selfWorker.getId());
+                } catch (HarnessValidationException expected) {
+                    Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN,
+                            expected.getErrorCode());
+                }
+            }
+
+            final AtomicBoolean runnerInvoked = new AtomicBoolean(false);
+            WitnessRunner trackingRunner = new WitnessRunner() {
+                @Override
+                public WitnessResult run(WitnessRequest request) {
+                    runnerInvoked.set(true);
+                    return WitnessResult.builder().exitCode(0).passed(true).summary("ok").build();
+                }
+            };
+            for (HarnessActor selfWorker : selfWorkers) {
+                try {
+                    gw.witnessRerun(WitnessRunSpec.builder()
+                            .taskId("task-sod-bypass")
+                            .executionId("exec-sod-bypass-alias")
+                            .submissionId(sub.getSubmissionId())
+                            .gateName("verify")
+                            .command("verify")
+                            .build(), trackingRunner, selfWorker);
+                    Assert.fail("worker self-witness must not bypass via alias executionId for "
+                            + selfWorker.getId());
+                } catch (HarnessValidationException expected) {
+                    Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN,
+                            expected.getErrorCode());
+                }
+            }
+            Assert.assertFalse("self-witness must be rejected before running the witness command",
+                    runnerInvoked.get());
+            Assert.assertTrue(gw.listGateRuns("task-sod-bypass").isEmpty());
+
+            try {
+                gw.witnessRerun(WitnessRunSpec.builder()
+                        .taskId("task-sod-bypass")
+                        .executionId("exec-sod-bypass-alias")
+                        .submissionId(sub.getSubmissionId())
+                        .gateName("verify")
+                        .command("verify")
+                        .build(), trackingRunner, HarnessActor.worker("independent-witness-bypass"));
+                Assert.fail("mismatched executionId must be rejected for an independent witness");
+            } catch (HarnessValidationException expected) {
+                Assert.assertTrue("unexpected message: " + expected.getMessage(),
+                        expected.getMessage().contains("does not match the submission execution"));
+            }
+            Assert.assertFalse(runnerInvoked.get());
+
+            GateRunRecord bound = gw.witnessRerun(WitnessRunSpec.builder()
+                    .taskId("task-sod-bypass")
+                    .executionId("exec-sod-bypass-main")
+                    .submissionId(sub.getSubmissionId())
+                    .gateName("verify")
+                    .command("verify")
+                    .build(), passingRunner(), HarnessActor.worker("independent-witness-bypass"));
+            Assert.assertEquals("exec-sod-bypass-main", bound.getExecutionId());
+            Assert.assertEquals(TaskStatus.DONE,
+                    gw.completeTask("task-sod-bypass", sub.getSubmissionId(), owner).getStatus());
+        } finally {
+            gw.close();
+        }
+    }
+
+    @Test
+    public void nullCoverageScopeIsRejectedWhenFullCoverageIsRequiredOrTriggered() {
+        HarnessContract base = witnessContract().build();
+        HarnessCommandGateway gw = gateway("coverage-null", base);
+        try {
+            HarnessActor agent = HarnessActor.agent("agent-null-cov");
+            HarnessActor owner = HarnessActor.owner("owner-null-cov");
+            SubmissionRecord sub = submitSimple(gw, agent, "task-null-cov", "exec-null-cov");
+            TaskRecord task = gw.getTask("task-null-cov");
+
+            HarnessContract partialContract = witnessContract()
+                    .affectedModule("mod-a")
+                    .affectedModule("mod-b")
+                    .globalCoverageTrigger("shared-contract")
+                    .build();
+            GovernanceReviewService partialService = new GovernanceReviewService(null, partialContract,
+                    null, null, owner);
+            GateRunRecord nullScope = currentBoundRun("gr-null-legacy", task, sub, null);
+            partialService.validateCompletionGovernance(stateFor(task, sub, nullScope), task, sub);
+
+            HarnessContract fullRequired = witnessContract()
+                    .affectedModule("mod-a")
+                    .requireFullCoverage(true)
+                    .build();
+            GovernanceReviewService fullService = new GovernanceReviewService(null, fullRequired,
+                    null, null, owner);
+            assertGateUnsatisfied("requires full coverage",
+                    () -> fullService.validateCompletionGovernance(stateFor(task, sub, nullScope), task, sub));
+            GateRunRecord fullRun = currentBoundRun("gr-null-full", task, sub, CoverageScope.FULL);
+            fullService.validateCompletionGovernance(stateFor(task, sub, fullRun), task, sub);
+
+            HarnessContract triggerContract = witnessContract()
+                    .affectedModule("mod-a")
+                    .affectedModule("shared-contract")
+                    .globalCoverageTrigger("shared-contract")
+                    .build();
+            GovernanceReviewService triggerService = new GovernanceReviewService(null, triggerContract,
+                    null, null, owner);
+            assertGateUnsatisfied("global coverage trigger",
+                    () -> triggerService.validateCompletionGovernance(stateFor(task, sub, nullScope), task, sub));
+            triggerService.validateCompletionGovernance(stateFor(task, sub, fullRun), task, sub);
+        } finally {
+            gw.close();
+        }
+
+        // End-to-end: witnessRerun persists a null coverageScope as-is, and completion rejects it
+        // under a contract that requires FULL coverage.
+        HarnessContract fullRequired = witnessContract()
+                .affectedModule("mod-a")
+                .requireFullCoverage(true)
+                .build();
+        HarnessCommandGateway fullGw = gateway("coverage-null-full", fullRequired);
+        try {
+            HarnessActor agent = HarnessActor.agent("agent-null-full");
+            SubmissionRecord sub = submitSimple(fullGw, agent, "task-null-full", "exec-null-full");
+            GateRunRecord nullRun = fullGw.witnessRerun(WitnessRunSpec.builder()
+                    .taskId("task-null-full")
+                    .executionId("exec-null-full")
+                    .submissionId(sub.getSubmissionId())
+                    .gateName("verify")
+                    .command("verify")
+                    .build(), passingRunner(), HarnessActor.system("ci-witness"));
+            Assert.assertNull(nullRun.getCoverageScope());
+            try {
+                fullGw.completeTask("task-null-full", sub.getSubmissionId(),
+                        HarnessActor.owner("owner-null-full"));
+                Assert.fail("null coverageScope must not satisfy a FULL-required contract");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals(VersionedGovernanceSupport.ERROR_GATE_UNSATISFIED,
+                        expected.getErrorCode());
+            }
+        } finally {
+            fullGw.close();
+        }
     }
 }

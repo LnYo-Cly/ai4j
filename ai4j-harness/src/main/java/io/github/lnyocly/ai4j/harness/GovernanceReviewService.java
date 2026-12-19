@@ -292,6 +292,7 @@ public final class GovernanceReviewService {
                     if (scopeKey == null) scopeKey = task.getScopeKey();
                 }
                 WitnessGatePolicy.assertIndependentWitness(state, submission, execution, effectiveActor);
+                WitnessGatePolicy.assertExecutionMatchesSubmission(submission, executionId);
                 String submissionDigest = WitnessGatePolicy.resolveSubmissionDigest(submission, spec.getSubmissionDigest());
                 String contractDigest = WitnessGatePolicy.resolveContractDigest(task, spec.getContractDigest());
                 String specDigest = HarnessSupport.trimToNull(spec.getSpecDigest());

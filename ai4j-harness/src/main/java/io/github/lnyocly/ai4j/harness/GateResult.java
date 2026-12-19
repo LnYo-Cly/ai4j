@@ -44,6 +44,11 @@ public class GateResult {
         return GateStatus.PASS.equals(status);
     }
 
+    /** Null-safe accessor: legacy JSON payloads lacking {@code violations} read as empty. */
+    public List<GateViolation> getViolations() {
+        return violations == null ? Collections.<GateViolation>emptyList() : violations;
+    }
+
     /**
      * Read-only structured violations for this gate. A failed gate without explicit
      * structured details exposes one synthetic violation carrying its reason text.

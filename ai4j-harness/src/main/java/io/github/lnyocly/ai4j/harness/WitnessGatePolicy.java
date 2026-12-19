@@ -357,25 +357,56 @@ public final class WitnessGatePolicy {
                                                         String submissionId,
                                                         String executionId,
                                                         HarnessActor witness) {
-        if (witness == null || !witness.isWorker()) {
-            return;
-        }
         final String subId = HarnessSupport.trimToNull(submissionId);
         final String execId = HarnessSupport.trimToNull(executionId);
+        if (store == null || (subId == null && execId == null)) {
+            return;
+        }
         store.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<Void>() {
             @Override
             public Void execute(HarnessIncrementalStore.ReadContext ctx) {
                 SubmissionRecord submission = subId == null ? null
                         : ctx.getEntityAs(HarnessEntityIndex.TYPE_SUBMISSION, subId, SubmissionRecord.class);
-                String resolvedExec = execId != null ? execId
-                        : (submission == null ? null : submission.getExecutionId());
+                String resolvedExec = checkedExecutionId(submission, execId);
                 ExecutionRecord execution = resolvedExec == null ? null
                         : ctx.getEntityAs(HarnessEntityIndex.TYPE_EXECUTION, resolvedExec, ExecutionRecord.class);
                 List<LeaseRecord> leases = resolvedExec == null ? null : ctx.listLeasesByExecution(resolvedExec);
                 assertIndependentWitness(submission, execution, leases, witness);
+                assertExecutionMatchesSubmission(submission, execId);
                 return null;
             }
         });
+    }
+
+    /**
+     * The executed submission's own execution is authoritative for Worker self-witness
+     * exclusion; a caller-supplied executionId must never redirect the owner/lease check.
+     */
+    static String checkedExecutionId(SubmissionRecord submission, String requestedExecutionId) {
+        if (submission != null) {
+            String submissionExecutionId = HarnessSupport.trimToNull(submission.getExecutionId());
+            if (submissionExecutionId != null) {
+                return submissionExecutionId;
+            }
+        }
+        return HarnessSupport.trimToNull(requestedExecutionId);
+    }
+
+    /**
+     * Rejects a caller-supplied executionId that disagrees with the resolved submission's
+     * execution, so witness runs cannot be recorded against an unrelated execution.
+     */
+    public static void assertExecutionMatchesSubmission(SubmissionRecord submission, String requestedExecutionId) {
+        if (submission == null) {
+            return;
+        }
+        String submissionExecutionId = HarnessSupport.trimToNull(submission.getExecutionId());
+        String requested = HarnessSupport.trimToNull(requestedExecutionId);
+        if (submissionExecutionId != null && requested != null && !submissionExecutionId.equals(requested)) {
+            throw new HarnessValidationException(
+                    "witness executionId does not match the submission execution: expected "
+                            + submissionExecutionId + " but got " + requested);
+        }
     }
 
     public static void assertIndependentWitness(HarnessState state,
@@ -384,6 +415,17 @@ public final class WitnessGatePolicy {
                                                 HarnessActor witness) {
         Collection<LeaseRecord> leases = state == null || state.getLeases() == null
                 ? null : state.getLeases().values();
+        if (submission != null && state != null && state.getExecutions() != null) {
+            String submissionExecutionId = HarnessSupport.trimToNull(submission.getExecutionId());
+            if (submissionExecutionId != null
+                    && (execution == null || !submissionExecutionId.equals(
+                    HarnessSupport.trimToNull(execution.getExecutionId())))) {
+                ExecutionRecord submissionExecution = state.getExecutions().get(submissionExecutionId);
+                if (submissionExecution != null) {
+                    assertIndependentWitness(submission, submissionExecution, leases, witness);
+                }
+            }
+        }
         assertIndependentWitness(submission, execution, leases, witness);
     }
 
@@ -579,23 +621,26 @@ public final class WitnessGatePolicy {
                                          TaskRecord task,
                                          SubmissionRecord submission,
                                          GateRunRecord run) {
-        if (!CoverageScope.PARTIAL.equals(run.getCoverageScope())) {
-            return;
-        }
         String gateName = run.getGateName();
-        if (contract != null && contract.requireFullCoverage(task, submission)) {
-            throw gateConflict("required Witness gate run must use FULL coverage for gate " + gateName
-                    + " because the contract requires full coverage");
-        }
+        CoverageScope scope = run.getCoverageScope();
+        boolean fullRequired = contract != null && contract.requireFullCoverage(task, submission);
         Set<String> affected = normalizeModuleSet(contract == null
                 ? null : contract.affectedModules(task, submission));
         Set<String> triggers = normalizeModuleSet(contract == null
                 ? null : contract.globalCoverageTriggers(task, submission));
         Set<String> triggered = new LinkedHashSet<String>(affected);
         triggered.retainAll(triggers);
-        if (!triggered.isEmpty()) {
+        if (fullRequired && !CoverageScope.FULL.equals(scope)) {
             throw gateConflict("required Witness gate run must use FULL coverage for gate " + gateName
-                    + " because affected modules hit global coverage trigger(s): " + triggered);
+                    + " because the contract requires full coverage (actual coverageScope=" + scope + ")");
+        }
+        if (!triggered.isEmpty() && !CoverageScope.FULL.equals(scope)) {
+            throw gateConflict("required Witness gate run must use FULL coverage for gate " + gateName
+                    + " because affected modules hit global coverage trigger(s): " + triggered
+                    + " (actual coverageScope=" + scope + ")");
+        }
+        if (!CoverageScope.PARTIAL.equals(scope)) {
+            return;
         }
         Set<String> missing = new LinkedHashSet<String>(affected);
         missing.removeAll(normalizeModules(run.getCoveredModules()));
