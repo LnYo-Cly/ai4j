@@ -157,7 +157,7 @@ public class HarnessEventUpcasterGoldenHistoryTest {
                 return event.toBuilder().payload(payload).build();
             }
         };
-        HarnessEventUpcasterChain chain = new HarnessEventUpcasterChain(Arrays.<HarnessEventUpcaster>asList(
+        HarnessEventUpcasterChain chain = HarnessEventUpcasterChain.of(Arrays.<HarnessEventUpcaster>asList(
                 v2ToV3, new HarnessEventUpcasterChain.LegacyEventV1ToV2Upcaster()));
         Assert.assertEquals(3, chain.targetVersion());
         Assert.assertEquals(1, chain.upcasters().get(0).fromVersion());
@@ -190,12 +190,12 @@ public class HarnessEventUpcasterGoldenHistoryTest {
             }
         };
         try {
-            new HarnessEventUpcasterChain(Arrays.<HarnessEventUpcaster>asList(v2ToV3, gap));
+            HarnessEventUpcasterChain.of(Arrays.<HarnessEventUpcaster>asList(v2ToV3, gap));
             Assert.fail("non-contiguous chain must be rejected");
         } catch (HarnessValidationException expected) {
             Assert.assertTrue(expected.getMessage().contains("non-contiguous"));
         }
-        HarnessEventUpcasterChain sorting = new HarnessEventUpcasterChain(Arrays.<HarnessEventUpcaster>asList(
+        HarnessEventUpcasterChain sorting = HarnessEventUpcasterChain.of(Arrays.<HarnessEventUpcaster>asList(
                 v2ToV3, new HarnessEventUpcasterChain.LegacyEventV1ToV2Upcaster()));
         Assert.assertEquals(1, sorting.upcasters().get(0).fromVersion());
     }

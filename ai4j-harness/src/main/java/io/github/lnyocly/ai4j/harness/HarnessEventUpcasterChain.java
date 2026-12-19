@@ -21,7 +21,7 @@ public final class HarnessEventUpcasterChain {
     private final int targetVersion;
     private final Map<Integer, HarnessEventUpcaster> byFromVersion;
 
-    public HarnessEventUpcasterChain(List<HarnessEventUpcaster> steps) {
+    private HarnessEventUpcasterChain(List<HarnessEventUpcaster> steps) {
         List<HarnessEventUpcaster> ordered = steps == null
                 ? Collections.<HarnessEventUpcaster>emptyList()
                 : new ArrayList<HarnessEventUpcaster>(steps);
@@ -58,6 +58,11 @@ public final class HarnessEventUpcasterChain {
         this.upcasters = Collections.unmodifiableList(ordered);
         this.byFromVersion = Collections.unmodifiableMap(index);
         this.targetVersion = maxTo;
+    }
+
+    /** Builds a validated chain from {@code steps}; steps are sorted by {@code fromVersion}. */
+    public static HarnessEventUpcasterChain of(List<HarnessEventUpcaster> steps) {
+        return new HarnessEventUpcasterChain(steps);
     }
 
     /** Returns the frozen built-in chain covering all released event schema versions. */
