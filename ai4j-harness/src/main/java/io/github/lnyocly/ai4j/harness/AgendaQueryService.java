@@ -890,16 +890,16 @@ public final class AgendaQueryService {
         Set<String> requiredWitnesses = FrozenTaskContract.effectiveRequiredWitnessGates(contract, task, submission);
         if (requiredWitnesses != null) {
             for (String gateName : requiredWitnesses) {
-                GateRunRecord latest = GovernanceReviewService.latestGateRun(ctx,
-                        submission.getTaskId(), submission.getExecutionId(), submission.getSubmissionId(), gateName);
+                GateRunRecord latest = GovernanceReviewService.latestGateRun(ctx, submission.getTaskId(),
+                        submission.getExecutionId(), submission.getSubmissionId(), gateName, contract.allowLegacyGateRunFallback());
+                String problem = WitnessGatePolicy.findWitnessRunProblem(contract, task, submission, gateName, latest, ctx);
                 if (latest == null) {
                     children.add(BlockerNode.builder().code("MISSING_WITNESS_GATE_RUN").entityType("GATE_RUN")
                             .entityId(gateName).message("Required Witness gate run missing: " + gateName)
                             .remediationHint("Run witnessRerun for gate '" + gateName + "'").build());
-                } else if (!latest.isPassed()) {
+                } else if (problem != null) {
                     children.add(BlockerNode.builder().code("FAILED_WITNESS_GATE_RUN").entityType("GATE_RUN")
-                            .entityId(latest.getGateRunId()).status("FAIL")
-                            .message("Witness gate '" + gateName + "' failed (exitCode=" + latest.getExitCode() + ")").build());
+                            .entityId(latest.getGateRunId()).status("FAIL").message(problem).build());
                 }
             }
         }

@@ -124,22 +124,22 @@ public class HarnessGovernance2Test {
                     .outputText("implemented X")
                     .build());
 
-            // Witness must pass before completion too
-            gw.witnessRerun(WitnessRunSpec.builder()
-                    .taskId(task.getTaskId())
-                    .executionId(exec.getExecutionId())
-                    .gateName("mvn-verify")
-                    .command("mvn verify")
-                    .build(),
-                    req -> WitnessResult.builder().exitCode(0).passed(true).output("BUILD SUCCESS").build(),
-                    HarnessActor.worker("host-witness"));
-
             SubmissionRecord sub = gw.submitTask(task.getTaskId(), exec.getExecutionId(),
                     HarnessSubmissionSpec.builder()
                             .completionClaim("Implemented feature X cleanly")
                             .evidenceIds(Collections.singletonList(ev.getEvidenceId()))
                             .deliverables(Collections.singletonList("FeatureX.java"))
                             .build(), agent);
+            // Witness must pass before completion too (explicitly bound to current submission)
+            gw.witnessRerun(WitnessRunSpec.builder()
+                    .taskId(task.getTaskId())
+                    .executionId(exec.getExecutionId())
+                    .submissionId(sub.getSubmissionId())
+                    .gateName("mvn-verify")
+                    .command("mvn verify")
+                    .build(),
+                    req -> WitnessResult.builder().exitCode(0).passed(true).output("BUILD SUCCESS").build(),
+                    HarnessActor.worker("host-witness"));
             bindPassAcceptance(gw, task.getTaskId(), exec.getExecutionId(), sub.getSubmissionId(), owner);
             Assert.assertNotNull(sub.getSubmissionDigest());
             Assert.assertFalse(sub.getSubmissionDigest().trim().isEmpty());
