@@ -246,7 +246,7 @@ final class StateBackedTxContexts {
             if (state.getEvents() != null) {
                 for (HarnessEventRecord e : state.getEvents()) {
                     if (e != null) {
-                        out.add(e.copy());
+                        out.add(HarnessEventUpcasterChain.standard().upcast(e));
                     }
                 }
             }

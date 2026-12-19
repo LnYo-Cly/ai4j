@@ -342,7 +342,7 @@ public class SqliteHarnessStoreAndMigratorTest {
         Assert.assertTrue(report.isChanged());
         Assert.assertEquals(0, report.getPreviousVersion());
         Assert.assertEquals(HarnessSchemaMigrator.LATEST_VERSION, report.getCurrentVersion());
-        Assert.assertEquals(2, report.getAppliedVersions().size());
+        Assert.assertEquals(3, report.getAppliedVersions().size());
 
         // 3. Re-running migration must be a no-op (idempotent)
         HarnessSchemaMigrator.MigrationReport second = HarnessSchemaMigrator.migrate(ds, dialect);
@@ -350,9 +350,10 @@ public class SqliteHarnessStoreAndMigratorTest {
         Assert.assertEquals(HarnessSchemaMigrator.LATEST_VERSION, second.getCurrentVersion());
 
         List<HarnessSchemaMigrator.AppliedMigration> applied = HarnessSchemaMigrator.listApplied(ds, dialect);
-        Assert.assertEquals(2, applied.size());
+        Assert.assertEquals(3, applied.size());
         Assert.assertEquals(1, applied.get(0).getVersion());
         Assert.assertEquals(2, applied.get(1).getVersion());
+        Assert.assertEquals(3, applied.get(2).getVersion());
         Assert.assertEquals(64, applied.get(0).getChecksum().length());
 
         // 4. Open JdbcHarnessStore over upgraded DB and verify lossless preservation + new writes!

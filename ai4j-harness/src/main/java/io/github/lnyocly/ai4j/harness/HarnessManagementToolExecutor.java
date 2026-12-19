@@ -320,15 +320,21 @@ public final class HarnessManagementToolExecutor implements AsyncToolExecutor {
         result.put("runnableTasks", gateway.listRunnableTasks(context.getScopeKey()));
         result.put("openWaits", gateway.listOpenWaitsInScope(context.getScopeKey()));
         result.put("escalations", gateway.listEscalations(context.getScopeKey()));
-        List<FactRecord> facts = gateway.listFactsInScope(context.getScopeKey());
-        List<DecisionRecord> decisions = gateway.listDecisionsInScope(context.getScopeKey());
+        boolean includeHistorical = Boolean.parseBoolean(string(arguments, "includeHistorical"));
+        List<FactRecord> allFacts = gateway.listFactsInScope(context.getScopeKey());
+        List<DecisionRecord> allDecisions = gateway.listDecisionsInScope(context.getScopeKey());
+        List<FactRecord> facts = includeHistorical ? allFacts : ActiveKnowledgeContext.activeFacts(allFacts);
+        List<DecisionRecord> decisions = includeHistorical
+                ? allDecisions : ActiveKnowledgeContext.activeDecisions(allDecisions);
         recordContextReadSet(gateway, facts, decisions);
         result.put("facts", facts);
         result.put("decisions", decisions);
         result.put("evidence", gateway.listEvidenceInScope(context.getScopeKey()));
         result.put("relations", gateway.listRelationsInScope(context.getScopeKey()));
         result.put("toolInvocations", gateway.listToolInvocationsInScope(context.getScopeKey()));
-        result.put("learnedRules", gateway.listLearnedRulesInScope(context.getScopeKey()));
+        List<HarnessRule> allRules = gateway.listLearnedRulesInScope(context.getScopeKey());
+        result.put("learnedRules", includeHistorical
+                ? allRules : ActiveKnowledgeContext.activeRules(allRules, allDecisions));
         return result;
     }
 
