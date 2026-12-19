@@ -111,3 +111,55 @@ export function formatDiffReviewQuote(payload: DiffReviewQuotePayload): string {
   if (snippet) parts.push(`\`\`\`${payload.viewMode === "diff" ? "diff" : inferFenceLangFromPath(cleanPath)}\n${snippet}\n\`\`\``)
   return parts.join("\n")
 }
+
+export interface FileLineQuoteRef {
+  filePath: string
+  basename: string
+  startLine: number
+  endLine: number
+  side?: DiffLineSide
+  lineTag: string
+}
+
+const REVIEW_HEADER_RE = /^\[Review\s+([^\]]+?)(?:#(L\d+(?:-L\d+)?))?\s*(\(diff [+-]\))?\]$/
+
+/** Parses the `[Review path#L344-L348 (diff +)]` header emitted by {@link formatDiffReviewQuote}. */
+export function parseFileLineQuote(rawText: string): FileLineQuoteRef | null {
+  const firstLine = (rawText || "").replace(/\r\n?/g, "\n").split("\n")[0]?.trim() ?? ""
+  const match = REVIEW_HEADER_RE.exec(firstLine)
+  if (!match || !match[1]) return null
+  const cleanPath = match[1].replace(/\\/g, "/").replace(/^\/+/, "").trim()
+  if (!cleanPath) return null
+  const tag = match[2] ?? ""
+  const nums = tag.replace(/L/g, "").split("-").map((n) => Number.parseInt(n, 10)).filter((n) => Number.isFinite(n))
+  const startLine = nums[0] ?? 0
+  const endLine = nums.length > 1 ? nums[nums.length - 1] : startLine
+  if (startLine <= 0) return null
+  return {
+    filePath: cleanPath,
+    basename: cleanPath.split("/").pop() || cleanPath,
+    startLine,
+    endLine: endLine > 0 ? endLine : startLine,
+    side: match[3] === "(diff -)" ? "deletions" : match[3] === "(diff +)" ? "additions" : undefined,
+    lineTag: tag || `L${startLine}`,
+  }
+}
+
+/** Compact chip label, e.g. `HarnessCenterPeerRequestHandler.java#L344-348`. */
+export function formatFileLineChipLabel(ref: Pick<FileLineQuoteRef, "basename" | "startLine" | "endLine">): string {
+  const range = ref.startLine === ref.endLine ? `L${ref.startLine}` : `L${ref.startLine}-${ref.endLine}`
+  return `${ref.basename}#${range}`
+}
+
+/** Header for a plain text selection quote so Composer can render a compact file+line chip. */
+export function buildSelectionQuoteText(params: {
+  filePath: string
+  rawText: string
+  range?: { start: number; end: number; side?: DiffLineSide } | null
+}): string {
+  const cleanPath = (params.filePath || "").replace(/\\/g, "/").replace(/^\/+/, "")
+  const raw = params.rawText ?? ""
+  if (!params.range || !cleanPath) return cleanPath ? `[${cleanPath}]\n${raw}` : raw
+  const norm = normalizeLineRange(params.range)
+  return `[Review ${cleanPath}#${norm.lineTag}]\n${raw}`
+}

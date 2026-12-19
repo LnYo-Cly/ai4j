@@ -988,7 +988,11 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
         await clickNode(container.querySelector('[data-testid="side-panel-wide-toggle"]'))
         const hostAfter = container.querySelector('[data-testid="side-panel-host"]')
         expect(hostAfter?.getAttribute("data-side-panel-wide")).toBe("true")
-        expect(Number.parseInt(String(hostAfter?.style?.width || "0"), 10)).toBeGreaterThan(420)
+        // Maximized = borderless full-width focus workspace (no inline width, no dark backdrop) + floating mini composer
+        expect(hostAfter?.getAttribute("data-side-panel-focus")).toBe("true")
+        expect(String(hostAfter?.style?.width ?? "")).toBe("")
+        expect(container.querySelector('[data-side-panel-backdrop="true"]')).toBeNull()
+        expect(container.querySelector('[data-testid="floating-mini-composer"]')).not.toBeNull()
 
         await clickNode(container.querySelector('[data-testid="side-panel-wide-toggle"]'))
         expect(container.querySelector('[data-testid="side-panel-host"]')?.getAttribute("data-side-panel-wide")).toBe("false")

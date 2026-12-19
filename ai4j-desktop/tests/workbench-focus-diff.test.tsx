@@ -1,0 +1,307 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import React, { act } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { I18nextProvider } from "react-i18next"
+import { ComposerContextTray } from "../src/components/ai/ComposerContextTray"
+import { DiffCommentPopover } from "../src/components/ai/DiffCommentPopover"
+import { QuoteChipList } from "../src/components/ai/SelectionQuoteToolbar"
+import { FloatingMiniComposer } from "../src/components/workbench/FloatingMiniComposer"
+import { SidePanelHost, type SidePanelHostProps } from "../src/components/workbench/SidePanelHost"
+import { SidePanelNewTabLauncher } from "../src/components/workbench/SidePanelNewTabLauncher"
+import i18n from "../src/i18n"
+import { buildSelectionQuoteText, formatFileLineChipLabel, parseFileLineQuote } from "../src/lib/diffReviewBridge"
+import { installTestDom, type FakeNode } from "./helpers/minimalDom"
+
+const cleanups: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()
+    await fn?.()
+  }
+})
+
+function getReactProps(node: FakeNode): Record<string, unknown> {
+  const rec = node as unknown as Record<string, unknown>
+  const key = Object.keys(rec).find((k) => k.startsWith("__reactProps$"))
+  return key ? (rec[key] as Record<string, unknown>) : {}
+}
+
+async function clickNode(el: FakeNode | null) {
+  if (!el) throw new Error("Expected clickable element")
+  await act(async () => { el.click() })
+}
+
+function makeStubClient() {
+  return {
+    resolveRawFileUrl: (fp: string) => `/raw/${fp}`,
+    listFileTree: async () => ({ entries: [] }),
+    searchFiles: async () => [],
+    getJobOutput: async () => ({ output: "ok" }),
+  } as never
+}
+
+function makeSidePanelProps(overrides: Partial<SidePanelHostProps> = {}): SidePanelHostProps {
+  return {
+    open: true,
+    activeTarget: "changes",
+    onSelectTarget: () => {},
+    onClose: () => {},
+    width: 420,
+    maxWidth: 1040,
+    onResizeWidth: () => {},
+    client: makeStubClient(),
+    sessionId: "sess-1",
+    connected: true,
+    jobs: { jobs: [], runningCount: 0, totalCount: 0 },
+    agents: null,
+    deliverables: [],
+    selectedDeliverable: null,
+    onSelectDeliverable: () => {},
+    previewFile: null,
+    modifiedFiles: [],
+    onOpenFile: () => {},
+    workspaceName: "ai4j-sdk",
+    workspacePath: "/ws/ai4j-sdk",
+    onKillJob: () => {},
+    onRefreshJobs: () => {},
+    ...overrides,
+  }
+}
+
+describe("Focus workspace, New Tab launcher, inline diff comment & file-line quote chips", () => {
+  test("quote model: review header round-trips into a compact file#line chip label", () => {
+    const parsed = parseFileLineQuote("[Review ai4j-cli/src/main/java/HarnessCenterPeerRequestHandler.java#L344-L348]\n```java\nfoo\n```")
+    expect(parsed).not.toBeNull()
+    expect(parsed?.basename).toBe("HarnessCenterPeerRequestHandler.java")
+    expect(parsed?.startLine).toBe(344)
+    expect(parsed?.endLine).toBe(348)
+    expect(formatFileLineChipLabel(parsed!)).toBe("HarnessCenterPeerRequestHandler.java#L344-348")
+
+    expect(parseFileLineQuote("[Review src/App.tsx#L12 (diff -)]")?.side).toBe("deletions")
+    expect(parseFileLineQuote("plain quote without header")).toBeNull()
+    expect(parseFileLineQuote("[src/App.tsx]\nfoo")).toBeNull()
+
+    expect(buildSelectionQuoteText({ filePath: "src/App.tsx", rawText: "const a = 1" })).toBe("[src/App.tsx]\nconst a = 1")
+    expect(buildSelectionQuoteText({ filePath: "src/App.tsx", rawText: "const a = 1", range: { start: 9, end: 7 } }))
+      .toBe("[Review src/App.tsx#L7-L9]\nconst a = 1")
+  })
+
+  test("inline diff comment: disabled while empty, IME-safe, submits a formatted review quote", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const staticHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <DiffCommentPopover
+            filePath="src/App.tsx" viewMode="code" selectedRange={{ start: 10, end: 12 }} content={"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n"}
+            onSubmitToComposer={() => {}} onCancel={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(staticHtml).toContain('data-testid="diff-inline-comment"')
+      expect(staticHtml).toContain("Leave a comment...")
+      expect(staticHtml).toContain("Add Comment")
+      expect(staticHtml).toContain("Cancel")
+      // No duplicated code preview block and no bottom bar markup
+      expect(staticHtml).not.toContain("<pre")
+
+      const { container, root } = installTestDom(cleanups)
+      const submitted: string[] = []
+      let cancelled = 0
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <DiffCommentPopover
+              filePath="src/App.tsx" viewMode="code" selectedRange={{ start: 10, end: 12 }} content={"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n"}
+              onSubmitToComposer={(q) => submitted.push(q)} onCancel={() => { cancelled += 1 }}
+            />
+          </I18nextProvider>,
+        )
+      })
+      const submitBtn = container.querySelector('[data-testid="diff-inline-comment-submit"]')!
+      expect(getReactProps(submitBtn).disabled).toBe(true)
+
+      const textarea = container.querySelector("textarea")!
+      // IME composition must not submit
+      await act(async () => { (getReactProps(textarea).onCompositionStart as () => void)() })
+      await act(async () => {
+        (getReactProps(textarea).onKeyDown as (e: unknown) => void)({ key: "Enter", shiftKey: false, nativeEvent: { isComposing: true }, preventDefault() {} })
+      })
+      expect(submitted).toEqual([])
+      await act(async () => { (getReactProps(textarea).onCompositionEnd as () => void)() })
+
+      await act(async () => {
+        (getReactProps(textarea).onChange as (e: unknown) => void)({ target: { value: "please extract this" } })
+      })
+      expect(getReactProps(container.querySelector('[data-testid="diff-inline-comment-submit"]')!).disabled).toBe(false)
+
+      await clickNode(container.querySelector('[data-testid="diff-inline-comment-submit"]'))
+      expect(submitted.length).toBe(1)
+      expect(submitted[0]).toContain("[Review src/App.tsx#L10-L12]")
+      expect(submitted[0]).toContain("Review note: please extract this")
+      expect(cancelled).toBe(1)
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("composer chips render a compact file#line chip for review quotes", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const quote = { id: "q1", text: "[Review ai4j-cli/src/main/java/HarnessCenterPeerRequestHandler.java#L344-L348]\n```java\nfoo\n```" }
+      const trayHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ComposerContextTray mentionedFiles={[]} quotes={[quote]} attachments={[]} onRemoveMentionedFile={() => {}} onRemoveQuote={() => {}} />
+        </I18nextProvider>,
+      )
+      expect(trayHtml).toContain('data-testid="composer-file-line-quote-chip"')
+      expect(trayHtml).toContain("HarnessCenterPeerRequestHandler.java")
+      expect(trayHtml).toContain("#L344-L348")
+
+      const chipHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <QuoteChipList quotes={[quote]} onRemove={() => {}} />
+        </I18nextProvider>,
+      )
+      expect(chipHtml).toContain('data-testid="quote-file-line-chip"')
+      expect(chipHtml).toContain("#L344-L348")
+
+      const plainHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <QuoteChipList quotes={[{ id: "q2", text: "just some selected prose" }]} onRemove={() => {}} />
+        </I18nextProvider>,
+      )
+      expect(plainHtml).not.toContain('data-testid="quote-file-line-chip"')
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("New Tab launcher: search filters tools, tool click selects a target, URL opens preview", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const { container, root } = installTestDom(cleanups)
+      const selected: string[] = []
+      const previews: string[] = []
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SidePanelNewTabLauncher
+              tools={[
+                { target: "changes", label: "Review Changes", icon: () => null },
+                { target: "files", label: "Workspace Files", icon: () => null },
+              ]}
+              onSelectTarget={(tgt) => selected.push(tgt)}
+              onOpenFile={() => {}}
+              onOpenInLivePreview={(raw) => previews.push(raw)}
+              runningSubagents={2}
+              runningJobs={1}
+              modifiedFiles={[{ path: "src/App.tsx", added: 12, removed: 4 }]}
+            />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="side-panel-launcher-tool-changes"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-launcher-tool-files"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-launcher-subagents"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-launcher-jobs"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-launcher-file"]')).not.toBeNull()
+
+      await clickNode(container.querySelector('[data-testid="side-panel-launcher-tool-files"]'))
+      expect(selected).toEqual(["files"])
+
+      const input = container.querySelector('[data-testid="side-panel-launcher-search"]')!
+      await act(async () => { (getReactProps(input).onChange as (e: unknown) => void)({ target: { value: "Review" } }) })
+      expect(container.querySelector('[data-testid="side-panel-launcher-tool-files"]')).toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-launcher-tool-changes"]')).not.toBeNull()
+
+      await act(async () => { (getReactProps(input).onChange as (e: unknown) => void)({ target: { value: "http://127.0.0.1:4173" } }) })
+      expect(container.querySelector('[data-testid="side-panel-launcher-open-url"]')).not.toBeNull()
+      await clickNode(container.querySelector('[data-testid="side-panel-launcher-open-url"]'))
+      expect(previews).toEqual(["http://127.0.0.1:4173"])
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("floating mini composer: IME-safe Enter send, restore button, running badge", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const { container, root } = installTestDom(cleanups)
+      const sent: string[] = []
+      let restored = 0
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <FloatingMiniComposer runningCount={3} onSend={(text) => sent.push(text)} onRestore={() => { restored += 1 }} />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="floating-mini-composer"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="floating-mini-composer-running"]')?.textContent).toContain("3 tasks running")
+
+      const input = container.querySelector('[data-testid="floating-mini-composer-input"]')!
+      await act(async () => { (getReactProps(input).onCompositionStart as () => void)() })
+      await act(async () => {
+        (getReactProps(input).onKeyDown as (e: unknown) => void)({ key: "Enter", shiftKey: false, nativeEvent: { isComposing: true }, preventDefault() {} })
+      })
+      expect(sent).toEqual([])
+      await act(async () => { (getReactProps(input).onCompositionEnd as () => void)() })
+
+      await act(async () => { (getReactProps(input).onChange as (e: unknown) => void)({ target: { value: "  ship it  " } }) })
+      await act(async () => {
+        (getReactProps(input).onKeyDown as (e: unknown) => void)({ key: "Enter", shiftKey: false, nativeEvent: { isComposing: false }, preventDefault() {} })
+      })
+      expect(sent).toEqual(["ship it"])
+
+      await clickNode(container.querySelector('[data-testid="floating-mini-composer-restore"]'))
+      expect(restored).toBe(1)
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("SidePanelHost focus mode drops the dark backdrop, mounts the mini composer, and opens the New Tab launcher", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const sent: string[] = []
+      const focusHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SidePanelHost {...makeSidePanelProps({ wide: true, canExpandWide: true, wideWidth: 616, isOverlay: false, onSendFromFocus: (txt) => sent.push(txt) })} />
+        </I18nextProvider>,
+      )
+      expect(focusHtml).toContain('data-side-panel-focus="true"')
+      expect(focusHtml).not.toContain('data-side-panel-backdrop="true"')
+      expect(focusHtml).toContain('data-testid="floating-mini-composer"')
+      expect(focusHtml).toContain('data-testid="side-panel-new-tab-btn"')
+
+      const inlineHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SidePanelHost {...makeSidePanelProps({ wide: false, canExpandWide: true, isOverlay: false })} />
+        </I18nextProvider>,
+      )
+      expect(inlineHtml).toContain('data-side-panel-focus="false"')
+      expect(inlineHtml).not.toContain('data-testid="floating-mini-composer"')
+
+      const { container, root } = installTestDom(cleanups)
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SidePanelHost {...makeSidePanelProps({ wide: true, canExpandWide: true, wideWidth: 616, isOverlay: false, onSendFromFocus: (txt) => sent.push(txt) })} />
+          </I18nextProvider>,
+        )
+      })
+      expect(container.querySelector('[data-testid="side-panel-new-tab-launcher"]')).toBeNull()
+      await clickNode(container.querySelector('[data-testid="side-panel-new-tab-btn"]'))
+      expect(container.querySelector('[data-testid="side-panel-new-tab-launcher"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-launcher-search"]')).not.toBeNull()
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+})

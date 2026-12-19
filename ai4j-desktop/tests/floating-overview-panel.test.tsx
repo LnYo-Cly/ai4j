@@ -8,6 +8,7 @@ import {
   buildOverviewStageStyle,
   FloatingOverviewHost,
   resolveOverviewInlineMode,
+  resolveOverviewLayoutMode,
   useOverviewPanelControls,
 } from "../src/components/workbench/FloatingOverviewHost"
 import { SessionOverviewCard, type SessionOverviewCardProps } from "../src/components/workbench/SessionOverviewCard"
@@ -176,7 +177,7 @@ describe("Floating inline Session Overview panel", () => {
     }
   })
 
-  test("WorkbenchHeader toggles Overview directly on desktop without Popover, and useOverviewPanelControls enforces mutual exclusion with SidePanelHost", async () => {
+  test("WorkbenchHeader toggles Overview directly on desktop without Popover, and useOverviewPanelControls allows 4-column coexistence when the budget fits", async () => {
     const headerSrc = readFileSync(resolve(SRC_ROOT, "components/workbench/WorkbenchHeader.tsx"), "utf8")
     expect(headerSrc).toContain('p.isMac ? "⌘⌥O" : "Ctrl+Alt+O"')
     expect(headerSrc).not.toContain("overviewCardSlot ? (")
@@ -200,11 +201,11 @@ describe("Floating inline Session Overview panel", () => {
     expect(captured.fallbackSelector).toBe('[data-testid="header-overview-btn"]')
 
     const { container, root } = installTestDom(cleanups)
-    function MutualExclusionHarness() {
+    function CoexistenceHarness({ canCoexist }: { canCoexist: boolean }) {
       const [modals, setModals] = useState({ overview: false })
       const [rightDockOpen, setRightDockOpen] = useState(false)
       const [navPage, setNavPage] = useState<NavPage>("workbench")
-      const ctrl = useOverviewPanelControls({ overviewOpen: modals.overview, setModals, setNavPage, rightDockOpen, setRightDockOpen })
+      const ctrl = useOverviewPanelControls({ overviewOpen: modals.overview, setModals, setNavPage, rightDockOpen, setRightDockOpen, canCoexist })
       const hdrProps: WorkbenchHeaderProps = {
         navPage, workbenchTab: "chat", showWorkbenchTabs: false, isEmptyLanding: false, isMobileViewport: false, isMac: false,
         workspaceName: "ai4j-sdk", hasPairedDeviceToken: false, modeInfo: { label: "Standard", desc: "", icon: null },
@@ -225,22 +226,78 @@ describe("Floating inline Session Overview panel", () => {
       )
     }
 
-    await act(async () => { root.render(<MutualExclusionHarness />) })
+    // Wide desktop (budget fits): Overview and side panel stay open together
+    await act(async () => { root.render(<CoexistenceHarness canCoexist={true} />) })
     const probe = () => container.querySelector('[data-testid="state-probe"]')!
     expect(probe().getAttribute("data-overview")).toBe("false")
     expect(probe().getAttribute("data-dock")).toBe("false")
 
     await clickNode(container.querySelector('[data-testid="header-overview-btn"]'))
     expect(probe().getAttribute("data-overview")).toBe("true")
-    expect(probe().getAttribute("data-dock")).toBe("false")
     expect(container.querySelector('[data-testid="header-overview-btn"]')?.getAttribute("aria-pressed")).toBe("true")
 
     await clickNode(container.querySelector('[data-testid="header-side-panel-btn"]'))
     expect(probe().getAttribute("data-dock")).toBe("true")
-    expect(probe().getAttribute("data-overview")).toBe("false")
-
-    await clickNode(container.querySelector('[data-testid="header-overview-btn"]'))
     expect(probe().getAttribute("data-overview")).toBe("true")
-    expect(probe().getAttribute("data-dock")).toBe("false")
+
+    // Narrow viewport (budget does not fit): graceful degradation keeps mutual exclusion
+    await act(async () => { root.render(<CoexistenceHarness canCoexist={false} />) })
+    const narrowProbe = () => container.querySelector('[data-testid="state-probe"]')!
+    // Dock is still open from the wide phase; Overview must now be auto-closed by the effect
+    expect(narrowProbe().getAttribute("data-dock")).toBe("true")
+    expect(narrowProbe().getAttribute("data-overview")).toBe("false")
+
+    await clickNode(container.querySelector('[data-testid="header-side-panel-btn"]'))
+    expect(narrowProbe().getAttribute("data-dock")).toBe("false")
+    await clickNode(container.querySelector('[data-testid="header-overview-btn"]'))
+    expect(narrowProbe().getAttribute("data-overview")).toBe("true")
+    await clickNode(container.querySelector('[data-testid="header-side-panel-btn"]'))
+    expect(narrowProbe().getAttribute("data-dock")).toBe("true")
+    expect(narrowProbe().getAttribute("data-overview")).toBe("false")
+  })
+
+  test("resolveOverviewLayoutMode picks column / inline / overlay / closed and FloatingOverviewHost renders a squeezed 4th column", async () => {
+    expect(resolveOverviewLayoutMode({
+      isChatStage: true, workbenchTab: "chat", centerNetWidth: 900, viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420,
+      isMobile: false, rightDockOpen: true, hasSplitPane: false, open: true,
+    })).toBe("column")
+    expect(resolveOverviewLayoutMode({
+      isChatStage: true, workbenchTab: "chat", centerNetWidth: 900, viewportWidth: 1280, sidebarWidth: 252, rightDockWidth: 420,
+      isMobile: false, rightDockOpen: true, hasSplitPane: false, open: true,
+    })).toBe("closed")
+    expect(resolveOverviewLayoutMode({
+      isChatStage: true, workbenchTab: "chat", centerNetWidth: 1100, viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420,
+      isMobile: false, rightDockOpen: false, hasSplitPane: false, open: true,
+    })).toBe("inline")
+    expect(resolveOverviewLayoutMode({
+      isChatStage: true, workbenchTab: "chat", centerNetWidth: 600, viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420,
+      isMobile: false, rightDockOpen: false, hasSplitPane: false, open: true,
+    })).toBe("overlay")
+    expect(resolveOverviewLayoutMode({
+      isChatStage: true, workbenchTab: "chat", centerNetWidth: 900, viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420,
+      isMobile: true, rightDockOpen: true, hasSplitPane: false, open: true,
+    })).toBe("closed")
+
+    const { doc, container, root } = installTestDom(cleanups)
+    let closeCount = 0
+    const outside = doc.createElement("div")
+    doc.body.appendChild(outside)
+    await act(async () => {
+      root.render(
+        <FloatingOverviewHost open={true} inline={false} layout="column" onClose={() => { closeCount += 1 }}>
+          {(mode) => <div data-testid="inside-card" data-mode={mode}>Overview</div>}
+        </FloatingOverviewHost>,
+      )
+    })
+    const host = container.querySelector('[data-testid="floating-overview-host"]')
+    expect(host?.getAttribute("data-layout-mode")).toBe("column")
+    expect(host?.className).toContain("w-[264px]")
+    expect(host?.className).toContain("border-l")
+    expect(host?.className).not.toContain("absolute")
+    expect(container.querySelector('[data-testid="inside-card"]')?.getAttribute("data-mode")).toBe("inline")
+
+    // Column mode never dismisses on outside pointerdown (chat + review stay usable)
+    await act(async () => { doc.dispatchEvent({ type: "pointerdown", target: outside }) })
+    expect(closeCount).toBe(0)
   })
 })

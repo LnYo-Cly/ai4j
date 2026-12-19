@@ -7,6 +7,10 @@ export const DEFAULT_SIDE_PANEL_HISTORY_DEPTH = 24
 export const OVERVIEW_CARD_WIDTH_PX = 264
 export const OVERVIEW_INLINE_RESERVE_PX = 288
 export const MIN_CENTER_WITH_OVERVIEW_PX = 560
+/** Overview rendered as a real squeezed column beside chat + side panel. */
+export const OVERVIEW_COLUMN_WIDTH_PX = 264
+/** Minimum chat width that must survive before Overview may coexist with the side panel. */
+export const MIN_CHAT_WITH_OVERVIEW_COLUMN_PX = 480
 
 export function canInlineOverviewPanel(
   centerWidthPx: number,
@@ -15,6 +19,40 @@ export function canInlineOverviewPanel(
   if (opts?.isMobile || opts?.hasRightDock || opts?.hasSplitPane) return false
   if (!Number.isFinite(centerWidthPx)) return false
   return centerWidthPx >= MIN_CENTER_WITH_OVERVIEW_PX + OVERVIEW_INLINE_RESERVE_PX
+}
+
+export interface FourColumnInput {
+  viewportWidth: number
+  sidebarWidth: number
+  rightDockWidth: number
+  isMobile?: boolean
+  hasSplitPane?: boolean
+  overviewWidth?: number
+}
+
+export interface FourColumnMetrics {
+  /** Overview + chat + side panel may all stay mounted without horizontal overflow. */
+  canCoexist: boolean
+  overviewWidth: number
+  chatWidth: number
+}
+
+/**
+ * Four-column budget: left nav | chat | Overview | side panel.
+ * Coexistence is granted only when the chat column keeps at least
+ * `MIN_CHAT_WITH_OVERVIEW_COLUMN_PX` after the Overview column is inserted.
+ */
+export function computeFourColumnMetrics(input: FourColumnInput): FourColumnMetrics {
+  const overviewWidth = Math.max(0, Math.round(Number.isFinite(input.overviewWidth as number) ? (input.overviewWidth as number) : OVERVIEW_COLUMN_WIDTH_PX))
+  const viewport = Number.isFinite(input.viewportWidth) ? Math.max(0, Math.round(input.viewportWidth)) : 0
+  const sidebar = Number.isFinite(input.sidebarWidth) ? Math.max(0, Math.round(input.sidebarWidth)) : 0
+  const dock = Number.isFinite(input.rightDockWidth) ? Math.max(0, Math.round(input.rightDockWidth)) : 0
+  const chatWidth = viewport - sidebar - dock - overviewWidth
+  return {
+    canCoexist: !input.isMobile && !input.hasSplitPane && viewport > 0 && chatWidth >= MIN_CHAT_WITH_OVERVIEW_COLUMN_PX,
+    overviewWidth,
+    chatWidth: Math.max(0, chatWidth),
+  }
 }
 
 export interface SidePanelHistoryEntry {

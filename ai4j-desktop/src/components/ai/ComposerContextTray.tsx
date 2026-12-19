@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { SelectedSkillChip } from "@/components/ai/ComposerParts"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
+import { parseFileLineQuote } from "@/lib/diffReviewBridge"
 import { cn, formatFileSize } from "@/lib/utils"
 import type { PastedTextChip, QuotedSnippet, TypedBlock } from "@/types"
 
@@ -107,8 +108,24 @@ export function ComposerContextTray(props: ComposerContextTrayProps) {
       })}
 
       {quotes.map((q) => {
+        const fileRef = parseFileLineQuote(q.text)
         const singleLine = q.text.replace(/\s+/g, " ").trim()
         const preview = singleLine.length > 44 ? `${singleLine.slice(0, 44)}…` : singleLine
+        if (fileRef) {
+          return (
+            <HoverPreviewChip key={q.id} open={hoveredQuoteId === q.id} onEnter={() => setHoveredQuoteId(q.id)} onLeave={() => setHoveredQuoteId((cur) => (cur === q.id ? null : cur))} tooltipCls="pointer-events-none w-[360px] max-w-[min(420px,calc(100vw-48px))] text-[12px]" tooltip={<div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words">{q.text}</div>}>
+              <div data-testid="composer-file-line-quote-chip" className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-accent)]/40">
+                <WorkspaceFileIcon fileName={fileRef.basename} className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 max-w-[220px] truncate font-medium text-[var(--ai4j-text-primary)]">{fileRef.basename}</span>
+                <span className="shrink-0 font-mono text-[11px] text-[var(--ai4j-text-dim)]">#{fileRef.lineTag}</span>
+                {onSendQuoteToSideQuestion && (
+                  <button type="button" onClick={() => onSendQuoteToSideQuestion(q)} title={t("composer.quoteSendToSide")} aria-label={t("composer.quoteSendToSide")} className="shrink-0 rounded p-0.5 opacity-75 transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100 cursor-pointer"><MessageSquareQuote className="h-3 w-3" /></button>
+                )}
+                <RemoveChipBtn onClick={() => onRemoveQuote(q.id)} label={t("composer.quoteRemove")} className="opacity-75 hover:bg-[var(--ai4j-alpha-soft)] hover:opacity-100" />
+              </div>
+            </HoverPreviewChip>
+          )
+        }
         return (
           <HoverPreviewChip key={q.id} open={hoveredQuoteId === q.id} onEnter={() => setHoveredQuoteId(q.id)} onLeave={() => setHoveredQuoteId((cur) => (cur === q.id ? null : cur))} tooltipCls="pointer-events-none w-[360px] max-w-[min(420px,calc(100vw-48px))] text-[12px]" tooltip={<div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words">{q.text}</div>}>
             <div className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-2.5 py-1 text-[12px] text-[var(--ai4j-accent)] transition-colors">

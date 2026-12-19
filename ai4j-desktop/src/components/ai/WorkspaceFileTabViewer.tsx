@@ -1,6 +1,6 @@
 import type { SelectedLineRange } from "@pierre/diffs/react"
-import { ArrowDown, ArrowUp, Check, ChevronRight, Columns2, Copy, FileDiff, Globe, Loader2, RefreshCw, Rows2, WrapText } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { ArrowDown, ArrowUp, Check, ChevronRight, Columns2, Copy, FileDiff, Globe, Loader2, PanelLeft, RefreshCw, Rows2, WrapText } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DiffCommentPopover } from "@/components/ai/DiffCommentPopover"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
@@ -9,6 +9,7 @@ import { PierreCodeSurface, PierreDiffSurface } from "@/components/ai/PierreCode
 import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { cn } from "@/lib/utils"
+import { buildSelectionQuoteText, normalizeLineRange } from "@/lib/diffReviewBridge"
 import { SlotChainView, type SlotRenderProps, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { ExternalAppTarget, FileTreeEntry } from "@/types"
 
@@ -47,10 +48,37 @@ interface WorkspaceFileTabViewerProps {
   slotRegistry?: UiSlotRegistry
   slotProps?: SlotRenderProps
   onDisablePlugin?: (pluginId: string) => void
+  /** Focus (maximized) review workspace auto-expands the local file list sidebar. */
+  defaultSidebarOpen?: boolean
 }
 
 const ICON_BTN = "rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
 const HUNK_BTN = "rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+
+function FileTreeRow({ entry, depth, expandedDirs, onToggleDir, onOpenFile }: {
+  entry: FileTreeEntry; depth: number; expandedDirs: Record<string, FileTreeEntry[]>
+  onToggleDir?: (dirPath: string) => void; onOpenFile: (path: string) => void
+}) {
+  const isDir = entry.isDir === true
+  const children = isDir ? expandedDirs[entry.path] ?? [] : []
+  return (
+    <>
+      <button
+        type="button"
+        data-side-panel-file-path={entry.path}
+        onClick={() => (isDir ? onToggleDir?.(entry.path) : onOpenFile(entry.path))}
+        style={{ paddingLeft: `${8 + depth * 12}px` }}
+        className="flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+      >
+        {isDir ? <ChevronRight className={cn("h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] transition-transform", children.length > 0 && "rotate-90")} /> : <WorkspaceFileIcon fileName={entry.name || entry.path} className="h-3.5 w-3.5 shrink-0" />}
+        <span className="min-w-0 truncate">{entry.name || entry.path.split("/").pop()}</span>
+      </button>
+      {children.map((child) => (
+        <FileTreeRow key={`${entry.path}:${child.path}`} entry={child} depth={depth + 1} expandedDirs={expandedDirs} onToggleDir={onToggleDir} onOpenFile={onOpenFile} />
+      ))}
+    </>
+  )
+}
 
 export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
   const { tab, effectiveDiffPatch, onToggleViewMode, onRefreshFile, onCloseTab, onOpenInLivePreview, onOpenInApp, onQuoteSelection, onSideQuestionSelection, slotRegistry, slotProps, onDisablePlugin } = props
@@ -60,8 +88,12 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
   const [copied, setCopied] = useState(false)
   const [hunkIndex, setHunkIndex] = useState(0)
   const [activeLineSelection, setActiveLineSelection] = useState<SelectedLineRange | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(Boolean(props.defaultSidebarOpen))
   const codeScrollRef = useRef<HTMLDivElement | null>(null)
   const lineReviewEnabled = Boolean(onQuoteSelection || onSideQuestionSelection)
+  const canShowSidebar = Boolean(props.onToggleDir || (props.treeEntries?.length ?? 0) > 0)
+
+  useEffect(() => { if (props.defaultSidebarOpen) setSidebarOpen(true) }, [props.defaultSidebarOpen])
 
   const patch = effectiveDiffPatch || tab.diffPatch
   const hasDiff = Boolean(patch?.trim())
@@ -72,6 +104,12 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
   const hunkLineIndices = useMemo(() => (patch ? patch.split("\n").reduce<number[]>((acc, line, idx) => (line.startsWith("@@") ? [...acc, idx] : acc), []) : []), [patch])
   const breadcrumbSegments = useMemo(() => tab.path.replace(/\\/g, "/").replace(/^\/+/, "").split("/").filter(Boolean), [tab.path])
   const selectedLines = useMemo(() => (tab.startLine ? { start: tab.startLine, end: tab.endLine ?? tab.startLine } : null), [tab.startLine, tab.endLine])
+  const quoteRange = useMemo(() => {
+    const src = activeLineSelection ?? selectedLines
+    if (!src) return null
+    const norm = normalizeLineRange(src)
+    return { start: norm.startLine, end: norm.endLine, side: norm.side }
+  }, [activeLineSelection, selectedLines])
 
   useEffect(() => {
     setActiveLineSelection(null)
@@ -100,11 +138,28 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
     window.setTimeout(() => setCopied(false), 1500)
   }
 
-  const codeSurface = <PierreCodeSurface code={tab.content} fileName={tab.path} showLineNumbers wrap={wrap} selectedLines={activeLineSelection ?? selectedLines} enableLineSelection={lineReviewEnabled} onLineSelectionEnd={setActiveLineSelection} />
+  const inlineCommentEnabled = Boolean(activeLineSelection && onQuoteSelection && !isMermaid)
+  const commentAnnotations = useMemo(() => {
+    if (!inlineCommentEnabled || !activeLineSelection) return []
+    const norm = normalizeLineRange(activeLineSelection)
+    return [{ lineNumber: norm.endLine, side: norm.side }]
+  }, [inlineCommentEnabled, activeLineSelection])
+  const renderAnnotation = useCallback(() => {
+    if (!activeLineSelection || !onQuoteSelection) return null
+    return (
+      <DiffCommentPopover
+        filePath={tab.path} viewMode={isDiffView ? "diff" : "code"} selectedRange={activeLineSelection}
+        content={tab.content} patch={patch} onSubmitToComposer={onQuoteSelection} onSubmitToSideQuestion={onSideQuestionSelection}
+        onCancel={() => setActiveLineSelection(null)}
+      />
+    )
+  }, [activeLineSelection, isDiffView, onQuoteSelection, onSideQuestionSelection, patch, tab.content, tab.path])
+
+  const codeSurface = <PierreCodeSurface code={tab.content} fileName={tab.path} showLineNumbers wrap={wrap} selectedLines={activeLineSelection ?? selectedLines} enableLineSelection={lineReviewEnabled} onLineSelectionEnd={setActiveLineSelection} lineAnnotations={commentAnnotations} renderAnnotation={inlineCommentEnabled ? renderAnnotation : undefined} />
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--ai4j-surface-0)]">
-      {lineReviewEnabled && <SelectionQuoteToolbar containerRef={codeScrollRef} formatSelection={(raw) => `[${tab.path}]\n${raw}`} onQuote={(text) => onQuoteSelection?.(text)} onSideQuestion={(text) => onSideQuestionSelection?.(text)} />}
+      {lineReviewEnabled && <SelectionQuoteToolbar containerRef={codeScrollRef} formatSelection={(raw) => buildSelectionQuoteText({ filePath: tab.path, rawText: raw, range: quoteRange })} onQuote={(text) => onQuoteSelection?.(text)} onSideQuestion={(text) => onSideQuestionSelection?.(text)} />}
 
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px]">
         <div title={tab.path} className="ai4j-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap pr-2 text-[var(--ai4j-text-dim)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -145,6 +200,11 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
               )}
             </>
           )}
+          {canShowSidebar && (
+            <button type="button" data-testid="file-viewer-toggle-sidebar" aria-pressed={sidebarOpen} onClick={() => setSidebarOpen((v) => !v)} title={t("diffReview.toggleSidebar")} aria-label={t("diffReview.toggleSidebar")} className={cn(ICON_BTN, sidebarOpen && "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]")}>
+              <PanelLeft className="h-3.5 w-3.5" />
+            </button>
+          )}
           {onOpenInApp && <OpenInAppMenu path={tab.path} line={tab.startLine} onOpenInApp={onOpenInApp} />}
           {isHtml && onOpenInLivePreview && <button type="button" onClick={() => onOpenInLivePreview(tab.path)} title={t("chatModern.previewHtml")} className="rounded-md p-1 text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"><Globe className="h-3.5 w-3.5" /></button>}
           {!isMermaid && <button type="button" onClick={() => setWrap((v) => !v)} title="Toggle word wrap" className={cn("rounded-md p-1 transition-colors cursor-pointer", wrap ? "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]")}><WrapText className="h-3.5 w-3.5" /></button>}
@@ -169,7 +229,7 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
               </div>
             </div>
           ) : isDiffView && patch ? (
-            <PierreDiffSurface patch={patch} fileName={tab.path} diffStyle={diffStyle} wrap={wrap} selectedLines={activeLineSelection} enableLineSelection={lineReviewEnabled} onLineSelectionEnd={setActiveLineSelection} />
+            <PierreDiffSurface patch={patch} fileName={tab.path} diffStyle={diffStyle} wrap={wrap} selectedLines={activeLineSelection} enableLineSelection={lineReviewEnabled} onLineSelectionEnd={setActiveLineSelection} lineAnnotations={commentAnnotations} renderAnnotation={inlineCommentEnabled ? renderAnnotation : undefined} />
           ) : isMermaid ? (
             <div className="p-3"><MermaidDiagramBlock source={tab.content} title={tab.basename} /></div>
           ) : slotRegistry ? (
@@ -178,11 +238,15 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
             codeSurface
           )}
         </div>
+        {sidebarOpen && canShowSidebar && (
+          <aside data-testid="file-viewer-sidebar" className="flex w-[220px] shrink-0 flex-col overflow-y-auto border-l border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-1 py-2">
+            {(props.treeEntries ?? []).map((entry) => (
+              <FileTreeRow key={entry.path} entry={entry} depth={0} expandedDirs={props.expandedDirs ?? {}} onToggleDir={props.onToggleDir} onOpenFile={props.onOpenFile} />
+            ))}
+            {props.treeLoading && <div className="px-2 py-1 text-[12px] text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}
+          </aside>
+        )}
       </div>
-
-      {activeLineSelection && onQuoteSelection && !isMermaid && (
-        <DiffCommentPopover filePath={tab.path} viewMode={isDiffView ? "diff" : "code"} selectedRange={activeLineSelection} content={tab.content} patch={patch} onSubmitToComposer={onQuoteSelection} onSubmitToSideQuestion={onSideQuestionSelection} onCancel={() => setActiveLineSelection(null)} />
-      )}
     </div>
   )
 }

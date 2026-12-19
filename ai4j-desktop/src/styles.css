@@ -321,6 +321,26 @@
     opacity 240ms cubic-bezier(0.16, 1, 0.3, 1),
     transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* Squeezed four-column Overview column: short non-spring settle, no shadow, hairline only */
+.ai4j-overview-column-motion {
+  opacity: 0;
+  transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+.ai4j-overview-column-motion[data-state="open"] {
+  opacity: 1;
+  transition: opacity 180ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Focus-mode floating capsule + inline diff comment accordion */
+.ai4j-focus-capsule {
+  transition:
+    border-color 160ms cubic-bezier(0.4, 0, 1, 1),
+    box-shadow 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+.ai4j-inline-comment {
+  animation: ai4j-fade-in 150ms cubic-bezier(0.4, 0, 1, 1);
+}
 .ai4j-overview-minimap-slot {
   visibility: visible;
   transition: opacity 160ms ease-out, visibility 0s linear 0s;
@@ -396,8 +416,12 @@
 :root[data-reduce-motion="true"] .ai4j-overview-center-shift,
 :root[data-reduce-motion="true"] .ai4j-overview-card-motion,
 :root[data-reduce-motion="true"] .ai4j-overview-card-motion[data-state="open"],
+:root[data-reduce-motion="true"] .ai4j-overview-column-motion,
+:root[data-reduce-motion="true"] .ai4j-overview-column-motion[data-state="open"],
+:root[data-reduce-motion="true"] .ai4j-focus-capsule,
+:root[data-reduce-motion="true"] .ai4j-inline-comment,
 :root[data-reduce-motion="true"] .ai4j-overview-minimap-slot,
-:root[data-reduce-motion="true"] [data-overview-stage="inline"] .ai4j-overview-minimap-slot { transition: none; }
+:root[data-reduce-motion="true"] [data-overview-stage="inline"] .ai4j-overview-minimap-slot { transition: none; animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ai4j-shimmer, .ai4j-shimmer-blue {
