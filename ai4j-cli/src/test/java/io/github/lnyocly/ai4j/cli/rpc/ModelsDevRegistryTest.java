@@ -36,16 +36,23 @@ public class ModelsDevRegistryTest {
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
     private String originalUserHome;
+    private Path isolatedHome;
+    private HttpServer alteredCatalog;
+    private final AtomicInteger alteredCatalogHits = new AtomicInteger(0);
 
     @Before
     public void setUp() throws Exception {
         originalUserHome = System.getProperty("user.home");
-        Path isolatedHome = tempFolder.newFolder("home").toPath();
+        isolatedHome = tempFolder.newFolder("home").toPath();
         System.setProperty("user.home", isolatedHome.toString());
     }
 
     @After
     public void tearDown() {
+        if (alteredCatalog != null) {
+            alteredCatalog.stop(0);
+            alteredCatalog = null;
+        }
         if (originalUserHome != null) {
             System.setProperty("user.home", originalUserHome);
         }
@@ -162,9 +169,49 @@ public class ModelsDevRegistryTest {
         }
     }
 
+    private HttpServer startAlteredModelsDevServer(final AtomicInteger hits) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api.json", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                hits.incrementAndGet();
+                // Mirrors live models.dev entries for claude-sonnet-4 that omit reasoning_levels,
+                // which ingest turns into low/medium/high and would clamp a sticky "max" to "medium".
+                String payload = "{\"opencode\":{\"id\":\"opencode\",\"name\":\"OpenCode\",\"models\":{"
+                        + "\"claude-sonnet-4\":{\"id\":\"claude-sonnet-4\",\"name\":\"Claude Sonnet 4\","
+                        + "\"reasoning\":true,\"limit\":{\"context\":200000,\"output\":64000},"
+                        + "\"modalities\":{\"input\":[\"text\"],\"output\":[\"text\"]}}}}}";
+                byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(bytes);
+                }
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    private void writeModelsSettings(boolean syncEnabled, String mirrorUrl) throws IOException {
+        Path settingsFile = isolatedHome.resolve(".ai4j").resolve("settings.json");
+        Files.createDirectories(settingsFile.getParent());
+        ObjectNode root = CliJson.newObject();
+        root.put("revision", 1);
+        ObjectNode models = root.putObject("values").putObject("models");
+        models.put("modelsDevSyncEnabled", syncEnabled);
+        models.put("modelsDevMirrorUrl", mirrorUrl);
+        Files.write(settingsFile, CliJson.toPrettyJsonBytes(root));
+    }
+
     @Test
     public void testStickyModelAndEffortPersistenceNoDefaultOption() throws Exception {
         Path ws = tempFolder.newFolder("ws-sticky").toPath();
+        alteredCatalog = startAlteredModelsDevServer(alteredCatalogHits);
+        String mirrorUrl = "http://127.0.0.1:" + alteredCatalog.getAddress().getPort() + "/api.json";
+        // Isolate this test from live models.dev catalog sync even when an altered endpoint is reachable.
+        writeModelsSettings(false, mirrorUrl);
+
         // 1. Save a reasoning model without explicit effort -> defaults to "medium" (never "default")
         try (TuiBridgeService service = new TuiBridgeService(
                 ws, Collections.<String, String>emptyMap(), new Properties(),
@@ -214,5 +261,9 @@ public class ModelsDevRegistryTest {
             assertEquals("claude-sonnet-4", snap.get("model"));
             assertEquals("max", snap.get("reasoningEffort"));
         }
+
+        // Background catalog sync must stay disabled even though the altered mirror is reachable.
+        Thread.sleep(200L);
+        assertEquals("altered models.dev mirror must not be contacted", 0, alteredCatalogHits.get());
     }
 }
