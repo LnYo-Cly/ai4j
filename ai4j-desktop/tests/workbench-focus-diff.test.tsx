@@ -325,4 +325,67 @@ describe("Focus workspace, New Tab launcher, inline diff comment & file-line quo
       await i18n.changeLanguage(prevLang)
     }
   })
+
+  test("F-01: focus mode traps Tab inside one dialog that contains the panel and the floating mini composer", async () => {
+    // Regression: role=dialog/aria-modal + the Tab trap lived on <aside> while the mini composer was a sibling,
+    // so Tab from the composer input jumped back into the panel header and the next Enter exited focus mode
+    // and silently discarded the typed prompt.
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const sent: string[] = []
+      const wideChanges: boolean[] = []
+      const { container, root, doc } = installTestDom(cleanups)
+      await act(async () => {
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SidePanelHost {...makeSidePanelProps({ wide: true, canExpandWide: true, wideWidth: 616, isOverlay: false, onSendFromFocus: (txt) => sent.push(txt), onWideChange: (w) => wideChanges.push(w) })} />
+          </I18nextProvider>,
+        )
+      })
+
+      const dialog = container.querySelector('[data-testid="side-panel-focus-dialog"]')
+      const panel = container.querySelector('[data-testid="side-panel-host"]')
+      const composer = container.querySelector('[data-testid="floating-mini-composer"]')
+      const input = container.querySelector('[data-testid="floating-mini-composer-input"]')
+      expect(dialog).not.toBeNull()
+      expect(panel).not.toBeNull()
+      expect(composer).not.toBeNull()
+      expect(input).not.toBeNull()
+      // One dialog box owns the modal semantics and encloses both the panel and the mini composer.
+      expect(dialog!.getAttribute("role")).toBe("dialog")
+      expect(dialog!.getAttribute("aria-modal")).toBe("true")
+      expect(dialog!.contains(panel)).toBe(true)
+      expect(dialog!.contains(composer)).toBe(true)
+      expect(panel!.getAttribute("aria-modal")).toBeNull()
+
+      // Tab from the composer input must stay inside that dialog, never fall back into the panel header.
+      input!.focus()
+      expect(doc.activeElement).toBe(input)
+      await act(async () => { doc.dispatchEvent({ type: "keydown", key: "Tab", shiftKey: false, preventDefault() {} }) })
+      const afterTab = doc.activeElement
+      expect(afterTab).not.toBeNull()
+      expect(dialog!.contains(afterTab)).toBe(true)
+      expect(afterTab === panel || panel!.contains(afterTab)).toBe(false)
+
+      await act(async () => { doc.dispatchEvent({ type: "keydown", key: "Tab", shiftKey: true, preventDefault() {} }) })
+      const afterShiftTab = doc.activeElement
+      expect(dialog!.contains(afterShiftTab)).toBe(true)
+      expect(afterShiftTab === panel || panel!.contains(afterShiftTab)).toBe(false)
+
+      // The composer is still mounted and still owns the typed prompt, and Enter sends instead of exiting focus mode.
+      const liveInput = container.querySelector('[data-testid="floating-mini-composer-input"]')!
+      expect(liveInput).not.toBeNull()
+      await act(async () => { (getReactProps(liveInput).onChange as (e: unknown) => void)({ target: { value: "keep steering while I review" } }) })
+      await act(async () => {
+        (getReactProps(container.querySelector('[data-testid="floating-mini-composer-input"]')!).onKeyDown as (e: unknown) => void)({ key: "Enter", shiftKey: false, nativeEvent: { isComposing: false }, preventDefault() {} })
+      })
+      expect(sent).toEqual(["keep steering while I review"])
+      expect(wideChanges).toEqual([])
+      expect(container.querySelector('[data-testid="floating-mini-composer"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="side-panel-host"]')?.getAttribute("data-side-panel-focus")).toBe("true")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
 })

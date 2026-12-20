@@ -143,6 +143,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
   }
 
   const asideRef = useRef<HTMLElement | null>(null)
+  /** Focus-mode dialog box: encloses the panel *and* the floating mini composer so the modal trap covers both. */
+  const focusDialogRef = useRef<HTMLDivElement | null>(null)
   const scrollBodyRef = useRef<HTMLDivElement | null>(null)
   const standaloneTriggerRef = useRef<CapturedSidePanelTrigger | null>(null)
   const onRestoreTriggerFocusRef = useRef(p.onRestoreTriggerFocus)
@@ -347,7 +349,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
       standaloneTriggerRef.current = captureSidePanelTriggerElement()
     }
     const frame = window.requestAnimationFrame(() => {
-      const container = asideRef.current
+      const container = focusDialogRef.current ?? asideRef.current
       if (!container) return
       if (document.activeElement && container.contains(document.activeElement)) return
       const focusables = getFocusableElements(container)
@@ -356,7 +358,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
     })
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
-        trapFocusKeyDown(e, asideRef.current, document.activeElement)
+        trapFocusKeyDown(e, focusDialogRef.current ?? asideRef.current, document.activeElement)
       }
     }
     document.addEventListener("keydown", onKeyDown)
@@ -364,7 +366,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
       window.cancelAnimationFrame(frame)
       document.removeEventListener("keydown", onKeyDown)
     }
-  }, [p.open, isModal])
+  }, [p.open, isModal, isFocusMode])
 
   const triggerCloseFocusRestore = useCallback(() => {
     if (onRestoreTriggerFocusRef.current) {
@@ -480,10 +482,11 @@ export function SidePanelHost(p: SidePanelHostProps) {
   return (
     <>
       {!isMobileSheet && isModal && !isFocusMode && <div data-side-panel-backdrop="true" data-right-dock-backdrop="true" aria-hidden="true" onClick={handleBackdropDismiss} className="fixed inset-0 z-[var(--ai4j-z-drawer-backdrop,40)] bg-black/35 backdrop-blur-[1px]" />}
+      <div ref={isFocusMode ? focusDialogRef : undefined} data-testid={isFocusMode ? "side-panel-focus-dialog" : undefined} className="contents" role={isFocusMode ? "dialog" : undefined} aria-modal={isFocusMode ? "true" : undefined} aria-label={isFocusMode ? panelTitle : undefined} tabIndex={isFocusMode ? -1 : undefined}>
       <aside
         ref={asideRef}
-        role={isModal ? "dialog" : undefined}
-        aria-modal={isModal ? "true" : undefined}
+        role={isModal && !isFocusMode ? "dialog" : undefined}
+        aria-modal={isModal && !isFocusMode ? "true" : undefined}
         aria-label={panelTitle}
         tabIndex={isModal ? -1 : undefined}
         data-testid="side-panel-host"
@@ -582,6 +585,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
         </div>
       </aside>
       {isFocusMode && <FloatingMiniComposer runningCount={runningSubagents + runningJobs} onSend={(text) => p.onSendFromFocus?.(text)} onRestore={toggleWide} />}
+      </div>
     </>
   )
 }

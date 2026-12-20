@@ -172,8 +172,27 @@ steps:
   - browser.type:
       testid: floating-mini-composer-input
       text: "keep reviewing the diff while I steer"
-  - browser.click:
-      testid: floating-mini-composer-send
+  # F-01 keyboard containment: the focus-mode dialog encloses the panel *and* the mini composer, so Tab from the
+  # input lands on a mini-composer control instead of jumping back into the panel header (where the next Enter
+  # would exit focus mode and silently discard the typed prompt).
+  - browser.press:
+      key: Tab
+  - browser.wait:
+      css: '[data-testid="floating-mini-composer-send"]:focus'
+      timeout_ms: 10000
+  - browser.press:
+      key: Shift+Tab
+  - browser.wait:
+      css: '[data-testid="floating-mini-composer-input"]:focus'
+      timeout_ms: 10000
+  - browser.press:
+      key: Enter
+  - browser.wait:
+      css: '[data-testid="side-panel-host"][data-side-panel-focus="true"]'
+      timeout_ms: 10000
+  - browser.wait:
+      testid: floating-mini-composer
+      timeout_ms: 10000
   - browser.click:
       testid: floating-mini-composer-restore
   - browser.wait:
