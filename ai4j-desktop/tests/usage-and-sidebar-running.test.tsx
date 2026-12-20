@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, mock, test } from "bun:test"
 import React, { act } from "react"
 import { I18nextProvider } from "react-i18next"
+
+// Radix popovers mount their portal through a layout effect that the minimal fake DOM cannot flush.
+// Alias it to useEffect so the usage popover content mounts inside act() regardless of test order
+// (same mock as overview-side-panel.test.tsx).
+mock.module("@radix-ui/react-use-layout-effect", () => ({
+  useLayoutEffect: React.useEffect,
+}))
 import type { DesktopDaemonClient } from "@/api/client"
 import type { HttpTransport } from "@/api/http"
 import { LeftSidebar, type LeftSidebarProps } from "@/components/LeftSidebar"

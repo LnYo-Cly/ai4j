@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { useTranslation } from "react-i18next"
 import { applyCaretInEditor, buildInlineTokenElement, findTriggerRangeInEditor, isEditorCaretAtStart, isEditorCaretOnFirstLine, isEditorCaretOnLastLine, readTokenFromElement, serializeEditorDom, type InlineTokenData, type InlineTokenKind, type SerializedEditorSnapshot } from "@/components/ai/inlineTokenDom"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { formatQuoteTokenLabel } from "@/lib/diffReviewBridge"
 import { isEnterKeyboardEvent } from "@/lib/imeGuard"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
@@ -126,7 +127,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
         if (!editor || !singleLine) return
         const existing = Array.from(editor.querySelectorAll('[data-inline-token="1"][data-token-kind="quote"]')) as HTMLElement[]
         if (existing.some((el) => el.dataset.tokenValue === quote.text)) return moveCaret("end")
-        const label = singleLine.length > 26 ? `${singleLine.slice(0, 26)} ...` : singleLine
+        const label = formatQuoteTokenLabel(quote.text)
         mountToken({ id: quote.id, kind: "quote", label, value: quote.text, desc: quote.text }, (tokenEl, space) => {
           let refNode: Node | null = editor.firstChild
           while (refNode?.nodeType === Node.ELEMENT_NODE && (refNode as HTMLElement).dataset.tokenKind === "quote") {

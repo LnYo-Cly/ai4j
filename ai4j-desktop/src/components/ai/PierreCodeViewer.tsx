@@ -100,6 +100,9 @@ export function normalizeUnifiedPatch(rawPatch: string, filePath?: string): stri
 type CommonSurfaceProps = {
   fileName?: string; wrap?: boolean; selectedLines?: SelectedLineRange | null
   enableLineSelection?: boolean; onLineSelectionEnd?: (range: SelectedLineRange | null) => void; className?: string
+  /** Inline widget rows rendered directly below the annotated line (native `@pierre/diffs` annotation slot). */
+  lineAnnotations?: Array<{ lineNumber: number; side?: "deletions" | "additions" }>
+  renderAnnotation?: (annotation: { lineNumber: number; side?: "deletions" | "additions" }) => React.ReactNode
 }
 
 function usePierreBaseOptions(wrap: boolean, enableLineSelection: boolean, onLineSelectionEnd?: (range: SelectedLineRange | null) => void) {
@@ -129,6 +132,7 @@ function PierreSurfaceFrame({ fallbackText, fallbackSizeClass, className, childr
 
 export function PierreCodeSurface({
   code, fileName, lang, showLineNumbers = true, wrap = false, selectedLines, enableLineSelection = false, onLineSelectionEnd, className,
+  lineAnnotations, renderAnnotation,
 }: CommonSurfaceProps & { code: string; lang?: string; showLineNumbers?: boolean }) {
   const baseOptions = usePierreBaseOptions(wrap, enableLineSelection, onLineSelectionEnd)
   const [debouncedCode, setDebouncedCode] = useState(code)
@@ -141,16 +145,21 @@ export function PierreCodeSurface({
   const resolvedName = fileName || (resolvedLang === "text" ? "snippet.txt" : `snippet.${resolvedLang}`)
   const fileObj = useMemo(() => ({ name: resolvedName, contents: debouncedCode, lang: resolvedLang }), [resolvedName, debouncedCode, resolvedLang])
   const options = useMemo(() => ({ ...baseOptions, disableLineNumbers: !showLineNumbers }), [baseOptions, showLineNumbers])
+  const fileAnnotations = useMemo(
+    () => (lineAnnotations ?? []).map((a) => ({ lineNumber: a.lineNumber, metadata: undefined as unknown })),
+    [lineAnnotations],
+  )
 
   return (
     <PierreSurfaceFrame fallbackText={code} fallbackSizeClass="text-[12px]" className={className}>
-      <LazyPierreFile file={fileObj} selectedLines={selectedLines ?? null} options={options} disableWorkerPool />
+      <LazyPierreFile file={fileObj} selectedLines={selectedLines ?? null} options={options} lineAnnotations={fileAnnotations} renderAnnotation={renderAnnotation} disableWorkerPool />
     </PierreSurfaceFrame>
   )
 }
 
 export function PierreDiffSurface({
   patch, fileName, diffStyle = "unified", wrap = false, selectedLines, enableLineSelection = false, onLineSelectionEnd, className,
+  lineAnnotations, renderAnnotation,
 }: CommonSurfaceProps & { patch: string; diffStyle?: "unified" | "split" }) {
   const baseOptions = usePierreBaseOptions(wrap, enableLineSelection, onLineSelectionEnd)
   const normalizedPatch = useMemo(() => normalizeUnifiedPatch(patch, fileName), [patch, fileName])
@@ -158,10 +167,14 @@ export function PierreDiffSurface({
     () => ({ ...baseOptions, diffStyle, diffIndicators: "bars" as const, hunkSeparators: "line-info" as const, expansionLineCount: 10 }),
     [baseOptions, diffStyle],
   )
+  const diffAnnotations = useMemo(
+    () => (lineAnnotations ?? []).map((a) => ({ lineNumber: a.lineNumber, side: (a.side ?? "additions") as "deletions" | "additions", metadata: undefined as unknown })),
+    [lineAnnotations],
+  )
   if (!normalizedPatch) return null
   return (
     <PierreSurfaceFrame fallbackText={patch} fallbackSizeClass="text-[12px]" className={className}>
-      <LazyPierrePatchDiff patch={normalizedPatch} selectedLines={selectedLines ?? null} options={options} disableWorkerPool />
+      <LazyPierrePatchDiff patch={normalizedPatch} selectedLines={selectedLines ?? null} options={options} lineAnnotations={diffAnnotations} renderAnnotation={renderAnnotation} disableWorkerPool />
     </PierreSurfaceFrame>
   )
 }

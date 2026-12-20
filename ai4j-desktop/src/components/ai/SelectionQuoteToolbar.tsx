@@ -2,7 +2,9 @@ import { MessageSquareQuote, X } from "lucide-react"
 import { useCallback, useEffect, useState, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
-import { extractSelectedTextInContainer } from "@/lib/selectionText"
+import { WorkspaceFileIcon } from "@/components/ui/file-icon"
+import { parseFileLineQuote } from "@/lib/diffReviewBridge"
+import { clearSelectionInContainer, extractSelectedTextInContainer, readSelectionInContainer } from "@/lib/selectionText"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
 
@@ -41,16 +43,14 @@ export function QuotedTurnCard({ quote, compact = false }: { quote: string; comp
 }
 
 function computeSelectionAnchor(container: HTMLElement | null): { text: string; top: number; left: number } | null {
-  const text = extractSelectedTextInContainer(container)
-  const sel = text ? window.getSelection() : null
-  if (!text || !sel || sel.rangeCount === 0) return null
-  const range = sel.getRangeAt(0)
-  const rects = range.getClientRects()
-  const rect = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect()
+  const sel = readSelectionInContainer(container)
+  if (!sel) return null
+  const rects = sel.range.getClientRects()
+  const rect = rects.length > 0 ? rects[rects.length - 1] : sel.range.getBoundingClientRect()
   if (!rect || (rect.width === 0 && rect.height === 0)) return null
   const left = Math.max(12, Math.min(window.innerWidth - 276, rect.right - 252))
   const top = rect.bottom + 46 <= window.innerHeight - 12 ? Math.max(12, rect.bottom + 8) : Math.max(12, rect.top - 46)
-  return { text, top, left }
+  return { text: sel.text, top, left }
 }
 
 export function SelectionQuoteToolbar({ containerRef, onQuote, onSideQuestion, formatSelection }: {
@@ -87,7 +87,7 @@ export function SelectionQuoteToolbar({ containerRef, onQuote, onSideQuestion, f
 
   const triggerAction = (handler: (text: string) => void) => {
     const text = formatSelection ? formatSelection(anchor.text) : anchor.text
-    try { window.getSelection()?.removeAllRanges() } catch {}
+    clearSelectionInContainer(containerRef.current)
     setAnchor(null)
     handler(text)
   }
@@ -112,10 +112,12 @@ export function QuoteChipList({ quotes, onRemove, onSendToSideQuestion, compact 
   quotes: QuotedSnippet[]; onRemove: (id: string) => void; onSendToSideQuestion?: (quote: QuotedSnippet) => void; compact?: boolean
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const { t } = useTranslation()
   if (quotes.length === 0) return null
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", compact ? "mb-1.5" : "mb-2")}>
       {quotes.map((q) => {
+        const fileRef = parseFileLineQuote(q.text)
         const flat = q.text.replace(/\s+/g, " ").trim()
         const preview = flat.length > 42 ? `${flat.slice(0, 42)}…` : flat
         return (
@@ -125,12 +127,22 @@ export function QuoteChipList({ quotes, onRemove, onSendToSideQuestion, compact 
                 <div className="max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words">{q.text}</div>
               </div>
             )}
-            <div className="group/qchip inline-flex max-w-full items-center gap-1.5 rounded-lg border border-blue-200/80 bg-blue-50/85 px-2.5 py-1 text-[12px] text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/75 dark:border-blue-900/70 dark:bg-blue-500/16 dark:text-blue-300 dark:hover:bg-blue-500/16">
-              <span className="shrink-0 font-serif text-[14px] leading-none font-bold text-blue-500 dark:text-blue-400">“</span>
-              <span className="min-w-0 max-w-[280px] truncate font-medium">{preview}</span>
-              {onSendToSideQuestion && <button type="button" onClick={() => onSendToSideQuestion(q)} title="转为旁白提问 (Ctrl+E)" className={cn(CHIP_ICON_BTN, "opacity-70 hover:opacity-100")}><MessageSquareQuote className="h-3 w-3" /></button>}
-              <button type="button" onClick={() => onRemove(q.id)} title="移除引用" aria-label="移除引用" className={CHIP_ICON_BTN}><X className="h-3 w-3" /></button>
-            </div>
+            {fileRef ? (
+              <div data-testid="quote-file-line-chip" className="group/qchip inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-accent)]/40">
+                <WorkspaceFileIcon fileName={fileRef.basename} className="h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 max-w-[220px] truncate font-medium text-[var(--ai4j-text-primary)]">{fileRef.basename}</span>
+                <span className="shrink-0 font-mono text-[11px] text-[var(--ai4j-text-dim)]">#{fileRef.lineTag}</span>
+                {onSendToSideQuestion && <button type="button" onClick={() => onSendToSideQuestion(q)} title={t("composer.quoteSendToSide")} className={cn(CHIP_ICON_BTN, "opacity-70 hover:opacity-100")}><MessageSquareQuote className="h-3 w-3" /></button>}
+                <button type="button" onClick={() => onRemove(q.id)} title={t("composer.quoteRemove")} aria-label={t("composer.quoteRemove")} className={CHIP_ICON_BTN}><X className="h-3 w-3" /></button>
+              </div>
+            ) : (
+              <div className="group/qchip inline-flex max-w-full items-center gap-1.5 rounded-lg border border-blue-200/80 bg-blue-50/85 px-2.5 py-1 text-[12px] text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100/75 dark:border-blue-900/70 dark:bg-blue-500/16 dark:text-blue-300 dark:hover:bg-blue-500/16">
+                <span className="shrink-0 font-serif text-[14px] leading-none font-bold text-blue-500 dark:text-blue-400">“</span>
+                <span className="min-w-0 max-w-[280px] truncate font-medium">{preview}</span>
+                {onSendToSideQuestion && <button type="button" onClick={() => onSendToSideQuestion(q)} title={t("composer.quoteSendToSide")} className={cn(CHIP_ICON_BTN, "opacity-70 hover:opacity-100")}><MessageSquareQuote className="h-3 w-3" /></button>}
+                <button type="button" onClick={() => onRemove(q.id)} title={t("composer.quoteRemove")} aria-label={t("composer.quoteRemove")} className={CHIP_ICON_BTN}><X className="h-3 w-3" /></button>
+              </div>
+            )}
           </div>
         )
       })}
