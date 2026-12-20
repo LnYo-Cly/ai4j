@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Code2, Puzzle } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
+import { requestDaSessionFocus } from "@/lib/daSessionFocus"
 import { extractPluginA2uiSurface, parsePluginArgPills, splitPluginOutput } from "@/lib/pluginToolParser"
 import { cn } from "@/lib/utils"
 import type { ChatToolCall } from "@/types"
@@ -19,6 +20,8 @@ export interface PluginToolCardProps {
   pluginTool?: string
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void
   onOpenInLivePreview?: (path: string) => void
+  /** Opens the right-dock DA live-session panel focused on `sessionId`; defaults to the focus bus. */
+  onOpenDaSession?: (sessionId: string) => void
 }
 
 export interface PluginA2uiActionHandlers {
@@ -51,7 +54,7 @@ export function dispatchPluginA2uiAction(name: string, context: Record<string, u
   return false
 }
 
-export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile, onOpenInLivePreview }: PluginToolCardProps) {
+export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile, onOpenInLivePreview, onOpenDaSession }: PluginToolCardProps) {
   const { t } = useTranslation()
   const rawOutput = tool.rawOutput || tool.summary
   const argPills = useMemo(() => parsePluginArgPills(tool.arguments), [tool.arguments])
@@ -95,7 +98,7 @@ export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile, onOpenI
       </div>
       {a2uiResult.surface ? (
         <div className="p-2.5" data-plugin-a2ui="true">
-          <A2uiSurfaceRenderer surface={a2uiResult.surface} compact onUpdatePath={NOOP_UPDATE_PATH} onAction={(_sid, name, _srcId, ctx) => dispatchPluginA2uiAction(name, ctx, { onOpenFile, onOpenInLivePreview })} onOpenFile={onOpenFile} />
+          <A2uiSurfaceRenderer surface={a2uiResult.surface} compact onUpdatePath={NOOP_UPDATE_PATH} onAction={(_sid, name, _srcId, ctx) => dispatchPluginA2uiAction(name, ctx, { onOpenFile, onOpenInLivePreview, onOpenDaSession: onOpenDaSession ?? requestDaSessionFocus })} onOpenFile={onOpenFile} />
         </div>
       ) : parsedOutput.cleanText ? (
         <div className="px-3 py-2">

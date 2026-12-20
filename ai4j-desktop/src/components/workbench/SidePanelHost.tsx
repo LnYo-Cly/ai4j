@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, Bot, ChevronLeft, Columns2, FileDiff, FileText, Folder, Globe, Maximize2, MessageSquareQuote, Minimize2, Plus, Puzzle, RefreshCw, ShieldCheck, Terminal, Users, X } from "lucide-react"
+import { AlertTriangle, BookOpen, Bot, ChevronLeft, Columns2, FileDiff, FileText, Folder, Globe, Maximize2, MessageSquareQuote, Minimize2, Monitor, Plus, Puzzle, RefreshCw, ShieldCheck, Terminal, Users, X } from "lucide-react"
 import type React from "react"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -26,6 +26,7 @@ import { useMobileViewport } from "@/components/workbench/useMobileViewport"
 import { WorkerDetailPane, type WorkerDetailPaneProps, type WorkerPaneViewMode } from "@/components/workbench/WorkerDetailPane"
 
 const LivePreviewPane = lazy(() => import("@/components/workbench/LivePreviewPane").then((m) => ({ default: m.LivePreviewPane })))
+const DaLiveSessionPane = lazy(() => import("@/components/workbench/DaLiveSessionPane").then((m) => ({ default: m.DaLiveSessionPane })))
 import { normalizeReviewPath } from "@/lib/sessionTitle"
 import {
   canGoBackSidePanel,
@@ -83,10 +84,10 @@ const TARGET_META: Record<string, [string, React.ComponentType<{ className?: str
   changes: ["overviewPanel.targetChanges", FileDiff], files: ["overviewPanel.targetFiles", Folder], preview: ["overviewPanel.targetPreview", Globe],
   deliverables: ["overviewPanel.targetDeliverables", FileText], task: ["overviewPanel.targetTask", ShieldCheck], jobs: ["overviewPanel.targetJobs", Terminal],
   decisions: ["overviewPanel.targetDecisions", AlertTriangle], agents: ["overviewPanel.targetAgents", Users], "side-question": ["overviewPanel.targetSideQuestion", MessageSquareQuote],
-  worker: ["overviewPanel.targetWorker", Bot], knowledge: ["knowledge.chat.citationDockTitle", BookOpen],
+  worker: ["overviewPanel.targetWorker", Bot], knowledge: ["knowledge.chat.citationDockTitle", BookOpen], "da-session": ["overviewPanel.targetDaSession", Monitor],
 }
-const FLEX_TARGETS = new Set(["side-question", "knowledge", "task", "decisions", "agents", "worker"])
-const LAUNCHER_TARGETS: SidePanelTarget[] = ["changes", "files", "preview", "deliverables", "task", "jobs", "decisions", "agents", "side-question"]
+const FLEX_TARGETS = new Set(["side-question", "knowledge", "task", "decisions", "agents", "worker", "da-session"])
+const LAUNCHER_TARGETS: SidePanelTarget[] = ["changes", "files", "preview", "deliverables", "task", "jobs", "decisions", "agents", "side-question", "da-session"]
 const TOOL_TAB_TARGETS: readonly string[] = Object.keys(TARGET_META)
 const HDR_BTN = "flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
@@ -570,6 +571,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
           {target === "preview" && <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><LivePreviewPane previewInput={preview.input} previewTarget={preview.target} previewViewport={preview.viewport} previewNonce={preview.nonce} livePreviewResolved={resolveLivePreviewSource(preview.target, (fp, dl) => p.client.resolveRawFileUrl(fp, dl))} htmlDeliverables={p.deliverables.filter((d) => Boolean(d.path && isHtmlDeliverable(d)))} onPreviewInputChange={(input) => setPreview((prev) => ({ ...prev, input }))} onClearPreview={() => setPreview((prev) => ({ ...prev, input: "", target: "" }))} onOpenInLivePreview={openInLivePreview} onRefreshPreview={() => setPreview((prev) => ({ ...prev, nonce: prev.nonce + 1 }))} onViewportChange={(viewport) => setPreview((prev) => ({ ...prev, viewport }))} onInspectElementToComposer={p.onQuoteSelection} /></Suspense>}
           {target === "deliverables" && <RightDockDeliverablesTab client={p.client} deliverables={p.deliverables} selectedDeliverable={p.selectedDeliverable} previewFile={p.previewFile} onSelectDeliverable={p.onSelectDeliverable} onOpenFile={(fp) => openFileWithHistory(fp)} onOpenInLivePreview={openInLivePreview} onZoomImage={p.onZoomImage} onToast={p.onToast} />}
           {target === "task" && <TaskInspectDrawerPane client={p.client} overview={p.harnessOverview ?? null} selectedTaskId={p.selectedHarnessTaskId ?? null} activeWorkspacePath={p.workspacePath ?? null} activeSessionId={p.sessionId ?? null} sessions={p.sessions} onSelectTaskId={(id) => p.onSelectHarnessTaskId?.(id)} onRefresh={() => p.onRefreshHarnessOverview?.()} onSelectDeliverable={(d) => { p.onSelectDeliverable(d); selectTargetWithHistory("deliverables") }} onResumeTaskInSession={(_tk, prompt) => { p.onFollowUpAgent?.(prompt); p.onClose() }} onOpenInLivePreview={openInLivePreview} onQuoteToComposer={p.onQuoteSelection} onToast={p.onToast} />}
+          {target === "da-session" && <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[13px] text-[var(--ai4j-text-muted)]">{t("common.loading")}</div>}><DaLiveSessionPane client={p.client} /></Suspense>}
           {target === "jobs" && <RightDockJobsTab jobs={p.jobs} selectedJobId={jobView.id} jobOutputText={jobView.text} onRefreshJobs={p.onRefreshJobs} onKillJob={p.onKillJob} onInspectJob={(j) => void inspectJob(j)} />}
           {target === "decisions" && p.decisionsProps && <AsyncDecisionList {...p.decisionsProps} />}
           {target === "side-question" && <SideQuestionPanel client={p.client} connected={p.connected ?? false} activeModel={p.slotProps?.session?.model ?? undefined} turns={p.sideQuestionTurns ?? []} onChangeTurns={p.onChangeSideQuestionTurns ?? (() => {})} pendingQuote={p.sideQuestionQuote ?? null} onClearPendingQuote={p.onClearSideQuestionQuote ?? (() => {})} mainContextExcerpt={p.mainContextExcerpt ?? ""} onPromoteToMainChat={p.onPromoteSideQuestionToMain ?? (() => {})} onQuoteToMain={p.onQuoteSelection} onQuoteToSide={p.onSideQuestionSelection} onOpenFile={(fp, opts) => openFileWithHistory(fp, opts)} focusSignal={p.sideQuestionFocusSignal ?? 0} />}
