@@ -29,6 +29,7 @@ export interface AgentLoopFoldBlockProps {
   defaultExpanded?: boolean; expanded?: boolean; onExpandedChange?: (expanded: boolean) => void; processMode?: ChatProcessMode
   renderPluginTool?: (tool: ChatToolCall) => ReactNode | null
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void
+  onOpenInLivePreview?: (path: string) => void
   className?: string
 }
 
@@ -265,7 +266,7 @@ const AgentLoopMetaLabel = React.memo(function AgentLoopMetaLabel({
   return <span className="shrink-0 font-mono text-xs font-normal tabular-nums text-[var(--ai4j-text-dim)]"> {metaParts.join(" / ")}</span>
 })
 
-export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedSec, totalDurationMs, defaultExpanded = false, expanded, onExpandedChange, processMode = "concise", renderPluginTool, onOpenFile, className }: AgentLoopFoldBlockProps) {
+export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedSec, totalDurationMs, defaultExpanded = false, expanded, onExpandedChange, processMode = "concise", renderPluginTool, onOpenFile, onOpenInLivePreview, className }: AgentLoopFoldBlockProps) {
   const { t } = useTranslation()
   const summary = useMemo(() => deriveAgentLoopSummary(steps, running, t, liveTitle, totalDurationMs), [steps, running, t, liveTitle, totalDurationMs])
   const isLive = running || summary.hasRunningTool
@@ -320,7 +321,7 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
       {open && canExpand && (
         <div data-testid="agent-loop-fold-body" className="ai4j-collapse-in mt-1.5 ml-1.5 space-y-1.5 border-l border-[var(--ai4j-border-subtle)] pl-3.5">
           {grouped.map((entry) => {
-            if (entry.kind === "exploration") return <ExplorationCluster key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} />} />
+            if (entry.kind === "exploration") return <ExplorationCluster key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />} />
             const { step, isLast } = entry
             if (step.kind === "thinking") return <ThinkingStepItem key={step.id} text={step.text} streaming={Boolean(step.streaming || (isLive && isLast))} durationMs={step.durationMs} />
             if (step.kind === "context") return <ContextInjectionBlock key={step.id} block={step.context} />
@@ -328,7 +329,7 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
             if (step.kind === "steer") return <div key={step.id} data-steer-anchor={step.id} className="my-1 flex items-start gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[13px] text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{step.text}</span>{step.timestamp && <span className="shrink-0 font-mono text-xs text-[var(--ai4j-text-dim)]">{step.timestamp}</span>}</div>
             if (step.kind === "action") return <div key={step.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-[3px] text-[12px] text-[var(--ai4j-text-secondary)]">{step.status === "running" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : step.status === "error" ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}<span className="shrink-0 font-medium">{step.label}</span>{step.detail && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]"> {step.detail}</span>}{step.durationMs && step.durationMs > 0 ? <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(step.durationMs)}</span> : null}</div>
             const pluginNode = renderPluginTool?.(step.tool)
-            return pluginNode ? <div key={step.id}>{pluginNode}</div> : isWebToolVerb(step.tool.verb) ? <WebSearchToolCard key={step.id} tool={step.tool} nested processMode={processMode} /> : <ToolCallCard key={step.id} tool={step.tool} processMode={processMode} onOpenFile={onOpenFile} />
+            return pluginNode ? <div key={step.id}>{pluginNode}</div> : isWebToolVerb(step.tool.verb) ? <WebSearchToolCard key={step.id} tool={step.tool} nested processMode={processMode} /> : <ToolCallCard key={step.id} tool={step.tool} processMode={processMode} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />
           })}
         </div>
       )}

@@ -5,6 +5,7 @@ export const { zh: scheduleSystemZh, en: scheduleSystemEn } = expandLocalePairs(
   newSchedule: ["新建调度", "New Schedule"],
   noSchedules: ["暂未配置定时调度任务，可创建只读巡检（DETECT）、自动修复（REMEDIATE）或无人值守 do-anything RPA 定时任务。", "No schedules configured yet. Add read-only DETECT checks, automated REMEDIATE jobs, or unattended do-anything RPA flows."],
   scheduleRunNow: ["立即执行", "Run Now"],
+  scheduleOpenReport: ["报告", "Report"],
   scheduleRunToast: ["已触发一次调度执行", "Triggered schedule execution"],
   scheduleCreatedToast: ["已创建定时调度任务", "Created scheduled job"],
   scheduleToggledToast: ["已更新调度启停状态", "Updated schedule state"],

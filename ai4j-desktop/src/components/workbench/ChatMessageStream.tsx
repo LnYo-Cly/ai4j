@@ -271,6 +271,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream(p: ChatMe
                 onToggleUsage={p.onToggleUsage}
                 onDisablePlugin={p.onDisablePlugin}
                 onOpenWorkspaceFile={p.onOpenWorkspaceFile}
+                onOpenInLivePreview={p.onOpenInLivePreview}
                 onReviewChanges={p.onReviewChanges}
                 onOpenInApp={p.onOpenInApp}
                 resolveRawFileUrl={p.resolveRawFileUrl}

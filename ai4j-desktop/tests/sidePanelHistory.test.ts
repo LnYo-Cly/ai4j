@@ -12,6 +12,7 @@ import {
   captureSidePanelTriggerElement,
   clearSidePanelHistory,
   COMPACT_CENTER_WIDTH,
+  computeFourColumnMetrics,
   computeShellLayoutMetrics,
   createSidePanelHistory,
   getFocusableElements,
@@ -306,7 +307,26 @@ describe("D05/D06/D07: sidePanelHistory, modal focus trap & responsive layout me
         ),
       ),
     )
-    expect(wideAppliedHtml).toContain(`width:${collapsed1100.widePanelWidth}px`)
+    // Wide (maximized) mode is now a borderless full-width focus workspace: no dark backdrop, no inline width, mini composer present
+    expect(wideAppliedHtml).not.toContain('data-side-panel-backdrop="true"')
+    expect(wideAppliedHtml).toContain('data-side-panel-focus="true"')
+    expect(wideAppliedHtml).toContain("w-full max-w-none")
+    expect(wideAppliedHtml).toContain('data-testid="floating-mini-composer"')
+    expect(wideAppliedHtml).not.toContain(`width:${collapsed1100.widePanelWidth}px`)
+  })
+
+  test("Four-column budget: Overview may coexist with the side panel only when chat keeps >= 480px", () => {
+    // 1680 - 252 - 420 - 264 = 744 >= 480 -> coexist
+    expect(computeFourColumnMetrics({ viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420 })).toEqual({
+      canCoexist: true, overviewWidth: 264, chatWidth: 744,
+    })
+    // 1280 - 252 - 420 - 264 = 344 < 480 -> no coexistence (graceful degradation keeps the old exclusive behavior)
+    expect(computeFourColumnMetrics({ viewportWidth: 1280, sidebarWidth: 252, rightDockWidth: 420 }).canCoexist).toBe(false)
+    expect(computeFourColumnMetrics({ viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420, isMobile: true }).canCoexist).toBe(false)
+    expect(computeFourColumnMetrics({ viewportWidth: 1680, sidebarWidth: 252, rightDockWidth: 420, hasSplitPane: true }).canCoexist).toBe(false)
+    // Threshold edge: exactly 480px chat
+    expect(computeFourColumnMetrics({ viewportWidth: 480 + 252 + 420 + 264, sidebarWidth: 252, rightDockWidth: 420 }).canCoexist).toBe(true)
+    expect(computeFourColumnMetrics({ viewportWidth: 480 + 252 + 420 + 264 - 1, sidebarWidth: 252, rightDockWidth: 420 }).canCoexist).toBe(false)
   })
 
   test("F-03 regression: synchronous pre-inert trigger capture and ephemeral popover fallback restoration", () => {

@@ -10,6 +10,7 @@ import { useAppearance } from "@/hooks/useAppearance"
 import { useAppZoom } from "@/hooks/useAppZoom"
 import {
   captureSidePanelTriggerElement,
+  computeFourColumnMetrics,
   computeShellLayoutMetrics,
   MIN_CENTER_INLINE_WIDTH,
   restoreSidePanelTriggerElement,
@@ -124,6 +125,12 @@ export function useShellChrome(p: UseShellChromeParams) {
   })
   const sidePanelWideRef = useRef(sidePanelWide)
   sidePanelWideRef.current = sidePanelWide
+  const fourColumn = computeFourColumnMetrics({
+    viewportWidth,
+    sidebarWidth: sidebarRenderedWidth,
+    rightDockWidth: effectiveRightDockWidth,
+    isMobile: isMobileViewport,
+  })
   const prevRightDockOpenRef = useRef(Boolean(p.rightDockOpen))
   useEffect(() => {
     if (sidePanelWide && !layoutMetrics.canExpandWide) setSidePanelWide(false)
@@ -233,6 +240,7 @@ export function useShellChrome(p: UseShellChromeParams) {
     setSidePanelWide, isRightDockOverlay: layoutMetrics.isRightDockOverlay, centerNetWidth: layoutMetrics.centerNetWidth,
     isCompactCenter: layoutMetrics.isCompactCenter, canExpandSidePanelWide: layoutMetrics.canExpandWide,
     widePanelWidth: layoutMetrics.widePanelWidth, isSidePanelModal: layoutMetrics.isSidePanelModal,
+    canCoexistOverview: fourColumn.canCoexist, fourColumnChatWidth: fourColumn.chatWidth,
     handleUpdateSettingsSection, handleRefreshSettings, handleToggleTheme,
   }
 }

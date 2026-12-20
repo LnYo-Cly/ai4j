@@ -18,17 +18,40 @@ export interface PluginToolCardProps {
   pluginId?: string
   pluginTool?: string
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void
+  onOpenInLivePreview?: (path: string) => void
 }
 
-export function dispatchPluginA2uiAction(name: string, context: Record<string, unknown> | undefined, onOpenFile?: PluginToolCardProps["onOpenFile"]): boolean {
-  if (name === "open_file" && typeof context?.path === "string" && context.path.trim()) {
-    onOpenFile?.(context.path.trim())
-    return Boolean(onOpenFile)
+export interface PluginA2uiActionHandlers {
+  onOpenFile?: PluginToolCardProps["onOpenFile"]
+  onOpenInLivePreview?: PluginToolCardProps["onOpenInLivePreview"]
+  /** Reserved handlers for action names emitted by `do-anything` cards that no host wires yet. */
+  onZoomImage?: (path: string) => void
+  onOpenDaSession?: (sessionId: string) => void
+}
+
+export function dispatchPluginA2uiAction(name: string, context: Record<string, unknown> | undefined, handlers: PluginA2uiActionHandlers = {}): boolean {
+  const path = typeof context?.path === "string" ? context.path.trim() : ""
+  const sessionId = typeof context?.sessionId === "string" ? context.sessionId.trim() : ""
+  if (path && name === "open_file") {
+    handlers.onOpenFile?.(path)
+    return Boolean(handlers.onOpenFile)
+  }
+  if (path && name === "open_in_preview") {
+    handlers.onOpenInLivePreview?.(path)
+    return Boolean(handlers.onOpenInLivePreview)
+  }
+  if (path && name === "zoom_image") {
+    handlers.onZoomImage?.(path)
+    return Boolean(handlers.onZoomImage)
+  }
+  if (sessionId && name === "open_da_session") {
+    handlers.onOpenDaSession?.(sessionId)
+    return Boolean(handlers.onOpenDaSession)
   }
   return false
 }
 
-export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile }: PluginToolCardProps) {
+export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile, onOpenInLivePreview }: PluginToolCardProps) {
   const { t } = useTranslation()
   const rawOutput = tool.rawOutput || tool.summary
   const argPills = useMemo(() => parsePluginArgPills(tool.arguments), [tool.arguments])
@@ -72,7 +95,7 @@ export function PluginToolCard({ tool, pluginId, pluginTool, onOpenFile }: Plugi
       </div>
       {a2uiResult.surface ? (
         <div className="p-2.5" data-plugin-a2ui="true">
-          <A2uiSurfaceRenderer surface={a2uiResult.surface} compact onUpdatePath={NOOP_UPDATE_PATH} onAction={(_sid, name, _srcId, ctx) => dispatchPluginA2uiAction(name, ctx, onOpenFile)} onOpenFile={onOpenFile} />
+          <A2uiSurfaceRenderer surface={a2uiResult.surface} compact onUpdatePath={NOOP_UPDATE_PATH} onAction={(_sid, name, _srcId, ctx) => dispatchPluginA2uiAction(name, ctx, { onOpenFile, onOpenInLivePreview })} onOpenFile={onOpenFile} />
         </div>
       ) : parsedOutput.cleanText ? (
         <div className="px-3 py-2">

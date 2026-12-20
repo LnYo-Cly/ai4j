@@ -113,6 +113,7 @@ export interface HarnessSubViewContext {
   onOpenModels?: () => void
   onOpenAgents?: () => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDiff?: boolean }) => void
+  onOpenInLivePreview?: (target: string) => void
   onSwitchNode: (node: RemoteNodeConnection) => Promise<void> | void
   onOpenRuntimeModal: (prefill?: { runtimeType?: "ai4j-sdk" | "acp" | "a2a"; name?: string; command?: string; args?: string }) => void
   onOpenNodeModal: () => void

@@ -43,6 +43,9 @@ export const { zh: chatAiZh, en: chatAiEn } = expandLocalePairs({
   diffReview: {
     selectedLines: ["已选 {{range}}（{{count}} 行）", "Selected {{range}} ({{count}} lines)"],
     placeholder: ["输入修改意见或审查问题，按 Ctrl/⌘+Enter 插入对话框（保留现有草稿）...", "Add review feedback (Ctrl/⌘+Enter inserts into Composer without replacing draft)..."],
+    inlinePlaceholder: ["写下评论…", "Leave a comment..."],
+    addComment: ["添加评论", "Add Comment"],
+    toggleSidebar: ["切换文件侧栏", "Toggle sidebar"],
     insertToChat: ["插入对话批注", "Insert to Chat"],
     sendToSideQuestion: ["侧边追问", "Side Question"],
     clearSelection: ["取消选区", "Clear selection"],

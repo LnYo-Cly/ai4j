@@ -1,0 +1,216 @@
+name: desktop-workbench-focus-diff-journeys
+project: ai4j-desktop
+suite: desktop-workbench-e2e
+layer: e2e
+tags:
+  - desktop
+  - workbench
+  - focus
+  - diff
+  - quote
+vars:
+  base: "http://127.0.0.1:4188"
+
+# Requires `npm run build` plus:
+#   node tests/e2e/desktop-workbench-stub-daemon.mjs --port 4188
+steps:
+  - browser.open:
+      url: ${base}/
+      width: 1680
+      height: 1000
+      locale: en-US
+      timeout_ms: 60000
+  - browser.wait:
+      testid: header-side-panel-btn
+      timeout_ms: 30000
+
+  # Journey 1 - Overview and the right panel coexist as a squeezed fourth column.
+  - browser.click:
+      testid: header-overview-btn
+  - browser.wait:
+      css: '[data-testid="floating-overview-host"]'
+      timeout_ms: 10000
+  - browser.click:
+      testid: header-side-panel-btn
+  - browser.wait:
+      testid: side-panel-host
+      timeout_ms: 10000
+  - browser.wait:
+      css: '[data-testid="floating-overview-host"][data-layout-mode="column"]'
+      timeout_ms: 10000
+  - browser.wait:
+      css: '[data-testid="floating-overview-panel"][data-state="open"]'
+      timeout_ms: 10000
+
+  # Journey 3 - unified "+" New Tab launcher: search box plus single-line tool entries.
+  - browser.click:
+      testid: side-panel-new-tab-btn
+  - browser.wait:
+      testid: side-panel-new-tab-launcher
+      timeout_ms: 10000
+  - browser.type:
+      testid: side-panel-launcher-search
+      text: "Files"
+  - browser.click:
+      testid: side-panel-launcher-tool-files
+  - browser.wait:
+      css: '[data-testid="side-panel-host"][data-side-panel-target="files"]'
+      timeout_ms: 10000
+
+  # Opening a changed file from the launcher puts tool tabs and file tabs in one strip.
+  - browser.click:
+      testid: side-panel-new-tab-btn
+  - browser.wait:
+      testid: side-panel-new-tab-launcher
+      timeout_ms: 10000
+  - browser.click:
+      testid: side-panel-launcher-file
+  - browser.wait:
+      testid: side-panel-tab-bar
+      timeout_ms: 15000
+  - browser.wait:
+      css: button[title="View diff"]
+      timeout_ms: 15000
+  - browser.click:
+      css: button[title="View diff"]
+  - browser.wait:
+      css: "[data-line]"
+      nth: 0
+      timeout_ms: 60000
+
+  # Journey 4 - inline accordion comment rendered directly below the selected diff line.
+  - browser.click:
+      css: "[data-line-number-content]"
+      nth: 3
+      timeout_ms: 10000
+  - browser.wait:
+      testid: diff-inline-comment
+      timeout_ms: 10000
+  - browser.read:
+      css: "[data-testid='diff-inline-comment-submit']"
+      attribute: disabled
+    expect:
+      - path: $.value
+        equals: ""
+  - browser.type:
+      css: "[data-testid='diff-inline-comment'] textarea"
+      value: Extract this timeout into a named constant.
+  - browser.read:
+      css: "[data-testid='diff-inline-comment-submit']"
+      attribute: disabled
+    expect:
+      - path: $.value
+        not_equals: ""
+  - browser.click:
+      testid: diff-inline-comment-submit
+  - browser.wait:
+      css: "[data-inline-token='1'][data-token-kind='quote']"
+      timeout_ms: 10000
+  - browser.read:
+      css: "[data-inline-token='1'][data-token-kind='quote']"
+      attribute: data-token-label
+    expect:
+      - path: $.value
+        equals: HarnessCenterPeerRequestHandler.java#L4
+
+  # Journey 5 - text selection -> Quote toolbar -> compact file#line chip in the composer.
+  - browser.drag:
+      from:
+        css: "[data-line]"
+        nth: 3
+      to:
+        css: "[data-line]"
+        nth: 5
+      timeout_ms: 10000
+  - browser.wait:
+      css: "[data-no-quote-toolbar='true']"
+      timeout_ms: 10000
+  - browser.click:
+      css: "[data-no-quote-toolbar='true'] button"
+      nth: 0
+      timeout_ms: 10000
+  - browser.read:
+      css: "[data-inline-token='1'][data-token-kind='quote']"
+      nth: 1
+      attribute: data-token-label
+    expect:
+      - path: $.value
+        equals: HarnessCenterPeerRequestHandler.java#L4-6
+  - browser.hover:
+      css: "[data-inline-token='1'][data-token-kind='quote']"
+      nth: 1
+      timeout_ms: 10000
+  - browser.wait:
+      css: "[data-quote-hover-card='1']"
+      timeout_ms: 10000
+  - browser.read:
+      css: "[data-quote-hover-card='1']"
+    expect:
+      - path: $.text
+        contains: "[Review src/HarnessCenterPeerRequestHandler.java#L4-L6]"
+  - browser.click:
+      css: "[data-inline-token='1'][data-token-kind='quote'] [data-token-remove]"
+      nth: 1
+      timeout_ms: 10000
+  - browser.read:
+      css: "[data-inline-token='1'][data-token-kind='quote']"
+      nth: 0
+      attribute: data-token-label
+    expect:
+      - path: $.value
+        equals: HarnessCenterPeerRequestHandler.java#L4
+
+  # Journey 2 - maximized review workspace has no dark backdrop and keeps the floating mini composer.
+  - browser.click:
+      testid: side-panel-wide-toggle
+  - browser.wait:
+      css: '[data-testid="side-panel-host"][data-side-panel-focus="true"]'
+      timeout_ms: 10000
+  - browser.wait:
+      testid: floating-mini-composer
+      timeout_ms: 10000
+  - browser.type:
+      testid: floating-mini-composer-input
+      text: "keep reviewing the diff while I steer"
+  # F-01 keyboard containment: the focus-mode dialog encloses the panel *and* the mini composer, so Tab from the
+  # input lands on a mini-composer control instead of jumping back into the panel header (where the next Enter
+  # would exit focus mode and silently discard the typed prompt).
+  - browser.press:
+      key: Tab
+  - browser.wait:
+      css: '[data-testid="floating-mini-composer-send"]:focus'
+      timeout_ms: 10000
+  - browser.press:
+      key: Shift+Tab
+  - browser.wait:
+      css: '[data-testid="floating-mini-composer-input"]:focus'
+      timeout_ms: 10000
+  - browser.press:
+      key: Enter
+  - browser.wait:
+      css: '[data-testid="side-panel-host"][data-side-panel-focus="true"]'
+      timeout_ms: 10000
+  - browser.wait:
+      testid: floating-mini-composer
+      timeout_ms: 10000
+  - browser.click:
+      testid: floating-mini-composer-restore
+  - browser.wait:
+      css: '[data-testid="side-panel-host"][data-side-panel-focus="false"]'
+      timeout_ms: 10000
+  # The steered prompt lands in the main chat once the focus workspace is restored.
+  - browser.wait:
+      css: '[data-testid="chat-message-scroll"] [data-turn-anchor]'
+      timeout_ms: 15000
+  - browser.read:
+      testid: chat-message-scroll
+    expect:
+      - path: $.text
+        contains: "keep reviewing the diff while I steer"
+
+  # Collapse back: closing the right panel leaves the Overview column in place.
+  - browser.click:
+      testid: side-panel-close-btn
+  - browser.wait:
+      css: '[data-testid="floating-overview-host"][data-layout-mode="inline"]'
+      timeout_ms: 10000

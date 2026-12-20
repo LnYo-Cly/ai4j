@@ -1,9 +1,8 @@
-import { MessageSquarePlus, MessagesSquare, X } from "lucide-react"
+import { MessagesSquare } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { SelectedLineRange } from "@pierre/diffs/react"
 import { extractCodeLines, extractUnifiedDiffLines, formatDiffReviewQuote, normalizeLineRange } from "@/lib/diffReviewBridge"
-import { cn } from "@/lib/utils"
 
 export interface DiffCommentPopoverProps {
   filePath: string
@@ -16,6 +15,11 @@ export interface DiffCommentPopoverProps {
   onCancel: () => void
 }
 
+/**
+ * Inline accordion review comment rendered directly below the selected code line
+ * through the native `@pierre/diffs` line-annotation slot (no bottom bar, no code preview).
+ * Minimal surface: `Leave a comment...` + `Cancel` + input-activated `Add Comment`.
+ */
 export function DiffCommentPopover({
   filePath, viewMode, selectedRange, content, patch, onSubmitToComposer, onSubmitToSideQuestion, onCancel,
 }: DiffCommentPopoverProps) {
@@ -31,7 +35,6 @@ export function DiffCommentPopover({
       : extractCodeLines(content, normalized.startLine, normalized.endLine),
     [viewMode, patch, content, normalized.startLine, normalized.endLine, normalized.side],
   )
-  const previewLines = useMemo(() => (extracted.text ? extracted.text.split("\n").slice(0, 4) : []), [extracted.text])
 
   useEffect(() => {
     window.requestAnimationFrame(() => textareaRef.current?.focus())
@@ -47,32 +50,15 @@ export function DiffCommentPopover({
     onCancel()
   }
 
-  const lineCount = Math.max(1, normalized.endLine - normalized.startLine + 1)
-  const basename = filePath.replace(/\\/g, "/").split("/").pop() || filePath
+  const canSubmit = comment.trim().length > 0
 
   return (
-    <div data-diff-comment-popover="1" className="shrink-0 border-t border-blue-200/80 bg-white/98 px-3 py-2.5 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur-xs dark:border-blue-900/60 dark:bg-[#141418]/98 dark:shadow-[0_-8px_24px_rgba(0,0,0,0.4)]">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-[12px]">
-          <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 font-mono font-medium text-blue-700 dark:bg-blue-500/18 dark:text-blue-300">
-            <span className="max-w-[160px] truncate">{basename}</span><span>#{normalized.lineTag}</span>
-          </span>
-          {viewMode === "diff" && (
-            <span className={cn("rounded px-1.5 py-0.5 text-[12px] font-medium", normalized.side === "deletions" ? "bg-rose-50 text-rose-700 dark:bg-rose-500/16 dark:text-rose-300" : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/16 dark:text-emerald-300")}>
-              {normalized.side === "deletions" ? t("diffReview.diffDeletions") : t("diffReview.diffAdditions")}
-            </span>
-          )}
-          <span className="truncate text-[12px] text-zinc-400">{t("diffReview.selectedLines", { range: `#${normalized.lineTag}`, count: lineCount })}</span>
-        </div>
-        <button type="button" onClick={onCancel} title={t("diffReview.clearSelection")} aria-label={t("diffReview.clearSelection")} className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer">
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      {previewLines.length > 0 && (
-        <pre className="mb-2 max-h-[76px] overflow-x-auto overflow-y-hidden rounded-lg border border-zinc-200/80 bg-zinc-50/90 px-2.5 py-1.5 font-mono text-[12px] leading-[1.45] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/75 dark:text-zinc-300">
-          {previewLines.join("\n")}{extracted.lineCount > previewLines.length ? "\n..." : ""}
-        </pre>
-      )}
+    <div
+      data-diff-comment-popover="1"
+      data-testid="diff-inline-comment"
+      onMouseDown={(e) => e.stopPropagation()}
+      className="ai4j-inline-comment my-1 w-full max-w-[640px] rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 shadow-[var(--ai4j-shadow-sm)]"
+    >
       <textarea
         ref={textareaRef} rows={2} value={comment} onChange={(e) => setComment(e.target.value)}
         onCompositionStart={() => { composingRef.current = true }}
@@ -82,22 +68,44 @@ export function DiffCommentPopover({
           if (e.key === "Escape") {
             e.preventDefault()
             onCancel()
-          } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && canSubmit) {
             e.preventDefault()
             submitWith(onSubmitToComposer)
           }
         }}
-        placeholder={t("diffReview.placeholder")}
-        className="w-full resize-none rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-blue-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-blue-500"
+        placeholder={t("diffReview.inlinePlaceholder")}
+        className="w-full resize-none rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1.5 text-[12px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
       />
-      <div className="mt-2 flex items-center justify-end gap-1.5">
+      <div className="mt-1.5 flex items-center justify-end gap-1.5">
         {onSubmitToSideQuestion && (
-          <button type="button" onClick={() => submitWith(onSubmitToSideQuestion)} className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer">
-            <MessagesSquare className="h-3.5 w-3.5" /><span>{t("diffReview.sendToSideQuestion")}</span>
+          <button
+            type="button"
+            data-testid="diff-inline-comment-side-btn"
+            disabled={!canSubmit}
+            onClick={() => submitWith(onSubmitToSideQuestion)}
+            title={t("diffReview.sendToSideQuestion")}
+            aria-label={t("diffReview.sendToSideQuestion")}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--ai4j-border-default)] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+          >
+            <MessagesSquare className="h-3.5 w-3.5" />
           </button>
         )}
-        <button type="button" onClick={() => submitWith(onSubmitToComposer)} className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[12px] font-medium text-white shadow-2xs transition-colors hover:bg-blue-700 cursor-pointer">
-          <MessageSquarePlus className="h-3.5 w-3.5" /><span>{t("diffReview.insertToChat")}</span>
+        <button
+          type="button"
+          data-testid="diff-inline-comment-cancel"
+          onClick={onCancel}
+          className="inline-flex items-center rounded-md px-2 py-1 text-[12px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+        >
+          {t("common.cancel")}
+        </button>
+        <button
+          type="button"
+          data-testid="diff-inline-comment-submit"
+          disabled={!canSubmit}
+          onClick={() => submitWith(onSubmitToComposer)}
+          className="inline-flex items-center rounded-md bg-[var(--ai4j-accent)] px-2.5 py-1 text-[12px] font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+        >
+          {t("diffReview.addComment")}
         </button>
       </div>
     </div>

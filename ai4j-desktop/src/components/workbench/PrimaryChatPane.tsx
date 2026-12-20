@@ -68,6 +68,7 @@ export interface PrimaryChatPaneProps {
   onReviewChanges: () => void
   onZoomImage: (img: LightboxImageTarget | null) => void
   onPreviewDeliverable: (item: DeliverableItem) => void
+  onOpenInLivePreview?: (path: string) => void
   resolveKnowledgeMediaUrl: (url: string) => string
   onOpenKnowledgeCitation: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
 }
@@ -124,7 +125,7 @@ export const PrimaryChatPane = React.memo(function PrimaryChatPane(p: PrimaryCha
                 onEditResend={composer.handleEditResend} onRegenerate={p.onRegenerateTurn} onContinueErrorTurn={p.onContinueErrorTurn}
                 onRetrySnapshot={composer.handleRetrySnapshot} onEditSnapshot={composer.handleEditSnapshot} onReconcileTurn={composer.handleReconcileTurn}
                 onToggleFeedback={conv.handleToggleTurnFeedback} onToggleUsage={conv.handleToggleTurnUsage} onDisablePlugin={daemon.handleDisablePlugin}
-                onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb} onReviewChanges={p.onReviewChanges} onOpenInApp={fileTabs.handleOpenInAppCb}
+                onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb} onOpenInLivePreview={p.onOpenInLivePreview} onReviewChanges={p.onReviewChanges} onOpenInApp={fileTabs.handleOpenInAppCb}
                 resolveRawFileUrl={fileTabs.resolveRawFileUrl} onZoomImage={p.onZoomImage} onPreviewDeliverable={p.onPreviewDeliverable}
                 a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn} a2uiCallbacks={a2uiTurnCallbacks} knowledgeCitationsByTurn={knowledge.citationsByTurn}
                 resolveKnowledgeMediaUrl={p.resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={p.onOpenKnowledgeCitation}

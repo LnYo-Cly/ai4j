@@ -78,10 +78,11 @@ function ToolIcon({ verb, rawName, target }: { verb: string; rawName?: string; t
   return <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
 }
 
-export function ToolCallCard({ tool, processMode = "concise", onOpenFile }: {
+export function ToolCallCard({ tool, processMode = "concise", onOpenFile, onOpenInLivePreview }: {
   tool: ChatToolCall
   processMode?: ChatProcessMode
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void
+  onOpenInLivePreview?: (path: string) => void
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(processMode === "expanded")
@@ -158,7 +159,7 @@ export function ToolCallCard({ tool, processMode = "concise", onOpenFile }: {
           {tool.diff?.patch ? <UnifiedDiffView file={filePath} patch={tool.diff.patch} onOpenInDock={parsedFile && onOpenFile ? () => onOpenFile(parsedFile.path, { diffPatch: tool.diff?.patch, preferDiff: true }) : undefined} />
             : isTerminal && commandText ? <TerminalToolCard command={commandText} cwd={commandCwd} output={tool.rawOutput || tool.summary} summary={tool.summary} status={tool.status} />
             : rosterRows ? <ExpandedAgentRosterCard rows={rosterRows} />
-            : <BuiltInToolDetailCard tool={tool} filePath={parsedFile?.path || filePath} startLine={lineBounds.startLine} language={detectLanguage(parsedFile?.path || filePath)} onOpenFile={onOpenFile} />}
+            : <BuiltInToolDetailCard tool={tool} filePath={parsedFile?.path || filePath} startLine={lineBounds.startLine} language={detectLanguage(parsedFile?.path || filePath)} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />}
         </div>
       )}
     </div>

@@ -60,6 +60,7 @@ export interface HarnessViewProps {
   onSwitchNode: (node: RemoteNodeConnection) => Promise<void> | void
   onSwitchToHarnessChat: (taskPrompt?: string) => void
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDiff?: boolean }) => void
+  onOpenInLivePreview?: (target: string) => void
   onToast: (msg: string) => void
   projectBindingsOverride?: ProjectBindingEntry[]
   centerConnectivityOverride?: Record<string, CenterConnectivityStatus>
@@ -220,7 +221,7 @@ export function HarnessView(props: HarnessViewProps) {
     busyAction, runAction, onSessionSnapshot: props.onSessionSnapshot, onRefreshOverview: refreshOverview,
     onNavigate: (nextNav, opts) => setNav(nextNav, { ...(opts?.workSubTab ? { workSubMode: opts.workSubTab } : {}), ...(opts?.taskId ? { taskId: opts.taskId } : {}), ...(opts?.agentId ? { agentId: opts.agentId } : {}) }),
     onSwitchToHarnessChat: props.onSwitchToHarnessChat, onOpenModels: props.onOpenModels, onOpenAgents: props.onOpenAgents ?? props.onOpenSettings,
-    onOpenFile: props.onOpenFile, onSwitchNode: props.onSwitchNode, onToast: props.onToast,
+    onOpenFile: props.onOpenFile, onOpenInLivePreview: props.onOpenInLivePreview, onSwitchNode: props.onSwitchNode, onToast: props.onToast,
     onOpenRuntimeModal: (prefill) => {
       if (prefill) patchRt({ ...(prefill.runtimeType ? { type: prefill.runtimeType } : {}), ...(prefill.name !== undefined ? { name: prefill.name } : {}), ...(prefill.command !== undefined ? { command: prefill.command } : {}), ...(prefill.args !== undefined ? { args: prefill.args } : {}) })
       setModal("runtime")
