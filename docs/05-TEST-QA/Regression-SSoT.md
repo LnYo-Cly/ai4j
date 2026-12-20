@@ -1,6 +1,6 @@
 # Regression SSoT - ai4j-sdk
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-19
 > Control tower for fixed regression surfaces in the `ai4j-sdk` monorepo.
 
 ## Regression Layers
@@ -229,3 +229,17 @@ Studio first-launch coverage in `TuiBridgeModelMetaAndBreakdownTest` checks that
 - **Sample manifest**: repository-root `verification-map.yaml` covers `ai4j-extension-api`, `ai4j`, `ai4j-agent`, `ai4j-harness`, `ai4j-ambient`, `ai4j-coding`, `ai4j-cli`, `ai4j-spring-boot-starter`, `ai4j-harness-hub`, `ai4j-desktop`, `ai4j-tui`, `da-e2e`, plus hotspot `pom.xml`/`package.json`/`.github/workflows/**` global triggers; a future `da list`/`covers:` cross-check (LnYo-Cly/do-anything#187) is reserved as a comment hook only.
 - **Verification**: `mvn -o -pl ai4j-harness -Dtest=VerificationImpactResolverTest -DskipTests=false test` PASS (10/10); `mvn -o -pl ai4j-cli "-Dtest=DoAnythingScheduleRunnerTest,*DoAnything*Test" -DskipTests=false test` PASS (20/20: `DoAnythingRunOptionsTest` 5, `DoAnythingAcceptanceEvaluatorTest` 7, `DoAnythingWitnessRunnerTest` 4, `DoAnythingScheduleRunnerTest` 4); `mvn -o -pl ai4j-harness,ai4j-cli -DskipTests=false test` PASS (ai4j-harness 345 tests / 0 failures / 14 skipped, ai4j-cli 844 tests / 0 failures); `node scripts/check-code-health.mjs` PASS (0 violations). `da 0.3.15` exit codes `0/1/2/3/4` were probed on the host before writing the evaluator mapping (`5` treated as `ERROR`). Changes to `VerificationImpactResolver`/`VerificationMapSpec`/`VerificationImpactPlan`/`VerificationMapLoader`/`WitnessFrozenGateRerunSupport`, `DoAnythingRunner`/`DoAnythingRunOptions`/`DoAnythingScheduleRunner`/`DoAnythingWitnessRunner`/`DoAnythingAcceptanceEvaluator`, or `verification-map.yaml` trigger `RG-046`.
 
+## Harness Execution Finalization & Post-Turn Auto-Compact Regression (2026-12-19)
+
+2026-12-19 fixed regression coverage in `ai4j-harness` (`AgentHarnessTest`) and `ai4j-coding` (`CodingSessionTest`), inside the default `RG-013` / `RG-003` module test surfaces:
+- Lease-valid outcome persistence failure no longer leaves a zombie `RUNNING` execution: `persistFailureDegradesLargeOutcomeAndStillCompletes` verifies the degraded retry succeeds with `SUCCEEDED` and a finished lease-released record, while `persistFailureFallsBackToMinimalFailedTerminalOutcome` verifies the minimal `FAILED` terminal fallback and returned error.
+- Fencing safety: `expiredLeasePersistFailureMarksExecutionUnknownWithoutFencingViolation` verifies that a genuinely expired lease still resolves to `UNKNOWN` without overwriting another worker's state.
+- Fatal `Error` finalization: `adapterErrorDuringRunRethrowsOriginalErrorAndFinalizesExecution` and `adapterErrorDuringSnapshotRethrowsOriginalErrorAndFinalizesExecution` verify the original `Error` is rethrown after a durable `FAILED` terminal record with released lease.
+- Heartbeat coverage: `heartbeatCoversSlowOutcomeFinalizationBeyondLeaseWindow` keeps renewing the lease through slow snapshot/serialization/persistence so finalization does not hit a false `EPOCH_FENCED`.
+- Post-turn auto-compaction guard: `shouldReturnTurnResultWhenAutoCompactTimesOut` verifies a blocked compaction no longer stalls the completed turn; the `CodingAgentResult` returns and the timeout is observable via `drainLastAutoCompactError()`.
+- Verification command: `mvn -pl ai4j-harness,ai4j-coding -am -Dtest=AgentHarnessTest,CodingSessionTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed `AgentHarnessTest` 33/0/0/0 and `CodingSessionTest` 20/0/0/0 (BUILD SUCCESS, exit 0); `node scripts/check-code-health.mjs` PASS (0 violations, exit 0). Any regression to these invariants triggers `AgentHarnessTest` / `CodingSessionTest`.
+
+## PR #589 Async Raw-TUI Interrupt Race Fix (2026-12-19)
+
+- `RG-004` (`CodeCommandTest` inside `mvn -pl ai4j-cli -am -DskipTests=false test`) covers the async raw-TUI ESC interrupt path: live turn state is initialized before the worker starts so an immediate interrupt notice cannot be overwritten by the worker's turn-start reset.
+- Verification: `mvn -pl ai4j-cli -am -Dtest=CodeCommandTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed `CodeCommandTest` 54/0/0/0; `mvn -pl ai4j-cli -am -Dtest=TuiA2uiBridgeTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test` passed 7/0/0/0; `node scripts/check-code-health.mjs` PASS (0 violations, exit 0).

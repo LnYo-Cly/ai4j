@@ -48,6 +48,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -1029,6 +1030,365 @@ public class AgentHarnessTest {
         Assert.assertEquals(HarnessRunStatus.COMPLETED, result.getStatus());
         Assert.assertEquals("slow slice finished", result.getOutputText());
         harness.close();
+    }
+
+    @Test
+    public void persistFailureDegradesLargeOutcomeAndStillCompletes() {
+        HarnessPersistence persistence = HarnessPersistence.file(directory.resolve("persist-degrade"));
+        final HarnessStore delegate = persistence.getStore();
+        final AtomicInteger terminalFailuresRemaining = new AtomicInteger(1);
+        HarnessStore flaky = new HarnessStore() {
+            @Override
+            public HarnessState load() {
+                return delegate.load();
+            }
+
+            @Override
+            public HarnessState update(HarnessStateMutation mutation) {
+                return delegate.update(new HarnessStateMutation() {
+                    @Override
+                    public HarnessState apply(HarnessState current) {
+                        HarnessState next = mutation.apply(current);
+                        if (hasTerminalExecution(next) && terminalFailuresRemaining.getAndDecrement() > 0) {
+                            throw new RuntimeException("injected terminal persistence failure");
+                        }
+                        return next;
+                    }
+                });
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+        AgentHarness harness = AgentHarness.builder()
+                .executionAdapter(new OutcomeHarnessAdapter(AgentExecutionStatus.COMPLETED, "adapter output"))
+                .store(flaky)
+                .autoResume(false)
+                .build();
+        HarnessRunResult result = harness.run(HarnessRunRequest.builder()
+                .sessionId("persist-degrade-session")
+                .input("persist outcome with degradation")
+                .build());
+
+        Assert.assertEquals(HarnessRunStatus.COMPLETED, result.getStatus());
+        Assert.assertEquals("adapter output", result.getOutputText());
+        ExecutionRecord persisted = harness.getGateway().getExecution(result.getExecution().getExecutionId());
+        Assert.assertEquals(ExecutionStatus.SUCCEEDED, persisted.getStatus());
+        Assert.assertTrue(persisted.getFinishedAtEpochMs() > 0L);
+        Assert.assertNull(persisted.getLeaseId());
+        Assert.assertNull(persisted.getWorkerId());
+        harness.close();
+    }
+
+    @Test
+    public void persistFailureFallsBackToMinimalFailedTerminalOutcome() {
+        HarnessPersistence persistence = HarnessPersistence.file(directory.resolve("persist-minimal"));
+        final HarnessStore delegate = persistence.getStore();
+        final AtomicInteger terminalFailuresRemaining = new AtomicInteger(2);
+        HarnessStore flaky = new HarnessStore() {
+            @Override
+            public HarnessState load() {
+                return delegate.load();
+            }
+
+            @Override
+            public HarnessState update(HarnessStateMutation mutation) {
+                return delegate.update(new HarnessStateMutation() {
+                    @Override
+                    public HarnessState apply(HarnessState current) {
+                        HarnessState next = mutation.apply(current);
+                        if (hasTerminalExecution(next) && terminalFailuresRemaining.getAndDecrement() > 0) {
+                            throw new RuntimeException("injected terminal persistence failure");
+                        }
+                        return next;
+                    }
+                });
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+        AgentHarness harness = AgentHarness.builder()
+                .executionAdapter(new OutcomeHarnessAdapter(AgentExecutionStatus.COMPLETED, "adapter output"))
+                .store(flaky)
+                .autoResume(false)
+                .build();
+        HarnessRunResult result = harness.run(HarnessRunRequest.builder()
+                .sessionId("persist-minimal-session")
+                .input("persist outcome with minimal fallback")
+                .build());
+
+        Assert.assertEquals(HarnessRunStatus.FAILED, result.getStatus());
+        Assert.assertTrue("error=" + result.getError(),
+                String.valueOf(result.getError()).contains("injected terminal persistence failure"));
+        ExecutionRecord persisted = harness.getGateway().getExecution(result.getExecution().getExecutionId());
+        Assert.assertEquals(ExecutionStatus.FAILED, persisted.getStatus());
+        Assert.assertTrue(persisted.getFinishedAtEpochMs() > 0L);
+        Assert.assertTrue(String.valueOf(persisted.getError()).contains("injected terminal persistence failure"));
+        Assert.assertNull(persisted.getLeaseId());
+        Assert.assertNull(persisted.getWorkerId());
+        harness.close();
+    }
+
+    @Test
+    public void expiredLeasePersistFailureMarksExecutionUnknownWithoutFencingViolation() {
+        HarnessPersistence persistence = HarnessPersistence.file(directory.resolve("persist-fenced"));
+        final HarnessStore delegate = persistence.getStore();
+        final AtomicBoolean expireLeaseOnTerminal = new AtomicBoolean(true);
+        HarnessStore flaky = new HarnessStore() {
+            @Override
+            public HarnessState load() {
+                return delegate.load();
+            }
+
+            @Override
+            public HarnessState update(final HarnessStateMutation mutation) {
+                if (expireLeaseOnTerminal.get()) {
+                    HarnessState preview = mutation.apply(delegate.load().copy());
+                    if (hasTerminalExecution(preview)) {
+                        expireLeaseOnTerminal.set(false);
+                        delegate.update(new HarnessStateMutation() {
+                            @Override
+                            public HarnessState apply(HarnessState current) {
+                                for (LeaseRecord lease : current.getLeases().values()) {
+                                    lease.setExpiresAtEpochMs(0L);
+                                    lease.setReleasedAtEpochMs(0L);
+                                }
+                                for (SessionLeaseRecord sessionLease : current.getSessionLeases().values()) {
+                                    sessionLease.setExpiresAtEpochMs(0L);
+                                }
+                                return current;
+                            }
+                        });
+                    }
+                }
+                return delegate.update(mutation);
+            }
+
+            @Override
+            public void close() {
+                delegate.close();
+            }
+        };
+        AgentHarness harness = AgentHarness.builder()
+                .executionAdapter(new OutcomeHarnessAdapter(AgentExecutionStatus.COMPLETED, "fenced output"))
+                .store(flaky)
+                .autoResume(false)
+                .build();
+        HarnessRunResult result = harness.run(HarnessRunRequest.builder()
+                .sessionId("persist-fenced-session")
+                .input("persist outcome after lease loss")
+                .build());
+
+        Assert.assertEquals(HarnessRunStatus.UNKNOWN, result.getStatus());
+        ExecutionRecord persisted = harness.getGateway().getExecution(result.getExecution().getExecutionId());
+        Assert.assertEquals(ExecutionStatus.UNKNOWN, persisted.getStatus());
+        Assert.assertTrue(persisted.getFinishedAtEpochMs() > 0L);
+        Assert.assertTrue(String.valueOf(persisted.getError()).contains("could not be persisted"));
+        harness.close();
+    }
+
+    @Test
+    public void adapterErrorDuringRunRethrowsOriginalErrorAndFinalizesExecution() {
+        final AssertionError injected = new AssertionError("injected adapter run error");
+        AgentHarness harness = AgentHarness.builder()
+                .executionAdapter(new ThrowingHarnessAdapter(injected, false))
+                .persistence(HarnessPersistence.file(directory.resolve("adapter-run-error")))
+                .autoResume(false)
+                .build();
+        Error thrown = null;
+        try {
+            harness.run(HarnessRunRequest.builder()
+                    .sessionId("adapter-run-error-session")
+                    .input("explode in run")
+                    .build());
+        } catch (Error error) {
+            thrown = error;
+        }
+
+        Assert.assertSame(injected, thrown);
+        List<ExecutionRecord> executions = harness.getGateway().listExecutions();
+        Assert.assertEquals(1, executions.size());
+        ExecutionRecord persisted = executions.get(0);
+        Assert.assertEquals(ExecutionStatus.FAILED, persisted.getStatus());
+        Assert.assertTrue(persisted.getFinishedAtEpochMs() > 0L);
+        Assert.assertTrue(String.valueOf(persisted.getError()).contains("injected adapter run error"));
+        Assert.assertNull(persisted.getLeaseId());
+        Assert.assertNull(persisted.getWorkerId());
+        harness.close();
+    }
+
+    @Test
+    public void adapterErrorDuringSnapshotRethrowsOriginalErrorAndFinalizesExecution() {
+        final AssertionError injected = new AssertionError("injected adapter snapshot error");
+        AgentHarness harness = AgentHarness.builder()
+                .executionAdapter(new ThrowingHarnessAdapter(injected, true))
+                .persistence(HarnessPersistence.file(directory.resolve("adapter-snapshot-error")))
+                .autoResume(false)
+                .build();
+        Error thrown = null;
+        try {
+            harness.run(HarnessRunRequest.builder()
+                    .sessionId("adapter-snapshot-error-session")
+                    .input("explode in snapshot")
+                    .build());
+        } catch (Error error) {
+            thrown = error;
+        }
+
+        Assert.assertSame(injected, thrown);
+        List<ExecutionRecord> executions = harness.getGateway().listExecutions();
+        Assert.assertEquals(1, executions.size());
+        ExecutionRecord persisted = executions.get(0);
+        Assert.assertEquals(ExecutionStatus.FAILED, persisted.getStatus());
+        Assert.assertTrue(persisted.getFinishedAtEpochMs() > 0L);
+        Assert.assertTrue(String.valueOf(persisted.getError()).contains("injected adapter snapshot error"));
+        Assert.assertNull(persisted.getLeaseId());
+        Assert.assertNull(persisted.getWorkerId());
+        harness.close();
+    }
+
+    @Test
+    public void heartbeatCoversSlowOutcomeFinalizationBeyondLeaseWindow() {
+        AgentHarness harness = AgentHarness.builder()
+                .executionAdapter(new SlowOutcomeHarnessAdapter(1_200L))
+                .persistence(HarnessPersistence.file(directory.resolve("persist-slow-heartbeat")))
+                .autoResume(false)
+                .build();
+        HarnessRunResult result = harness.run(HarnessRunRequest.builder()
+                .sessionId("persist-slow-session")
+                .input("finalize outcome slower than the lease")
+                .budget(HarnessRunBudget.builder().leaseDurationMillis(600L).build())
+                .build());
+
+        Assert.assertEquals("expected COMPLETED, error=" + result.getError(),
+                HarnessRunStatus.COMPLETED, result.getStatus());
+        Assert.assertEquals("slow persist output", result.getOutputText());
+        ExecutionRecord persisted = harness.getGateway().getExecution(result.getExecution().getExecutionId());
+        Assert.assertEquals(ExecutionStatus.SUCCEEDED, persisted.getStatus());
+        Assert.assertTrue(persisted.getFinishedAtEpochMs() > 0L);
+        harness.close();
+    }
+
+    private static boolean hasTerminalExecution(HarnessState state) {
+        if (state == null || state.getExecutions() == null) {
+            return false;
+        }
+        for (ExecutionRecord execution : state.getExecutions().values()) {
+            if (execution == null || execution.getStatus() == null) {
+                continue;
+            }
+            ExecutionStatus status = execution.getStatus();
+            if (ExecutionStatus.SUCCEEDED.equals(status)
+                    || ExecutionStatus.FAILED.equals(status)
+                    || ExecutionStatus.CANCELLED.equals(status)
+                    || ExecutionStatus.UNKNOWN.equals(status)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class SlowOutcomeHarnessAdapter implements HarnessExecutionAdapter {
+        private final long finalizationDelayMs;
+
+        private SlowOutcomeHarnessAdapter(long finalizationDelayMs) {
+            this.finalizationDelayMs = finalizationDelayMs;
+        }
+
+        @Override
+        public String getAdapterType() {
+            return "test-slow-finalize";
+        }
+
+        @Override
+        public HarnessExecutionAdapterSession open(HarnessExecutionContext context,
+                                                   HarnessRunBudget budget,
+                                                   HarnessAdapterState previousState) {
+            return new HarnessExecutionAdapterSession() {
+                @Override
+                public HarnessAdapterExecution run(AgentRequest request) {
+                    HarnessAdapterExecution execution = new HarnessAdapterExecution() {
+                        @Override
+                        public Map<String, Object> getCheckpointState() {
+                            try {
+                                Thread.sleep(finalizationDelayMs);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                            }
+                            return super.getCheckpointState();
+                        }
+                    };
+                    execution.setStatus(AgentExecutionStatus.COMPLETED);
+                    execution.setOutputText("slow persist output");
+                    return execution;
+                }
+
+                @Override
+                public HarnessAdapterState snapshot() {
+                    return HarnessAdapterState.builder().adapterType("test-slow-finalize").build();
+                }
+            };
+        }
+
+        @Override
+        public HarnessAdapterDelivery applyDelivery(HarnessAdapterState state,
+                                                     WaitRecord wait,
+                                                     Object input) {
+            return HarnessAdapterDelivery.builder().state(state).replacedPendingResult(false).build();
+        }
+    }
+
+    private static final class ThrowingHarnessAdapter implements HarnessExecutionAdapter {
+        private final AssertionError failure;
+        private final boolean failOnSnapshot;
+
+        private ThrowingHarnessAdapter(AssertionError failure, boolean failOnSnapshot) {
+            this.failure = failure;
+            this.failOnSnapshot = failOnSnapshot;
+        }
+
+        @Override
+        public String getAdapterType() {
+            return "test-throwing";
+        }
+
+        @Override
+        public HarnessExecutionAdapterSession open(HarnessExecutionContext context,
+                                                   HarnessRunBudget budget,
+                                                   HarnessAdapterState previousState) {
+            return new HarnessExecutionAdapterSession() {
+                @Override
+                public HarnessAdapterExecution run(AgentRequest request) {
+                    if (failOnSnapshot) {
+                        return HarnessAdapterExecution.builder()
+                                .status(AgentExecutionStatus.COMPLETED)
+                                .outputText("snapshot hits error")
+                                .build();
+                    }
+                    throw failure;
+                }
+
+                @Override
+                public HarnessAdapterState snapshot() {
+                    if (failOnSnapshot) {
+                        throw failure;
+                    }
+                    return HarnessAdapterState.builder().adapterType("test-throwing").build();
+                }
+            };
+        }
+
+        @Override
+        public HarnessAdapterDelivery applyDelivery(HarnessAdapterState state,
+                                                     WaitRecord wait,
+                                                     Object input) {
+            return HarnessAdapterDelivery.builder().state(state).replacedPendingResult(false).build();
+        }
     }
 
     private AgentHarness harness(Agent agent, String name) {
