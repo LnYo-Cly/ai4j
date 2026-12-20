@@ -1749,27 +1749,23 @@ public final class HarnessCommandGateway implements AutoCloseable {
     }
 
     /** Re-runs every witness gate required by a task's effective (frozen or live) contract. */
-    public List<GateRunRecord> witnessRerunFrozenGates(String taskId,
-                                                       String executionId,
-                                                       String submissionId,
-                                                       WitnessRunner runner,
-                                                       HarnessActor actor) {
-        TaskRecord task = getTask(taskId);
-        if (task == null) {
-            throw new HarnessValidationException("task not found: " + taskId);
-        }
-        SubmissionRecord submission = submissionId == null ? null : getSubmission(submissionId);
-        Set<String> gates = FrozenTaskContract.effectiveRequiredWitnessGates(contract, task, submission);
-        List<GateRunRecord> runs = new ArrayList<GateRunRecord>(gates.size());
-        for (String gateName : gates) {
-            runs.add(witnessRerun(WitnessRunSpec.builder()
-                    .gateName(gateName)
-                    .taskId(task.getTaskId())
-                    .executionId(executionId)
-                    .submissionId(submissionId)
-                    .build(), runner, actor));
-        }
-        return runs;
+    public List<GateRunRecord> witnessRerunFrozenGates(String taskId, String executionId, String submissionId,
+                                                       WitnessRunner runner, HarnessActor actor) {
+        return WitnessFrozenGateRerunSupport.rerun(this, taskId, executionId, submissionId, null, null, null, null, runner, actor);
+    }
+
+    /** Re-runs required witness gates carrying an impact plan's coverage scope, covered modules and parameters. */
+    public List<GateRunRecord> witnessRerunFrozenGates(String taskId, String executionId, String submissionId,
+                                                       VerificationImpactPlan impactPlan, Map<String, Object> parameters,
+                                                       WitnessRunner runner, HarnessActor actor) {
+        return WitnessFrozenGateRerunSupport.rerun(this, taskId, executionId, submissionId, null, null, parameters, impactPlan, runner, actor);
+    }
+
+    /** Re-runs required witness gates with an explicit coverage scope, covered modules and parameters. */
+    public List<GateRunRecord> witnessRerunFrozenGates(String taskId, String executionId, String submissionId,
+                                                       CoverageScope coverageScope, List<String> coveredModules,
+                                                       Map<String, Object> parameters, WitnessRunner runner, HarnessActor actor) {
+        return WitnessFrozenGateRerunSupport.rerun(this, taskId, executionId, submissionId, coverageScope, coveredModules, parameters, null, runner, actor);
     }
 
     public List<GateRunRecord> listGateRuns(String taskId) {
