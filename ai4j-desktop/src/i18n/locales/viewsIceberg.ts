@@ -181,4 +181,12 @@ export const { zh: icebergZh, en: icebergEn } = expandLocalePairs({
     openDiffInPane: ["在中心窗格查看差异", "Open diff in pane"],
     openWorkerInPane: ["在中心窗格查看子会话", "Open worker in pane"],
   },
+  daEvidence: {
+    failedAssertions: ["失败断言", "Failed assertions"],
+    quoteFailure: ["引用回输入框", "Quote into composer"],
+    openReport: ["打开报告", "Open report"],
+    coveredModules: ["命中模块", "Covered modules"],
+    compareRegressed: ["对比回归", "compare regressed"],
+    lintFailed: ["lint 未通过", "lint failed"],
+  },
 })

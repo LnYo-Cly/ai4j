@@ -239,9 +239,9 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(reportHtml).toContain("15.0 KB")
 
     const openedPaths = []
-    expect(dispatchPluginA2uiAction("open_file", { path: "out/report.html" }, (p) => openedPaths.push(p))).toBe(true)
+    expect(dispatchPluginA2uiAction("open_file", { path: "out/report.html" }, { onOpenFile: (p) => openedPaths.push(p) })).toBe(true)
     expect(openedPaths).toEqual(["out/report.html"])
-    expect(dispatchPluginA2uiAction("open_file", { path: "out/report.html" }, undefined)).toBe(false)
+    expect(dispatchPluginA2uiAction("open_file", { path: "out/report.html" }, {})).toBe(false)
 
     // da_report doctor (installed & missing) + da_session replay
     const doctorReadyHtml = renderToStaticMarkup(

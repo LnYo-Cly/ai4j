@@ -8,12 +8,14 @@ import type { DesktopDaemonClient } from "@/api/client"
 import { approveAndCompleteTaskAsOwner, cancelHarnessWorker, rejectTaskForRework } from "@/api/icebergClient"
 import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { SurfaceOverlapAdvisoryStrip } from "@/components/control-plane/SurfaceOverlapAdvisoryStrip"
+import { DaEvidenceSummaryCard } from "@/components/iceberg/DaEvidenceSummaryCard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { buildTaskResumePrompt, deriveTaskRecoveryContext } from "@/lib/sessionTaskRecovery"
+import { isDaEvidence } from "@/lib/daEvidence"
 import { executeOverlapDependsOn, executeOverlapSteer, OverlapNoActiveExecutionError } from "@/lib/surfaceOverlapActions"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { DeliverableItem, HarnessActorInfo, HarnessBlockerExplanation, HarnessBlockerNode, HarnessOverview, HarnessTask, HarnessTaskDocsResponse, SessionListItem } from "@/types"
@@ -34,6 +36,8 @@ export interface TaskInspectDrawerPaneProps {
   onRefresh: () => void | Promise<void>
   onResumeTaskInSession?: (task: HarnessTask, recoveryPrompt: string) => void | Promise<void>
   onSelectDeliverable?: (item: DeliverableItem) => void
+  onOpenInLivePreview?: (target: string) => void
+  onQuoteToComposer?: (text: string) => void
   onToast?: (msg: string) => void
 }
 const ACTIVE_EXEC = new Set(["RUNNING", "LEASED", "CLAIMED", "ACTIVE", "READY"])
@@ -77,7 +81,7 @@ const ActionDialog = ({ open, onClose, title, desc, cancelLabel, confirmLabel, v
 
 export function TaskInspectDrawerPane({
   client, overview, selectedTaskId, activeWorkspacePath, activeSessionId = null, sessions = [],
-  initialTab = "summary", onSelectTaskId, onRefresh, onResumeTaskInSession, onSelectDeliverable, onToast,
+  initialTab = "summary", onSelectTaskId, onRefresh, onResumeTaskInSession, onSelectDeliverable, onOpenInLivePreview, onQuoteToComposer, onToast,
 }: TaskInspectDrawerPaneProps) {
   const { t } = useTranslation()
   const [innerTab, setInnerTab] = useState<DrawerTab>(initialTab)
@@ -326,7 +330,7 @@ export function TaskInspectDrawerPane({
             {ctx.consents.length > 0 && <div className="flex flex-col gap-1.5"><div className={LABEL}>{t("iceberg.taskConsentsLabel")}</div>{ctx.consents.map((c) => <div key={c.consentId} className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5"><div className="flex flex-wrap items-center gap-1.5"><Badge variant={c.approved ? "emerald" : "rose"}>{c.approved ? "APPROVED" : "REJECTED"}</Badge><span className="font-mono">{formatActor(c.consenter)}</span>{c.submissionDigest && <span className="font-mono text-[var(--ai4j-text-dim)]">{c.submissionDigest.slice(0, 12)}</span>}</div>{c.rationale && <div className="mt-1 text-[var(--ai4j-text-muted)]">{c.rationale}</div>}</div>)}</div>}
           </div>
         )}
-        {innerTab === "evidence" && <div className="space-y-2">{ctx.evidence.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>0 {t("iceberg.drawerEvidence")}</div> : ctx.evidence.map((ev) => <div key={ev.evidenceId} className={CARD}><div className="flex flex-wrap items-center justify-between gap-1.5"><Badge variant="outline">{ev.kind || "EVIDENCE"}</Badge>{ev.createdAtEpochMs && <span className="text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.createdAtEpochMs)}</span>}</div>{ev.summary && <div className="mt-1.5">{ev.summary}</div>}{ev.location && <div className="mt-1 break-all font-mono text-[var(--ai4j-text-muted)]">{ev.location}</div>}</div>)}</div>}
+        {innerTab === "evidence" && <div className="space-y-2">{ctx.evidence.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>0 {t("iceberg.drawerEvidence")}</div> : ctx.evidence.map((ev) => isDaEvidence(ev) ? <DaEvidenceSummaryCard key={ev.evidenceId} evidence={ev} onOpenInLivePreview={onOpenInLivePreview} onQuoteToComposer={onQuoteToComposer} /> : <div key={ev.evidenceId} className={CARD}><div className="flex flex-wrap items-center justify-between gap-1.5"><Badge variant="outline">{ev.kind || "EVIDENCE"}</Badge>{ev.createdAtEpochMs && <span className="text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.createdAtEpochMs)}</span>}</div>{ev.summary && <div className="mt-1.5">{ev.summary}</div>}{ev.location && <div className="mt-1 break-all font-mono text-[var(--ai4j-text-muted)]">{ev.location}</div>}</div>)}</div>}
         {innerTab === "docs" && tabData.docs.data && !tabData.docs.loading && <div className="space-y-2.5">{tabData.docs.data.docs.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>No task docs</div> : <><div className="flex flex-wrap gap-1.5">{tabData.docs.data.docs.map((doc) => <button key={doc.name} type="button" onClick={() => setTabData((s) => ({ ...s, docs: { ...s.docs, docName: doc.name } }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 transition-colors", activeDoc?.name === doc.name ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}><FileText className="h-3 w-3" /><span>{doc.relativePath || doc.name}</span></button>)}</div>{activeDoc && <pre className={cn("max-h-[420px] overflow-auto whitespace-pre-wrap font-mono leading-relaxed text-[var(--ai4j-text-secondary)]", CARD)}>{activeDoc.content}</pre>}</>}</div>}
         {innerTab === "explain" && tabData.explain.data && !tabData.explain.loading && <div className="space-y-2"><div className="flex items-center gap-2"><Badge variant={tabData.explain.data.blocked ? "rose" : "emerald"}>{tabData.explain.data.blocked ? <AlertTriangle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}{tabData.explain.data.blocked ? "BLOCKED" : "CLEAR"}</Badge>{tabData.explain.data.status && <Badge variant="outline">{tabData.explain.data.status}</Badge>}</div>{tabData.explain.data.summary && <p className="text-[var(--ai4j-text-secondary)]">{tabData.explain.data.summary}</p>}{tabData.explain.data.root && <BlockerNodeCard node={tabData.explain.data.root} />}{(tabData.explain.data.blockers || []).map((b, i) => <BlockerNodeCard key={`${b.entityId || b.code || i}`} node={b} />)}</div>}
       </div>

@@ -7,6 +7,28 @@ export interface SynthesizedPluginA2ui {
   verdictTone: "success" | "error" | "warning" | "neutral"
 }
 
+/** Action names emitted by synthesized `do-anything` cards and consumed by `dispatchPluginA2uiAction`. */
+export const DO_ANYTHING_ACTIONS = {
+  openFile: "open_file",
+  openInPreview: "open_in_preview",
+  zoomImage: "zoom_image",
+  /** Reserved hook for an active `da session`; wired by the live-session panel, not by chat cards. */
+  openDaSession: "open_da_session",
+} as const
+
+export type DoAnythingButtonAction = typeof DO_ANYTHING_ACTIONS.openFile | typeof DO_ANYTHING_ACTIONS.openInPreview | typeof DO_ANYTHING_ACTIONS.zoomImage
+
+const PREVIEWABLE_RE = /\.(?:html?|xhtml)$/i
+const ZOOMABLE_RE = /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i
+
+/** Single-file interactive reports render in the preview pane; screenshots zoom; everything else opens as a file. */
+export function resolveDoAnythingButtonAction(path: string): DoAnythingButtonAction {
+  const clean = path.trim().split(/[?#]/)[0] || ""
+  if (PREVIEWABLE_RE.test(clean)) return DO_ANYTHING_ACTIONS.openInPreview
+  if (ZOOMABLE_RE.test(clean)) return DO_ANYTHING_ACTIONS.zoomImage
+  return DO_ANYTHING_ACTIONS.openFile
+}
+
 const numVal = (v: unknown): number | null => {
   if (typeof v === "number" && Number.isFinite(v)) return v
   if (typeof v === "string" && v.trim()) {
@@ -26,7 +48,8 @@ const extractLines = (cleanText: string, pred: (t: string) => boolean, limit: nu
     ? cleanText.split("\n").map((l) => (trimEndOnly ? l.trimEnd() : l.trim())).filter((l) => pred(l.trim())).slice(0, limit)
     : []
 
-function parseAssertionRows(lines: string[]): Array<Record<string, string>> {
+/** Parses `└─ step 2 (check_db): rows[0].status equals "paid" (actual "pending")` diagnostics into table rows. */
+export function parseDoAnythingAssertionRows(lines: string[]): Array<Record<string, string>> {
   const rows: Array<Record<string, string>> = []
   for (const line of lines) {
     const m = line.match(/^└─\s*(step\s+\d+\s*\([^)]+\))\s*:\s*(\S+)\s+(\S+)\s+(.+?)\s+\(actual\s+(.+)\)$/)
@@ -76,7 +99,7 @@ export function synthesizeDoAnythingSurface(
     if (!buttons.length) return
     const btnIds = buttons.map((btn, idx) => {
       const id = `act_${idx}`
-      components.push({ id, component: "Button", label: btn.label, variant: btn.primary ? "primary" : "secondary", action: { "@call": { name: "open_file", args: { path: btn.path } } } })
+      components.push({ id, component: "Button", label: btn.label, variant: btn.primary ? "primary" : "secondary", action: { "@call": { name: resolveDoAnythingButtonAction(btn.path), args: { path: btn.path } } } })
       return id
     })
     components.push({ id: "actions_row", component: "Row", children: btnIds })
@@ -114,7 +137,7 @@ export function synthesizeDoAnythingSurface(
     const filterError = strVal(json.filterError)
     const allFailures = failures.length ? failures : filterError ? [filterError, ...fallback] : fallback
     if (allFailures.length) {
-      const rows = parseAssertionRows(allFailures)
+      const rows = parseDoAnythingAssertionRows(allFailures)
       if (rows.length) {
         components.push({ id: "fail_table", component: "DataTable", caption: "Failed Assertions", columns: FAIL_COLS, rows })
         rootChildren.push("fail_table")

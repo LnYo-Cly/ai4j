@@ -40,6 +40,7 @@ export interface ChatTurnSharedProps {
   onReconcileTurn?: (assistantTurnId: string, snapshot: SentMessageSnapshot) => void
   onToggleFeedback: (turnId: string, value: "up" | "down") => void; onToggleUsage: (turnId: string) => void; onDisablePlugin: (pluginId: string) => void
   onOpenWorkspaceFile: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean; preferDownload?: boolean }) => void
+  onOpenInLivePreview?: (path: string) => void
   onReviewChanges?: () => void; onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string; onZoomImage: (img: LightboxImageInfo) => void
   onPreviewDeliverable: (item: DeliverableItem) => void; a2uiCallbacks?: A2uiTurnCallbacks
@@ -211,7 +212,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
   }
   const renderPluginTool = (tool: ChatToolCall) => {
     const entry = p.slotRegistry.getKeyed("chat.toolRenderer", tool.verb.toLowerCase())
-    return entry ? <SlotKeyedView entry={entry} slotId="chat.toolRenderer" props={{ ...p.sharedSlotProps, tool }} onDisablePlugin={p.onDisablePlugin} fallback={isWebToolVerb(tool.verb) ? <WebSearchToolCard tool={tool} processMode={p.chatProcessMode} /> : <ToolCallCard tool={tool} processMode={p.chatProcessMode} onOpenFile={p.onOpenWorkspaceFile} />} /> : null
+    return entry ? <SlotKeyedView entry={entry} slotId="chat.toolRenderer" props={{ ...p.sharedSlotProps, tool }} onDisablePlugin={p.onDisablePlugin} fallback={isWebToolVerb(tool.verb) ? <WebSearchToolCard tool={tool} processMode={p.chatProcessMode} /> : <ToolCallCard tool={tool} processMode={p.chatProcessMode} onOpenFile={p.onOpenWorkspaceFile} onOpenInLivePreview={p.onOpenInLivePreview} />} /> : null
   }
   const tu = turn.turnUsage
   const tuTotal = tu?.totalTokens ?? 0
@@ -265,6 +266,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
                 processMode={p.chatProcessMode}
                 renderPluginTool={renderPluginTool}
                 onOpenFile={p.onOpenWorkspaceFile}
+                onOpenInLivePreview={p.onOpenInLivePreview}
                 className={segIdx > 0 ? "mt-3" : undefined}
               />
             )}

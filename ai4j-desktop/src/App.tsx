@@ -419,9 +419,9 @@ export default function App() {
       pendingHighRiskApproval={pendingHighRiskApproval} onSetPendingHighRisk={setPendingHighRiskApproval} questionDraft={questionDraft} onChangeQuestionDraft={setQuestionDraft}
       minimapTurnPairs={conv.minimapTurnPairs} onOpenHarnessBrief={handleOpenHarnessBrief} onOpenDock={openDock} onOpenCreateWorkspace={openCreateWorkspaceModal}
       onRegenerateTurn={handleRegenerateTurn} onContinueErrorTurn={handleContinueErrorTurn} onReviewChanges={handleReviewChanges} onZoomImage={setLightboxImage}
-      onPreviewDeliverable={handlePreviewDeliverable} resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
+      onPreviewDeliverable={handlePreviewDeliverable} onOpenInLivePreview={handleOpenInLivePreview} resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl} onOpenKnowledgeCitation={handleOpenKnowledgeCitation}
     />
-  ), [a2ui, a2uiTurnCallbacks, actions, activeApproval, activeQuestion, activeWsObj?.branch, chatProcessMode, client, composer, composerCardElement, conv, daemon, fileTabs, gitChangedFilesCount, handleContinueErrorTurn, handleOpenHarnessBrief, handleOpenKnowledgeCitation, handlePreviewDeliverable, handleRegenerateTurn, handleReviewChanges, iceberg, isEmptyLanding, isMac, isMobile, knowledge, landingBranchSlot, openCreateWorkspaceModal, openDock, pendingHighRiskApproval, persistence, questionDraft, readingMaxWidthPx, resolveKnowledgeMediaUrl, session, sharedSlotProps, skillsByName, slotRegistry, workspaceName])
+  ), [a2ui, a2uiTurnCallbacks, actions, activeApproval, activeQuestion, activeWsObj?.branch, chatProcessMode, client, composer, composerCardElement, conv, daemon, fileTabs, gitChangedFilesCount, handleContinueErrorTurn, handleOpenHarnessBrief, handleOpenInLivePreview, handleOpenKnowledgeCitation, handlePreviewDeliverable, handleRegenerateTurn, handleReviewChanges, iceberg, isEmptyLanding, isMac, isMobile, knowledge, landingBranchSlot, openCreateWorkspaceModal, openDock, pendingHighRiskApproval, persistence, questionDraft, readingMaxWidthPx, resolveKnowledgeMediaUrl, session, sharedSlotProps, skillsByName, slotRegistry, workspaceName])
 
   const renderOverviewCard = (surfaceMode: "inline" | "overlay" | "mobile") => (
     <Suspense fallback={null}>

@@ -89,9 +89,21 @@ export interface HarnessDecision {
   reckonStatus?: "UNRECKONED" | "CONFIRMED" | "PARTIALLY_FALSIFIED" | "FALSIFIED" | string
   reckonSummary?: string | null; createdAtEpochMs?: number
 }
+/** Optional structured `do-anything` (`da`) verification details; every field is absent until a projection emits it. */
+export interface HarnessDaEvidenceDetails {
+  exitCode?: number | null
+  coverageScope?: "PARTIAL" | "FULL" | string | null
+  coveredModules?: string[] | null
+  coverageExplanation?: string | null
+  reportPath?: string | null
+  compareRegressed?: boolean | null
+  failures?: Array<{ step?: string; check?: string; expected?: string; actual?: string }> | null
+}
 export interface HarnessEvidence {
   evidenceId: string; taskId?: string | null; executionId?: string | null
   kind?: string; location?: string; summary?: string; createdAtEpochMs?: number
+  contentRef?: string | null
+  da?: HarnessDaEvidenceDetails | null
 }
 export interface HarnessRelation {
   relationId: string; type: string; fromKind: string; fromId: string; toKind: string; toId: string
