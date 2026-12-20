@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react"
-import React, { Suspense, type ComponentType } from "react"
+import React, { Suspense, useEffect, type ComponentType } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
@@ -21,6 +21,7 @@ import type { useSessionActions } from "@/hooks/useSessionActions"
 import type { useWorkbenchPersistence } from "@/hooks/useWorkbenchPersistence"
 import type { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID } from "@/lib/sessionTitle"
+import { subscribeDaSessionFocus } from "@/lib/daSessionFocus"
 import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { DeliverableItem, PendingApproval, PendingQuestion, RightDockTab, SkillItem } from "@/types"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
@@ -79,6 +80,9 @@ export const PrimaryChatPane = React.memo(function PrimaryChatPane(p: PrimaryCha
     ChatMessageStream, ComposerInteractionCards, client, daemon, session, actions, conv, composer,
     fileTabs, knowledge, iceberg, a2ui, a2uiTurnCallbacks, persistence,
   } = p
+
+  // Chat cards publish `open_da_session` on the focus bus; the right dock owns the panel.
+  useEffect(() => subscribeDaSessionFocus(() => p.onOpenDock("da-session")), [p.onOpenDock])
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">

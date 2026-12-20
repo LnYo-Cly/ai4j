@@ -106,7 +106,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private volatile GitHubPreviewService gitHubPreviewService;
     private volatile HarnessMeshRoutes meshRoutes;
     private volatile HarnessHubRoutes hubRoutes;
-    private volatile HarnessCenterBindingRoutes centerBindingRoutes; private volatile HarnessHostLifecycleRoutes hostLifecycleRoutes;
+    private volatile HarnessCenterBindingRoutes centerBindingRoutes; private volatile HarnessHostLifecycleRoutes hostLifecycleRoutes; private volatile HarnessDaSessionRoutes daSessionRoutes;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final PromptIdempotencyTracker promptIdempotency = new PromptIdempotencyTracker();
@@ -226,7 +226,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.meshRoutes = new HarnessMeshRoutes(this.env);
-        this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.hostLifecycleRoutes = HarnessHostLifecycleRoutes.createDefault(this.daemonInfoFile, ai4jHome);
+        this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.hostLifecycleRoutes = HarnessHostLifecycleRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.daSessionRoutes = new HarnessDaSessionRoutes(new DaSessionProcessManager(this.env, null));
         this.hubRoutes = new HarnessHubRoutes(this.env, this.defaultWorkspace, new HarnessHubProcessManager.LocalEdgeRegistrar() {
             @Override
             public boolean registerLocalEdge(String hubUrl, String nodeId, List<String> tags) {
@@ -248,7 +248,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
     void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
     void setHubRoutes(HarnessHubRoutes routes) { if (routes != null) { this.hubRoutes = routes; } }
-    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } HarnessHostLifecycleRoutes getHostLifecycleRoutes() { return hostLifecycleRoutes; } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { DaemonDutyRoutes.bindDutyIfUnbound(routes, workspaces.get(canonicalWorkspaceKey(defaultWorkspace))); this.hostLifecycleRoutes = routes; } }
+    void setCenterBindingRoutes(HarnessCenterBindingRoutes routes) { if (routes != null) { this.centerBindingRoutes = routes; } } HarnessHostLifecycleRoutes getHostLifecycleRoutes() { return hostLifecycleRoutes; } void setHostLifecycleRoutes(HarnessHostLifecycleRoutes routes) { if (routes != null) { DaemonDutyRoutes.bindDutyIfUnbound(routes, workspaces.get(canonicalWorkspaceKey(defaultWorkspace))); this.hostLifecycleRoutes = routes; } } void setDaSessionRoutes(HarnessDaSessionRoutes routes) { if (routes != null) { this.daSessionRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
     public DaemonAuthManager getAuthManager() { return authManager; }
@@ -1165,6 +1165,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if (rcr != null) { writeJsonResponse(out, rcr.status, rcr.statusText, rcr.payload, origin); return; }
         DaemonNativeHaRoutes.Response nhr = DaemonNativeHaRoutes.tryHandleHttp(method, path, req.query, body, authCtx, service.getHarnessControlPlane(), authClock);
         if (nhr != null) { writeJsonResponse(out, nhr.status, nhr.statusText, nhr.payload, origin); return; }
+        if (path.equals("/harness/da-sessions") || path.startsWith("/harness/da-sessions/")) { HarnessDaSessionRoutes.Response dsResp = daSessionRoutes.handleHttp(method, path, req.query, body, service.getHarnessControlPlane().getWorkspacePath(), authCtx); writeJsonResponse(out, dsResp.status, dsResp.statusText, dsResp.payload, origin); return; }
         if (path.startsWith("/harness/decisions/")) {
             HarnessDecisionsRoutes.Response decResp = HarnessDecisionsRoutes.handleHttp(method, path, body, service.getHarnessControlPlane().getDecisionsRuntime());
             writeJsonResponse(out, decResp.status, decResp.statusText, decResp.payload, origin);
@@ -2129,7 +2130,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
         try { channelLongConnectionManager.close(); } catch (Exception ignored) { }
         try { meshRoutes.close(); } catch (Exception ignored) { }
-        try { hubRoutes.close(); } catch (Exception ignored) { }
+        try { hubRoutes.close(); } catch (Exception ignored) { } try { daSessionRoutes.close(); } catch (Exception ignored) { }
         deleteOwnDaemonInfoFile();
         ServerSocket sock = this.serverSocket;
         if (sock != null) { try { sock.close(); } catch (IOException ignored) { } }

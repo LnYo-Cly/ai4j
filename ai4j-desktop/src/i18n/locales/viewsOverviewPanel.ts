@@ -50,6 +50,7 @@ export const { zh: overviewPanelZh, en: overviewPanelEn } = expandLocalePairs({
     targetAgents: ["Workers 与拓扑", "Workers & Canvas"],
     targetSideQuestion: ["旁白提问", "Side Question"],
     targetWorker: ["Worker 详情", "Worker Detail"],
+    targetDaSession: ["DA 实时会话", "DA Live Session"],
     workerSlotEmpty: ["未选择运行中的 Worker", "No worker selected"],
     workerModelLocked: ["执行模型（派发锁定）", "Locked execution model"],
     scopeWorkspace: ["当前工作区", "Current Workspace"],

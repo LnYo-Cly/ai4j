@@ -196,6 +196,12 @@ export function synthesizeDoAnythingSurface(
       rootChildren.push("sess_detail")
     }
     if (outPath) pushButtons([{ label: `Open ${outPath}`, path: outPath, primary: true }])
+    // Live sessions open in the right-dock panel; `stop`/`export` already ended the session.
+    if (sid && action !== "stop" && action !== "export") {
+      components.push({ id: "act_session", component: "Button", label: `Live session ${sid}`, variant: "secondary", action: { "@call": { name: DO_ANYTHING_ACTIONS.openDaSession, args: { sessionId: sid } } } })
+      components.push({ id: "session_actions_row", component: "Row", children: ["act_session"] })
+      rootChildren.push("session_actions_row")
+    }
     return finish(action === "replay" && replayed !== null ? `${replayed} 0-token${healed ? ` ${healed} healed` : ""}` : bannerText, tone)
   }
 
