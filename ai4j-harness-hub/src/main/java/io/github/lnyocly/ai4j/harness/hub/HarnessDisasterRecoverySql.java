@@ -51,8 +51,8 @@ final class HarnessDisasterRecoverySql {
                 "INSERT INTO ai4j_harness_events "
                         + "(tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                         + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                        + "timestamp_epoch_ms, payload_json) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                        + "timestamp_epoch_ms, payload_json, schema_version) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         m.put("ai4j_harness_entities",
                 "INSERT INTO ai4j_harness_entities "
                         + "(tenant_id, harness_id, entity_type, entity_id, entity_version, scope_key, "

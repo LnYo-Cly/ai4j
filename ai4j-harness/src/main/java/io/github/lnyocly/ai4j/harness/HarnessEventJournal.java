@@ -43,11 +43,13 @@ public final class HarnessEventJournal {
     }
 
     public List<HarnessEventRecord> eventsSince(long afterSeq, int limit) {
-        return HarnessIncrementalAccess.of(store).listEventsSince(afterSeq, limit);
+        return HarnessEventUpcasterChain.standard()
+                .upcastAll(HarnessIncrementalAccess.of(store).listEventsSince(afterSeq, limit));
     }
 
     public List<HarnessEventRecord> latestEvents(int limit) {
-        return HarnessIncrementalAccess.of(store).listLatestEvents(limit);
+        return HarnessEventUpcasterChain.standard()
+                .upcastAll(HarnessIncrementalAccess.of(store).listLatestEvents(limit));
     }
 
     public MutationReceipt appendEventAndProject(HarnessEventRecord event) {

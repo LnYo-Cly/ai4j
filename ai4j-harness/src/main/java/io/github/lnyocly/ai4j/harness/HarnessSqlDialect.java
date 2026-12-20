@@ -118,7 +118,7 @@ public enum HarnessSqlDialect {
                     + "writer_epoch BIGINT NOT NULL, "
                     + "actor VARCHAR(255), "
                     + "idempotency_key VARCHAR(255), "
-                    + "timestamp_epoch_ms BIGINT NOT NULL, "
+                    + "timestamp_epoch_ms BIGINT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1, "
                     + "payload_json JSONB NOT NULL, "
                     + "PRIMARY KEY (tenant_id, harness_id, seq))";
 
@@ -136,7 +136,7 @@ public enum HarnessSqlDialect {
                     + "writer_epoch BIGINT NOT NULL, "
                     + "actor VARCHAR(255), "
                     + "idempotency_key VARCHAR(255), "
-                    + "timestamp_epoch_ms BIGINT NOT NULL, "
+                    + "timestamp_epoch_ms BIGINT NOT NULL, schema_version INTEGER NOT NULL DEFAULT 1, "
                     + "payload_json TEXT NOT NULL, "
                     + "PRIMARY KEY (tenant_id, harness_id, seq))";
 
@@ -515,15 +515,15 @@ public enum HarnessSqlDialect {
             "INSERT INTO ai4j_harness_events "
                     + "(tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))";
+                    + "timestamp_epoch_ms, payload_json, schema_version) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?)";
 
     private static final String H2_INSERT_EVENT =
             "INSERT INTO ai4j_harness_events "
                     + "(tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "timestamp_epoch_ms, payload_json, schema_version) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private static final String PG_INSERT_EVENT_IF_ABSENT =
             PG_INSERT_EVENT + " ON CONFLICT (tenant_id, harness_id, seq) DO NOTHING";

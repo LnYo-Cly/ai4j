@@ -21,7 +21,7 @@ final class ColdArchiveSupport {
     private static final String SQL_EVENTS_BY_ENTITY =
             "SELECT tenant_id, harness_id, seq, event_id, entity_type, entity_id, event_type, "
                     + "expected_version, entity_version, writer_epoch, actor, idempotency_key, "
-                    + "timestamp_epoch_ms, payload_json "
+                    + "timestamp_epoch_ms, payload_json, schema_version "
                     + "FROM ai4j_harness_events "
                     + "WHERE tenant_id = ? AND harness_id = ? AND entity_type = ? AND entity_id = ? "
                     + "ORDER BY seq ASC";
@@ -325,9 +325,13 @@ final class ColdArchiveSupport {
                 while (rs.next()) {
                     long rawExpected = rs.getLong("expected_version");
                     Long expectedVersion = rs.wasNull() ? null : Long.valueOf(rawExpected);
+                    int schemaVersion = rs.getInt("schema_version");
+                    if (rs.wasNull() || schemaVersion <= 0) {
+                        schemaVersion = HarnessEventRecord.LEGACY_SCHEMA_VERSION;
+                    }
                     out.add(HarnessEventRecord.builder()
-                            .harnessId(rs.getString("harness_id"))
-                            .seq(rs.getLong("seq"))
+                            .schemaVersion(schemaVersion)
+                            .harnessId(rs.getString("harness_id")).seq(rs.getLong("seq"))
                             .eventId(rs.getString("event_id"))
                             .entityType(rs.getString("entity_type"))
                             .entityId(rs.getString("entity_id"))

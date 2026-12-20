@@ -13,6 +13,15 @@ import java.util.Objects;
  */
 public class HarnessEventRecord {
 
+    /** Legacy 1.x event envelope (alias field names, missing version treated as v1). */
+    public static final int LEGACY_SCHEMA_VERSION = 1;
+
+    /** Current 2.0 event envelope written by every new ledger append. */
+    public static final int CURRENT_SCHEMA_VERSION = 2;
+
+    /** Raw persisted schema version; {@code 0} means an unversioned legacy 1.x record. */
+    private int schemaVersion;
+
     @JsonAlias("sequence")
     private long seq;
 
@@ -79,6 +88,7 @@ public class HarnessEventRecord {
                               long timestampEpochMs,
                               String payloadJson,
                               Map<String, Object> payload) {
+        this.schemaVersion = CURRENT_SCHEMA_VERSION;
         this.seq = seq;
         this.eventId = eventId;
         this.harnessId = harnessId;
@@ -108,6 +118,7 @@ public class HarnessEventRecord {
                               Map<String, Object> payload) {
         this(sequence, null, null, null, entityId, type, null, 0L, 0L,
                 actorId, null, recordedAtEpochMs, null, payload);
+        this.schemaVersion = LEGACY_SCHEMA_VERSION;
     }
 
     public static Builder builder() {
@@ -116,6 +127,7 @@ public class HarnessEventRecord {
 
     public Builder toBuilder() {
         return new Builder()
+                .schemaVersion(schemaVersion)
                 .seq(seq)
                 .eventId(eventId)
                 .harnessId(harnessId)
@@ -130,6 +142,14 @@ public class HarnessEventRecord {
                 .timestampEpochMs(timestampEpochMs)
                 .payloadJson(payloadJson)
                 .payload(payload == null ? null : new LinkedHashMap<String, Object>(payload));
+    }
+
+    public int getSchemaVersion() {
+        return schemaVersion <= 0 ? LEGACY_SCHEMA_VERSION : schemaVersion;
+    }
+
+    public void setSchemaVersion(int schemaVersion) {
+        this.schemaVersion = schemaVersion;
     }
 
     public long getSeq() {
@@ -313,7 +333,8 @@ public class HarnessEventRecord {
             return false;
         }
         HarnessEventRecord that = (HarnessEventRecord) other;
-        return seq == that.seq
+        return getSchemaVersion() == that.getSchemaVersion()
+                && seq == that.seq
                 && entityVersion == that.entityVersion
                 && writerEpoch == that.writerEpoch
                 && timestampEpochMs == that.timestampEpochMs
@@ -331,7 +352,7 @@ public class HarnessEventRecord {
 
     @Override
     public int hashCode() {
-        return Objects.hash(seq, eventId, harnessId, entityType, entityId, eventType,
+        return Objects.hash(getSchemaVersion(), seq, eventId, harnessId, entityType, entityId, eventType,
                 expectedVersion, entityVersion, writerEpoch, actor, idempotencyKey,
                 timestampEpochMs, getPayloadJson());
     }
@@ -355,6 +376,7 @@ public class HarnessEventRecord {
     }
 
     public static final class Builder {
+        private int schemaVersion = CURRENT_SCHEMA_VERSION;
         private long seq;
         private String eventId;
         private String harnessId;
@@ -371,6 +393,11 @@ public class HarnessEventRecord {
         private Map<String, Object> payload;
 
         private Builder() {
+        }
+
+        public Builder schemaVersion(int schemaVersion) {
+            this.schemaVersion = schemaVersion;
+            return this;
         }
 
         public Builder seq(long seq) {
@@ -464,9 +491,11 @@ public class HarnessEventRecord {
         }
 
         public HarnessEventRecord build() {
-            return new HarnessEventRecord(seq, eventId, harnessId, entityType, entityId, eventType,
+            HarnessEventRecord record = new HarnessEventRecord(seq, eventId, harnessId, entityType, entityId, eventType,
                     expectedVersion, entityVersion, writerEpoch, actor, idempotencyKey,
                     timestampEpochMs, payloadJson, payload);
+            record.setSchemaVersion(schemaVersion);
+            return record;
         }
     }
 }
