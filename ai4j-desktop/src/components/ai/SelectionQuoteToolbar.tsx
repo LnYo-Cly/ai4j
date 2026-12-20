@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { parseFileLineQuote } from "@/lib/diffReviewBridge"
-import { extractSelectedTextInContainer } from "@/lib/selectionText"
+import { clearSelectionInContainer, extractSelectedTextInContainer, readSelectionInContainer } from "@/lib/selectionText"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
 
@@ -43,16 +43,14 @@ export function QuotedTurnCard({ quote, compact = false }: { quote: string; comp
 }
 
 function computeSelectionAnchor(container: HTMLElement | null): { text: string; top: number; left: number } | null {
-  const text = extractSelectedTextInContainer(container)
-  const sel = text ? window.getSelection() : null
-  if (!text || !sel || sel.rangeCount === 0) return null
-  const range = sel.getRangeAt(0)
-  const rects = range.getClientRects()
-  const rect = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect()
+  const sel = readSelectionInContainer(container)
+  if (!sel) return null
+  const rects = sel.range.getClientRects()
+  const rect = rects.length > 0 ? rects[rects.length - 1] : sel.range.getBoundingClientRect()
   if (!rect || (rect.width === 0 && rect.height === 0)) return null
   const left = Math.max(12, Math.min(window.innerWidth - 276, rect.right - 252))
   const top = rect.bottom + 46 <= window.innerHeight - 12 ? Math.max(12, rect.bottom + 8) : Math.max(12, rect.top - 46)
-  return { text, top, left }
+  return { text: sel.text, top, left }
 }
 
 export function SelectionQuoteToolbar({ containerRef, onQuote, onSideQuestion, formatSelection }: {
@@ -89,7 +87,7 @@ export function SelectionQuoteToolbar({ containerRef, onQuote, onSideQuestion, f
 
   const triggerAction = (handler: (text: string) => void) => {
     const text = formatSelection ? formatSelection(anchor.text) : anchor.text
-    try { window.getSelection()?.removeAllRanges() } catch {}
+    clearSelectionInContainer(containerRef.current)
     setAnchor(null)
     handler(text)
   }

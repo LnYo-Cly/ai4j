@@ -522,7 +522,7 @@ export default function App() {
             />
             {daemon.authMismatch && <Suspense fallback={null}><DaemonAuthMismatchBanner authMismatch={daemon.authMismatch} isLocalTarget={client.getTarget().isLocal} onRecoverTokenHandshake={daemon.recoverTokenHandshake} /></Suspense>}
 
-            <div data-overview-stage={overviewDesktopOpen ? (overviewLayout === "overlay" ? "overlay" : "inline") : "closed"} style={buildOverviewStageStyle(overviewDesktopOpen && overviewLayout === "inline")} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div data-overview-stage={overviewDesktopOpen ? (overviewLayout === "overlay" ? "overlay" : "inline") : "closed"} style={buildOverviewStageStyle(overviewDesktopOpen && overviewLayout === "inline")} className={`relative flex min-h-0 flex-1 overflow-hidden ${overviewLayout === "column" ? "flex-row" : "flex-col"}`}>
               <AppSecondaryViews
                 client={client} daemon={daemon} session={session} actions={actions} chrome={chrome} conv={conv} composer={composer} fileTabs={fileTabs}
                 knowledge={knowledge} iceberg={iceberg} navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} isMac={isMac}

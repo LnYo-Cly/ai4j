@@ -8,6 +8,8 @@ import { SideQuestionPanel } from "@/components/ai/SideQuestionPanel"
 import { WorkspaceFileTabViewer, type OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import { FloatingMiniComposer } from "@/components/workbench/FloatingMiniComposer"
 import { SidePanelNewTabLauncher, type LauncherToolEntry } from "@/components/workbench/SidePanelNewTabLauncher"
+import { SidePanelTabBar, toFileTabKey } from "@/components/workbench/SidePanelTabBar"
+import { useSidePanelToolTabs } from "@/hooks/useSidePanelToolTabs"
 import { RightDockChangesTab } from "@/components/dock/RightDockChangesTab"
 import { RightDockDeliverablesTab } from "@/components/dock/RightDockDeliverablesTab"
 import { RightDockFilesTab } from "@/components/dock/RightDockFilesTab"
@@ -85,12 +87,14 @@ const TARGET_META: Record<string, [string, React.ComponentType<{ className?: str
 }
 const FLEX_TARGETS = new Set(["side-question", "knowledge", "task", "decisions", "agents", "worker"])
 const LAUNCHER_TARGETS: SidePanelTarget[] = ["changes", "files", "preview", "deliverables", "task", "jobs", "decisions", "agents", "side-question"]
+const TOOL_TAB_TARGETS: readonly string[] = Object.keys(TARGET_META)
 const HDR_BTN = "flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
 
 export function SidePanelHost(p: SidePanelHostProps) {
   const { t } = useTranslation()
   const { modifiedFiles = [], openFileTabs = [], sessionFileDiffs = {}, pluginTabs = [] } = p
   const target = normalizeSidePanelTarget(p.activeTarget)
+  const { toolTabs, closeToolTab } = useSidePanelToolTabs({ activeTarget: target, toolTargets: TOOL_TAB_TARGETS, fileTabKeys: openFileTabs.map((ft) => toFileTabKey(ft.path)), onSelectTarget: p.onSelectTarget, onClosePanel: p.onClose })
   const detectedMobile = useMobileViewport()
   const isMobileSheet = p.isMobileViewport ?? detectedMobile
   const [viewportW, setViewportW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1440))
@@ -451,7 +455,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
 
   if (!p.open) return null
 
-  const activeFileTab = target.startsWith("file:") ? openFileTabs.find((ft) => `file:${ft.path.replace(/\\/g, "/")}` === target) ?? null : null
+  const activeFileTab = target.startsWith("file:") ? openFileTabs.find((ft) => toFileTabKey(ft.path) === target) ?? null : null
   const activePluginTab = pluginTabs.find((pt) => pt.key === target)
   const isWorkerPanel = !activeFileTab && (target === "worker" || target === "agents") && !(target === "worker" && p.renderWorkerDetail)
   const workerList = p.agents?.activities ?? []
@@ -460,6 +464,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const meta = TARGET_META[target]
   const TargetIcon = meta?.[1] ?? Puzzle
   const panelTitle = activeFileTab ? activeFileTab.basename : meta ? t(meta[0]) : activePluginTab?.title ?? target
+  const toolTabItems = toolTabs.flatMap((key) => (TARGET_META[key] ? [{ target: key, label: t(TARGET_META[key][0]), icon: TARGET_META[key][1] }] : []))
+  const tabStripVisible = !isMobileSheet && toolTabItems.length + openFileTabs.length >= 2
   const showBackButton = !activeFileTab && canGoBackSidePanel(history)
   const handleBackdropDismiss = () => {
     if (isWide && !isNarrowOverlay) toggleWide()
@@ -507,8 +513,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
           {activeFileTab ? (
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
               <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("dock.backToList")} title={t("dock.backToList")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>
-              {openFileTabs.map((ft) => {
-                const tabKey = `file:${ft.path.replace(/\\/g, "/")}`
+              {!tabStripVisible && openFileTabs.map((ft) => {
+                const tabKey = toFileTabKey(ft.path)
                 return (
                   <div key={tabKey} className={cn("flex shrink-0 items-center gap-1 rounded-lg py-1 pr-1 pl-2 text-[13px] whitespace-nowrap", target === tabKey ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)]")}>
                     <button type="button" onClick={() => p.onSelectTarget(tabKey)} className="inline-flex cursor-pointer items-center gap-1.5"><WorkspaceFileIcon fileName={ft.basename} className="h-3.5 w-3.5" /><span className="max-w-[130px] truncate">{ft.basename}</span></button>
@@ -535,8 +541,8 @@ export function SidePanelHost(p: SidePanelHostProps) {
           ) : (
             <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
               {showBackButton && <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("overviewPanel.backToOrigin")} title={t("overviewPanel.backToOrigin")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>}
-              <TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
-              <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{panelTitle}</span>
+              {!tabStripVisible && <TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
+              {!tabStripVisible && <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{panelTitle}</span>}
             </div>
           )}
           <div className="flex shrink-0 items-center gap-1">
@@ -549,6 +555,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
             {(!isMobileSheet || Boolean(activeFileTab)) && <button type="button" data-testid="side-panel-close-btn" aria-label={t("overviewPanel.closePanel")} title={t("overviewPanel.closePanel")} onClick={p.onClose} className={HDR_BTN}><X className="h-3.5 w-3.5" /></button>}
           </div>
         </div>
+        {tabStripVisible && <SidePanelTabBar toolTabs={toolTabItems} fileTabs={openFileTabs} activeKey={target} onSelect={(key) => p.onSelectTarget(key)} onCloseTool={closeToolTab} onCloseFile={p.onCloseFileTab ? handleCloseFileTabWithHistory : undefined} />}
         <div ref={scrollBodyRef} className={cn("min-h-0 flex-1", launcherOpen || activeFileTab || FLEX_TARGETS.has(target) ? "flex flex-col overflow-hidden" : "overflow-y-auto")}>
           {launcherOpen ? (
             <SidePanelNewTabLauncher tools={launcherTools} onSelectTarget={(tgt) => { setLauncherOpen(false); selectTargetWithHistory(tgt) }} onOpenFile={(fp) => { setLauncherOpen(false); openFileWithHistory(fp) }} onOpenInLivePreview={(raw) => { setLauncherOpen(false); openInLivePreview(raw) }} runningSubagents={runningSubagents} runningJobs={runningJobs} modifiedFiles={modifiedFiles} />

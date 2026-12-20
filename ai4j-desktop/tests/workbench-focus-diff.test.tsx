@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import React, { act } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
@@ -9,7 +11,7 @@ import { FloatingMiniComposer } from "../src/components/workbench/FloatingMiniCo
 import { SidePanelHost, type SidePanelHostProps } from "../src/components/workbench/SidePanelHost"
 import { SidePanelNewTabLauncher } from "../src/components/workbench/SidePanelNewTabLauncher"
 import i18n from "../src/i18n"
-import { buildSelectionQuoteText, formatFileLineChipLabel, parseFileLineQuote } from "../src/lib/diffReviewBridge"
+import { buildSelectionQuoteText, formatFileLineChipLabel, formatQuoteTokenLabel, parseFileLineQuote } from "../src/lib/diffReviewBridge"
 import { installTestDom, type FakeNode } from "./helpers/minimalDom"
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -70,6 +72,14 @@ function makeSidePanelProps(overrides: Partial<SidePanelHostProps> = {}): SidePa
 }
 
 describe("Focus workspace, New Tab launcher, inline diff comment & file-line quote chips", () => {
+  test("four-column coexistence: the overview stage lays chat and the Overview column out side by side", () => {
+    // Regression: a column-direction stage stacks the 264px Overview column under the chat and collapses
+    // the chat pane to 0px, so the wide 4-column layout only exists on paper.
+    const appSrc = readFileSync(resolve(import.meta.dir, "../src/App.tsx"), "utf8")
+    expect(appSrc).toContain('overviewLayout === "column" ? "flex-row" : "flex-col"')
+    expect(appSrc).not.toContain('className="relative flex min-h-0 flex-1 flex-col overflow-hidden"')
+  })
+
   test("quote model: review header round-trips into a compact file#line chip label", () => {
     const parsed = parseFileLineQuote("[Review ai4j-cli/src/main/java/HarnessCenterPeerRequestHandler.java#L344-L348]\n```java\nfoo\n```")
     expect(parsed).not.toBeNull()
@@ -85,6 +95,17 @@ describe("Focus workspace, New Tab launcher, inline diff comment & file-line quo
     expect(buildSelectionQuoteText({ filePath: "src/App.tsx", rawText: "const a = 1" })).toBe("[src/App.tsx]\nconst a = 1")
     expect(buildSelectionQuoteText({ filePath: "src/App.tsx", rawText: "const a = 1", range: { start: 9, end: 7 } }))
       .toBe("[Review src/App.tsx#L7-L9]\nconst a = 1")
+  })
+
+  test("composer quote token label: review quotes collapse to the compact file#line chip", () => {
+    // Diff-review quotes reach the composer through insertQuoteToken, which is the only chip the user sees there.
+    expect(formatQuoteTokenLabel("[Review src/HarnessCenterPeerRequestHandler.java#L344-L348]\n```java\nfoo\n```"))
+      .toBe("HarnessCenterPeerRequestHandler.java#L344-348")
+    expect(formatQuoteTokenLabel("[Review src/App.tsx#L12 (diff +)]\nReview note: tighten this")).toBe("App.tsx#L12")
+    // Plain chat quotes keep the truncated single-line preview.
+    expect(formatQuoteTokenLabel("a plain quote that is definitely longer than the preview budget"))
+      .toBe("a plain quote that is defi ...")
+    expect(formatQuoteTokenLabel("   ")).toBe("")
   })
 
   test("inline diff comment: disabled while empty, IME-safe, submits a formatted review quote", async () => {

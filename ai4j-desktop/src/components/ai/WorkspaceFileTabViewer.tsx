@@ -10,6 +10,7 @@ import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { cn } from "@/lib/utils"
 import { buildSelectionQuoteText, normalizeLineRange } from "@/lib/diffReviewBridge"
+import { readSelectionLineRange } from "@/lib/selectionText"
 import { SlotChainView, type SlotRenderProps, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { ExternalAppTarget, FileTreeEntry } from "@/types"
 
@@ -159,7 +160,7 @@ export function WorkspaceFileTabViewer(props: WorkspaceFileTabViewerProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--ai4j-surface-0)]">
-      {lineReviewEnabled && <SelectionQuoteToolbar containerRef={codeScrollRef} formatSelection={(raw) => buildSelectionQuoteText({ filePath: tab.path, rawText: raw, range: quoteRange })} onQuote={(text) => onQuoteSelection?.(text)} onSideQuestion={(text) => onSideQuestionSelection?.(text)} />}
+      {lineReviewEnabled && <SelectionQuoteToolbar containerRef={codeScrollRef} formatSelection={(raw) => buildSelectionQuoteText({ filePath: tab.path, rawText: raw, range: quoteRange ?? readSelectionLineRange(codeScrollRef.current) })} onQuote={(text) => onQuoteSelection?.(text)} onSideQuestion={(text) => onSideQuestionSelection?.(text)} />}
 
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px]">
         <div title={tab.path} className="ai4j-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap pr-2 text-[var(--ai4j-text-dim)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

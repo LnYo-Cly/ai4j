@@ -151,6 +151,18 @@ export function formatFileLineChipLabel(ref: Pick<FileLineQuoteRef, "basename" |
   return `${ref.basename}#${range}`
 }
 
+/**
+ * Composer inline-token label for a quote: review quotes collapse to the compact `File.java#L344-348`
+ * chip label, plain chat quotes keep the truncated single-line preview.
+ */
+export function formatQuoteTokenLabel(rawText: string, maxChars = 26): string {
+  const singleLine = (rawText || "").replace(/\s+/g, " ").trim()
+  if (!singleLine) return ""
+  const ref = parseFileLineQuote(rawText)
+  if (ref) return formatFileLineChipLabel(ref)
+  return singleLine.length > maxChars ? `${singleLine.slice(0, maxChars)} ...` : singleLine
+}
+
 /** Header for a plain text selection quote so Composer can render a compact file+line chip. */
 export function buildSelectionQuoteText(params: {
   filePath: string
