@@ -133,6 +133,42 @@ public class DoAnythingWitnessRunnerTest {
     }
 
     @Test
+    public void lintFailureScrubsSecretsFromOutputAndSummary() throws Exception {
+        Path ws = tmp.newFolder("ws-witness-lint-secret").toPath();
+        DoAnythingWitnessRunner runner = new DoAnythingWitnessRunner(
+                ws,
+                new DoAnythingRunner.CommandExecutor() {
+                    @Override
+                    public DoAnythingRunner.CommandOutcome execute(List<String> command,
+                                                                   Path workDir,
+                                                                   Map<String, String> extraEnv,
+                                                                   int timeoutSeconds) {
+                        return new DoAnythingRunner.CommandOutcome(3,
+                                "{\"ok\":false,\"errors\":[\"weakened token=LintSecret#99\"]}", false);
+                    }
+                },
+                "da");
+
+        Map<String, Object> params = new LinkedHashMap<String, Object>();
+        params.put("secretValues", Arrays.asList("LintSecret#99"));
+
+        WitnessResult result = runner.run(WitnessRequest.builder()
+                .gateName("da-e2e")
+                .command("e2e/da/cases")
+                .parameters(params)
+                .build());
+
+        assertFalse(result.isPassed());
+        assertEquals(3, result.getExitCode());
+        assertFalse("secret must be scrubbed from lint failure output",
+                result.getOutput().contains("LintSecret#99"));
+        assertTrue(result.getOutput().contains("[REDACTED]"));
+        assertFalse("secret must be scrubbed from lint failure summary",
+                result.getSummary().contains("LintSecret#99"));
+        assertTrue(result.getSummary().contains("[REDACTED]"));
+    }
+
+    @Test
     public void optionalCompareDetectsRegressionAndScrubsSecrets() throws Exception {
         Path ws = tmp.newFolder("ws-witness-compare").toPath();
         Path recordDir = ws.resolve(".da/witness-run-2");
@@ -186,7 +222,41 @@ public class DoAnythingWitnessRunnerTest {
     }
 
     @Test
-    public void missingTargetFailsWithoutSpawningSubprocess() throws Exception {
+    public void runJsonOkFalseFailsEvenWithZeroExitCode() throws Exception {
+        Path ws = tmp.newFolder("ws-witness-ok-false").toPath();
+        DoAnythingWitnessRunner runner = new DoAnythingWitnessRunner(
+                ws,
+                new DoAnythingRunner.CommandExecutor() {
+                    @Override
+                    public DoAnythingRunner.CommandOutcome execute(List<String> command,
+                                                                   Path workDir,
+                                                                   Map<String, String> extraEnv,
+                                                                   int timeoutSeconds) {
+                        if (command.contains("lint")) {
+                            return new DoAnythingRunner.CommandOutcome(0, "{\"ok\":true}", false);
+                        }
+                        return new DoAnythingRunner.CommandOutcome(0,
+                                "{\"ok\":false,\"summary\":{\"cases\":1,\"cases_passed\":0,\"cases_failed\":1}}",
+                                false);
+                    }
+                },
+                "da");
+
+        Map<String, Object> params = new LinkedHashMap<String, Object>();
+        params.put(DoAnythingWitnessRunner.PARAM_RECORD_DIR, ".da/witness-run-3");
+
+        WitnessResult result = runner.run(WitnessRequest.builder()
+                .gateName("da-e2e")
+                .command("e2e/da/cases")
+                .parameters(params)
+                .build());
+
+        assertFalse("da run JSON ok:false must not pass even on exit 0", result.isPassed());
+        assertTrue(result.getSummary().contains("FAIL"));
+    }
+
+    @Test
+    public void missingTargetFailsWithoutSpawnSubprocess() throws Exception {
         Path ws = tmp.newFolder("ws-witness-missing").toPath();
         final List<List<String>> commands = new ArrayList<List<String>>();
         DoAnythingWitnessRunner runner = new DoAnythingWitnessRunner(

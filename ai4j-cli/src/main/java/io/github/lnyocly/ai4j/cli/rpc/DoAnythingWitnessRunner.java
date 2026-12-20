@@ -104,7 +104,8 @@ final class DoAnythingWitnessRunner implements WitnessRunner {
             appendOutput(output, "lint", lintOutcome);
             if (lintOutcome.timedOut || lintOutcome.exitCode != 0) {
                 return result(startedAt, lintOutcome.timedOut ? -1 : lintOutcome.exitCode, false,
-                        output.toString(), "da lint failed (exit=" + lintOutcome.exitCode + "): "
+                        DoAnythingRunner.scrubSecrets(output.toString(), secrets),
+                        "da lint failed (exit=" + lintOutcome.exitCode + "): "
                                 + truncate(DoAnythingRunner.scrubSecrets(lintOutcome.output, secrets), 320),
                         recordDir, artifacts);
             }
@@ -125,11 +126,12 @@ final class DoAnythingWitnessRunner implements WitnessRunner {
         }
         appendOutput(output, "run", runOutcome);
 
-        boolean passed = !runOutcome.timedOut && runOutcome.exitCode == 0;
+        DoAnythingRunner.RunStats stats = DoAnythingRunner.parseRunJson(runOutcome.output);
+        boolean passed = !runOutcome.timedOut && runOutcome.exitCode == 0
+                && (stats == null || stats.ok);
         int effectiveExitCode = runOutcome.timedOut ? -1 : runOutcome.exitCode;
         String summary = "da witness " + (passed ? "PASS" : "FAIL") + " `" + target + "` (exit="
                 + effectiveExitCode + ")";
-        DoAnythingRunner.RunStats stats = DoAnythingRunner.parseRunJson(runOutcome.output);
         if (stats != null && stats.hasCounts) {
             summary += " " + stats.passed + "/" + stats.totalCases + " cases";
         }
