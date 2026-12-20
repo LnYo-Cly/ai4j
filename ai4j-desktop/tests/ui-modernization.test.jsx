@@ -6,7 +6,7 @@ import i18n from "../src/i18n"
 import { createGitWorktreeClient, normalizeWorkspaceGitState } from "../src/api/gitWorktreeClient"
 import { ContextInjectionBlock, UnifiedDiffView } from "../src/components/ai/AgentBlocks"
 import { ConversationMinimap } from "../src/components/ai/ConversationMinimap"
-import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
+import { loadMathPlugins, MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
 import { MermaidDiagramBlock } from "../src/components/ai/MermaidDiagramBlock"
 import { SideQuestionPanel } from "../src/components/ai/SideQuestionPanel"
 import { TelemetryPopovers } from "../src/components/ai/TelemetryPopovers"
@@ -136,7 +136,14 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
     expect(html).toContain("mvn test")
   })
 
-  test("MarkdownRenderer supports KaTeX math, GitHub callouts, HTML preview CTA, and streaming $$ stabilization", () => {
+  test("MarkdownRenderer supports KaTeX math, GitHub callouts, HTML preview CTA, and streaming $$ stabilization", async () => {
+    // MarkdownRenderer only lazy-imports remark-math/rehype-katex, so a synchronous SSR render
+    // depends on whatever math plugins happen to be cached by an earlier test file. Preload them
+    // here (same pattern as desktop-bundle-diet.test.tsx) so this file passes in any test order.
+    const mathPlugins = await loadMathPlugins()
+    expect(typeof mathPlugins.remarkMath).toBe("function")
+    expect(typeof mathPlugins.rehypeKatex).toBe("function")
+
     const mathTail = stabilizeStreamingMarkdownTail("$$\n\\sum_{i=1}^n i")
     expect(mathTail.content.endsWith("$$")).toBe(true)
     const mathBlocks = splitMarkdownBlocks("$$\na + b\n\nc + d\n$$", false)
