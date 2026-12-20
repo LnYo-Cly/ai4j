@@ -17,6 +17,7 @@ interface BuiltInToolDetailProps {
   startLine?: number
   language?: string
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void
+  onOpenInLivePreview?: (path: string) => void
 }
 const ARCHETYPE_ICONS = { web_fetch: Globe, kb: BookOpen, image: ImageIcon, mcp: Plug, workflow: Sparkles } as const
 const tryJsonObject = (raw?: string | null): Record<string, unknown> | null => {
@@ -41,7 +42,7 @@ const CardShell = ({ left, right, className, children }: { left?: ReactNode; rig
   </div>
 )
 
-export function BuiltInToolDetailCard({ tool, filePath, startLine, language = "text", onOpenFile }: BuiltInToolDetailProps) {
+export function BuiltInToolDetailCard({ tool, filePath, startLine, language = "text", onOpenFile, onOpenInLivePreview }: BuiltInToolDetailProps) {
   const { t } = useTranslation()
   const [expandedAll, setExpandedAll] = useState(false)
   const classification = useMemo(() => classifyToolArchetype(tool.verb, tool.rawName), [tool.verb, tool.rawName])
@@ -51,7 +52,7 @@ export function BuiltInToolDetailCard({ tool, filePath, startLine, language = "t
   const emptyBox = <div className="px-3 py-2 text-[12px] text-[var(--ai4j-text-muted)]">{cleanOutput || t("common.empty")}</div>
 
   if (classification.archetype === "plugin") {
-    return <PluginToolCard tool={tool} pluginId={classification.pluginId} pluginTool={classification.pluginTool} onOpenFile={onOpenFile} />
+    return <PluginToolCard tool={tool} pluginId={classification.pluginId} pluginTool={classification.pluginTool} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />
   }
   if (classification.archetype === "read") {
     const targetPath = filePath || (parsedArgs?.path ? String(parsedArgs.path) : "")

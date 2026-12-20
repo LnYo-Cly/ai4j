@@ -1,5 +1,5 @@
 import {
-  Bell, Brain, Clock, Compass, Loader2, Moon, Package, Play,
+  Bell, Brain, Clock, Compass, Globe, Loader2, Moon, Package, Play,
   Plus, Radar, Send, Server, ShieldCheck, Trash2,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
+import { resolveScheduleReportPath, resolveScheduleStability, type DaScheduleStability } from "@/lib/daScheduleMeta"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
 import { CompactModal, CopyButton, EmptyState, FieldRow, PageShell, SearchField, SectionCard } from "./controlPlanePrimitives"
@@ -21,6 +22,7 @@ import { DecisionsProvidersPanel, formatSentinelBackendBadge } from "./Decisions
 import { formatProfileChip, formatVerticalLabel, healthDot, type HarnessSubViewContext } from "./harnessShared"
 
 const INIT_CHAN = { type: "feishu" as "feishu" | "dingtalk" | "telegram" | "webhook", name: "", webhookUrl: "", secret: "", botToken: "", chatId: "" }
+const STABILITY_TONE: Record<DaScheduleStability, "emerald" | "amber" | "rose"> = { stable_pass: "emerald", flaky: "amber", stable_fail: "rose" }
 const INTERVAL_OPTS = [{ value: "30", label: "30s" }, { value: "60", label: "60s" }, { value: "300", label: "5m" }, { value: "900", label: "15m" }]
 const CHANNEL_TYPE_OPTS = [{ value: "feishu", label: "Feishu / Lark" }, { value: "dingtalk", label: "DingTalk" }, { value: "telegram", label: "Telegram" }, { value: "webhook", label: "Generic Webhook" }]
 
@@ -287,18 +289,26 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
         {schedules.length === 0 ? <EmptyState compact title={t("harness.system.noSchedules")} /> : schedules.map((s) => {
           const isRpaDa = s.metadata?.actionType === "do-anything" || typeof s.metadata?.daTarget === "string"
           const daTarget = typeof s.metadata?.daTarget === "string" ? s.metadata.daTarget : null
+          const reportPath = isRpaDa ? resolveScheduleReportPath(s) : null
+          const stability = isRpaDa ? resolveScheduleStability(s, overview?.scheduleRuns ?? []) : null
           return (
             <div key={s.scheduleId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12px]">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-[var(--ai4j-text-primary)]">{s.name}</span>
                   {isRpaDa ? <Badge variant="emerald">RPA / da</Badge> : <Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge>}
+                  {stability && <Badge data-testid="da-schedule-stability" variant={STABILITY_TONE[stability]}>{stability}</Badge>}
                   <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--ai4j-text-muted)]">{s.cronExpression || "interval:1800"}</span>
                 </div>
                 {daTarget && <div className="mt-0.5 truncate font-mono text-[12px] text-emerald-600/80 dark:text-emerald-400/80">{daTarget}</div>}
                 {s.lastRunSummary && <div className="mt-0.5 truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{s.lastRunSummary}</div>}
               </div>
               <div className="flex shrink-0 items-center gap-2.5">
+                {reportPath && ctx.onOpenInLivePreview && (
+                  <Button size="sm" variant="outline" data-testid="da-schedule-open-report" onClick={() => ctx.onOpenInLivePreview?.(reportPath)}>
+                    <Globe className="h-3 w-3" /><span>{t("harness.system.scheduleOpenReport")}</span>
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" disabled={busyAction === `sched-run-${s.scheduleId}`} onClick={() => act(`sched-run-${s.scheduleId}`, () => client.triggerHarnessSchedule(s.scheduleId), t("harness.system.scheduleRunToast"))}>
                   {busyAction === `sched-run-${s.scheduleId}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}<span>{t("harness.system.scheduleRunNow")}</span>
                 </Button>
