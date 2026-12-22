@@ -7,6 +7,9 @@ import io.github.lnyocly.ai4j.harness.HarnessAcceptanceFinding;
 import io.github.lnyocly.ai4j.harness.HarnessAcceptanceResult;
 import io.github.lnyocly.ai4j.harness.HarnessAcceptanceStatus;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -22,12 +25,15 @@ import java.util.Map;
  *
  * <p>Every failure mode here fails closed: a broken {@code da list} probe, an
  * unreadable result, or a selection that resolves to no case stops the run before
- * any case executes.</p>
+ * any case executes, and per-case execution evidence that cannot be read never
+ * counts as verification.</p>
  */
 final class DoAnythingScheduleExecution {
 
     private static final int LIST_TIMEOUT_SECONDS = 120;
     private static final int REPORT_TIMEOUT_CAP_SECONDS = 60;
+    private static final int MAX_RECORD_DEPTH = 4;
+    private static final String STATUS_PASSED = "passed";
 
     private final Path workspacePath;
     private final DoAnythingRunner.CommandExecutor executor;
@@ -42,16 +48,29 @@ final class DoAnythingScheduleExecution {
 
         private final List<String> caseFiles;
         private final List<String> selectorsWithoutCase;
+        private final Map<String, List<String>> casesByModule;
+        private final List<String> modulesWithoutCase;
         private final String failure;
         private final int failureExitCode;
 
-        Selection(List<String> caseFiles, List<String> selectorsWithoutCase, String failure, int failureExitCode) {
+        Selection(List<String> caseFiles,
+                  List<String> selectorsWithoutCase,
+                  Map<String, List<String>> casesByModule,
+                  List<String> modulesWithoutCase,
+                  String failure,
+                  int failureExitCode) {
             this.caseFiles = caseFiles == null
                     ? Collections.<String>emptyList()
                     : Collections.unmodifiableList(new ArrayList<String>(caseFiles));
             this.selectorsWithoutCase = selectorsWithoutCase == null
                     ? Collections.<String>emptyList()
                     : Collections.unmodifiableList(new ArrayList<String>(selectorsWithoutCase));
+            this.casesByModule = casesByModule == null
+                    ? Collections.<String, List<String>>emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<String, List<String>>(casesByModule));
+            this.modulesWithoutCase = modulesWithoutCase == null
+                    ? Collections.<String>emptyList()
+                    : Collections.unmodifiableList(new ArrayList<String>(modulesWithoutCase));
             this.failure = failure;
             this.failureExitCode = failureExitCode;
         }
@@ -64,6 +83,16 @@ final class DoAnythingScheduleExecution {
             return selectorsWithoutCase;
         }
 
+        /** Selected case files per impacted module; only the modules a probe could attribute. */
+        Map<String, List<String>> getCasesByModule() {
+            return casesByModule;
+        }
+
+        /** Required modules for which no planned selector selected a single case. */
+        List<String> getModulesWithoutCase() {
+            return modulesWithoutCase;
+        }
+
         /** Non-null when the routed run must not start. */
         String getFailure() {
             return failure;
@@ -71,6 +100,141 @@ final class DoAnythingScheduleExecution {
 
         int getFailureExitCode() {
             return failureExitCode;
+        }
+    }
+
+    /**
+     * Per-case execution evidence of one {@code da run}: which selected case
+     * files actually ran and passed, read from the JSON result and from the
+     * recorded evidence directory.
+     *
+     * <p>A case only counts as passed when a source recorded it as passed and no
+     * source recorded it otherwise; a case no source mentions is never counted.</p>
+     */
+    static final class ExecutedCases {
+
+        private final Map<String, Boolean> passedByFile;
+
+        private ExecutedCases(Map<String, Boolean> passedByFile) {
+            this.passedByFile = passedByFile;
+        }
+
+        static ExecutedCases read(String rawRunOutput, Path recordDir) {
+            Map<String, Boolean> merged = new LinkedHashMap<String, Boolean>();
+            merge(merged, fromRunOutput(rawRunOutput));
+            merge(merged, fromRecordDir(recordDir));
+            return new ExecutedCases(merged);
+        }
+
+        /** True when at least one per-case result could be read. */
+        boolean hasEvidence() {
+            return !passedByFile.isEmpty();
+        }
+
+        boolean hasPassed(String caseFile) {
+            return Boolean.TRUE.equals(passedByFile.get(normalizeCaseFile(caseFile)));
+        }
+
+        private static void merge(Map<String, Boolean> target, Map<String, Boolean> source) {
+            for (Map.Entry<String, Boolean> entry : source.entrySet()) {
+                Boolean existing = target.get(entry.getKey());
+                boolean passed = (existing == null || existing.booleanValue()) && entry.getValue().booleanValue();
+                target.put(entry.getKey(), Boolean.valueOf(passed));
+            }
+        }
+
+        private static Map<String, Boolean> fromRunOutput(String rawOutput) {
+            Map<String, Boolean> statuses = new LinkedHashMap<String, Boolean>();
+            JsonNode root = parseJsonObject(rawOutput);
+            JsonNode cases = root == null ? null : root.get("cases");
+            if (cases == null || !cases.isArray()) {
+                return statuses;
+            }
+            for (JsonNode item : cases) {
+                if (item == null || !item.has("file")) {
+                    continue;
+                }
+                String file = normalizeCaseFile(item.get("file").asText());
+                if (file != null) {
+                    statuses.put(file, Boolean.valueOf(isPassed(item.get("status"))));
+                }
+            }
+            return statuses;
+        }
+
+        private static Map<String, Boolean> fromRecordDir(Path recordDir) {
+            Map<String, Boolean> statuses = new LinkedHashMap<String, Boolean>();
+            if (recordDir == null || !Files.isDirectory(recordDir)) {
+                return statuses;
+            }
+            List<Path> metas = new ArrayList<Path>();
+            collectFiles(recordDir, "meta.json", metas, 0);
+            Collections.sort(metas);
+            for (Path meta : metas) {
+                JsonNode root = readJson(meta);
+                if (root == null || !root.has("case_file")) {
+                    continue;
+                }
+                String file = normalizeCaseFile(root.get("case_file").asText());
+                if (file != null) {
+                    statuses.put(file, Boolean.valueOf(isPassed(root.get("status"))));
+                }
+            }
+            return statuses;
+        }
+
+        private static boolean isPassed(JsonNode statusNode) {
+            return statusNode != null && statusNode.isTextual()
+                    && STATUS_PASSED.equalsIgnoreCase(statusNode.asText().trim());
+        }
+
+        private static void collectFiles(Path dir, String fileName, List<Path> found, int depth) {
+            if (depth > MAX_RECORD_DEPTH || !Files.isDirectory(dir)) {
+                return;
+            }
+            List<Path> children = new ArrayList<Path>();
+            try {
+                java.util.stream.Stream<Path> stream = Files.list(dir);
+                try {
+                    stream.forEach(children::add);
+                } finally {
+                    stream.close();
+                }
+            } catch (IOException ignored) {
+                return;
+            }
+            Collections.sort(children);
+            for (Path child : children) {
+                if (Files.isDirectory(child)) {
+                    collectFiles(child, fileName, found, depth + 1);
+                } else if (child.getFileName() != null && fileName.equals(child.getFileName().toString())) {
+                    found.add(child);
+                }
+            }
+        }
+
+        private static JsonNode readJson(Path file) {
+            try {
+                String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+                return text.trim().isEmpty() ? null : CliJson.parseObject(text);
+            } catch (IOException ignored) {
+                return null;
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+
+        /** Normalizes a case file path so {@code da list} and {@code da run} results compare equal. */
+        private static String normalizeCaseFile(String raw) {
+            String text = DoAnythingRunner.trimToNull(raw);
+            if (text == null) {
+                return null;
+            }
+            String normalized = text.replace('\\', '/');
+            while (normalized.startsWith("./")) {
+                normalized = normalized.substring(2);
+            }
+            return normalized;
         }
     }
 
@@ -101,7 +265,8 @@ final class DoAnythingScheduleExecution {
 
     /**
      * Probes every planned selector with the real {@code da list} and returns the
-     * union of the selected case files.
+     * union of the selected case files together with the per-module attribution
+     * the caller needs to decide whether every impacted module can be verified.
      */
     Selection resolveSelection(String bin,
                                DoAnythingImpactRouting routing,
@@ -109,17 +274,18 @@ final class DoAnythingScheduleExecution {
                                List<String> resolvedSecrets) {
         List<String> selectedCases = new ArrayList<String>();
         List<String> selectorsWithoutCase = new ArrayList<String>();
-        for (DoAnythingRunOptions probe : routing.getSelectionProbes()) {
+        Map<String, List<String>> casesByModule = new LinkedHashMap<String, List<String>>();
+        for (DoAnythingImpactRouting.Probe probe : routing.getSelectionProbes()) {
             List<String> listCmd = new ArrayList<String>();
             listCmd.add(bin);
             listCmd.add("--output");
             listCmd.add("json");
             listCmd.add("list");
-            probe.appendListArguments(listCmd, target);
+            probe.getOptions().appendListArguments(listCmd, target);
             DoAnythingRunner.CommandOutcome listResult = executor.execute(
                     listCmd, workspacePath, Collections.<String, String>emptyMap(), LIST_TIMEOUT_SECONDS);
             if (listResult.timedOut || listResult.exitCode != 0) {
-                return new Selection(null, null,
+                return new Selection(null, null, null, null,
                         "could not resolve the impact-routed selection for " + probe.describeSelection()
                                 + " (da list exit=" + listResult.exitCode + "): "
                                 + truncate(DoAnythingRunner.scrubSecrets(listResult.output, resolvedSecrets), 320),
@@ -127,7 +293,7 @@ final class DoAnythingScheduleExecution {
             }
             List<String> files = parseSelectedCaseFiles(listResult.output);
             if (files == null) {
-                return new Selection(null, null,
+                return new Selection(null, null, null, null,
                         "could not read the da list result for " + probe.describeSelection() + ": "
                                 + truncate(DoAnythingRunner.scrubSecrets(listResult.output, resolvedSecrets), 320),
                         -1);
@@ -140,15 +306,34 @@ final class DoAnythingScheduleExecution {
                     selectedCases.add(file);
                 }
             }
+            for (String module : probe.getModules()) {
+                List<String> moduleCases = casesByModule.get(module);
+                if (moduleCases == null) {
+                    moduleCases = new ArrayList<String>();
+                    casesByModule.put(module, moduleCases);
+                }
+                for (String file : files) {
+                    if (!moduleCases.contains(file)) {
+                        moduleCases.add(file);
+                    }
+                }
+            }
         }
         if (selectedCases.isEmpty()) {
-            return new Selection(null, null,
+            return new Selection(null, null, null, null,
                     "refused impact-routed da run: no da case covers "
                             + routing.getCoverage().getChangedPaths() + " within the planned selectors "
                             + routing.getCoverage().getSelectors(),
                     -1);
         }
-        return new Selection(selectedCases, selectorsWithoutCase, null, 0);
+        List<String> modulesWithoutCase = new ArrayList<String>();
+        for (String module : routing.getRequiredModules()) {
+            List<String> moduleCases = casesByModule.get(module);
+            if (moduleCases == null || moduleCases.isEmpty()) {
+                modulesWithoutCase.add(module);
+            }
+        }
+        return new Selection(selectedCases, selectorsWithoutCase, casesByModule, modulesWithoutCase, null, 0);
     }
 
     RunResult run(String bin,
@@ -260,6 +445,28 @@ final class DoAnythingScheduleExecution {
      * selection.
      */
     private static List<String> parseSelectedCaseFiles(String rawOutput) {
+        JsonNode root = parseJsonObject(rawOutput);
+        if (root == null) {
+            return null;
+        }
+        JsonNode cases = root.get("cases");
+        if (cases == null || !cases.isArray()) {
+            return null;
+        }
+        List<String> files = new ArrayList<String>();
+        for (JsonNode item : cases) {
+            String file = item == null || !item.has("file")
+                    ? null
+                    : DoAnythingRunner.trimToNull(item.get("file").asText());
+            if (file != null && !files.contains(file)) {
+                files.add(file);
+            }
+        }
+        return files;
+    }
+
+    /** Parses the single JSON object a {@code da} command prints, or {@code null} when it is unreadable. */
+    private static JsonNode parseJsonObject(String rawOutput) {
         if (rawOutput == null || rawOutput.trim().isEmpty()) {
             return null;
         }
@@ -268,25 +475,12 @@ final class DoAnythingScheduleExecution {
         if (start < 0 || end <= start) {
             return null;
         }
-        List<String> files = new ArrayList<String>();
         try {
             JsonNode root = CliJson.parseObject(rawOutput.substring(start, end + 1));
-            JsonNode cases = root == null ? null : root.get("cases");
-            if (cases == null || !cases.isArray()) {
-                return null;
-            }
-            for (JsonNode item : cases) {
-                String file = item == null || !item.has("file")
-                        ? null
-                        : DoAnythingRunner.trimToNull(item.get("file").asText());
-                if (file != null && !files.contains(file)) {
-                    files.add(file);
-                }
-            }
+            return root != null && root.isObject() ? root : null;
         } catch (RuntimeException ex) {
             return null;
         }
-        return files;
     }
 
     private static String truncate(String text, int maxChars) {

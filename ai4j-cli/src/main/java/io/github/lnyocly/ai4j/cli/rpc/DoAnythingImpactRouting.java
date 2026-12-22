@@ -13,8 +13,11 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Production wiring between the declarative verification map and the scheduled
@@ -37,6 +40,11 @@ import java.util.Map;
  *       fails closed before {@code da} is started.</li>
  * </ul>
  *
+ * <p>A {@code PARTIAL} plan states which modules <em>must</em> be verified; it never
+ * states which modules <em>were</em> verified. {@link Coverage#getCoveredModules()}
+ * therefore starts empty for {@code PARTIAL} and is only narrowed from the executed
+ * cases, so a module whose selector matched no case can never be reported as covered.</p>
+ *
  * <p>The class never spawns a process; it only builds {@link DoAnythingRunOptions}.</p>
  */
 final class DoAnythingImpactRouting {
@@ -47,22 +55,56 @@ final class DoAnythingImpactRouting {
 
     private final VerificationImpactPlan plan;
     private final Coverage coverage;
-    private final List<DoAnythingRunOptions> selectionProbes;
+    private final List<Probe> selectionProbes;
     private final boolean fullCoverage;
     private final String rejection;
 
     private DoAnythingImpactRouting(VerificationImpactPlan plan,
                                     Coverage coverage,
-                                    List<DoAnythingRunOptions> selectionProbes,
+                                    List<Probe> selectionProbes,
                                     boolean fullCoverage,
                                     String rejection) {
         this.plan = plan;
         this.coverage = coverage;
         this.selectionProbes = selectionProbes == null
-                ? Collections.<DoAnythingRunOptions>emptyList()
-                : Collections.unmodifiableList(new ArrayList<DoAnythingRunOptions>(selectionProbes));
+                ? Collections.<Probe>emptyList()
+                : Collections.unmodifiableList(new ArrayList<Probe>(selectionProbes));
         this.fullCoverage = fullCoverage;
         this.rejection = rejection;
+    }
+
+    /** One planned {@code da list} probe plus the impacted modules whose selectors declare it. */
+    static final class Probe {
+
+        private final DoAnythingRunOptions options;
+        private final List<String> modules;
+
+        Probe(DoAnythingRunOptions options, List<String> modules) {
+            this.options = options;
+            this.modules = modules == null ? new ArrayList<String>() : new ArrayList<String>(modules);
+        }
+
+        DoAnythingRunOptions getOptions() {
+            return options;
+        }
+
+        /**
+         * Impacted modules this probe can verify. Empty when the probe cannot be
+         * attributed to any module, in which case it can never prove module coverage.
+         */
+        List<String> getModules() {
+            return Collections.unmodifiableList(modules);
+        }
+
+        void addModule(String moduleId) {
+            if (moduleId != null && !modules.contains(moduleId)) {
+                modules.add(moduleId);
+            }
+        }
+
+        String describeSelection() {
+            return options.describeSelection();
+        }
     }
 
     /** Immutable record of what the routed run actually covered. */
@@ -70,26 +112,20 @@ final class DoAnythingImpactRouting {
 
         private final String scope;
         private final List<String> changedPaths;
+        private final List<String> requiredModules;
         private final List<String> coveredModules;
+        private final List<String> unverifiedModules;
         private final List<String> selectors;
         private final List<String> globalTriggerHits;
         private final List<String> unmappedPaths;
         private final List<String> selectedCases;
         private final List<String> skippedSelectors;
 
-        Coverage(String scope,
-                 List<String> changedPaths,
-                 List<String> coveredModules,
-                 List<String> selectors,
-                 List<String> globalTriggerHits,
-                 List<String> unmappedPaths) {
-            this(scope, changedPaths, coveredModules, selectors, globalTriggerHits, unmappedPaths,
-                    new ArrayList<String>(), new ArrayList<String>());
-        }
-
         private Coverage(String scope,
                          List<String> changedPaths,
+                         List<String> requiredModules,
                          List<String> coveredModules,
+                         List<String> unverifiedModules,
                          List<String> selectors,
                          List<String> globalTriggerHits,
                          List<String> unmappedPaths,
@@ -97,7 +133,9 @@ final class DoAnythingImpactRouting {
                          List<String> skippedSelectors) {
             this.scope = scope;
             this.changedPaths = copy(changedPaths);
+            this.requiredModules = copy(requiredModules);
             this.coveredModules = copy(coveredModules);
+            this.unverifiedModules = copy(unverifiedModules);
             this.selectors = copy(selectors);
             this.globalTriggerHits = copy(globalTriggerHits);
             this.unmappedPaths = copy(unmappedPaths);
@@ -106,8 +144,28 @@ final class DoAnythingImpactRouting {
         }
 
         Coverage withSelection(List<String> selected, List<String> skipped) {
-            return new Coverage(scope, changedPaths, coveredModules, selectors,
-                    globalTriggerHits, unmappedPaths, selected, skipped);
+            return new Coverage(scope, changedPaths, requiredModules, coveredModules, unverifiedModules,
+                    selectors, globalTriggerHits, unmappedPaths, selected, skipped);
+        }
+
+        /**
+         * Replaces the coverage with the modules whose selected cases actually
+         * executed and passed. Modules the plan required but no executed case
+         * verified stay in {@link #getUnverifiedModules()} and can never be
+         * reported as covered.
+         */
+        Coverage withMeasuredModules(List<String> measured) {
+            List<String> covered = new ArrayList<String>();
+            List<String> unverified = new ArrayList<String>();
+            for (String module : requiredModules) {
+                if (measured != null && measured.contains(module)) {
+                    covered.add(module);
+                } else {
+                    unverified.add(module);
+                }
+            }
+            return new Coverage(scope, changedPaths, requiredModules, covered, unverified,
+                    selectors, globalTriggerHits, unmappedPaths, selectedCases, skippedSelectors);
         }
 
         String getScope() {
@@ -118,8 +176,19 @@ final class DoAnythingImpactRouting {
             return Collections.unmodifiableList(changedPaths);
         }
 
+        /** Modules the plan requires to be verified before a PARTIAL run may pass. */
+        List<String> getRequiredModules() {
+            return Collections.unmodifiableList(requiredModules);
+        }
+
+        /** Modules that actually executed and passed at least one selected case. */
         List<String> getCoveredModules() {
             return Collections.unmodifiableList(coveredModules);
+        }
+
+        /** Required modules no executed case verified. */
+        List<String> getUnverifiedModules() {
+            return Collections.unmodifiableList(unverifiedModules);
         }
 
         List<String> getSelectors() {
@@ -151,6 +220,9 @@ final class DoAnythingImpactRouting {
             StringBuilder text = new StringBuilder();
             text.append("coverageScope=").append(scope);
             text.append(" coveredModules=").append(coveredModules);
+            if (!unverifiedModules.isEmpty()) {
+                text.append(" unverifiedModules=").append(unverifiedModules);
+            }
             text.append(" selectors=").append(selectors.isEmpty() ? "[none]" : selectors.toString());
             text.append(" changedPaths=").append(changedPaths);
             if (!globalTriggerHits.isEmpty()) {
@@ -203,52 +275,71 @@ final class DoAnythingImpactRouting {
         VerificationImpactPlan plan = VerificationImpactResolver.resolve(spec, changedPaths);
         boolean full = plan.isFullCoverage();
 
-        List<String> coveredModules = full
+        List<String> requiredModules = full
                 ? spec.moduleIds()
                 : plan.allCoveredModules();
-        if (!full && coveredModules.isEmpty()) {
+        if (!full && requiredModules.isEmpty()) {
             return rejected("impact plan resolved to PARTIAL without any impacted module; refusing to run");
         }
 
-        List<DoAnythingRunOptions> probes = new ArrayList<DoAnythingRunOptions>();
+        List<Probe> probes = new ArrayList<Probe>();
         List<String> plannedSelectors = new ArrayList<String>();
         if (full) {
             // No dimension and no changed-file filter: the whole target is the selection.
-            probes.add(new DoAnythingRunOptions());
+            probes.add(new Probe(new DoAnythingRunOptions(), Collections.<String>emptyList()));
         } else {
-            List<VerificationSelector> selectors = plan.getSelectedSelectors();
-            if (selectors == null || selectors.isEmpty()) {
-                DoAnythingRunOptions probe = new DoAnythingRunOptions();
-                probe.changedFiles.addAll(plan.getChangedPaths());
-                probes.add(probe);
-            } else {
-                for (VerificationSelector selector : selectors) {
+            Map<String, Probe> probeBySelector = new LinkedHashMap<String, Probe>();
+            Set<String> required = new LinkedHashSet<String>(requiredModules);
+            for (VerificationMapSpec.Module module : spec.getModules()) {
+                if (module == null || module.getId() == null || !required.contains(module.getId())
+                        || module.getSelectors() == null) {
+                    continue;
+                }
+                for (VerificationSelector selector : module.getSelectors()) {
                     if (selector == null || selector.isEmpty()) {
                         continue;
                     }
-                    DoAnythingRunOptions probe = new DoAnythingRunOptions();
-                    probe.project = DoAnythingRunOptions.stringValue(selector.getProject());
-                    probe.suite = DoAnythingRunOptions.stringValue(selector.getSuite());
-                    probe.layer = DoAnythingRunOptions.stringValue(selector.getLayer());
-                    addAll(probe.tags, selector.getTags());
-                    addAll(probe.skipTags, selector.getSkipTags());
-                    probe.changedFiles.addAll(plan.getChangedPaths());
-                    probes.add(probe);
-                    plannedSelectors.add(selector.describe());
+                    String key = selector.describe();
+                    Probe probe = probeBySelector.get(key);
+                    if (probe == null) {
+                        DoAnythingRunOptions options = new DoAnythingRunOptions();
+                        options.project = DoAnythingRunOptions.stringValue(selector.getProject());
+                        options.suite = DoAnythingRunOptions.stringValue(selector.getSuite());
+                        options.layer = DoAnythingRunOptions.stringValue(selector.getLayer());
+                        addAll(options.tags, selector.getTags());
+                        addAll(options.skipTags, selector.getSkipTags());
+                        options.changedFiles.addAll(plan.getChangedPaths());
+                        probe = new Probe(options, new ArrayList<String>());
+                        probeBySelector.put(key, probe);
+                        probes.add(probe);
+                        plannedSelectors.add(key);
+                    }
+                    probe.addModule(module.getId());
                 }
             }
             if (probes.isEmpty()) {
-                return rejected("impact plan selected no usable da selector; refusing to run");
+                // No impacted module declares a selector: probe the changed paths alone.
+                // Such a probe cannot be attributed to any module, so it can never prove
+                // module coverage and the caller must fail closed when it selects anything.
+                DoAnythingRunOptions options = new DoAnythingRunOptions();
+                options.changedFiles.addAll(plan.getChangedPaths());
+                probes.add(new Probe(options, Collections.<String>emptyList()));
             }
         }
 
         Coverage coverage = new Coverage(
                 full ? CoverageScope.FULL.name() : CoverageScope.PARTIAL.name(),
                 plan.getChangedPaths(),
-                coveredModules,
+                requiredModules,
+                // FULL runs the whole target unfiltered and keeps the declared module set;
+                // PARTIAL coverage is only ever measured from the executed cases.
+                full ? requiredModules : Collections.<String>emptyList(),
+                Collections.<String>emptyList(),
                 plannedSelectors,
                 plan.getGlobalTriggerHits(),
-                plan.getUnmappedPaths());
+                plan.getUnmappedPaths(),
+                new ArrayList<String>(),
+                new ArrayList<String>());
         return new DoAnythingImpactRouting(plan, coverage, probes, full, null);
     }
 
@@ -261,8 +352,13 @@ final class DoAnythingImpactRouting {
     }
 
     /** One {@code da list} probe per planned selector (a single unfiltered probe for {@code FULL}). */
-    List<DoAnythingRunOptions> getSelectionProbes() {
+    List<Probe> getSelectionProbes() {
         return selectionProbes;
+    }
+
+    /** Modules the plan requires to be verified; only meaningful for {@code PARTIAL}. */
+    List<String> getRequiredModules() {
+        return coverage == null ? Collections.<String>emptyList() : coverage.getRequiredModules();
     }
 
     boolean isFullCoverage() {

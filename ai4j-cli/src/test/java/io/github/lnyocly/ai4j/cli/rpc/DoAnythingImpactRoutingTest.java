@@ -33,8 +33,9 @@ import static org.junit.Assert.fail;
  * schedule that declares changed paths must derive its {@code da} selection from
  * the declarative verification map through the real daemon entry point, execute
  * exactly the cases the real {@code da list} selected, record the coverage it
- * actually executed, and fail closed whenever the plan cannot be executed or the
- * selection turns out to be empty.
+ * actually executed, and fail closed whenever the plan cannot be executed, the
+ * selection turns out to be empty, or an impacted module gains no executed
+ * verification at all.
  */
 public class DoAnythingImpactRoutingTest {
 
@@ -64,13 +65,29 @@ public class DoAnythingImpactRoutingTest {
             + "    paths: [\"isolated/src/**\"]\n"
             + "    fastChecks: [\"mvn -pl isolated test\"]\n";
 
-    private static final String PASSING_RUN_JSON =
-            "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,\"cases_failed\":0,\"cases_errored\":0,\"steps\":3}}";
+    /** A contract change whose transitive consumer declares no {@code da} selector at all. */
+    private static final String UNVERIFIABLE_CONSUMER_MAP = "globalTriggers:\n"
+            + "  - \"pom.xml\"\n"
+            + "modules:\n"
+            + "  - id: core\n"
+            + "    paths: [\"core/src/**\"]\n"
+            + "    contractPaths: [\"core/api/**\"]\n"
+            + "    selectors:\n"
+            + "      - project: real-core\n"
+            + "        suite: core-e2e\n"
+            + "        layer: e2e\n"
+            + "  - id: downstream\n"
+            + "    paths: [\"downstream/src/**\"]\n"
+            + "    dependsOn: [core]\n"
+            + "    fastChecks: [\"mvn -pl downstream test\"]\n";
 
     private static final class FakeDa implements DoAnythingScheduleRunner.CommandExecutor {
 
         private final List<List<String>> commands = new ArrayList<List<String>>();
-        private String runOutput = PASSING_RUN_JSON;
+        private final List<String> projectsSelectingNothing = new ArrayList<String>();
+        private final List<String> runCasesWithoutResult = new ArrayList<String>();
+        /** Null keeps the realistic per-case result the real {@code da run --output json} prints. */
+        private String runOutput;
         private int runExitCode = 0;
         private int listExitCode = 0;
         private boolean listSelectsNothing;
@@ -89,19 +106,46 @@ public class DoAnythingImpactRoutingTest {
                 if (recordReportJson != null) {
                     writeRecordReport(command, workDir, recordReportJson);
                 }
-                return new DoAnythingScheduleRunner.CommandOutcome(runExitCode, runOutput, false);
+                return new DoAnythingScheduleRunner.CommandOutcome(runExitCode,
+                        runOutput == null ? runJson(command) : runOutput, false);
             }
             return new DoAnythingScheduleRunner.CommandOutcome(0, "{\"ok\":true}", false);
         }
 
         private String listJson(List<String> command) {
-            if (listSelectsNothing) {
+            String project = firstValueAfter(command, "--project");
+            if (listSelectsNothing || (project != null && projectsSelectingNothing.contains(project))) {
                 return "{\"ok\":true,\"total_discovered\":2,\"selected_count\":0,\"cases\":[]}";
             }
-            String project = firstValueAfter(command, "--project");
             String file = project == null ? "cases/all.yaml" : "cases/" + project + ".yaml";
             return "{\"ok\":true,\"total_discovered\":2,\"selected_count\":1,"
                     + "\"cases\":[{\"file\":\"" + file + "\",\"matched_by\":[{\"kind\":\"changed_path\"}]}]}";
+        }
+
+        /** One passed case result per executed target, exactly like the real {@code da run --output json}. */
+        private String runJson(List<String> command) {
+            List<String> reported = new ArrayList<String>();
+            int runIndex = command.indexOf("run");
+            for (int i = runIndex + 1; i < command.size(); i++) {
+                String arg = command.get(i);
+                if (arg.startsWith("--")) {
+                    break;
+                }
+                if (!runCasesWithoutResult.contains(arg)) {
+                    reported.add(arg);
+                }
+            }
+            StringBuilder json = new StringBuilder();
+            json.append("{\"ok\":true,\"summary\":{\"cases\":").append(reported.size())
+                    .append(",\"cases_passed\":").append(reported.size())
+                    .append(",\"cases_failed\":0,\"cases_errored\":0,\"steps\":3},\"cases\":[");
+            for (int i = 0; i < reported.size(); i++) {
+                if (i > 0) {
+                    json.append(',');
+                }
+                json.append("{\"file\":\"").append(reported.get(i)).append("\",\"status\":\"passed\"}");
+            }
+            return json.append("]}").toString();
         }
 
         private void writeRecordReport(List<String> command, Path workDir, String reportJson) {
@@ -168,9 +212,13 @@ public class DoAnythingImpactRoutingTest {
     }
 
     private Fixture newFixture(String name, boolean writeMap) throws Exception {
+        return newFixture(name, writeMap ? VERIFICATION_MAP : null);
+    }
+
+    private Fixture newFixture(String name, String mapYaml) throws Exception {
         Path ws = tmp.newFolder(name).toPath();
-        if (writeMap) {
-            Files.write(ws.resolve("verification-map.yaml"), VERIFICATION_MAP.getBytes(StandardCharsets.UTF_8));
+        if (mapYaml != null) {
+            Files.write(ws.resolve("verification-map.yaml"), mapYaml.getBytes(StandardCharsets.UTF_8));
         }
         HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "sess-" + name, () -> "agent:ceo", null);
         HarnessAmbientDaemon daemon = new HarnessAmbientDaemon(ws, tmp.newFile(name + "-ambient.json").toPath(), cp, null, null);
@@ -540,6 +588,114 @@ public class DoAnythingImpactRoutingTest {
             assertTrue(fact, fact.contains("RPA PASS"));
             assertFalse("legacy schedules must not grow a coverage record", fact.contains("coverageScope="));
             assertFalse("legacy schedules must not grow an acceptance verdict", fact.contains("acceptance="));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void plannedSelectorWithoutCoveringCaseFailsClosedWithoutRunningDa() throws Exception {
+        Fixture fixture = newFixture("ws-partial-zero", true);
+        try {
+            fixture.da.projectsSelectingNothing.add("real-service");
+            String scheduleId = createRoutedSchedule(fixture.controlPlane, "Partial zero routing",
+                    "core/api/Contract.java");
+            trigger(fixture.daemon, scheduleId);
+
+            assertEquals("every planned selector must still be probed", 2, fixture.da.commandsOf("list").size());
+            assertTrue("a PARTIAL plan that cannot verify every impacted module must not run",
+                    fixture.da.commandsOf("run").isEmpty());
+            ScheduleRunRecord record = runRecord(fixture.controlPlane, scheduleId);
+            assertNotNull(record);
+            assertEquals(ScheduleRunStatus.FAILED, record.getStatus());
+
+            String fact = factFor(fixture.controlPlane, "Partial zero routing");
+            assertNotNull(fact);
+            assertTrue(fact, fact.contains("no da case covers"));
+            assertTrue(fact, fact.contains("impacted module(s) [service]"));
+            assertTrue("coverage must stay measured, not copied from the plan", fact.contains("coveredModules=[]"));
+            assertTrue(fact, fact.contains("unverifiedModules=[core, service]"));
+            assertFalse(fact, fact.contains("coveredModules=[core, service]"));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void transitiveConsumerWithoutAnySelectorFailsClosedWithoutRunningDa() throws Exception {
+        Fixture fixture = newFixture("ws-unverifiable-consumer", UNVERIFIABLE_CONSUMER_MAP);
+        try {
+            String scheduleId = createRoutedSchedule(fixture.controlPlane, "Unverifiable consumer routing",
+                    "core/api/Contract.java");
+            trigger(fixture.daemon, scheduleId);
+
+            assertEquals("only the module that declares a selector can be probed",
+                    1, fixture.da.commandsOf("list").size());
+            assertTrue("a transitive consumer with no selector can never be verified by a PARTIAL run",
+                    fixture.da.commandsOf("run").isEmpty());
+            ScheduleRunRecord record = runRecord(fixture.controlPlane, scheduleId);
+            assertNotNull(record);
+            assertEquals(ScheduleRunStatus.FAILED, record.getStatus());
+
+            String fact = factFor(fixture.controlPlane, "Unverifiable consumer routing");
+            assertNotNull(fact);
+            assertTrue(fact, fact.contains("impacted module(s) [downstream]"));
+            assertTrue(fact, fact.contains("coveredModules=[]"));
+            assertTrue(fact, fact.contains("unverifiedModules=[core, downstream]"));
+            assertFalse(fact, fact.contains("coveredModules=[core, downstream]"));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void moduleWhoseCaseNeverExecutedIsNeverReportedAsCovered() throws Exception {
+        Fixture fixture = newFixture("ws-unexecuted", true);
+        try {
+            fixture.da.runCasesWithoutResult.add("cases/real-service.yaml");
+            String scheduleId = createRoutedSchedule(fixture.controlPlane, "Unexecuted module routing",
+                    "core/api/Contract.java");
+            trigger(fixture.daemon, scheduleId);
+
+            assertEquals("the selected union is still attempted once", 1, fixture.da.commandsOf("run").size());
+            ScheduleRunRecord record = runRecord(fixture.controlPlane, scheduleId);
+            assertNotNull(record);
+            assertEquals("a module with zero executed verification must fail closed",
+                    ScheduleRunStatus.FAILED, record.getStatus());
+
+            String fact = factFor(fixture.controlPlane, "Unexecuted module routing");
+            assertNotNull(fact);
+            assertTrue(fact, fact.contains("RPA FAIL"));
+            assertTrue("only the module with an executed passing case may be reported as covered",
+                    fact.contains("coveredModules=[core]"));
+            assertTrue(fact, fact.contains("unverifiedModules=[service]"));
+            assertTrue(fact, fact.contains("unverified_modules=[service]"));
+            assertFalse(fact, fact.contains("coveredModules=[core, service]"));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void routedRunWithoutReadableCaseResultsIsNeverAPartialPass() throws Exception {
+        Fixture fixture = newFixture("ws-no-evidence", true);
+        try {
+            fixture.da.runOutput = "{\"ok\":true,\"summary\":{\"cases\":1,\"cases_passed\":1,"
+                    + "\"cases_failed\":0,\"cases_errored\":0,\"steps\":3}}";
+            String scheduleId = createRoutedSchedule(fixture.controlPlane, "No evidence routing",
+                    "core/src/main/Leaf.java");
+            trigger(fixture.daemon, scheduleId);
+
+            ScheduleRunRecord record = runRecord(fixture.controlPlane, scheduleId);
+            assertNotNull(record);
+            assertEquals("a run whose per-case results cannot be read must not claim PARTIAL coverage",
+                    ScheduleRunStatus.FAILED, record.getStatus());
+
+            String fact = factFor(fixture.controlPlane, "No evidence routing");
+            assertNotNull(fact);
+            assertTrue(fact, fact.contains("coveredModules=[]"));
+            assertTrue(fact, fact.contains("unverifiedModules=[core]"));
+            assertTrue(fact, fact.contains("no_executed_case_evidence"));
         } finally {
             fixture.close();
         }

@@ -38,7 +38,9 @@ import java.util.regex.Pattern;
  * {@code VerificationImpactPlan} from the declarative verification map, the real
  * {@code da list} binary resolves the planned selection, exactly the selected cases
  * are executed, and the executed coverage plus a structured acceptance verdict are
- * recorded with the run.</p>
+ * recorded with the run. A {@code PARTIAL} plan never reports coverage it did not
+ * execute: an impacted module without a selected case stops the run before any case
+ * starts, and an impacted module without executed passing evidence fails the run.</p>
  */
 final class DoAnythingScheduleRunner {
 
@@ -459,9 +461,9 @@ final class DoAnythingScheduleRunner {
         DoAnythingScheduleExecution execution = new DoAnythingScheduleExecution(workspacePath, executor);
         List<String> runTargets = Collections.singletonList(target);
         DoAnythingImpactRouting.Coverage coverage = null;
+        DoAnythingScheduleExecution.Selection selection = null;
         if (routing != null) {
-            DoAnythingScheduleExecution.Selection selection =
-                    execution.resolveSelection(bin, routing, target, resolvedSecrets);
+            selection = execution.resolveSelection(bin, routing, target, resolvedSecrets);
             if (selection.getFailure() != null) {
                 String err = "RPA schedule `" + scheduleName + "` " + selection.getFailure();
                 return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
@@ -473,6 +475,24 @@ final class DoAnythingScheduleRunner {
             if (!routing.isFullCoverage()) {
                 // The selection is already resolved; running the selected files keeps it exact.
                 runTargets = selection.getCaseFiles();
+                if (!selection.getModulesWithoutCase().isEmpty()) {
+                    // No selected case can verify these impacted modules, so a PARTIAL verdict
+                    // is impossible: refuse before any case executes instead of reporting
+                    // coverage the run could never produce.
+                    coverage = coverage.withMeasuredModules(Collections.<String>emptyList());
+                    String err = "RPA schedule `" + scheduleName
+                            + "` refused impact-routed da run: no da case covers "
+                            + routing.getCoverage().getChangedPaths() + " for impacted module(s) "
+                            + selection.getModulesWithoutCase() + " (planned selectors "
+                            + routing.getCoverage().getSelectors() + "); PARTIAL coverage requires every impacted module to be verified"
+                            + " · " + coverage.describe();
+                    return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                            new RunOutcome(false, -1, "RPA impact selection incomplete", err, "[RPA Failed] " + err,
+                                    null, notifyMode, runPerm != null && runPerm.isWriteCapable(),
+                                    runPerm != null && runPerm.isOverrideConsumed(),
+                                    runPerm == null ? null : runPerm.getConsumedOverrideId(),
+                                    0L, 0.0d, coverage, null));
+                }
             }
         }
 
@@ -499,6 +519,18 @@ final class DoAnythingScheduleRunner {
                     // A routed run may never claim coverage for cases that did not execute.
                     passed = false;
                     routingNote = " · unaccounted_cases=" + (stats.totalCases - accounted);
+                }
+            }
+            if (!routing.isFullCoverage() && selection != null) {
+                // Coverage is measured, never copied from the plan: a module only counts as
+                // covered when one of its selected cases actually executed and passed.
+                DoAnythingScheduleExecution.ExecutedCases executed =
+                        DoAnythingScheduleExecution.ExecutedCases.read(scrubbedRunOutput, result.recordDir);
+                coverage = coverage.withMeasuredModules(verifiedModules(selection, executed));
+                if (!coverage.getUnverifiedModules().isEmpty()) {
+                    passed = false;
+                    routingNote = routingNote + " · unverified_modules=" + coverage.getUnverifiedModules()
+                            + (executed.hasEvidence() ? "" : " · no_executed_case_evidence");
                 }
             }
             acceptance = execution.evaluateAcceptance(result);
@@ -563,6 +595,21 @@ final class DoAnythingScheduleRunner {
             else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, outcome.getSummary(), outcome.getTokensUsed(), outcome.getCostUsd(), now); }
         }
         return outcome;
+    }
+
+    /** Impacted modules with at least one selected case that actually executed and passed. */
+    private static List<String> verifiedModules(DoAnythingScheduleExecution.Selection selection,
+                                               DoAnythingScheduleExecution.ExecutedCases executed) {
+        List<String> verified = new ArrayList<String>();
+        for (Map.Entry<String, List<String>> entry : selection.getCasesByModule().entrySet()) {
+            for (String caseFile : entry.getValue()) {
+                if (executed.hasPassed(caseFile)) {
+                    verified.add(entry.getKey());
+                    break;
+                }
+            }
+        }
+        return verified;
     }
 
     private static Map<String, String> parseBindingsString(String text) {
