@@ -185,7 +185,7 @@ jobs:
     if: needs.detect-hub-changes.outputs.hub_e2e == 'true'
     timeout-minutes: 25
     env:
-      DA_VERSION: v0.3.10
+      DA_VERSION: v0.3.18
       AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
     services:
       postgres:
@@ -318,7 +318,7 @@ jobs:
     if: needs.detect-hub-changes.outputs.hub_e2e == 'true'
     timeout-minutes: 25
     env:
-      DA_VERSION: v0.3.10
+      DA_VERSION: v0.3.18
       AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
     services:
       postgres:
