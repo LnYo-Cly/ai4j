@@ -1,0 +1,188 @@
+name: Studio DA live session takeover acceptance
+project: ai4j-desktop
+suite: da-release-acceptance
+layer: e2e
+tags: [da, studio, live-session, takeover]
+steps:
+  # --- product entry: open AI4J Studio (web-hosted) and reach the DA live session pane ---
+  - browser.open:
+      url: http://127.0.0.1:5173/
+      width: 1600
+      height: 1000
+  - browser.wait:
+      testid: header-side-panel-btn
+      timeout_ms: 30000
+  - browser.click:
+      testid: header-side-panel-btn
+  - browser.click:
+      testid: side-panel-new-tab-btn
+  - browser.click:
+      testid: side-panel-launcher-tool-da-session
+  - browser.wait:
+      testid: da-live-session-pane
+      timeout_ms: 20000
+
+  # --- the daemon lists the real da session and exposes a real sanitized frame ---
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:5173/api/harness/da-sessions
+    save:
+      session_id: $.body.sessions[0].session_id
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.sessions[0].preview_available
+        equals: true
+  - browser.click:
+      testid: da-session-option-${session_id}
+  - browser.read:
+      testid: da-session-frame
+      attribute: src
+    retry:
+      until:
+        - path: $.value
+          contains: data:image/png;base64,iVBOR
+      timeout_ms: 20000
+    expect:
+      - path: $.value
+        contains: data:image/png;base64,iVBOR
+
+  # --- attach the real da preview-bridge from the product entry ---
+  - browser.click:
+      testid: da-session-start-bridge
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:5173/api/harness/da-sessions/${session_id}/status
+    retry:
+      until:
+        - path: $.body.bridge_attached
+          equals: true
+      timeout_ms: 40000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.bridge_attached
+        equals: true
+      - path: $.body.bridge_ready
+        equals: true
+      # the preview-bridge bearer token must never reach the browser
+      - path: $.body.token
+        exists: false
+      - path: $.body.status.token
+        exists: false
+
+  # --- negative control: no /input while the Agent still drives the session ---
+  - http.request:
+      method: POST
+      url: http://127.0.0.1:5173/api/harness/da-sessions/${session_id}/input
+      json:
+        event:
+          type: mouse
+          x: 100
+          y: 120
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: SESSION_NOT_PAUSED_FOR_HUMAN
+
+  # --- human takeover through the confirmation dialog ---
+  - browser.click:
+      testid: da-session-takeover
+  - browser.wait:
+      testid: da-session-takeover-dialog
+      timeout_ms: 10000
+  - browser.click:
+      testid: da-session-takeover-confirm
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:5173/api/harness/da-sessions/${session_id}/status
+    retry:
+      until:
+        - path: $.body.paused_for_human
+          equals: true
+      timeout_ms: 20000
+    expect:
+      - path: $.body.paused_for_human
+        equals: true
+
+  # --- synthetic input is forwarded while paused ---
+  - browser.type:
+      testid: da-session-key-input
+      value: a
+  - browser.click:
+      testid: da-session-key-send
+  - http.request:
+      method: POST
+      url: http://127.0.0.1:5173/api/harness/da-sessions/${session_id}/input
+      json:
+        event:
+          type: key
+          key: a
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.forwarded
+        equals: true
+
+  # --- hand back to the Agent: input is locked again ---
+  - browser.click:
+      testid: da-session-handback
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:5173/api/harness/da-sessions/${session_id}/status
+    retry:
+      until:
+        - path: $.body.paused_for_human
+          equals: false
+      timeout_ms: 20000
+    expect:
+      - path: $.body.paused_for_human
+        equals: false
+  - http.request:
+      method: POST
+      url: http://127.0.0.1:5173/api/harness/da-sessions/${session_id}/input
+      json:
+        event:
+          type: mouse
+          x: 100
+          y: 120
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: SESSION_NOT_PAUSED_FOR_HUMAN
+
+  # --- export: fresh target succeeds, existing target returns 409 and needs explicit overwrite ---
+  - browser.type:
+      testid: da-session-export-path
+      value: .da/exports/acceptance-run.yaml
+  - browser.click:
+      testid: da-session-export
+  - browser.read:
+      testid: da-session-notice
+    retry:
+      until:
+        - path: $.text
+          contains: .da/exports/acceptance-run.yaml
+      timeout_ms: 30000
+    expect:
+      - path: $.text
+        contains: .da/exports/acceptance-run.yaml
+  - browser.click:
+      testid: da-session-export
+  - browser.wait:
+      testid: da-session-export-overwrite-dialog
+      timeout_ms: 20000
+  - browser.click:
+      testid: da-session-export-overwrite-confirm
+  - browser.read:
+      testid: da-session-notice
+    retry:
+      until:
+        - path: $.text
+          contains: .da/exports/acceptance-run.yaml
+      timeout_ms: 30000
+    expect:
+      - path: $.text
+        contains: .da/exports/acceptance-run.yaml
