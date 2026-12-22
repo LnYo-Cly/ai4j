@@ -10,6 +10,25 @@ tags:
   - actuator
   - sse
 
+# Repo paths this case really exercises: the real ai4j-harness-hub Fat JAR, the
+# starter Center controllers it auto-configures, the harness kernel behind them,
+# the local auth plugin, the PG harness script, and the compiled ai4j-desktop UI.
+covers:
+  - "e2e/da/cases/03-hub-real-pg-e2e.yaml"
+  - "e2e/da/server/hub-pg-harness.mjs"
+  - "scripts/run-da-e2e.mjs"
+  - "ai4j-harness-hub/src/main/java/io/github/lnyocly/ai4j/harness/hub/**"
+  - "ai4j-harness-hub/src/main/resources/application.yml"
+  - "ai4j-spring-boot-starter/src/main/java/io/github/lnyocly/ai4j/Harness*.java"
+  - "ai4j-spring-boot-starter/src/main/java/io/github/lnyocly/ai4j/AiHarness*AutoConfiguration.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/**"
+  - "ai4j-plugin-auth-local/src/main/java/io/github/lnyocly/ai4j/plugin/auth/local/**"
+  - "ai4j-desktop/src/components/control-plane/**"
+  - "ai4j-desktop/src/lib/webHostedHub.ts"
+  - "ai4j-desktop/src/api/centerClient.ts"
+  - "ai4j-desktop/src/api/centerSse.ts"
+  - "ai4j-desktop/src/api/centerTypes.ts"
+
 vars:
   base: "http://127.0.0.1:8080"
   tenant_id: "tenant-hub-e2e"

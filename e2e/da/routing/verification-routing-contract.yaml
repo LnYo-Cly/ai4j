@@ -1,0 +1,104 @@
+name: Verification routing contract (map selectors and case covers)
+project: ai4j-sdk
+suite: verification-routing
+layer: e2e
+tags:
+  - routing
+  - covers
+  - verification-map
+
+# This case is the executable form of the routing contract that
+# `verification-map.yaml` and the per-case `covers:` globs must keep:
+#   - every discovered case declares `covers`, so a changed-file selection can
+#     never degrade into "select everything";
+#   - the module selectors in the map still match real cases;
+#   - a changed file selects exactly the cases that declare it;
+#   - an unknown changed file fails closed instead of selecting everything.
+# It runs `da list` (the real binary) and needs no server and no browser.
+covers:
+  - "verification-map.yaml"
+  - "e2e/da/cases/**"
+  - "e2e/da/routing/**"
+  - "ai4j-desktop/tests/**"
+  - "scripts/e2e/studio-stories/**"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DoAnything*.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/Verification*.java"
+
+steps:
+  # 1. Every discovered case must declare `covers` globs.
+  - cli.run:
+      command: da
+      args:
+        - list
+        - e2e/da/cases
+        - e2e/da/routing
+        - ai4j-desktop/tests
+        - scripts/e2e/studio-stories
+        - --output
+        - json
+    expect:
+      - path: $.exit_code
+        equals: 0
+      - path: $.json.total_discovered
+        gte: 13
+      - path: $.json.uncovered_count
+        equals: 0
+
+  # 2. A module selector from verification-map.yaml must still match real cases.
+  - cli.run:
+      command: da
+      args:
+        - list
+        - e2e/da/cases
+        - --project
+        - ai4j-studio
+        - --suite
+        - center-e2e
+        - --layer
+        - e2e
+        - --output
+        - json
+    expect:
+      - path: $.exit_code
+        equals: 0
+      - path: $.json.selected_count
+        equals: 2
+
+  # 3. A changed file selects exactly the cases that declare it in `covers`.
+  - cli.run:
+      command: da
+      args:
+        - list
+        - e2e/da/cases
+        - e2e/da/routing
+        - ai4j-desktop/tests
+        - scripts/e2e/studio-stories
+        - --changed-file
+        - ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DoAnythingScheduleRunner.java
+        - --output
+        - json
+    expect:
+      - path: $.exit_code
+        equals: 0
+      - path: $.json.selected_count
+        equals: 1
+      - path: $.json.cases
+        any_matches:
+          project: ai4j-sdk
+          suite: verification-routing
+
+  # 4. A changed file no case declares must fail closed (exit 2), never select everything.
+  - cli.run:
+      command: da
+      args:
+        - list
+        - e2e/da/cases
+        - --changed-file
+        - docs/11-REFERENCE/no-da-case-covers-this-file.md
+        - --output
+        - json
+    expect:
+      - path: $.exit_code
+        equals: 2
+      - path: $.json.selected_count
+        equals: 0

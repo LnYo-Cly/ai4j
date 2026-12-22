@@ -124,6 +124,59 @@ public class DoAnythingRunOptionsTest {
     }
 
     @Test
+    public void listArgumentsCarrySelectorsChangedFilesAndAllowEmpty() {
+        DoAnythingRunOptions options = new DoAnythingRunOptions();
+        options.project = "ai4j-studio";
+        options.suite = "hub-real-pg-e2e";
+        options.layer = "e2e";
+        options.tags.add("hub");
+        options.skipTags.add("heavy");
+        options.changedFiles.add("ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/GateRunRecord.java");
+        options.changedFiles.add("ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/WitnessGatePolicy.java");
+
+        List<String> listCmd = new ArrayList<String>();
+        listCmd.add("da");
+        listCmd.add("--output");
+        listCmd.add("json");
+        listCmd.add("list");
+        options.appendListArguments(listCmd, "e2e/da/cases");
+
+        assertEquals(Arrays.asList(
+                "da", "--output", "json", "list", "e2e/da/cases",
+                "--project", "ai4j-studio",
+                "--suite", "hub-real-pg-e2e",
+                "--layer", "e2e",
+                "--tag", "hub",
+                "--skip-tag", "heavy",
+                "--changed-file", "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/GateRunRecord.java",
+                "--changed-file", "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/WitnessGatePolicy.java",
+                "--allow-empty"), listCmd);
+        assertFalse(listCmd.contains("--allow-ai"));
+    }
+
+    @Test
+    public void runArgumentsAcceptAnExplicitListOfSelectedCaseFiles() {
+        DoAnythingRunOptions options = new DoAnythingRunOptions();
+        options.jobs = Integer.valueOf(2);
+
+        List<String> runCmd = new ArrayList<String>();
+        runCmd.add("da");
+        runCmd.add("--output");
+        runCmd.add("json");
+        runCmd.add("run");
+        options.appendRunArguments(runCmd,
+                Arrays.asList("e2e/da/cases/03-hub-real-pg-e2e.yaml", "e2e/da/cases/04-hub-dispatch-peer-e2e.yaml"),
+                null, ".da/run-1");
+
+        assertEquals(Arrays.asList(
+                "da", "--output", "json", "run",
+                "e2e/da/cases/03-hub-real-pg-e2e.yaml",
+                "e2e/da/cases/04-hub-dispatch-peer-e2e.yaml",
+                "--record", ".da/run-1",
+                "--jobs", "2"), runCmd);
+    }
+
+    @Test
     public void metadataRoundTripsSelectorFieldsThroughScheduleCreation() {
         ObjectNode params = CliJson.newObject();
         params.put("name", "Scoped RPA");

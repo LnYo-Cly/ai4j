@@ -7,11 +7,15 @@
 #   - a change matching `globalTriggers` (or an unmapped path / hotspot manifest
 #     such as any unclaimed pom.xml or package.json) fails safe to FULL coverage.
 # `fastChecks` and `selectors` are opaque strings/dimensions: ai4j-harness never
-# runs them; ai4j-cli translates `selectors` into `da 0.3.14` flags
+# runs them; ai4j-cli translates `selectors` into `da` flags
 # (--project/--suite/--layer/--tag/--skip-tag) and runs `fastChecks` as L0.
 #
-# Optional future hook (LnYo-Cly/do-anything#187): once `da list` + `covers:`
-# lands, a validator may cross-check selector coverage against this map.
+# `selectors` must name dimensions that real `da` cases declare. A module without
+# DA cases declares no selector at all; a selector that matches no case makes the
+# routed run fail closed. `da 0.3.18+` `da list --changed-file` selects cases by
+# their own `covers:` globs, so the module dimension only narrows an already
+# file-precise selection — keep selectors to project/suite/layer and let `covers`
+# carry the file-level truth.
 
 version: 1
 
@@ -36,11 +40,7 @@ modules:
       - "ai4j-extension-api/src/main/java/io/github/lnyocly/ai4j/extension/**"
     fastChecks:
       - "mvn -pl ai4j-extension-api -DskipTests=false test"
-    selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-extension-api]
+    # No `da` case exercises this module; a routed run finds no covering case and fails closed.
 
   - id: ai4j
     paths:
@@ -50,11 +50,7 @@ modules:
       - "ai4j/src/main/java/io/github/lnyocly/ai4j/service/**"
     fastChecks:
       - "mvn -pl ai4j -DskipTests=false test"
-    selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j]
+    # No `da` case exercises this module.
 
   - id: ai4j-agent
     paths:
@@ -64,11 +60,7 @@ modules:
       - ai4j-extension-api
     fastChecks:
       - "mvn -pl ai4j-agent -DskipTests=false test"
-    selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-agent]
+    # No `da` case exercises this module.
 
   - id: ai4j-harness
     paths:
@@ -83,10 +75,17 @@ modules:
     fastChecks:
       - "mvn -pl ai4j-harness -DskipTests=false test"
     selectors:
+      # The only cases that run the real kernel are the Hub suites (03/04/06), plus the
+      # routing contract case that covers the verification map and resolver sources.
+      - project: ai4j-studio
+        suite: hub-real-pg-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-ha-redis-sse-e2e
+        layer: e2e
       - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-harness]
+        suite: verification-routing
+        layer: e2e
 
   - id: ai4j-ambient
     paths:
@@ -96,11 +95,7 @@ modules:
       - ai4j-harness
     fastChecks:
       - "mvn -pl ai4j-ambient -DskipTests=false test"
-    selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-ambient]
+    # No `da` case exercises this module (the Center/stories cases use Node mock servers).
 
   - id: ai4j-coding
     paths:
@@ -110,11 +105,7 @@ modules:
       - ai4j-harness
     fastChecks:
       - "mvn -pl ai4j-coding -DskipTests=false test"
-    selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-coding]
+    # No `da` case exercises this module.
 
   - id: ai4j-cli
     paths:
@@ -127,15 +118,14 @@ modules:
     fastChecks:
       - "mvn -pl ai4j-cli -DskipTests=false test"
     selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-cli]
-      - project: ai4j-studio
-        suite: center-e2e
+      # The only case that drives the real CLI daemon is the Studio DA live-session
+      # acceptance, plus the routing contract case that covers DoAnything* sources.
+      - project: ai4j-desktop
+        suite: da-release-acceptance
         layer: e2e
-        tags: [center]
-        skipTags: [heavy]
+      - project: ai4j-sdk
+        suite: verification-routing
+        layer: e2e
 
   - id: ai4j-spring-boot-starter
     paths:
@@ -146,10 +136,12 @@ modules:
     fastChecks:
       - "mvn -pl ai4j-spring-boot-starter -DskipTests=false test"
     selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-spring-boot-starter]
+      - project: ai4j-studio
+        suite: hub-real-pg-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-ha-redis-sse-e2e
+        layer: e2e
 
   - id: ai4j-harness-hub
     paths:
@@ -159,10 +151,12 @@ modules:
     fastChecks:
       - "mvn -pl ai4j-harness-hub -DskipTests=false test"
     selectors:
-      - project: ai4j-sdk
-        suite: java-unit
-        layer: unit
-        tags: [ai4j-harness-hub]
+      - project: ai4j-studio
+        suite: hub-real-pg-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-ha-redis-sse-e2e
+        layer: e2e
 
   - id: ai4j-desktop
     paths:
@@ -171,12 +165,33 @@ modules:
     fastChecks:
       - "cd ai4j-desktop && npm run guard && npm run typecheck && bun test tests/ && npm run test:a2ui && npm run build"
     selectors:
+      # Every UI-driven case runs the compiled `ai4j-desktop` bundle.
       - project: ai4j-studio
         suite: center-e2e
         layer: e2e
-        tags: [center]
+      - project: ai4j-studio
+        suite: hub-real-pg-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-ha-redis-sse-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-collab-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: knowledge-e2e
+        layer: e2e
       - project: ai4j-studio
         suite: t29-stories
+        layer: e2e
+      - project: ai4j-desktop
+        suite: da-release-acceptance
+        layer: e2e
+      - project: ai4j-desktop
+        suite: desktop-workbench-e2e
+        layer: e2e
+      - project: ai4j-sdk
+        suite: verification-routing
         layer: e2e
 
   - id: ai4j-tui
@@ -190,11 +205,23 @@ modules:
       - "e2e/da/**"
       - "scripts/run-da-e2e.mjs"
     fastChecks:
-      - "da lint e2e/da/cases"
+      - "da lint e2e/da/cases e2e/da/routing"
     selectors:
       - project: ai4j-studio
         suite: center-e2e
         layer: e2e
       - project: ai4j-studio
         suite: hub-real-pg-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-ha-redis-sse-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: hub-collab-e2e
+        layer: e2e
+      - project: ai4j-studio
+        suite: knowledge-e2e
+        layer: e2e
+      - project: ai4j-sdk
+        suite: verification-routing
         layer: e2e

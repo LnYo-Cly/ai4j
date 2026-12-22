@@ -8,6 +8,22 @@ tags:
   - focus
   - diff
   - quote
+
+# Repo paths this case really exercises: the stub daemon that serves the compiled
+# bundle, and the Desktop workbench/ai components and libs that render the
+# asserted testids and diff/quote affordances.
+covers:
+  - "ai4j-desktop/tests/e2e/workbench-focus-diff-journeys.yaml"
+  - "ai4j-desktop/tests/e2e/desktop-workbench-stub-daemon.mjs"
+  - "ai4j-desktop/src/components/workbench/**"
+  - "ai4j-desktop/src/components/ai/**"
+  - "ai4j-desktop/src/lib/selectionText.ts"
+  - "ai4j-desktop/src/lib/diffReviewBridge.ts"
+  - "ai4j-desktop/src/lib/sidePanelHistory.ts"
+  - "ai4j-desktop/src/lib/workbenchOverview.ts"
+  - "ai4j-desktop/src/hooks/useConversationUtils.ts"
+  - "ai4j-desktop/src/i18n/locales/viewsModernUi.ts"
+
 vars:
   base: "http://127.0.0.1:4188"
 

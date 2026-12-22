@@ -9,6 +9,21 @@ tags:
   - db
   - fleet
 
+# Repo paths this case really exercises: its own case file, the Node Center server
+# that answers every /api/harness call, the runner script, and the compiled
+# ai4j-desktop components/api modules that render the asserted testids.
+covers:
+  - "e2e/da/cases/02-center-governance-and-db.yaml"
+  - "e2e/da/server/center-e2e-server.mjs"
+  - "scripts/run-da-e2e.mjs"
+  - "ai4j-desktop/src/components/control-plane/**"
+  - "ai4j-desktop/src/components/workbench/WorkbenchHeader.tsx"
+  - "ai4j-desktop/src/components/HarnessView.tsx"
+  - "ai4j-desktop/src/components/ui/segmented-control.tsx"
+  - "ai4j-desktop/src/api/centerClient.ts"
+  - "ai4j-desktop/src/api/centerSse.ts"
+  - "ai4j-desktop/src/api/centerTypes.ts"
+
 vars:
   base: "http://127.0.0.1:8080"
   db_url: "sqlite:/tmp/center-e2e.sqlite"

@@ -3,6 +3,23 @@ project: ai4j-desktop
 suite: da-release-acceptance
 layer: e2e
 tags: [da, studio, live-session, takeover]
+
+# Repo paths this case really exercises: the real ai4j-cli daemon DA-session routes
+# and bridge clients, the Vite /api proxy, and the Desktop live-session pane.
+covers:
+  - "ai4j-desktop/tests/da/studio-da-live-takeover.yaml"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DaSession*.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessDaSessionRoutes.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/Ai4jHttpDaemonServer.java"
+  - "ai4j-desktop/src/components/workbench/DaLiveSessionPane.tsx"
+  - "ai4j-desktop/src/components/workbench/SidePanelHost.tsx"
+  - "ai4j-desktop/src/components/workbench/SidePanelNewTabLauncher.tsx"
+  - "ai4j-desktop/src/components/workbench/WorkbenchHeader.tsx"
+  - "ai4j-desktop/src/api/daSessionClient.ts"
+  - "ai4j-desktop/src/lib/daSessionFocus.ts"
+  - "ai4j-desktop/src/lib/sidePanelHistory.ts"
+  - "ai4j-desktop/vite.config.ts"
+
 steps:
   # --- product entry: open AI4J Studio (web-hosted) and reach the DA live session pane ---
   - browser.open:
