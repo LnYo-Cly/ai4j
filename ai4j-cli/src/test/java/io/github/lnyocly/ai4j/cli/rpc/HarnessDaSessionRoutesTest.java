@@ -36,11 +36,13 @@ public class HarnessDaSessionRoutesTest {
         Path daemonFile = tmp.newFolder("daemon-home").toPath().resolve("daemon.json");
         final DaSessionTestSupport.StubBridgeServer stub =
                 new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        final DaSessionTestSupport.StubBridgeWebSocketServer wsStub =
+                new DaSessionTestSupport.StubBridgeWebSocketServer(DaSessionTestSupport.BRIDGE_TOKEN);
         DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
         executor.listOutput = "[{\"session_id\":\"sess-http\",\"url\":\"https://example.com/login\","
                 + "\"paused_for_human\":false}]";
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = stub.handshakeJson();
+        launcher.handshakeJson = stub.handshakeJson(wsStub.wsUrl());
         DaSessionProcessManager mgr = new DaSessionProcessManager(Collections.<String, String>emptyMap(), "da",
                 executor, launcher, 1500L, Long.MAX_VALUE);
 
@@ -87,6 +89,8 @@ public class HarnessDaSessionRoutesTest {
             assertEquals(Boolean.TRUE, startJson.path("bridge_attached").asBoolean());
             assertEquals(Boolean.TRUE, startJson.path("bridge_ready").asBoolean());
             assertEquals(Boolean.TRUE, startJson.path("privacy_mode").asBoolean());
+            assertEquals("Privacy must be applied through the real /privacy route",
+                    1, stub.privacyBodies.size());
 
             // 4. Input forwarding is rejected (409) while paused_for_human is false.
             DaSessionTestSupport.HttpResult inputBefore = http("POST",
@@ -95,7 +99,7 @@ public class HarnessDaSessionRoutesTest {
             assertEquals(409, inputBefore.status);
             assertEquals("SESSION_NOT_PAUSED_FOR_HUMAN",
                     CliJson.parseObject(inputBefore.body).path("errorCode").asText());
-            assertTrue(stub.inputBodies.isEmpty());
+            assertEquals(0, wsStub.upgradeCount.get());
 
             // 5. Pause (with privacy flags) opens human takeover and input forwarding.
             DaSessionTestSupport.HttpResult pause = http("POST",
@@ -105,16 +109,20 @@ public class HarnessDaSessionRoutesTest {
             ObjectNode pauseJson = CliJson.parseObject(pause.body);
             assertEquals(Boolean.TRUE, pauseJson.path("paused_for_human").asBoolean());
             assertEquals(Boolean.TRUE, pauseJson.path("privacy_mode").asBoolean());
-            assertEquals(Boolean.TRUE, pauseJson.path("suppress_recording").asBoolean());
-            assertTrue(stub.pauseBodies.get(0).contains("privacy_mode"));
+            assertFalse("The bridge reports no suppress_recording state",
+                    pauseJson.has("suppress_recording"));
             assertTrue(stub.pauseBodies.get(0).contains("suppress_recording"));
+            assertFalse("privacy_mode is not a /pause field",
+                    stub.pauseBodies.get(0).contains("privacy_mode"));
 
             DaSessionTestSupport.HttpResult input = http("POST",
                     base + "/harness/da-sessions/sess-http/input", ownerToken, ws,
                     "{\"type\":\"key\",\"key\":\"Enter\"}");
             assertEquals(200, input.status);
             assertEquals(Boolean.TRUE, CliJson.parseObject(input.body).path("forwarded").asBoolean());
-            assertEquals(1, stub.inputBodies.size());
+            assertEquals("Input must reach the bridge websocket", 1, wsStub.upgradeCount.get());
+            assertEquals(2, wsStub.receivedMessages.size());
+            assertTrue("The bridge has no HTTP /input route", stub.inputBodies.isEmpty());
 
             // 6. Export traversal is rejected; valid export works and overwrite is guarded.
             DaSessionTestSupport.HttpResult badExport = http("POST",
@@ -197,6 +205,7 @@ public class HarnessDaSessionRoutesTest {
         } finally {
             daemon.close();
             stub.close();
+            wsStub.close();
         }
     }
 

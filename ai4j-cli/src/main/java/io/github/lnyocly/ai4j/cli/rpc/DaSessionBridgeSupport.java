@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
 final class DaSessionBridgeSupport {
 
     private static final Pattern SESSION_ID_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$");
+    private static final Pattern BIND_PATTERN =
+            Pattern.compile("^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+):(\\d{1,5})$");
     private static final int MAX_HANDSHAKE_BYTES = 64 * 1024;
     private static final int MAX_HTTP_RESPONSE_BYTES = 1024 * 1024;
     private static final int MAX_META_BYTES = 1024 * 1024;
@@ -33,10 +35,17 @@ final class DaSessionBridgeSupport {
     static final class BridgeHandshake {
         final String baseUrl;
         final String token;
+        /** Loopback WebSocket endpoint announced by the bridge, or {@code null} when absent. */
+        final String wsUrl;
 
         BridgeHandshake(String baseUrl, String token) {
+            this(baseUrl, token, null);
+        }
+
+        BridgeHandshake(String baseUrl, String token, String wsUrl) {
             this.baseUrl = baseUrl;
             this.token = token;
+            this.wsUrl = wsUrl;
         }
     }
 
@@ -94,6 +103,56 @@ final class DaSessionBridgeSupport {
                     "preview-bridge endpoint must not include a path prefix");
         }
         return "http://" + normalizedHost + ":" + port;
+    }
+
+    /**
+     * Validates the {@code ws_url} announced by {@code da session preview-bridge}.
+     *
+     * <p>Only plain {@code ws} on a loopback host with an explicit port is accepted; user info,
+     * query and fragment are rejected so a token can never be smuggled through the endpoint and
+     * the connection can never be pointed at a non-loopback address.</p>
+     */
+    static String validateLoopbackWebSocketUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint is missing");
+        }
+        URI uri;
+        try {
+            uri = URI.create(rawUrl.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint is not a valid URL");
+        }
+        if (uri.getScheme() == null || !"ws".equalsIgnoreCase(uri.getScheme())) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_NOT_LOOPBACK",
+                    "preview-bridge websocket endpoint must use plain ws on a loopback host");
+        }
+        if (uri.getUserInfo() != null) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint must not contain user info");
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint must not contain a query or fragment");
+        }
+        String host = uri.getHost();
+        if (host == null) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint is missing a host");
+        }
+        String normalizedHost = normalizeLoopbackHost(host);
+        int port = uri.getPort();
+        if (port <= 0 || port > 65535) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint must include an explicit port");
+        }
+        String path = uri.getRawPath();
+        if (path == null || path.isEmpty() || !path.startsWith("/") || path.contains("..")) {
+            throw new DaSessionException(502, "BRIDGE_ENDPOINT_INVALID",
+                    "preview-bridge websocket endpoint must include an absolute path");
+        }
+        return "ws://" + normalizedHost + ":" + port + path;
     }
 
     static boolean isLoopbackHost(String host) {
@@ -376,9 +435,25 @@ final class DaSessionBridgeSupport {
     }
 
     static BridgeHandshake parseHandshakeNode(ObjectNode node) {
-        String url = firstText(node, "url", "base_url", "baseUrl", "bridge_url", "bridgeUrl", "endpoint");
+        if (node == null) {
+            return null;
+        }
+        Integer protocolVersion = firstInt(node, "protocol_version", "protocolVersion");
+        if (protocolVersion != null && protocolVersion.intValue() != 1) {
+            throw new DaSessionException(502, "BRIDGE_PROTOCOL_UNSUPPORTED",
+                    "preview-bridge protocol_version " + protocolVersion + " is not supported (expected 1)");
+        }
+        String url = firstText(node, "http_url", "httpUrl", "url", "base_url", "baseUrl",
+                "bridge_url", "bridgeUrl", "endpoint");
         String token = firstText(node, "token", "bearer_token", "bearerToken", "auth_token", "authToken",
                 "bridge_token", "bridgeToken");
+        String wsUrl = firstText(node, "ws_url", "wsUrl", "websocket_url", "websocketUrl");
+        if (url == null) {
+            String bind = firstText(node, "bind", "bind_address", "bindAddress");
+            if (bind != null && BIND_PATTERN.matcher(bind).matches()) {
+                url = "http://" + bind;
+            }
+        }
         if (url == null) {
             Integer port = firstInt(node, "port", "bridge_port", "bridgePort");
             if (port != null) {
@@ -389,7 +464,9 @@ final class DaSessionBridgeSupport {
         if (url == null || token == null) {
             return null;
         }
-        return new BridgeHandshake(validateLoopbackBaseUrl(url), token);
+        String baseUrl = validateLoopbackBaseUrl(url);
+        String validatedWsUrl = wsUrl == null ? null : validateLoopbackWebSocketUrl(wsUrl);
+        return new BridgeHandshake(baseUrl, token, validatedWsUrl);
     }
 
     private static int findMatchingBrace(String text, int start) {
