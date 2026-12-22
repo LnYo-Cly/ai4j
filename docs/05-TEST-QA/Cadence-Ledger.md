@@ -1,6 +1,6 @@
 # Cadence Ledger - ai4j-sdk
 
-> Last updated: 2026-12-13
+> Last updated: 2026-12-22
 > Defines which regression gates should be revisited when each repository surface changes.
 > Historical rows may retain the exact pre-HA command used as evidence; new work must use HA.
 
@@ -28,6 +28,7 @@
 | `ai4j-agent/**/a2a/**` AgentCard, A2A client, A2A server, task state, or protocol test changes | RG-002, RG-012, RG-008 | official Python peer smoke only when standard A2A interoperability is claimed; no credential required | touched-surface; opt-in external peer | L1 plus L3 local peer when claimed | preserve legacy aliases plus the verified A2A 1.0 message, lifecycle, SSE, push-configuration, and standard-security contracts; external claims require bidirectional official-peer message and stream evidence, while local tests retain lifecycle/push/auth coverage |
 | `ai4j-coding/` tools, outer-loop, checkpoint, shell/apply-patch, compaction, or usage/cost aggregation changes | RG-003, RG-007 | LV-002 only when live coding-agent/provider orchestration is in scope | touched-surface; opt-in-live for provider runtime changes | L1 plus L3 when live is approved | coding runtime plus cross-module packaging; public builder forwarding and cross-turn unknown/currency behavior require deterministic local coverage |
 | `ai4j-cli/` CLI, TUI, ACP, session, provider/model command, or rendering changes | RG-004, RG-007 | LV-002 only when the CLI is validated against a real model/provider | touched-surface; opt-in-live if needed | L1 plus L3 when live is approved | host behavior plus packaged artifact alignment |
+| `ai4j-cli/**/DaSession*` preview-bridge handshake parsing, bridge WebSocket input forwarding, pause/privacy gating, child-process lifecycle, or `/harness/da-sessions` route changes | RG-046, RG-004 | real `da` preview-bridge replay when the `da` release combination changes | touched-surface, PR | L1 tests plus real `da` daemon replay | the product must consume the real bridge contract (`http_url` / `ws_url` announcement, WebSocket-only input) instead of guessed field or route names |
 | `ai4j-spring-boot-starter/` property binding or auto-configuration changes | RG-005, RG-007 | none by default | touched-surface | L1/L2 | starter wiring plus repo-wide packaging |
 | `ai4j-testing/` fixture or replay-support changes | RG-018, RG-023, RG-007 | none by default | touched-surface | L1/L2 | fixture library must stay deterministic and credential-free; scripted/replay surfaces feed downstream agent tests across all 4 wire protocols |
 | `ai4j-mcp/`, `ai4j-rag/`, `ai4j-sandbox/`, or `ai4j-a2a/` Cordis capability module changes | RG-024, RG-021, RG-022, RG-007 | LV-004 only when live sandbox smoke is requested; Python A2A peer opt-in | touched-surface, PR, merge-batch | L1/L2 | extracted capability modules must preserve `ServiceLoader` / Cordis `Ai4jExtension` contracts, SpotBugs = 0, JaCoCo >= 30%, and 0 `fastjson2` bytecode references |

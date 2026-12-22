@@ -1,9 +1,7 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.lnyocly.ai4j.cli.CliJson;
 
 import java.io.BufferedReader;
 import java.io.Closeable;
@@ -65,6 +63,8 @@ final class DaSessionProcessManager implements Closeable {
     private static final int LIST_TIMEOUT_SECONDS = 15;
     private static final int EXPORT_TIMEOUT_SECONDS = 60;
     private static final int DEFAULT_HANDSHAKE_TIMEOUT_MS = 10000;
+    private static final int WS_CONNECT_TIMEOUT_MS = 4000;
+    private static final long WS_REPLY_TIMEOUT_MS = 8000L;
     private static final long DEFAULT_IDLE_TIMEOUT_MS = 30L * 60L * 1000L;
 
     /** Testable abstraction over a long-lived preview-bridge child process. */
@@ -101,25 +101,25 @@ final class DaSessionProcessManager implements Closeable {
         final String sessionId;
         final String backend;
         final String baseUrl;
+        /** Loopback WebSocket endpoint used for human input; {@code null} when the bridge did not announce one. */
+        final String wsUrl;
         final String token;
         final BridgeProcessHandle process;
         final AtomicLong lastAccessedAtMs = new AtomicLong();
         volatile boolean privacyMode;
-        volatile boolean suppressRecording;
         volatile Boolean pausedForHuman;
 
         ManagedBridge(Path workspace, String sessionId, String backend,
-                      DaSessionBridgeSupport.BridgeHandshake handshake, BridgeProcessHandle process,
-                      boolean privacyMode, boolean suppressRecording) {
+                      DaSessionBridgeSupport.BridgeHandshake handshake, BridgeProcessHandle process) {
             this.workspace = workspace;
             this.sessionId = sessionId;
             this.backend = backend;
             this.baseUrl = handshake.baseUrl;
+            this.wsUrl = handshake.wsUrl;
             this.token = handshake.token;
             this.process = process;
             this.lastAccessedAtMs.set(System.currentTimeMillis());
-            this.privacyMode = privacyMode;
-            this.suppressRecording = suppressRecording;
+            this.privacyMode = false;
         }
 
         void touch() {
@@ -240,6 +240,11 @@ final class DaSessionProcessManager implements Closeable {
                                     boolean privacyMode, boolean suppressRecording) {
         Path ws = DaSessionBridgeSupport.normalizeWorkspace(workspacePath);
         String id = DaSessionBridgeSupport.validateSessionId(sessionId);
+        if (suppressRecording) {
+            throw new DaSessionException(409, "PRIVACY_MODE_UNSUPPORTED",
+                    "`da session preview-bridge` has no suppress_recording launch flag; "
+                            + "pause the session with suppress_recording=true instead");
+        }
         String key = bridgeKey(ws, id);
         synchronized (lockFor(key)) {
             ManagedBridge existing = bridges.get(key);
@@ -268,10 +273,12 @@ final class DaSessionProcessManager implements Closeable {
                             "da session daemon did not return a valid bridge handshake");
                 }
                 handshake = new DaSessionBridgeSupport.BridgeHandshake(
-                        DaSessionBridgeSupport.validateLoopbackBaseUrl(handshake.baseUrl), handshake.token);
+                        DaSessionBridgeSupport.validateLoopbackBaseUrl(handshake.baseUrl), handshake.token,
+                        handshake.wsUrl == null ? null
+                                : DaSessionBridgeSupport.validateLoopbackWebSocketUrl(handshake.wsUrl));
                 backend = BACKEND_SESSION_DAEMON;
             } else {
-                handle = launchPreviewBridge(ws, id, privacyMode, suppressRecording);
+                handle = launchPreviewBridge(ws, id);
                 try {
                     handshake = awaitHandshake(ws, id, handle);
                 } catch (RuntimeException ex) {
@@ -280,8 +287,17 @@ final class DaSessionProcessManager implements Closeable {
                 }
                 backend = BACKEND_MANAGED_PROCESS;
             }
-            ManagedBridge bridge = new ManagedBridge(ws, id, backend, handshake, handle,
-                    privacyMode, suppressRecording);
+            ManagedBridge bridge = new ManagedBridge(ws, id, backend, handshake, handle);
+            if (privacyMode) {
+                // The real preview-bridge has no privacy launch flag; enable it through the
+                // protocol's own /privacy route so the reported state is upstream truth.
+                try {
+                    applyPrivacy(bridge, Boolean.TRUE);
+                } catch (RuntimeException ex) {
+                    destroyBridge(bridge);
+                    throw ex;
+                }
+            }
             bridges.put(key, bridge);
             return buildStatusPayload(ws, id, bridge);
         }
@@ -333,6 +349,11 @@ final class DaSessionProcessManager implements Closeable {
                                               Boolean privacyMode, Boolean suppressRecording) {
         Path ws = DaSessionBridgeSupport.normalizeWorkspace(workspacePath);
         String id = DaSessionBridgeSupport.validateSessionId(sessionId);
+        if (!pause && Boolean.TRUE.equals(suppressRecording)) {
+            throw new DaSessionException(409, "PRIVACY_MODE_UNSUPPORTED",
+                    "preview-bridge /resume has no suppress_recording field; "
+                            + "pass privacy_mode=true to keep privacy mode after handback");
+        }
         String key = bridgeKey(ws, id);
         synchronized (lockFor(key)) {
             ManagedBridge bridge = bridges.get(key);
@@ -342,48 +363,56 @@ final class DaSessionProcessManager implements Closeable {
             }
             bridge.touch();
             Map<String, Object> requestBody = new LinkedHashMap<String, Object>();
-            if (privacyMode != null) {
-                requestBody.put("privacy_mode", privacyMode);
-            }
-            if (suppressRecording != null) {
-                requestBody.put("suppress_recording", suppressRecording);
+            if (pause) {
+                if (suppressRecording != null) {
+                    requestBody.put("suppress_recording", suppressRecording);
+                }
+            } else if (privacyMode != null) {
+                requestBody.put("keep_privacy", privacyMode);
             }
             Map<String, Object> upstream = DaSessionBridgeHttpClient.post(
                     bridge.baseUrl, bridge.token, pause ? "/pause" : "/resume", requestBody);
-            bridge.pausedForHuman = Boolean.valueOf(pause);
+            if (pause && privacyMode != null) {
+                // /pause cannot toggle privacy mode on its own; use the protocol's /privacy route.
+                upstream = applyPrivacy(bridge, privacyMode);
+            }
+            Boolean reportedPaused = DaSessionBridgeSupport.booleanField(upstream,
+                    "paused_for_human", "pausedForHuman", "paused");
+            bridge.pausedForHuman = reportedPaused != null ? reportedPaused : Boolean.valueOf(pause);
             Boolean upstreamPrivacy = DaSessionBridgeSupport.booleanField(upstream,
                     "privacy_mode", "privacyMode");
-            Boolean upstreamSuppress = DaSessionBridgeSupport.booleanField(upstream,
-                    "suppress_recording", "suppressRecording");
             if (upstreamPrivacy != null) {
                 bridge.privacyMode = upstreamPrivacy.booleanValue();
-            } else if (privacyMode != null) {
-                bridge.privacyMode = privacyMode.booleanValue();
-            }
-            if (upstreamSuppress != null) {
-                bridge.suppressRecording = upstreamSuppress.booleanValue();
-            } else if (suppressRecording != null) {
-                bridge.suppressRecording = suppressRecording.booleanValue();
             }
             return buildStatusPayload(ws, id, bridge);
         }
     }
 
+    private Map<String, Object> applyPrivacy(ManagedBridge bridge, Boolean enabled) {
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("enabled", enabled);
+        Map<String, Object> upstream = DaSessionBridgeHttpClient.post(
+                bridge.baseUrl, bridge.token, "/privacy", body);
+        Boolean upstreamPrivacy = DaSessionBridgeSupport.booleanField(upstream,
+                "privacy_mode", "privacyMode");
+        if (upstreamPrivacy != null) {
+            bridge.privacyMode = upstreamPrivacy.booleanValue();
+        }
+        return upstream;
+    }
+
     Map<String, Object> forwardInput(Path workspacePath, String sessionId, ObjectNode eventBody) {
         Path ws = DaSessionBridgeSupport.normalizeWorkspace(workspacePath);
         String id = DaSessionBridgeSupport.validateSessionId(sessionId);
-        if (eventBody == null || eventBody.size() == 0) {
-            throw new DaSessionException(400, "INVALID_INPUT_EVENT", "Input event body is required");
+        List<DaSessionBridgeInputSupport.InputMessage> messages =
+                DaSessionBridgeInputSupport.translate(eventBody);
+        int payloadChars = 0;
+        for (DaSessionBridgeInputSupport.InputMessage message : messages) {
+            payloadChars += message.json.length();
         }
-        JsonNode typeNode = eventBody.get("type");
-        if (typeNode == null || !typeNode.isTextual()) {
-            throw new DaSessionException(400, "INVALID_INPUT_EVENT",
-                    "Input event requires a non-empty string `type`");
-        }
-        String eventType = typeNode.asText() == null ? "" : typeNode.asText().trim();
-        if (!java.util.regex.Pattern.matches("^[A-Za-z][A-Za-z0-9._-]{0,63}$", eventType)) {
-            throw new DaSessionException(400, "INVALID_INPUT_EVENT",
-                    "Input event `type` must match [A-Za-z][A-Za-z0-9._-]{0,63}");
+        if (payloadChars > MAX_INPUT_EVENT_CHARS) {
+            throw new DaSessionException(413, "INPUT_EVENT_TOO_LARGE",
+                    "Input event payload exceeds " + MAX_INPUT_EVENT_CHARS + " characters");
         }
         String key = bridgeKey(ws, id);
         synchronized (lockFor(key)) {
@@ -393,7 +422,7 @@ final class DaSessionProcessManager implements Closeable {
                         "preview-bridge is not attached for session " + id);
             }
             bridge.touch();
-            Boolean paused = bridge.pausedForHuman;
+            Boolean localPaused = bridge.pausedForHuman;
             Map<String, Object> upstreamStatus;
             try {
                 upstreamStatus = DaSessionBridgeSupport.sanitizeMap(
@@ -406,21 +435,26 @@ final class DaSessionProcessManager implements Closeable {
             }
             Boolean reported = DaSessionBridgeSupport.booleanField(upstreamStatus,
                     "paused_for_human", "pausedForHuman", "paused");
-            if (reported != null) {
-                paused = reported;
-                bridge.pausedForHuman = reported;
+            if (reported == null) {
+                throw new DaSessionException(502, "BRIDGE_STATUS_UNAVAILABLE",
+                        "preview-bridge status did not report paused_for_human; refusing to forward input");
             }
-            if (!Boolean.TRUE.equals(paused)) {
+            bridge.pausedForHuman = reported;
+            if (!Boolean.TRUE.equals(reported) || Boolean.FALSE.equals(localPaused)) {
                 throw new DaSessionException(409, "SESSION_NOT_PAUSED_FOR_HUMAN",
                         "Human input forwarding is only allowed while paused_for_human is true");
             }
-            Map<String, Object> event = CliJson.toPlainMap(eventBody);
-            if (CliJson.toJson(event).length() > MAX_INPUT_EVENT_CHARS) {
-                throw new DaSessionException(413, "INPUT_EVENT_TOO_LARGE",
-                        "Input event payload exceeds " + MAX_INPUT_EVENT_CHARS + " characters");
+            if (bridge.wsUrl == null) {
+                throw new DaSessionException(502, "BRIDGE_WS_URL_UNAVAILABLE",
+                        "preview-bridge handshake did not announce a loopback ws_url; "
+                                + "human input cannot be forwarded");
             }
-            Map<String, Object> upstream = DaSessionBridgeHttpClient.post(
-                    bridge.baseUrl, bridge.token, "/input", event);
+            List<Map<String, Object>> replies = DaSessionBridgeWebSocketClient.forward(
+                    bridge.wsUrl, bridge.token, messages, WS_CONNECT_TIMEOUT_MS, WS_REPLY_TIMEOUT_MS);
+            Map<String, Object> upstream = new LinkedHashMap<String, Object>();
+            upstream.put("channel", "websocket");
+            upstream.put("messages", Integer.valueOf(messages.size()));
+            upstream.put("replies", replies);
             Map<String, Object> payload = new LinkedHashMap<String, Object>();
             payload.put("ok", Boolean.TRUE);
             payload.put("session_id", id);
@@ -575,7 +609,6 @@ final class DaSessionProcessManager implements Closeable {
             payload.put("url", rec == null ? null : rec.get("url"));
             payload.put("paused_for_human", rec == null ? Boolean.FALSE : rec.get("paused_for_human"));
             payload.put("privacy_mode", Boolean.FALSE);
-            payload.put("suppress_recording", Boolean.FALSE);
             payload.put("backend", getBackendMode());
             return payload;
         }
@@ -605,11 +638,6 @@ final class DaSessionProcessManager implements Closeable {
             if (upstreamPrivacy != null) {
                 bridge.privacyMode = upstreamPrivacy.booleanValue();
             }
-            Boolean upstreamSuppress = DaSessionBridgeSupport.booleanField(upstream,
-                    "suppress_recording", "suppressRecording");
-            if (upstreamSuppress != null) {
-                bridge.suppressRecording = upstreamSuppress.booleanValue();
-            }
         }
         payload.put("bridge_attached", Boolean.TRUE);
         payload.put("bridge_ready", Boolean.valueOf(isBridgeAlive(bridge)));
@@ -618,7 +646,6 @@ final class DaSessionProcessManager implements Closeable {
         payload.put("url", url);
         payload.put("paused_for_human", paused == null ? Boolean.FALSE : paused);
         payload.put("privacy_mode", Boolean.valueOf(bridge.privacyMode));
-        payload.put("suppress_recording", Boolean.valueOf(bridge.suppressRecording));
         payload.put("backend", bridge.backend);
         if (upstream != null) {
             payload.put("status", upstream);
@@ -635,7 +662,6 @@ final class DaSessionProcessManager implements Closeable {
         rec.put("bridge_ready", Boolean.valueOf(isBridgeAlive(bridge)));
         rec.put("managed", Boolean.valueOf(BACKEND_MANAGED_PROCESS.equals(bridge.backend)));
         rec.put("privacy_mode", Boolean.valueOf(bridge.privacyMode));
-        rec.put("suppress_recording", Boolean.valueOf(bridge.suppressRecording));
         Boolean paused = bridge.pausedForHuman;
         try {
             Map<String, Object> upstream = DaSessionBridgeSupport.sanitizeMap(
@@ -669,8 +695,13 @@ final class DaSessionProcessManager implements Closeable {
         return null;
     }
 
-    private BridgeProcessHandle launchPreviewBridge(Path ws, String sessionId,
-                                                    boolean privacyMode, boolean suppressRecording) {
+    /**
+     * Launches {@code da session preview-bridge <id>} with only flags the real CLI accepts.
+     * {@code da 0.3.18} has no {@code --privacy-mode} / {@code --suppress-recording} launch
+     * flags; passing them makes the child exit immediately, so privacy is applied through the
+     * protocol's {@code POST /privacy} route instead.
+     */
+    private BridgeProcessHandle launchPreviewBridge(Path ws, String sessionId) {
         List<String> command = new ArrayList<String>();
         command.add(DoAnythingRunner.resolveBinary(binaryOverride));
         command.add("--output");
@@ -678,12 +709,6 @@ final class DaSessionProcessManager implements Closeable {
         command.add("session");
         command.add("preview-bridge");
         command.add(sessionId);
-        if (privacyMode) {
-            command.add("--privacy-mode");
-        }
-        if (suppressRecording) {
-            command.add("--suppress-recording");
-        }
         try {
             return processLauncher.launch(command, ws, Collections.<String, String>emptyMap());
         } catch (IOException ex) {

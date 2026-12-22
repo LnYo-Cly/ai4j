@@ -1,6 +1,5 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import org.junit.Rule;
@@ -19,13 +18,17 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Verifies the controlled {@code da session preview-bridge} manager: loopback-only endpoints,
- * fail-closed human input forwarding, privacy flag passthrough, workspace-confined export,
- * session id validation, Bearer token redaction, and child process cleanup.
+ * Verifies the controlled {@code da session preview-bridge} manager against the real
+ * {@code da 0.3.18} contract: {@code http_url}/{@code ws_url} handshake parsing, loopback-only
+ * endpoints, WebSocket human input forwarding (the bridge has no HTTP {@code /input}),
+ * fail-closed pause gating, privacy handling through the routes the bridge really has,
+ * workspace-confined export, session id validation, Bearer token redaction, and child process
+ * cleanup.
  */
 public class DaSessionProcessManagerTest {
 
@@ -62,10 +65,95 @@ public class DaSessionProcessManagerTest {
         assertRejectedEndpoint("http://user@127.0.0.1:8080", "BRIDGE_ENDPOINT_INVALID");
     }
 
+    @Test
+    public void websocketEndpointValidationRejectsNonLoopbackAndTokenSmugglingShapes() {
+        assertEquals("ws://127.0.0.1:8080/ws",
+                DaSessionBridgeSupport.validateLoopbackWebSocketUrl("ws://127.0.0.1:8080/ws"));
+        assertEquals("ws://127.0.0.1:8080/ws",
+                DaSessionBridgeSupport.validateLoopbackWebSocketUrl("ws://localhost:8080/ws"));
+        assertEquals("ws://[::1]:8080/ws",
+                DaSessionBridgeSupport.validateLoopbackWebSocketUrl("ws://[::1]:8080/ws"));
+
+        assertRejectedWebSocket("ws://10.0.0.1:8080/ws", "BRIDGE_ENDPOINT_NOT_LOOPBACK");
+        assertRejectedWebSocket("ws://example.com:8080/ws", "BRIDGE_ENDPOINT_NOT_LOOPBACK");
+        assertRejectedWebSocket("wss://127.0.0.1:8080/ws", "BRIDGE_ENDPOINT_NOT_LOOPBACK");
+        assertRejectedWebSocket("http://127.0.0.1:8080/ws", "BRIDGE_ENDPOINT_NOT_LOOPBACK");
+        assertRejectedWebSocket("ws://127.0.0.1/ws", "BRIDGE_ENDPOINT_INVALID");
+        assertRejectedWebSocket("ws://user@127.0.0.1:8080/ws", "BRIDGE_ENDPOINT_INVALID");
+        assertRejectedWebSocket("ws://127.0.0.1:8080/ws?token=secret", "BRIDGE_ENDPOINT_INVALID");
+        assertRejectedWebSocket("ws://127.0.0.1:8080/ws#frag", "BRIDGE_ENDPOINT_INVALID");
+        assertRejectedWebSocket("ws://127.0.0.1:8080", "BRIDGE_ENDPOINT_INVALID");
+        assertRejectedWebSocket(null, "BRIDGE_ENDPOINT_INVALID");
+    }
+
+    @Test
+    public void realHandshakeShapeIsParsedAndUnsupportedProtocolIsRefused() {
+        ObjectNode node = CliJson.newObject();
+        node.put("ok", true);
+        node.put("protocol_version", 1);
+        node.put("session_id", "s-1");
+        node.put("bind", "127.0.0.1:46552");
+        node.put("http_url", "http://127.0.0.1:46552");
+        node.put("ws_url", "ws://127.0.0.1:46552/ws");
+        node.put("token", DaSessionTestSupport.BRIDGE_TOKEN);
+        node.put("target_id", "T");
+        node.put("format", "jpeg");
+        node.put("quality", 80);
+
+        DaSessionBridgeSupport.BridgeHandshake handshake = DaSessionBridgeSupport.parseHandshakeNode(node);
+        assertNotNull(handshake);
+        assertEquals("http://127.0.0.1:46552", handshake.baseUrl);
+        assertEquals("ws://127.0.0.1:46552/ws", handshake.wsUrl);
+        assertEquals(DaSessionTestSupport.BRIDGE_TOKEN, handshake.token);
+
+        ObjectNode bindOnly = CliJson.newObject();
+        bindOnly.put("bind", "127.0.0.1:46552");
+        bindOnly.put("token", DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionBridgeSupport.BridgeHandshake fromBind = DaSessionBridgeSupport.parseHandshakeNode(bindOnly);
+        assertNotNull(fromBind);
+        assertEquals("http://127.0.0.1:46552", fromBind.baseUrl);
+        assertNull("No ws_url announced means no input channel", fromBind.wsUrl);
+
+        // `http_url` alone (no `bind`, no `port`) must still resolve the HTTP base URL.
+        ObjectNode httpUrlOnly = CliJson.newObject();
+        httpUrlOnly.put("http_url", "http://127.0.0.1:46552");
+        httpUrlOnly.put("token", DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionBridgeSupport.BridgeHandshake fromHttpUrl = DaSessionBridgeSupport.parseHandshakeNode(httpUrlOnly);
+        assertNotNull("http_url must be a recognized handshake field", fromHttpUrl);
+        assertEquals("http://127.0.0.1:46552", fromHttpUrl.baseUrl);
+
+        ObjectNode future = node.deepCopy();
+        future.put("protocol_version", 2);
+        try {
+            DaSessionBridgeSupport.parseHandshakeNode(future);
+            fail("Expected unsupported protocol_version rejection");
+        } catch (DaSessionException ex) {
+            assertEquals("BRIDGE_PROTOCOL_UNSUPPORTED", ex.errorCode);
+        }
+
+        ObjectNode nonLoopbackWs = node.deepCopy();
+        nonLoopbackWs.put("ws_url", "ws://10.1.2.3:46552/ws");
+        try {
+            DaSessionBridgeSupport.parseHandshakeNode(nonLoopbackWs);
+            fail("Expected non-loopback ws_url rejection");
+        } catch (DaSessionException ex) {
+            assertEquals("BRIDGE_ENDPOINT_NOT_LOOPBACK", ex.errorCode);
+        }
+    }
+
     private static void assertRejectedEndpoint(String url, String expectedCode) {
         try {
             DaSessionBridgeSupport.validateLoopbackBaseUrl(url);
             fail("Expected loopback rejection for " + url);
+        } catch (DaSessionException ex) {
+            assertEquals(expectedCode, ex.errorCode);
+        }
+    }
+
+    private static void assertRejectedWebSocket(String url, String expectedCode) {
+        try {
+            DaSessionBridgeSupport.validateLoopbackWebSocketUrl(url);
+            fail("Expected websocket endpoint rejection for " + url);
         } catch (DaSessionException ex) {
             assertEquals(expectedCode, ex.errorCode);
         }
@@ -76,7 +164,8 @@ public class DaSessionProcessManagerTest {
         Path ws = tmp.newFolder("ws-loopback").toPath();
         DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = "{\"url\":\"http://10.0.0.1:4321\",\"token\":\"" + DaSessionTestSupport.BRIDGE_TOKEN + "\"}";
+        launcher.handshakeJson = "{\"http_url\":\"http://10.0.0.1:4321\",\"token\":\""
+                + DaSessionTestSupport.BRIDGE_TOKEN + "\"}";
         DaSessionProcessManager mgr = manager(executor, launcher);
         try {
             mgr.startBridge(ws, "sess-1", false, false);
@@ -90,26 +179,57 @@ public class DaSessionProcessManagerTest {
     }
 
     @Test
-    public void inputForwardingRequiresPausedForHumanAndPassesPrivacyFlags() throws Exception {
-        Path ws = tmp.newFolder("ws-input").toPath();
+    public void bridgeLaunchNeverPassesUnsupportedFlagsAndAppliesPrivacyThroughRealRoute() throws Exception {
+        Path ws = tmp.newFolder("ws-flags").toPath();
         DaSessionTestSupport.StubBridgeServer stub =
                 new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
         DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = stub.handshakeJson();
+        launcher.handshakeJson = stub.handshakeJson(null);
         DaSessionProcessManager mgr = manager(executor, launcher);
         try {
-            Map<String, Object> started = mgr.startBridge(ws, "sess-input", true, true);
+            Map<String, Object> started = mgr.startBridge(ws, "sess-flags", false, false);
+            assertEquals(Boolean.TRUE, started.get("bridge_attached"));
+            List<String> command = launcher.commands.get(0);
+            assertTrue(command.contains("preview-bridge"));
+            assertFalse("da 0.3.18 has no --privacy-mode flag", command.contains("--privacy-mode"));
+            assertFalse("da 0.3.18 has no --suppress-recording flag", command.contains("--suppress-recording"));
+            assertTrue("No privacy route call without a privacy request", stub.privacyBodies.isEmpty());
+
+            Map<String, Object> privacy = mgr.startBridge(ws, "sess-privacy", true, false);
+            assertEquals(Boolean.TRUE, privacy.get("privacy_mode"));
+            assertEquals(1, stub.privacyBodies.size());
+            assertTrue(CliJson.parseObject(stub.privacyBodies.get(0)).path("enabled").asBoolean());
+
+            try {
+                mgr.startBridge(ws, "sess-suppress", false, true);
+                fail("suppress_recording cannot be honored at bridge launch");
+            } catch (DaSessionException ex) {
+                assertEquals(409, ex.status);
+                assertEquals("PRIVACY_MODE_UNSUPPORTED", ex.errorCode);
+            }
+            assertEquals("Rejected launch must not spawn a child", 2, launcher.commands.size());
+        } finally {
+            mgr.close();
+            stub.close();
+        }
+    }
+    @Test
+    public void inputForwardingUsesBridgeWebSocketAndRequiresPausedForHuman() throws Exception {
+        Path ws = tmp.newFolder("ws-input").toPath();
+        DaSessionTestSupport.StubBridgeServer stub =
+                new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionTestSupport.StubBridgeWebSocketServer wsStub =
+                new DaSessionTestSupport.StubBridgeWebSocketServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
+        DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
+        launcher.handshakeJson = stub.handshakeJson(wsStub.wsUrl());
+        DaSessionProcessManager mgr = manager(executor, launcher);
+        try {
+            Map<String, Object> started = mgr.startBridge(ws, "sess-input", false, false);
             assertEquals(Boolean.TRUE, started.get("bridge_attached"));
             assertEquals(Boolean.TRUE, started.get("bridge_ready"));
             assertEquals(Boolean.FALSE, started.get("paused_for_human"));
-
-            List<String> command = launcher.commands.get(0);
-            assertTrue(command.contains("--output"));
-            assertTrue(command.contains("preview-bridge"));
-            assertTrue(command.contains("sess-input"));
-            assertTrue(command.contains("--privacy-mode"));
-            assertTrue(command.contains("--suppress-recording"));
 
             ObjectNode event = CliJson.newObject();
             event.put("type", "mouse");
@@ -122,30 +242,50 @@ public class DaSessionProcessManagerTest {
                 assertEquals(409, ex.status);
                 assertEquals("SESSION_NOT_PAUSED_FOR_HUMAN", ex.errorCode);
             }
-            assertTrue("Stub bridge must not receive input before pause", stub.inputBodies.isEmpty());
+            assertEquals("No websocket upgrade before takeover", 0, wsStub.upgradeCount.get());
+            assertTrue("Bridge must not receive input before pause", wsStub.receivedMessages.isEmpty());
 
-            Map<String, Object> paused = mgr.pause(ws, "sess-input", Boolean.TRUE, Boolean.TRUE);
+            Map<String, Object> paused = mgr.pause(ws, "sess-input", null, Boolean.TRUE);
             assertEquals(Boolean.TRUE, paused.get("paused_for_human"));
-            assertEquals(Boolean.TRUE, paused.get("privacy_mode"));
-            assertEquals(Boolean.TRUE, paused.get("suppress_recording"));
             assertEquals(1, stub.pauseBodies.size());
             ObjectNode pauseBody = CliJson.parseObject(stub.pauseBodies.get(0));
-            assertTrue(pauseBody.path("privacy_mode").asBoolean());
             assertTrue(pauseBody.path("suppress_recording").asBoolean());
+            assertFalse("privacy_mode is not a /pause field", pauseBody.has("privacy_mode"));
 
             Map<String, Object> forwarded = mgr.forwardInput(ws, "sess-input", event);
             assertEquals(Boolean.TRUE, forwarded.get("forwarded"));
-            assertEquals(1, stub.inputBodies.size());
-            ObjectNode forwardedEvent = CliJson.parseObject(stub.inputBodies.get(0));
-            assertEquals("mouse", forwardedEvent.path("type").asText());
-            assertEquals(10, forwardedEvent.path("x").asInt());
+            assertEquals("Input must go over the bridge websocket", 1, wsStub.upgradeCount.get());
+            assertEquals("A product click expands to press + release", 2, wsStub.receivedMessages.size());
+            ObjectNode pressed = CliJson.parseObject(wsStub.receivedMessages.get(0));
+            assertEquals("mouse", pressed.path("type").asText());
+            assertEquals("mousePressed", pressed.path("event_type").asText());
+            assertEquals(10.0, pressed.path("x").asDouble(), 0.0001);
+            assertEquals(20.0, pressed.path("y").asDouble(), 0.0001);
+            assertEquals("left", pressed.path("button").asText());
+            assertEquals("mouseReleased",
+                    CliJson.parseObject(wsStub.receivedMessages.get(1)).path("event_type").asText());
+            assertTrue("The bridge has no HTTP /input route", stub.inputBodies.isEmpty());
 
-            Map<String, Object> resumed = mgr.resume(ws, "sess-input", Boolean.FALSE, Boolean.TRUE);
+            ObjectNode keyEvent = CliJson.newObject();
+            keyEvent.put("type", "key");
+            keyEvent.put("key", "a");
+            Map<String, Object> keyForwarded = mgr.forwardInput(ws, "sess-input", keyEvent);
+            assertEquals(Boolean.TRUE, keyForwarded.get("forwarded"));
+            assertEquals(4, wsStub.receivedMessages.size());
+            ObjectNode keyDown = CliJson.parseObject(wsStub.receivedMessages.get(2));
+            assertEquals("key", keyDown.path("type").asText());
+            assertEquals("keyDown", keyDown.path("event_type").asText());
+            assertEquals("a", keyDown.path("key").asText());
+            assertEquals("a", keyDown.path("text").asText());
+            assertEquals("keyUp",
+                    CliJson.parseObject(wsStub.receivedMessages.get(3)).path("event_type").asText());
+
+            Map<String, Object> resumed = mgr.resume(ws, "sess-input", Boolean.FALSE, null);
             assertEquals(Boolean.FALSE, resumed.get("paused_for_human"));
             assertEquals(1, stub.resumeBodies.size());
             ObjectNode resumeBody = CliJson.parseObject(stub.resumeBodies.get(0));
-            assertFalse(resumeBody.path("privacy_mode").asBoolean(true));
-            assertTrue(resumeBody.path("suppress_recording").asBoolean());
+            assertFalse("resume maps privacy_mode to keep_privacy", resumeBody.path("keep_privacy").asBoolean(true));
+            assertFalse("resume has no suppress_recording field", resumeBody.has("suppress_recording"));
 
             try {
                 mgr.forwardInput(ws, "sess-input", event);
@@ -154,7 +294,7 @@ public class DaSessionProcessManagerTest {
                 assertEquals(409, ex.status);
                 assertEquals("SESSION_NOT_PAUSED_FOR_HUMAN", ex.errorCode);
             }
-            assertEquals(1, stub.inputBodies.size());
+            assertEquals("No further input after handback", 4, wsStub.receivedMessages.size());
 
             ObjectNode badEvent = CliJson.newObject();
             badEvent.put("x", 1);
@@ -165,6 +305,111 @@ public class DaSessionProcessManagerTest {
                 assertEquals(400, ex.status);
                 assertEquals("INVALID_INPUT_EVENT", ex.errorCode);
             }
+
+            ObjectNode stateEvent = CliJson.newObject();
+            stateEvent.put("type", "pause");
+            try {
+                mgr.forwardInput(ws, "sess-input", stateEvent);
+                fail("State-control messages must not be forwarded through /input");
+            } catch (DaSessionException ex) {
+                assertEquals(400, ex.status);
+                assertEquals("INVALID_INPUT_EVENT", ex.errorCode);
+            }
+        } finally {
+            mgr.close();
+            stub.close();
+            wsStub.close();
+        }
+    }
+
+    @Test
+    public void inputForwardingFailsClosedOnWebSocketErrorCloseAndTimeout() throws Exception {
+        Path ws = tmp.newFolder("ws-input-fail").toPath();
+        DaSessionTestSupport.StubBridgeServer stub =
+                new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionTestSupport.StubBridgeWebSocketServer wsStub =
+                new DaSessionTestSupport.StubBridgeWebSocketServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
+        DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
+        launcher.handshakeJson = stub.handshakeJson(wsStub.wsUrl());
+        DaSessionProcessManager mgr = manager(executor, launcher);
+        try {
+            mgr.startBridge(ws, "sess-fail", false, false);
+            mgr.pause(ws, "sess-fail", null, null);
+
+            ObjectNode event = CliJson.newObject();
+            event.put("type", "key");
+            event.put("key", "Enter");
+
+            wsStub.mode = "error";
+            wsStub.errorMessage = "stub refused input with " + DaSessionTestSupport.BRIDGE_TOKEN;
+            try {
+                mgr.forwardInput(ws, "sess-fail", event);
+                fail("A bridge error reply must not report forwarded=true");
+            } catch (DaSessionException ex) {
+                assertEquals(502, ex.status);
+                assertEquals("BRIDGE_INPUT_REJECTED", ex.errorCode);
+                assertFalse("Token must never leak", ex.getMessage().contains(DaSessionTestSupport.BRIDGE_TOKEN));
+            }
+
+            wsStub.mode = "close";
+            try {
+                mgr.forwardInput(ws, "sess-fail", event);
+                fail("A closed websocket must not report forwarded=true");
+            } catch (DaSessionException ex) {
+                assertEquals(502, ex.status);
+                assertTrue("Unexpected error code: " + ex.errorCode,
+                        Arrays.asList("BRIDGE_INPUT_CHANNEL_CLOSED", "BRIDGE_INPUT_SEND_FAILED")
+                                .contains(ex.errorCode));
+            }
+
+            List<DaSessionBridgeInputSupport.InputMessage> messages =
+                    DaSessionBridgeInputSupport.translate(event);
+            try {
+                DaSessionBridgeWebSocketClient.forward(wsStub.wsUrl(), "wrong-token-value", messages, 2000, 2000L);
+                fail("An unauthorized websocket upgrade must fail");
+            } catch (DaSessionException ex) {
+                assertEquals("BRIDGE_WS_HANDSHAKE_FAILED", ex.errorCode);
+            }
+
+            wsStub.mode = "silent";
+            try {
+                DaSessionBridgeWebSocketClient.forward(wsStub.wsUrl(), DaSessionTestSupport.BRIDGE_TOKEN,
+                        messages, 2000, 400L);
+                fail("A silent bridge must time out instead of reporting success");
+            } catch (DaSessionException ex) {
+                assertEquals("BRIDGE_INPUT_TIMEOUT", ex.errorCode);
+            }
+        } finally {
+            mgr.close();
+            stub.close();
+            wsStub.close();
+        }
+    }
+
+    @Test
+    public void inputForwardingRequiresAnAnnouncedWebSocketEndpoint() throws Exception {
+        Path ws = tmp.newFolder("ws-no-ws-url").toPath();
+        DaSessionTestSupport.StubBridgeServer stub =
+                new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
+        DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
+        launcher.handshakeJson = stub.handshakeJson(null);
+        DaSessionProcessManager mgr = manager(executor, launcher);
+        try {
+            mgr.startBridge(ws, "sess-no-ws", false, false);
+            mgr.pause(ws, "sess-no-ws", null, null);
+            ObjectNode event = CliJson.newObject();
+            event.put("type", "mouse");
+            event.put("x", 1);
+            event.put("y", 2);
+            try {
+                mgr.forwardInput(ws, "sess-no-ws", event);
+                fail("Input must fail closed when the bridge announced no ws_url");
+            } catch (DaSessionException ex) {
+                assertEquals("BRIDGE_WS_URL_UNAVAILABLE", ex.errorCode);
+            }
+            assertTrue("No HTTP /input fallback is allowed", stub.inputBodies.isEmpty());
         } finally {
             mgr.close();
             stub.close();
@@ -183,7 +428,7 @@ public class DaSessionProcessManagerTest {
         executor.listOutput = "[{\"session_id\":\"sess-token\",\"url\":\"https://example.com\","
                 + "\"token\":\"" + token + "\"}]";
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = stub.handshakeJson();
+        launcher.handshakeJson = stub.handshakeJson(null);
         DaSessionProcessManager mgr = manager(executor, launcher);
         try {
             Map<String, Object> started = mgr.startBridge(ws, "sess-token", false, false);
@@ -209,27 +454,11 @@ public class DaSessionProcessManagerTest {
             String listedJson = CliJson.toJson(listed);
             assertFalse("List payload must never contain bridge token", listedJson.contains(token));
             assertTrue(listedJson.contains("sess-token"));
-
-            mgr.pause(ws, "sess-token", null, null);
-            stub.inputStatus = 500;
-            stub.inputErrorBody = "{\"error\":\"upstream exploded with " + token + "\"}";
-            ObjectNode event = CliJson.newObject();
-            event.put("type", "key");
-            event.put("key", "Enter");
-            try {
-                mgr.forwardInput(ws, "sess-token", event);
-                fail("Expected upstream error");
-            } catch (DaSessionException ex) {
-                assertEquals("BRIDGE_UPSTREAM_ERROR", ex.errorCode);
-                assertFalse("Exception message must never contain bridge token", ex.getMessage().contains(token));
-                assertTrue(ex.getMessage().contains("[REDACTED]"));
-            }
         } finally {
             mgr.close();
             stub.close();
         }
     }
-
     @Test
     public void exportRejectsTraversalAbsoluteAndNonYamlPaths() throws Exception {
         Path ws = tmp.newFolder("ws-export").toPath();
@@ -300,7 +529,7 @@ public class DaSessionProcessManagerTest {
         executor.exportExit = 2;
         executor.exportOutput = "export failed using " + DaSessionTestSupport.BRIDGE_TOKEN;
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = stub.handshakeJson();
+        launcher.handshakeJson = stub.handshakeJson(null);
         DaSessionProcessManager mgr = manager(executor, launcher);
         try {
             mgr.startBridge(ws, "sess-fail", false, false);
@@ -372,7 +601,7 @@ public class DaSessionProcessManagerTest {
                 new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
         DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = stub.handshakeJson();
+        launcher.handshakeJson = stub.handshakeJson(null);
         DaSessionProcessManager mgr = new DaSessionProcessManager(Collections.<String, String>emptyMap(),
                 "da", executor, launcher, 1500L, 60000L);
         try {
@@ -448,7 +677,6 @@ public class DaSessionProcessManagerTest {
             assertEquals("https://b.test", second.get("url"));
             assertEquals(Boolean.FALSE, second.get("paused_for_human"));
 
-            // Fallback scan when da session list is unavailable
             executor.listExit = 1;
             Path sessionDir = ws.resolve(".da").resolve("sessions").resolve("sess-file");
             Files.createDirectories(sessionDir);
@@ -499,9 +727,11 @@ public class DaSessionProcessManagerTest {
         Path ws = tmp.newFolder("ws-fail-closed").toPath();
         DaSessionTestSupport.StubBridgeServer stub =
                 new DaSessionTestSupport.StubBridgeServer(DaSessionTestSupport.BRIDGE_TOKEN);
+        DaSessionTestSupport.StubBridgeWebSocketServer wsStub =
+                new DaSessionTestSupport.StubBridgeWebSocketServer(DaSessionTestSupport.BRIDGE_TOKEN);
         DaSessionTestSupport.FakeExecutor executor = new DaSessionTestSupport.FakeExecutor();
         DaSessionTestSupport.FakeLauncher launcher = new DaSessionTestSupport.FakeLauncher();
-        launcher.handshakeJson = stub.handshakeJson();
+        launcher.handshakeJson = stub.handshakeJson(wsStub.wsUrl());
         DaSessionProcessManager mgr = manager(executor, launcher);
         try {
             mgr.startBridge(ws, "sess-fail-closed", false, false);
@@ -517,10 +747,12 @@ public class DaSessionProcessManagerTest {
                 assertEquals(502, ex.status);
                 assertEquals("BRIDGE_STATUS_UNAVAILABLE", ex.errorCode);
             }
-            assertTrue("Input must not reach the bridge when status check fails", stub.inputBodies.isEmpty());
+            assertEquals("Input must not reach the bridge when status check fails",
+                    0, wsStub.upgradeCount.get());
         } finally {
             mgr.close();
             stub.close();
+            wsStub.close();
         }
     }
 

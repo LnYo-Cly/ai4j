@@ -35,6 +35,11 @@ final class DaSessionBridgeProcessSupport {
                 ProcessBuilder builder = new ProcessBuilder(command);
                 builder.directory(workDir.toFile());
                 builder.redirectErrorStream(true);
+                // Keep the child's stdin pipe open for the whole bridge lifetime: `da session
+                // preview-bridge` terminates as soon as stdin reaches EOF (measured against
+                // da 0.3.18), so closing or redirecting stdin here would kill the bridge right
+                // after the handshake.
+                builder.redirectInput(ProcessBuilder.Redirect.PIPE);
                 if (env != null && !env.isEmpty()) {
                     builder.environment().putAll(env);
                 }
