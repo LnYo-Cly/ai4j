@@ -283,6 +283,7 @@ public class HarnessProjectionService {
                             .createdAtEpochMs(ev.getCreatedAtEpochMs())
                             .build());
                 }
+                EvidenceProjectionSupport.bindGateRunDetails(ctx, views, normalizedTaskId);
                 Collections.sort(views, new Comparator<EvidenceViewModel>() {
                     @Override
                     public int compare(EvidenceViewModel a, EvidenceViewModel b) {

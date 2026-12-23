@@ -1,0 +1,49 @@
+name: Studio evidence projection self-check (real daemon HTTP)
+project: ai4j-desktop
+suite: da-release-acceptance
+layer: e2e
+tags: [da, studio, evidence, coverage, coverage-seed]
+
+# Repo paths this case really exercises: the harness evidence projection and both real daemon
+# evidence routes, read through the Vite /api proxy of the web-hosted Studio.
+covers:
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/EvidenceProjectionSupport.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/EvidenceViewModel.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/HarnessProjectionService.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessEvidenceDaSupport.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DaemonProjectionRoutes.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessOverviewAssembler.java"
+  - "ai4j-desktop/tests/da/studio-da-evidence-projection-selfcheck.yaml"
+
+steps:
+  # Negative controls that hold before and after any coverage gate run exists: evidence that no
+  # gate run references carries no `da`, and a gate run without coverage scope contributes its
+  # exit code only — never a scope and never modules, whatever its summary text says.
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:5173/api/harness/projections/evidence?taskId=task-evidence-coverage
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.evidence[?(@.evidenceId == "evidence-manual-log")].da
+        exists: false
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.exitCode
+        equals: 0
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.coverageScope
+        exists: false
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.coveredModules
+        exists: false
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:5173/api/harness/overview
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.evidence[?(@.evidenceId == "evidence-manual-log")].da
+        exists: false
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.exitCode
+        equals: 0
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.coverageScope
+        exists: false
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.coveredModules
+        exists: false

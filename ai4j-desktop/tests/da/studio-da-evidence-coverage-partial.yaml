@@ -1,0 +1,78 @@
+name: Studio evidence card PARTIAL coverage (web-hosted)
+project: ai4j-desktop
+suite: da-release-acceptance
+layer: e2e
+tags: [da, studio, evidence, coverage, coverage-seed]
+
+# Repo paths this case really exercises: the real ai4j-cli daemon evidence routes behind the Vite
+# /api proxy and the Desktop task-inspect drawer evidence card.
+covers:
+  - "ai4j-desktop/src/components/iceberg/DaEvidenceSummaryCard.tsx"
+  - "ai4j-desktop/src/components/iceberg/TaskInspectDrawerPane.tsx"
+  - "ai4j-desktop/src/lib/daEvidence.ts"
+  - "ai4j-desktop/src/types/harness.ts"
+  - "ai4j-desktop/vite.config.ts"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/EvidenceProjectionSupport.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/EvidenceViewModel.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/HarnessProjectionService.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessEvidenceDaSupport.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DaemonProjectionRoutes.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessOverviewAssembler.java"
+  - "ai4j-desktop/tests/da/studio-da-evidence-coverage-partial.yaml"
+
+steps:
+  # --- product entry: open AI4J Studio (web-hosted) and reach the task inspector evidence tab ---
+  - browser.open:
+      url: http://127.0.0.1:5173/
+      width: 1600
+      height: 1000
+  - browser.wait:
+      testid: header-side-panel-btn
+      timeout_ms: 30000
+  - browser.click:
+      testid: header-side-panel-btn
+  - browser.click:
+      testid: side-panel-new-tab-btn
+  - browser.click:
+      testid: side-panel-launcher-tool-task
+  - browser.wait:
+      testid: iceberg-task-drawer
+      timeout_ms: 20000
+  - browser.click:
+      testid: task-drawer-tab-evidence
+
+  # --- the PARTIAL gate run's evidence shows its real scope and the modules it actually covered ---
+  - browser.wait:
+      css: '[data-evidence-id="evidence_gaterun-partial"]'
+      timeout_ms: 20000
+  - browser.read:
+      css: '[data-evidence-id="evidence_gaterun-partial"] [data-testid="da-evidence-coverage"]'
+    expect:
+      - path: $.text
+        equals: PARTIAL
+  - browser.read:
+      css: '[data-evidence-id="evidence_gaterun-partial"] [data-testid="da-evidence-modules"]'
+    expect:
+      - path: $.text
+        contains: ai4j-harness
+      - path: $.text
+        contains: ai4j-cli
+  - browser.read:
+      css: '[data-evidence-id="evidence_gaterun-partial"]'
+      attribute: data-da-coverage
+    expect:
+      - path: $.value
+        equals: PARTIAL
+
+  # --- negative control: the legacy run without coverage scope keeps its exit code and no badge ---
+  - browser.read:
+      css: '[data-evidence-id="evidence_gaterun-legacy"]'
+      attribute: data-da-coverage
+    expect:
+      - path: $.value
+        equals: ""
+  - browser.read:
+      css: '[data-evidence-id="evidence_gaterun-legacy"] [data-testid="da-evidence-exit"]'
+    expect:
+      - path: $.text
+        contains: exit 0

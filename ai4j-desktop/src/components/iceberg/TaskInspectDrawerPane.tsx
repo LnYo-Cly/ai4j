@@ -234,7 +234,7 @@ export function TaskInspectDrawerPane({
         )}
         {draft.error && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-rose-600 dark:text-rose-300">{draft.error}</div>}
         {draft.notice && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-emerald-700 dark:text-emerald-300">{draft.notice}</div>}
-        <SegmentedControl value={innerTab} onValueChange={setInnerTab} size="xs" fullWidth options={[{ value: "summary", label: t("iceberg.drawerSummary") }, { value: "evidence", label: t("iceberg.drawerEvidence"), count: ctx.evidence.length }, { value: "docs", label: t("iceberg.drawerDocs") }, { value: "explain", label: t("iceberg.drawerExplain") }]} />
+        <SegmentedControl value={innerTab} onValueChange={setInnerTab} size="xs" fullWidth testIdPrefix="task-drawer-tab" options={[{ value: "summary", label: t("iceberg.drawerSummary") }, { value: "evidence", label: t("iceberg.drawerEvidence"), count: ctx.evidence.length }, { value: "docs", label: t("iceberg.drawerDocs") }, { value: "explain", label: t("iceberg.drawerExplain") }]} />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-[13px]">

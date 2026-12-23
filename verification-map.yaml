@@ -75,13 +75,17 @@ modules:
     fastChecks:
       - "mvn -pl ai4j-harness -DskipTests=false test"
     selectors:
-      # The only cases that run the real kernel are the Hub suites (03/04/06), plus the
-      # routing contract case that covers the verification map and resolver sources.
+      # The only cases that run the real kernel are the Hub suites (03/04/06), the Studio
+      # evidence-coverage acceptance cases (they read the real evidence projection over HTTP),
+      # plus the routing contract case that covers the verification map and resolver sources.
       - project: ai4j-studio
         suite: hub-real-pg-e2e
         layer: e2e
       - project: ai4j-studio
         suite: hub-ha-redis-sse-e2e
+        layer: e2e
+      - project: ai4j-desktop
+        suite: da-release-acceptance
         layer: e2e
       - project: ai4j-sdk
         suite: verification-routing

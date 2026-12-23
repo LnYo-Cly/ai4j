@@ -133,7 +133,7 @@ final class DaemonProjectionRoutes {
             String taskId = DaemonNativeHaRoutes.queryParam(query, "taskId");
             List<EvidenceViewModel> evidence = new HarnessProjectionService(gateway).listEvidence(scope, taskId);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("evidence", HarnessJson.convert(evidence, Object.class));
+            out.put("evidence", HarnessEvidenceDaSupport.toWire(evidence));
             out.put("count", Integer.valueOf(evidence.size()));
             return DaemonNativeHaRoutes.ok(out);
         }
