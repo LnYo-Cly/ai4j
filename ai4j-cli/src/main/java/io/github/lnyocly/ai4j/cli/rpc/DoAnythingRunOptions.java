@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -13,7 +14,8 @@ import java.util.Map;
  *
  * <p>Supports native selectors ({@code --config}, {@code --project},
  * {@code --suite}, {@code --layer}, {@code --tag}, {@code --skip-tag}),
- * parallelism ({@code --jobs}), fail-fast ({@code --bail}), reporting
+ * changed-file selection ({@code --changed-file}), parallelism ({@code --jobs}),
+ * fail-fast ({@code --bail}), reporting
  * ({@code --summary-md}, {@code --report-link}), Goodhart lint baselines
  * ({@code --against}), and repeat classification ({@code --repeat}).</p>
  *
@@ -40,6 +42,8 @@ final class DoAnythingRunOptions {
     String layer;
     final List<String> tags = new ArrayList<String>();
     final List<String> skipTags = new ArrayList<String>();
+    /** Repo-relative changed paths selected through each case's {@code covers} globs. */
+    final List<String> changedFiles = new ArrayList<String>();
     Integer jobs;
     boolean bail;
     String summaryMd;
@@ -135,10 +139,20 @@ final class DoAnythingRunOptions {
      * because {@code da} rejects combining both.
      */
     void appendRunArguments(List<String> command, String target, String varsFile, String recordDir) {
+        appendRunArguments(command, Collections.singletonList(target), varsFile, recordDir);
+    }
+
+    /**
+     * Appends {@code da run} arguments for an explicit list of selected case
+     * files; used when the selection was already resolved by {@code da list}.
+     */
+    void appendRunArguments(List<String> command, List<String> targets, String varsFile, String recordDir) {
         if (config != null) {
             addOption(command, "--config", config);
-        } else {
-            addOption(command, null, target);
+        } else if (targets != null) {
+            for (String target : targets) {
+                addOption(command, null, target);
+            }
         }
         addOption(command, "--vars-file", varsFile);
         addOption(command, "--record", recordDir);
@@ -159,6 +173,19 @@ final class DoAnythingRunOptions {
         }
     }
 
+    /**
+     * Appends {@code da list} selection arguments to a command already
+     * containing the binary, {@code --output json}, and {@code list}.
+     * {@code --allow-empty} keeps an empty selection a normal result so the
+     * caller can distinguish "nothing covers this change" from a real error.
+     */
+    void appendListArguments(List<String> command, String target) {
+        addOption(command, null, target);
+        appendSelectors(command);
+        appendChangedFiles(command);
+        command.add("--allow-empty");
+    }
+
     /** Appends {@code da lint} selector arguments and an optional {@code --against} baseline. */
     void appendLintArguments(List<String> command, String target) {
         addOption(command, null, target);
@@ -176,6 +203,51 @@ final class DoAnythingRunOptions {
         for (String skipTag : skipTags) {
             addOption(command, "--skip-tag", skipTag);
         }
+    }
+
+    /** Appends one {@code --changed-file} per changed path; a case is only selected when its {@code covers} globs match. */
+    private void appendChangedFiles(List<String> command) {
+        for (String changedFile : changedFiles) {
+            addOption(command, "--changed-file", changedFile);
+        }
+    }
+
+    /** True when the caller declared its own case selection, which cannot be combined with impact routing. */
+    boolean hasExplicitSelection() {
+        return config != null || project != null || suite != null || layer != null
+                || !tags.isEmpty() || !skipTags.isEmpty();
+    }
+
+    /** Human-readable description of the dimension this option set selects. */
+    String describeSelection() {
+        List<String> parts = new ArrayList<String>();
+        if (project != null) {
+            parts.add("project=" + project);
+        }
+        if (suite != null) {
+            parts.add("suite=" + suite);
+        }
+        if (layer != null) {
+            parts.add("layer=" + layer);
+        }
+        for (String tag : tags) {
+            parts.add("tag=" + tag);
+        }
+        for (String skipTag : skipTags) {
+            parts.add("skip-tag=" + skipTag);
+        }
+        return parts.isEmpty() ? "(no dimension filter)" : join(parts, ",");
+    }
+
+    private static String join(List<String> parts, String separator) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            if (i > 0) {
+                text.append(separator);
+            }
+            text.append(parts.get(i));
+        }
+        return text.toString();
     }
 
     private static void addOption(List<String> command, String flag, String value) {

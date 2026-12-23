@@ -11,6 +11,24 @@ tags:
   - citations
   - wave1
 
+# Repo paths this case really exercises: its own case file, the Node knowledge
+# server that answers /knowledge/* and /api/e2e/metrics, the runner script, and the
+# compiled ai4j-desktop knowledge components/api modules. The real ai4j-cli
+# knowledge routes are NOT started by this case.
+covers:
+  - "e2e/da/cases/05-knowledge-workbench-e2e.yaml"
+  - "e2e/da/server/knowledge-e2e-server.mjs"
+  - "scripts/run-da-e2e.mjs"
+  - "ai4j-desktop/src/components/knowledge/**"
+  - "ai4j-desktop/src/components/workbench/KnowledgeMountPill.tsx"
+  - "ai4j-desktop/src/components/ai/CitationPeekPopover.tsx"
+  - "ai4j-desktop/src/components/ai/MarkdownRenderer.tsx"
+  - "ai4j-desktop/src/components/LeftSidebar.tsx"
+  - "ai4j-desktop/src/api/knowledgeClient.ts"
+  - "ai4j-desktop/src/api/knowledgeV2Client.ts"
+  - "ai4j-desktop/src/api/knowledgeV3Client.ts"
+  - "ai4j-desktop/src/api/knowledgeSse.ts"
+
 vars:
   base: "http://127.0.0.1:8080"
   vault_path: ""

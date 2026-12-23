@@ -13,6 +13,22 @@ tags:
   - recovery
   - gc
 
+# Repo paths this case really exercises: the Node collaboration range (all
+# /api/collab/** routes plus the real bare-Git worktree/commit/push/GC flow), the
+# runner script, and the compiled ai4j-desktop hub shell + auth shell. No Java
+# module is in the loop for this case.
+covers:
+  - "e2e/da/cases/07-hub-multi-edge-collab-e2e.yaml"
+  - "e2e/da/server/collab-bare-git-harness.mjs"
+  - "e2e/da/server/collab-task-actions.mjs"
+  - "scripts/run-da-e2e.mjs"
+  - "ai4j-desktop/src/components/control-plane/WebHostedHubShell.tsx"
+  - "ai4j-desktop/src/components/control-plane/CenterAuthShell.tsx"
+  - "ai4j-desktop/src/components/control-plane/AppEntryGate.tsx"
+  - "ai4j-desktop/src/lib/webHostedHub.ts"
+  - "ai4j-desktop/src/api/centerClient.ts"
+  - "ai4j-desktop/src/api/centerTypes.ts"
+
 vars:
   base: "http://127.0.0.1:8080"
   db_url: "sqlite:/tmp/collab-ledger.sqlite"

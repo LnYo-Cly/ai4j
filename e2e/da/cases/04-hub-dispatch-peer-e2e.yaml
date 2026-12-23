@@ -12,6 +12,26 @@ tags:
   - recovery
   - peer-inbox
 
+# Repo paths this case really exercises: the same real Hub/starter/kernel stack as
+# 03 plus the dispatch/peer controllers and the Desktop dispatch + peer-inbox clients.
+covers:
+  - "e2e/da/cases/04-hub-dispatch-peer-e2e.yaml"
+  - "e2e/da/server/hub-pg-harness.mjs"
+  - "scripts/run-da-e2e.mjs"
+  - "ai4j-harness-hub/src/main/java/io/github/lnyocly/ai4j/harness/hub/**"
+  - "ai4j-harness-hub/src/main/resources/application.yml"
+  - "ai4j-spring-boot-starter/src/main/java/io/github/lnyocly/ai4j/Harness*.java"
+  - "ai4j-spring-boot-starter/src/main/java/io/github/lnyocly/ai4j/AiHarness*AutoConfiguration.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/**"
+  - "ai4j-plugin-auth-local/src/main/java/io/github/lnyocly/ai4j/plugin/auth/local/**"
+  - "ai4j-desktop/src/components/control-plane/**"
+  - "ai4j-desktop/src/lib/webHostedHub.ts"
+  - "ai4j-desktop/src/api/centerClient.ts"
+  - "ai4j-desktop/src/api/centerSse.ts"
+  - "ai4j-desktop/src/api/centerTypes.ts"
+  - "ai4j-desktop/src/api/centerDispatchClient.ts"
+  - "ai4j-desktop/src/api/centerDispatchTypes.ts"
+
 vars:
   base: "http://127.0.0.1:8080"
   tenant_id: "tenant-hub-e2e"

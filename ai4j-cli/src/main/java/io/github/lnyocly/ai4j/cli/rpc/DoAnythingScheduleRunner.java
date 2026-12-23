@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.ambient.schedule.NaturalLanguageSchedulePlanner;
 import io.github.lnyocly.ai4j.ambient.schedule.SchedulePermissionGuard;
+import io.github.lnyocly.ai4j.harness.HarnessAcceptanceResult;
+import io.github.lnyocly.ai4j.harness.HarnessAcceptanceStatus;
 import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
 import io.github.lnyocly.ai4j.harness.ScheduleContext;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
@@ -30,6 +32,15 @@ import java.util.regex.Pattern;
  * selectors and concurrency flags from schedule metadata (never {@code --allow-ai}),
  * optionally captures run evidence and generates an offline HTML report, and scrubs
  * resolved secret values from all summaries, ledger facts, and outbound IM notifications.</p>
+ *
+ * <p>When the metadata declares {@code daChangedPaths}, the selection is no longer taken
+ * from the metadata: {@link DoAnythingImpactRouting} resolves a
+ * {@code VerificationImpactPlan} from the declarative verification map, the real
+ * {@code da list} binary resolves the planned selection, exactly the selected cases
+ * are executed, and the executed coverage plus a structured acceptance verdict are
+ * recorded with the run. A {@code PARTIAL} plan never reports coverage it did not
+ * execute: an impacted module without a selected case stops the run before any case
+ * starts, and an impacted module without executed passing evidence fails the run.</p>
  */
 final class DoAnythingScheduleRunner {
 
@@ -74,6 +85,8 @@ final class DoAnythingScheduleRunner {
         private final String consumedOverrideId;
         private final long tokensUsed;
         private final double costUsd;
+        private final DoAnythingImpactRouting.Coverage coverage;
+        private final HarnessAcceptanceResult acceptance;
 
         RunOutcome(boolean success, int exitCode, String summary, String factStatement,
                    String alertMessage, String reportPath, String notifyMode) {
@@ -84,6 +97,16 @@ final class DoAnythingScheduleRunner {
                    String alertMessage, String reportPath, String notifyMode,
                    boolean writeCapable, boolean overrideConsumed, String consumedOverrideId,
                    long tokensUsed, double costUsd) {
+            this(success, exitCode, summary, factStatement, alertMessage, reportPath, notifyMode,
+                    writeCapable, overrideConsumed, consumedOverrideId, tokensUsed, costUsd, null, null);
+        }
+
+        RunOutcome(boolean success, int exitCode, String summary, String factStatement,
+                   String alertMessage, String reportPath, String notifyMode,
+                   boolean writeCapable, boolean overrideConsumed, String consumedOverrideId,
+                   long tokensUsed, double costUsd,
+                   DoAnythingImpactRouting.Coverage coverage,
+                   HarnessAcceptanceResult acceptance) {
             this.success = success; this.exitCode = exitCode; this.summary = summary;
             this.factStatement = factStatement; this.alertMessage = alertMessage;
             this.reportPath = reportPath; this.notifyMode = notifyMode;
@@ -91,6 +114,8 @@ final class DoAnythingScheduleRunner {
             this.consumedOverrideId = consumedOverrideId;
             this.tokensUsed = Math.max(0L, tokensUsed);
             this.costUsd = (Double.isNaN(costUsd) || Double.isInfinite(costUsd)) ? 0.0d : Math.max(0.0d, costUsd);
+            this.coverage = coverage;
+            this.acceptance = acceptance;
         }
 
         boolean isWriteCapable() { return writeCapable; }
@@ -104,6 +129,10 @@ final class DoAnythingScheduleRunner {
         String getFactStatement() { return factStatement; }
         String getAlertMessage() { return alertMessage; }
         String getReportPath() { return reportPath; }
+        /** Impact coverage actually executed; null for schedules that do not declare changed paths. */
+        DoAnythingImpactRouting.Coverage getCoverage() { return coverage; }
+        /** Structured acceptance verdict; null for schedules that do not declare changed paths. */
+        HarnessAcceptanceResult getAcceptance() { return acceptance; }
         boolean shouldNotifyChannel() { return !success || NOTIFY_ALWAYS.equals(notifyMode); }
     }
 
@@ -221,6 +250,34 @@ final class DoAnythingScheduleRunner {
             );
         }
         DoAnythingRunOptions.populateMetadata(params, metadata);
+        if (params.has(DoAnythingImpactRouting.META_CHANGED_PATHS)
+                && !params.get(DoAnythingImpactRouting.META_CHANGED_PATHS).isNull()) {
+            metadata.put(DoAnythingImpactRouting.META_CHANGED_PATHS,
+                    changedPathsParam(params.get(DoAnythingImpactRouting.META_CHANGED_PATHS)));
+        }
+        String verificationMap = optionalParamString(params, DoAnythingImpactRouting.META_VERIFICATION_MAP);
+        if (verificationMap != null) {
+            metadata.put(DoAnythingImpactRouting.META_VERIFICATION_MAP, verificationMap);
+        }
+        if (DoAnythingImpactRouting.isRequested(metadata)
+                && DoAnythingRunOptions.fromMetadata(metadata).hasExplicitSelection()) {
+            throw new IllegalArgumentException(
+                    "daChangedPaths cannot be combined with explicit da selectors (daConfig/daProject/daSuite/daLayer/daTags/daSkipTags)");
+        }
+    }
+
+    private static Object changedPathsParam(JsonNode node) {
+        if (node != null && node.isArray()) {
+            List<String> values = new ArrayList<String>();
+            for (JsonNode item : node) {
+                String value = trimToNull(item == null || item.isNull() ? null : item.asText());
+                if (value != null) {
+                    values.add(value);
+                }
+            }
+            return values;
+        }
+        return node == null ? null : trimToNull(node.asText());
     }
 
     String runForSchedule(ScheduleContext context, ScheduleRecord sched, Map<String, Object> meta,
@@ -354,7 +411,15 @@ final class DoAnythingScheduleRunner {
             notifyMode = NOTIFY_ON_FAILURE;
         }
         int timeoutSeconds = clampTimeout(parseInteger(meta.get(META_TIMEOUT_SECONDS)));
-        DoAnythingRunOptions options = DoAnythingRunOptions.fromMetadata(meta);
+        DoAnythingRunOptions baseOptions = DoAnythingRunOptions.fromMetadata(meta);
+        DoAnythingImpactRouting routing = DoAnythingImpactRouting.isRequested(meta)
+                ? DoAnythingImpactRouting.resolve(workspacePath, meta, baseOptions)
+                : null;
+        if (routing != null && routing.getRejection() != null) {
+            String err = "RPA schedule `" + scheduleName + "` refused impact-routed da run: " + routing.getRejection();
+            return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                    new RunOutcome(false, -1, "RPA impact routing rejected", err, "[RPA Failed] " + err, null, notifyMode));
+        }
 
         // Resolve vault credential references strictly into child process environment
         Map<String, String> extraEnv = new LinkedHashMap<String, String>();
@@ -381,18 +446,6 @@ final class DoAnythingScheduleRunner {
         }
 
         String bin = DoAnythingRunner.resolveBinary(binaryOverride);
-        Path recordDir = null;
-        if (generateReport) {
-            recordDir = DoAnythingRunner.allocateRunDirectory(workspacePath, scheduleId, "scheduled-runs");
-        }
-
-        List<String> runCmd = new ArrayList<String>();
-        runCmd.add(bin);
-        runCmd.add("--output");
-        runCmd.add("json");
-        runCmd.add("run");
-        options.appendRunArguments(runCmd, target, varsFile,
-                recordDir == null ? null : DoAnythingRunner.relativizeIfInsideWorkspace(workspacePath, recordDir));
 
         String runId = firstNonBlank(trimToNull(meta.get("runId")), "run-" + UUID.randomUUID().toString().substring(0, 8));
         SchedulePermissionGuard.EffectiveRunPermission runPerm = guard == null
@@ -405,36 +458,89 @@ final class DoAnythingScheduleRunner {
             }
         }
 
-        DoAnythingRunner.CommandOutcome runResult = executor.execute(runCmd, workspacePath, extraEnv, timeoutSeconds);
-        String scrubbedRunOutput = DoAnythingRunner.scrubSecrets(runResult.output, resolvedSecrets);
-
-        String reportRelPath = null;
-        String reportNote = "";
-        if (generateReport && recordDir != null) {
-            Path reportHtml = recordDir.resolve("report.html");
-            String recordArg = DoAnythingRunner.relativizeIfInsideWorkspace(workspacePath, recordDir);
-            String reportArg = DoAnythingRunner.relativizeIfInsideWorkspace(workspacePath, reportHtml);
-            List<String> reportCmd = new ArrayList<String>();
-            reportCmd.add(bin);
-            reportCmd.add("--output");
-            reportCmd.add("json");
-            reportCmd.add("report");
-            reportCmd.add(recordArg);
-            reportCmd.add("-o");
-            reportCmd.add(reportArg);
-            DoAnythingRunner.CommandOutcome reportResult = executor.execute(reportCmd, workspacePath, Collections.<String, String>emptyMap(), Math.min(timeoutSeconds, 60));
-            if (reportResult.exitCode == 0 && !reportResult.timedOut) {
-                reportRelPath = reportArg;
-                reportNote = " · report=" + reportRelPath;
-            } else {
-                String scrubbedReportErr = truncate(DoAnythingRunner.scrubSecrets(reportResult.output, resolvedSecrets), 180);
-                reportNote = " · report_error=" + (scrubbedReportErr.isEmpty() ? ("exit=" + reportResult.exitCode) : scrubbedReportErr);
+        DoAnythingScheduleExecution execution = new DoAnythingScheduleExecution(workspacePath, executor);
+        List<String> runTargets = Collections.singletonList(target);
+        DoAnythingImpactRouting.Coverage coverage = null;
+        DoAnythingScheduleExecution.Selection selection = null;
+        if (routing != null) {
+            selection = execution.resolveSelection(bin, routing, target, resolvedSecrets);
+            if (selection.getFailure() != null) {
+                String err = "RPA schedule `" + scheduleName + "` " + selection.getFailure();
+                return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                        new RunOutcome(false, selection.getFailureExitCode(), "RPA impact selection failed",
+                                err, "[RPA Failed] " + err, null, notifyMode));
+            }
+            coverage = routing.getCoverage()
+                    .withSelection(selection.getCaseFiles(), selection.getSelectorsWithoutCase());
+            if (!routing.isFullCoverage()) {
+                // The selection is already resolved; running the selected files keeps it exact.
+                runTargets = selection.getCaseFiles();
+                if (!selection.getModulesWithoutCase().isEmpty()) {
+                    // No selected case can verify these impacted modules, so a PARTIAL verdict
+                    // is impossible: refuse before any case executes instead of reporting
+                    // coverage the run could never produce.
+                    coverage = coverage.withMeasuredModules(Collections.<String>emptyList());
+                    String err = "RPA schedule `" + scheduleName
+                            + "` refused impact-routed da run: no da case covers "
+                            + routing.getCoverage().getChangedPaths() + " for impacted module(s) "
+                            + selection.getModulesWithoutCase() + " (planned selectors "
+                            + routing.getCoverage().getSelectors() + "); PARTIAL coverage requires every impacted module to be verified"
+                            + " · " + coverage.describe();
+                    return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow,
+                            new RunOutcome(false, -1, "RPA impact selection incomplete", err, "[RPA Failed] " + err,
+                                    null, notifyMode, runPerm != null && runPerm.isWriteCapable(),
+                                    runPerm != null && runPerm.isOverrideConsumed(),
+                                    runPerm == null ? null : runPerm.getConsumedOverrideId(),
+                                    0L, 0.0d, coverage, null));
+                }
             }
         }
 
-        DoAnythingRunner.RunStats stats = DoAnythingRunner.parseRunJson(scrubbedRunOutput);
-        boolean passed = !runResult.timedOut && runResult.exitCode == 0 && (stats == null || stats.ok);
-        String statusWord = passed ? "PASS" : (runResult.timedOut ? "TIMEOUT" : "FAIL");
+        DoAnythingScheduleExecution.RunResult result = execution.run(bin, baseOptions, runTargets, varsFile,
+                generateReport, scheduleId, extraEnv, resolvedSecrets, timeoutSeconds);
+        boolean passed = result.passed;
+        boolean timedOut = result.timedOut;
+        int exitCode = result.exitCode;
+        String reportRelPath = result.reportRelPath;
+        StringBuilder reportNotes = new StringBuilder(result.reportNote);
+        String scrubbedRunOutput = result.output;
+
+        DoAnythingRunner.RunStats stats = result.stats;
+
+        String routingNote = "";
+        HarnessAcceptanceResult acceptance = null;
+        if (routing != null) {
+            if (passed && stats != null && stats.hasCounts) {
+                int accounted = stats.passed + stats.failed + stats.errored;
+                if (stats.totalCases <= 0) {
+                    passed = false;
+                    routingNote = " · empty_selection";
+                } else if (accounted < stats.totalCases) {
+                    // A routed run may never claim coverage for cases that did not execute.
+                    passed = false;
+                    routingNote = " · unaccounted_cases=" + (stats.totalCases - accounted);
+                }
+            }
+            if (!routing.isFullCoverage() && selection != null) {
+                // Coverage is measured, never copied from the plan: a module only counts as
+                // covered when one of its selected cases actually executed and passed.
+                DoAnythingScheduleExecution.ExecutedCases executed =
+                        DoAnythingScheduleExecution.ExecutedCases.read(scrubbedRunOutput, result.recordDir);
+                coverage = coverage.withMeasuredModules(verifiedModules(selection, executed));
+                if (!coverage.getUnverifiedModules().isEmpty()) {
+                    passed = false;
+                    routingNote = routingNote + " · unverified_modules=" + coverage.getUnverifiedModules()
+                            + (executed.hasEvidence() ? "" : " · no_executed_case_evidence");
+                }
+            }
+            acceptance = execution.evaluateAcceptance(result);
+            if (passed && acceptance.getStatus() != HarnessAcceptanceStatus.PASS) {
+                passed = false;
+            }
+            routingNote = routingNote + " · acceptance=" + acceptance.getStatus().name();
+        }
+
+        String statusWord = passed ? "PASS" : (timedOut ? "TIMEOUT" : "FAIL");
 
         StringBuilder summary = new StringBuilder();
         summary.append("RPA ").append(statusWord).append(" `").append(target).append("`");
@@ -448,15 +554,22 @@ final class DoAnythingScheduleRunner {
             }
             summary.append(")");
         } else {
-            summary.append(" (exit=").append(runResult.exitCode).append(")");
+            summary.append(" (exit=").append(exitCode).append(")");
         }
-        summary.append(reportNote);
+        summary.append(reportNotes);
+        summary.append(routingNote);
+        if (coverage != null) {
+            summary.append(" · ").append(coverage.describe());
+        }
 
         String summaryStr = DoAnythingRunner.scrubSecrets(summary.toString(), resolvedSecrets);
         StringBuilder fact = new StringBuilder();
         fact.append("Schedule `").append(scheduleName).append("` ").append(summaryStr);
         if (!passed && !scrubbedRunOutput.isEmpty()) {
             fact.append(":\n").append(truncate(scrubbedRunOutput, 1000));
+        }
+        if (acceptance != null) {
+            fact.append("\n").append(DoAnythingScheduleExecution.describeFindings(acceptance));
         }
 
         String alertPrefix = passed ? "[RPA OK] " : "[RPA Alert] ";
@@ -467,12 +580,13 @@ final class DoAnythingScheduleRunner {
         }
 
         return finishOutcome(manageDutyLifecycle, scheduleId, scheduleName, effectiveNow, new RunOutcome(
-                passed, runResult.exitCode, summaryStr,
+                passed, exitCode, summaryStr,
                 DoAnythingRunner.scrubSecrets(fact.toString(), resolvedSecrets),
                 DoAnythingRunner.scrubSecrets(alert.toString(), resolvedSecrets),
                 reportRelPath, notifyMode, runPerm != null && runPerm.isWriteCapable(),
                 runPerm != null && runPerm.isOverrideConsumed(), runPerm == null ? null : runPerm.getConsumedOverrideId(),
-                stats == null ? 0L : stats.tokensUsed, stats == null ? 0.0d : stats.costUsd));
+                stats == null ? 0L : stats.tokensUsed, stats == null ? 0.0d : stats.costUsd,
+                coverage, acceptance));
     }
 
     private RunOutcome finishOutcome(boolean manageDutyLifecycle, String scheduleId, String scheduleName, Instant now, RunOutcome outcome) {
@@ -481,6 +595,21 @@ final class DoAnythingScheduleRunner {
             else { this.dutyCircuitBreaker.recordRunFailure(scheduleId, scheduleName, outcome.getSummary(), outcome.getTokensUsed(), outcome.getCostUsd(), now); }
         }
         return outcome;
+    }
+
+    /** Impacted modules with at least one selected case that actually executed and passed. */
+    private static List<String> verifiedModules(DoAnythingScheduleExecution.Selection selection,
+                                               DoAnythingScheduleExecution.ExecutedCases executed) {
+        List<String> verified = new ArrayList<String>();
+        for (Map.Entry<String, List<String>> entry : selection.getCasesByModule().entrySet()) {
+            for (String caseFile : entry.getValue()) {
+                if (executed.hasPassed(caseFile)) {
+                    verified.add(entry.getKey());
+                    break;
+                }
+            }
+        }
+        return verified;
     }
 
     private static Map<String, String> parseBindingsString(String text) {

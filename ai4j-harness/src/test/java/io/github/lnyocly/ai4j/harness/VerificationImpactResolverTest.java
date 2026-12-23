@@ -310,6 +310,32 @@ public class VerificationImpactResolverTest {
         Assert.assertTrue(extensionApiContract.getTransitiveConsumers().contains("ai4j-cli"));
     }
 
+    @Test
+    public void repositoryMapKeepsModulesWithoutDaCasesSelectorFreeAndRoutesDaCasePaths() {
+        Path sample = Paths.get("..", "verification-map.yaml").normalize();
+        VerificationMapSpec repoMap = VerificationMapLoader.load(sample);
+
+        VerificationImpactPlan extensionLeaf = VerificationImpactResolver.resolve(
+                repoMap, Collections.singletonList(
+                        "ai4j-extension-api/src/test/java/io/github/lnyocly/ai4j/extension/ExtensionManifestTest.java"));
+        Assert.assertEquals(CoverageScope.PARTIAL, extensionLeaf.getCoverageScope());
+        Assert.assertEquals(Collections.singletonList("ai4j-extension-api"), extensionLeaf.getImpactedModules());
+        Assert.assertTrue(extensionLeaf.getTransitiveConsumers().isEmpty());
+        Assert.assertTrue("a module without da cases must not declare a phantom selector: "
+                + extensionLeaf.getSelectedSelectors(), extensionLeaf.getSelectedSelectors().isEmpty());
+
+        VerificationImpactPlan daCase = VerificationImpactResolver.resolve(
+                repoMap, Collections.singletonList("e2e/da/cases/01-center-auth-and-ledger.yaml"));
+        Assert.assertEquals(CoverageScope.PARTIAL, daCase.getCoverageScope());
+        Assert.assertEquals(Collections.singletonList("da-e2e"), daCase.getImpactedModules());
+        Assert.assertFalse("the da-e2e module must declare real da dimensions", daCase.getSelectedSelectors().isEmpty());
+        for (VerificationSelector selector : daCase.getSelectedSelectors()) {
+            Assert.assertNotNull("every repository selector must name a project", selector.getProject());
+            Assert.assertNotNull("every repository selector must name a suite", selector.getSuite());
+            Assert.assertNotNull("every repository selector must name a layer", selector.getLayer());
+        }
+    }
+
     private static HarnessContract.Builder witnessContract() {
         return HarnessContract.builder()
                 .requiredWitnessGate("verify")

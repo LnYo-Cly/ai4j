@@ -8,6 +8,16 @@ tags:
   - patrol
   - escalation
 
+# Repo paths this case really exercises: the Node mock harness that answers
+# /api/t29/story-c/*, and the compiled ai4j-desktop center control plane.
+covers:
+  - "scripts/e2e/studio-stories/story-c-nightly-patrol.yaml"
+  - "scripts/e2e/studio-stories/studio-mock-harness-server.mjs"
+  - "ai4j-desktop/src/components/control-plane/**"
+  - "ai4j-desktop/src/lib/webHostedHub.ts"
+  - "ai4j-desktop/src/api/centerClient.ts"
+  - "ai4j-desktop/src/api/centerTypes.ts"
+
 vars:
   base: "http://127.0.0.1:18080"
 

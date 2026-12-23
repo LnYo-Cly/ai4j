@@ -267,7 +267,7 @@ jobs:
     if: needs.detect-changes.outputs.da_e2e == 'true'
     timeout-minutes: 10
     env:
-      DA_VERSION: v0.3.10
+      DA_VERSION: v0.3.18
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -551,7 +551,7 @@ jobs:
     if: needs.detect-changes.outputs.heavy == 'true'
     timeout-minutes: 15
     env:
-      DA_VERSION: v0.3.10
+      DA_VERSION: v0.3.18
     steps:
       - name: Checkout
         uses: actions/checkout@v4
