@@ -1,0 +1,338 @@
+name: Studio evidence card coverage acceptance (native Tauri shell)
+project: ai4j-desktop
+suite: da-release-acceptance
+layer: e2e
+tags: [da, studio, evidence, coverage, native, acceptance]
+
+# Repo paths this case really exercises: the real Tauri shell (src-tauri) driving its own ai4j-cli
+# daemon, the harness evidence projection and the Desktop task-inspect evidence card.
+#
+# Required environment (never written into this file):
+#   AI4J_STUDIO_EXE      path to the built ai4j-studio.exe (src-tauri/target/debug or an install)
+#   AI4J_CLI_JAR         path to the ai4j-cli fat JAR the shell must spawn as its daemon
+#   AI4J_JAVA_HOME       JDK used by the shell to run the daemon
+#   AI4J_WORKSPACE       acceptance workspace already seeded through the real witness write path
+#   AI4J_DAEMON_PORT     free loopback port for the shell's daemon
+#   AI4J_DAEMON_TOKEN    contents of the shell's persistent token file (~/.ai4j/daemon.token)
+#   AI4J_DA_EVIDENCE_DIR directory outside the repository that receives the shell screenshots
+#
+# The navigation uses only ASCII text, UIA roles and fixture-bound counts, so it does not depend on
+# the UI locale. The seeded task has four evidence records, which is why the evidence tab is the
+# only tab whose label carries the count 4. The command palette is driven with a doubled Enter
+# because the first Enter can be consumed by an active IME; the following Escape closes the palette
+# again when the second Enter re-triggered the focused control instead.
+covers:
+  - "ai4j-desktop/src-tauri/src/lib.rs"
+  - "ai4j-desktop/src-tauri/tauri.conf.json"
+  - "ai4j-desktop/src/components/iceberg/DaEvidenceSummaryCard.tsx"
+  - "ai4j-desktop/src/components/iceberg/TaskInspectDrawerPane.tsx"
+  - "ai4j-desktop/src/lib/daEvidence.ts"
+  - "ai4j-desktop/src/types/harness.ts"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/EvidenceProjectionSupport.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/EvidenceViewModel.java"
+  - "ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/projection/HarnessProjectionService.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessEvidenceDaSupport.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DaemonProjectionRoutes.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessOverviewAssembler.java"
+  - "ai4j-desktop/tests/da/studio-da-evidence-coverage-native.yaml"
+
+steps:
+  # --- real Tauri process and window ---
+  - desktop.launch:
+      command: ${env:AI4J_STUDIO_EXE}
+      env:
+        AI4J_CLI_JAR: ${env:AI4J_CLI_JAR}
+        JAVA_HOME: ${env:AI4J_JAVA_HOME}
+        AI4J_WORKSPACE: ${env:AI4J_WORKSPACE}
+        AI4J_DAEMON_PORT: ${env:AI4J_DAEMON_PORT}
+      window_title_contains: AI4J Studio
+      timeout_ms: 120000
+    save:
+      studio_pid: $.pid
+    expect:
+      - path: $.pid
+        gt: 0
+      - path: $.title
+        contains: AI4J Studio
+      - path: $.owned
+        equals: true
+  - desktop.list_windows:
+      executable: ai4j-studio.exe
+    expect:
+      - path: $.windows[?(@.title == "AI4J Studio")].executable
+        equals: ai4j-studio.exe
+      - path: $.windows[?(@.title == "AI4J Studio")].bounds.width
+        gt: 0
+  - desktop.focus_window:
+      title_contains: AI4J Studio
+      timeout_ms: 20000
+
+  # --- the shell's own daemon serves the real evidence projection ---
+  # The workspace row only renders once the shell is connected to its daemon, so waiting for it
+  # keeps the HTTP assertions below from racing daemon startup.
+  - desktop.wait:
+      role: Button
+      text: ai4j-coverage-acceptance
+      timeout_ms: 90000
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:${env:AI4J_DAEMON_PORT}/harness/overview
+      headers:
+        Authorization: Bearer ${env:AI4J_DAEMON_TOKEN}
+    retry:
+      until:
+        - path: $.status
+          equals: 200
+      timeout_ms: 90000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-partial")].da.coverageScope
+        equals: PARTIAL
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-partial")].da.coveredModules
+        contains: ai4j-cli
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-full")].da.coverageScope
+        equals: FULL
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-full")].da.coveredModules
+        contains: ai4j-desktop
+      - path: $.body.evidence[?(@.evidenceId == "evidence_gaterun-legacy")].da.coverageScope
+        exists: false
+      - path: $.body.evidence[?(@.evidenceId == "evidence-manual-log")].da
+        exists: false
+
+  # --- dark appearance first, proven by the shell's own settings ---
+  - desktop.click:
+      role: Button
+      text: Ctrl K
+      nth: 0
+      timeout_ms: 20000
+  - desktop.press:
+      key: "t"
+  - desktop.press:
+      key: "h"
+  - desktop.press:
+      key: "e"
+  - desktop.press:
+      key: "m"
+  - desktop.press:
+      key: "e"
+  - desktop.press:
+      key: "Enter"
+  - desktop.press:
+      key: "Enter"
+  - desktop.press:
+      key: "Escape"
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:${env:AI4J_DAEMON_PORT}/settings
+      headers:
+        Authorization: Bearer ${env:AI4J_DAEMON_TOKEN}
+    retry:
+      until:
+        - path: $.body.values.appearance.gui.mode
+          equals: dark
+      timeout_ms: 30000
+    expect:
+      - path: $.body.values.appearance.gui.mode
+        equals: dark
+
+  # --- in-shell navigation: command palette -> Harness overview -> task -> doc reader -> evidence tab ---
+  - desktop.click:
+      role: Button
+      text: Ctrl K
+      nth: 0
+      timeout_ms: 20000
+  - desktop.press:
+      key: "h"
+  - desktop.press:
+      key: "a"
+  - desktop.press:
+      key: "r"
+  - desktop.press:
+      key: "n"
+  - desktop.press:
+      key: "e"
+  - desktop.press:
+      key: "s"
+  - desktop.press:
+      key: "s"
+  - desktop.press:
+      key: "Enter"
+  - desktop.press:
+      key: "Enter"
+  - desktop.press:
+      key: "Escape"
+  - desktop.read:
+      role: Button
+      text: ai4j-coverage-acceptance
+      timeout_ms: 30000
+    expect:
+      - path: $.name
+        contains: ai4j-coverage-acceptance
+  - desktop.click:
+      text: Evidence coverage acceptance
+      timeout_ms: 30000
+  - desktop.click:
+      text: closeout.md
+      timeout_ms: 30000
+  - desktop.click:
+      role: TabItem
+      text: "4"
+      timeout_ms: 20000
+
+  # --- dark mode: the real coverage projection is on the card inside the shell and stays readable ---
+  - desktop.read:
+      name: PARTIAL
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: PARTIAL
+  - desktop.read:
+      name: FULL
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: FULL
+  - desktop.read:
+      name: ai4j-harness
+      nth: 0
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: ai4j-harness
+  - desktop.read:
+      name: ai4j-harness
+      nth: 1
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: ai4j-harness
+  - desktop.read:
+      name: ai4j-cli
+      nth: 0
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: ai4j-cli
+  - desktop.read:
+      name: ai4j-desktop
+      nth: 0
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: ai4j-desktop
+  - desktop.read:
+      text: legacy gate passed
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        contains: legacy gate passed
+  # Negative controls: the legacy run without coverage scope has no badge and no module chip, so a
+  # second exact PARTIAL/FULL label and a third ai4j-harness chip must not exist.
+  - desktop.wait:
+      name: PARTIAL
+      nth: 1
+      state: gone
+      timeout_ms: 4000
+    expect:
+      - path: $.state
+        equals: gone
+  - desktop.wait:
+      name: FULL
+      nth: 1
+      state: gone
+      timeout_ms: 4000
+    expect:
+      - path: $.state
+        equals: gone
+  - desktop.wait:
+      name: ai4j-harness
+      nth: 2
+      state: gone
+      timeout_ms: 4000
+    expect:
+      - path: $.state
+        equals: gone
+  - desktop.read:
+      ocr: {}
+      timeout_ms: 30000
+    save:
+      dark_ocr_text: $.text
+    expect:
+      - path: $.text
+        contains: PARTIAL
+      - path: $.text
+        contains: FULL
+  - desktop.screenshot:
+      path: ${env:AI4J_DA_EVIDENCE_DIR}/native/01-evidence-dark.png
+      timeout_ms: 20000
+
+  # --- light appearance restored, and the same card still shows the same coverage ---
+  - desktop.press:
+      key: "Escape"
+  - desktop.click:
+      role: Button
+      text: Ctrl K
+      nth: 0
+      timeout_ms: 20000
+  - desktop.press:
+      key: "t"
+  - desktop.press:
+      key: "h"
+  - desktop.press:
+      key: "e"
+  - desktop.press:
+      key: "m"
+  - desktop.press:
+      key: "e"
+  - desktop.press:
+      key: "Enter"
+  - desktop.press:
+      key: "Enter"
+  - desktop.press:
+      key: "Escape"
+  - http.request:
+      method: GET
+      url: http://127.0.0.1:${env:AI4J_DAEMON_PORT}/settings
+      headers:
+        Authorization: Bearer ${env:AI4J_DAEMON_TOKEN}
+    retry:
+      until:
+        - path: $.body.values.appearance.gui.mode
+          equals: light
+      timeout_ms: 30000
+    expect:
+      - path: $.body.values.appearance.gui.mode
+        equals: light
+  - desktop.click:
+      text: Evidence coverage acceptance
+      timeout_ms: 30000
+  - desktop.click:
+      text: closeout.md
+      timeout_ms: 30000
+  - desktop.click:
+      role: TabItem
+      text: "4"
+      timeout_ms: 20000
+  - desktop.read:
+      name: PARTIAL
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: PARTIAL
+  - desktop.read:
+      name: FULL
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: FULL
+  - desktop.read:
+      name: ai4j-desktop
+      nth: 0
+      timeout_ms: 15000
+    expect:
+      - path: $.name
+        equals: ai4j-desktop
+  - desktop.screenshot:
+      path: ${env:AI4J_DA_EVIDENCE_DIR}/native/02-evidence-light.png
+      timeout_ms: 20000

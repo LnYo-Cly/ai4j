@@ -5,6 +5,8 @@ import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
+import io.github.lnyocly.ai4j.harness.projection.EvidenceViewModel;
+import io.github.lnyocly.ai4j.harness.projection.HarnessProjectionService;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -44,6 +46,8 @@ final class HarnessOverviewAssembler {
 
         final OverviewSnapshot snap = gateway.incrementalStore().inReadTransaction(ctx -> loadSnapshot(ctx, scopeKey));
         final SupervisoryAgenda agenda = gateway.projectAgenda(effectiveActor, scopeKey);
+        final Map<String, EvidenceViewModel> evidenceViews = HarnessEvidenceDaSupport.indexByEvidenceId(
+                new HarnessProjectionService(gateway).listEvidence(scopeKey, null));
 
         final List<HarnessEventRecord> rawEvents = new ArrayList<HarnessEventRecord>(snap.latestEvents);
         Collections.reverse(rawEvents);
@@ -141,7 +145,9 @@ final class HarnessOverviewAssembler {
         out.put("facts", toPlainObject(snap.facts));
         out.put("decisions", HarnessPrimarySessionSupport.enrichDecisionsIndexed(
                 snap.decisions, tasksById, execsById, execsByTask));
-        out.put("evidence", toPlainObject(snap.evidence));
+        List<Map<String, Object>> evidenceWire = toWireList(snap.evidence);
+        HarnessEvidenceDaSupport.attach(evidenceWire, evidenceViews);
+        out.put("evidence", evidenceWire);
         out.put("relations", toPlainObject(snap.relations));
         out.put("works", toPlainObject(snap.works));
         out.put("workProgress", workProgress);
@@ -688,6 +694,14 @@ final class HarnessOverviewAssembler {
 
     private static Object toPlainObject(Object value) {
         return value == null ? null : HarnessJson.convert(value, Object.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> toWireList(List<?> records) {
+        Object plain = toPlainObject(records);
+        return plain instanceof List
+                ? (List<Map<String, Object>>) plain
+                : new ArrayList<Map<String, Object>>();
     }
 
     private static String safeTrim(String text) {

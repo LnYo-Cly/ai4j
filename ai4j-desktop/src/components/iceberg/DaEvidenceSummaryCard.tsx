@@ -24,7 +24,7 @@ export function DaEvidenceSummaryCard({ evidence, onOpenInLivePreview, onQuoteTo
   const canQuote = Boolean(onQuoteToComposer)
 
   return (
-    <div data-testid="da-evidence-card" data-da-exit={view.exitCode ?? ""} data-da-coverage={view.coverageScope ?? ""} className={CARD}>
+    <div data-testid="da-evidence-card" data-evidence-id={evidence.evidenceId} data-da-exit={view.exitCode ?? ""} data-da-coverage={view.coverageScope ?? ""} className={CARD}>
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant="outline">{evidence.kind || "EVIDENCE"}</Badge>
         {view.exitLabel && <Badge data-testid="da-evidence-exit" variant={EXIT_TONE[view.exitTone]}>{view.exitCode !== null ? `exit ${view.exitCode} · ${view.exitLabel}` : view.exitLabel}</Badge>}

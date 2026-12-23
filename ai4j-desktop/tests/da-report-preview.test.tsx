@@ -168,6 +168,23 @@ describe("da evidence summary", () => {
     expect(full?.coveredModules).toEqual([])
   })
 
+  test("prefers the projected gate-run exit code and never infers coverage from summary text", () => {
+    const legacy = witness({
+      summary: "legacy gate passed; plan mentions PARTIAL coverage of every module (exit=1)",
+      da: { exitCode: 0 },
+    })
+    const view = resolveDaEvidenceView(legacy)
+    expect(view?.exitCode).toBe(0)
+    expect(view?.exitLabel).toBe("PASS")
+    expect(view?.coverageScope).toBeNull()
+    expect(view?.coveredModules).toEqual([])
+
+    const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><DaEvidenceSummaryCard evidence={legacy} /></I18nextProvider>)
+    expect(html).toContain("exit 0 · PASS")
+    expect(html).not.toContain("da-evidence-coverage")
+    expect(html).not.toContain("da-evidence-modules")
+  })
+
   test("quote button hands the failed assertion back to the composer", async () => {
     const { container, root } = installTestDom(cleanups)
     const quoted: string[] = []

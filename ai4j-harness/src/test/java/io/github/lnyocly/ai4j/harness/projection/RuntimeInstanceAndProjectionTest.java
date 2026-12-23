@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.harness.projection;
 
 import io.github.lnyocly.ai4j.harness.BlockerExplanation;
 import io.github.lnyocly.ai4j.harness.ContentPinnedConsentSpec;
+import io.github.lnyocly.ai4j.harness.CoverageScope;
 import io.github.lnyocly.ai4j.harness.DecisionClaim;
 import io.github.lnyocly.ai4j.harness.DecisionFulfillment;
 import io.github.lnyocly.ai4j.harness.DecisionRecord;
@@ -12,6 +13,7 @@ import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
 import io.github.lnyocly.ai4j.harness.FactRecord;
 import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
+import io.github.lnyocly.ai4j.harness.GateRunRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
@@ -405,6 +407,139 @@ public class RuntimeInstanceAndProjectionTest {
                         .getCapabilities());
         Assert.assertTrue("Authorized owner must see complete available=true when prerequisites are met",
                 readyOwnerCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+    }
+
+    @Test
+    public void evidenceProjectionBindsGateRunCoverageOnSqlite() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-evidence-coverage-sqlite-");
+        try {
+            HarnessStore store = SqliteHarnessStoreFactory.open(
+                    tmp.resolve("harness.db"), tmp.resolve("native-tmp"), "tenant-coverage", "h-coverage");
+            try {
+                runEvidenceCoverageFlow(store);
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    @Test
+    public void evidenceProjectionBindsGateRunCoverageOnFileStore() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-evidence-coverage-file-");
+        try {
+            FileHarnessStore store = new FileHarnessStore(new FileHarnessConfig(tmp.resolve("ledger"), "default"));
+            try {
+                runEvidenceCoverageFlow(store);
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    private void runEvidenceCoverageFlow(HarnessStore store) {
+        final String scope = "coverage-scope";
+        HarnessActor agent = HarnessActor.agent("agent-coder");
+        HarnessActor witness = HarnessActor.system("ci-witness");
+        HarnessCommandGateway gateway = new HarnessCommandGateway(store, HarnessContract.builder().build(), agent);
+        HarnessProjectionService projection = new HarnessProjectionService(gateway);
+
+        gateway.createTask(HarnessTaskSpec.builder()
+                .taskId("task-coverage").scopeKey(scope).title("Coverage projection").build(), agent);
+        gateway.createExecution(HarnessExecutionSpec.builder()
+                .executionId("exec-coverage").taskId("task-coverage").scopeKey(scope).build(), agent);
+        gateway.claimExecution("exec-coverage", "worker-1", 60_000L);
+        gateway.recordEvidence(HarnessEvidenceSpec.builder()
+                .evidenceId("ev-manual").taskId("task-coverage").executionId("exec-coverage").scopeKey(scope)
+                .kind("unit_test").location("target/surefire-reports").summary("unit tests passed")
+                .build(), agent);
+        SubmissionRecord submission = gateway.submitTask("task-coverage", "exec-coverage",
+                HarnessSubmissionSpec.builder()
+                        .completionClaim("ready")
+                        .evidenceIds(Collections.singletonList("ev-manual"))
+                        .build(), agent);
+
+        GateRunRecord partial = gateway.witnessRerun(WitnessRunSpec.builder()
+                .gateRunId("gr-partial").taskId("task-coverage").executionId("exec-coverage")
+                .submissionId(submission.getSubmissionId()).gateName("da-partial").command("da run partial")
+                .coverageScope(CoverageScope.PARTIAL)
+                .coveredModules(Arrays.asList("ai4j-harness", "ai4j-cli", "ai4j-harness"))
+                .build(), witnessRunner(0, true, "da witness PASS `partial` (exit=0) 3/3 cases"), witness);
+        GateRunRecord full = gateway.witnessRerun(WitnessRunSpec.builder()
+                .gateRunId("gr-full").taskId("task-coverage").executionId("exec-coverage")
+                .submissionId(submission.getSubmissionId()).gateName("da-full").command("da run full")
+                .coverageScope(CoverageScope.FULL)
+                .coveredModules(Arrays.asList("ai4j-harness", "ai4j-cli", "ai4j-desktop"))
+                .build(), witnessRunner(1, false, "da witness FAIL `full` (exit=1) 2/3 cases"), witness);
+        GateRunRecord legacy = gateway.witnessRerun(WitnessRunSpec.builder()
+                .gateRunId("gr-legacy").taskId("task-coverage").executionId("exec-coverage")
+                .submissionId(submission.getSubmissionId()).gateName("legacy-gate").command("mvn test")
+                .build(), witnessRunner(0, true,
+                "legacy gate passed; plan mentions PARTIAL coverage of every module"), witness);
+
+        // Persisted truth the projection must mirror.
+        Assert.assertEquals(CoverageScope.PARTIAL, partial.getCoverageScope());
+        Assert.assertEquals(Arrays.asList("ai4j-harness", "ai4j-cli"), partial.getCoveredModules());
+        Assert.assertEquals(CoverageScope.FULL, full.getCoverageScope());
+        Assert.assertEquals(1, full.getExitCode());
+        Assert.assertNull(legacy.getCoverageScope());
+
+        Map<String, EvidenceViewModel> byEvidenceId = indexEvidence(
+                projection.listEvidence(scope, "task-coverage"));
+        Assert.assertEquals(4, byEvidenceId.size());
+
+        EvidenceViewModel partialView = byEvidenceId.get(partial.getEvidenceId());
+        Assert.assertEquals(CoverageScope.PARTIAL, partialView.getCoverageScope());
+        Assert.assertEquals(partial.getCoveredModules(), partialView.getCoveredModules());
+        Assert.assertEquals(Integer.valueOf(0), partialView.getGateExitCode());
+
+        EvidenceViewModel fullView = byEvidenceId.get(full.getEvidenceId());
+        Assert.assertEquals(CoverageScope.FULL, fullView.getCoverageScope());
+        Assert.assertEquals(full.getCoveredModules(), fullView.getCoveredModules());
+        Assert.assertEquals(Integer.valueOf(1), fullView.getGateExitCode());
+
+        // A run without coverage scope contributes its exit code only; summary text is never a source.
+        EvidenceViewModel legacyView = byEvidenceId.get(legacy.getEvidenceId());
+        Assert.assertNull(legacyView.getCoverageScope());
+        Assert.assertNull(legacyView.getCoveredModules());
+        Assert.assertEquals(Integer.valueOf(0), legacyView.getGateExitCode());
+
+        // Evidence in the same task that no gate run references stays unbound.
+        EvidenceViewModel manualView = byEvidenceId.get("ev-manual");
+        Assert.assertNull(manualView.getCoverageScope());
+        Assert.assertNull(manualView.getCoveredModules());
+        Assert.assertNull(manualView.getGateExitCode());
+
+        Map<String, EvidenceViewModel> scoped = indexEvidence(projection.listEvidence(scope, null));
+        Assert.assertEquals(CoverageScope.PARTIAL, scoped.get(partial.getEvidenceId()).getCoverageScope());
+        Assert.assertEquals(CoverageScope.FULL, scoped.get(full.getEvidenceId()).getCoverageScope());
+        Assert.assertNull(scoped.get(legacy.getEvidenceId()).getCoverageScope());
+        Assert.assertNull(scoped.get("ev-manual").getGateExitCode());
+    }
+
+    private static WitnessRunner witnessRunner(final int exitCode, final boolean passed, final String summary) {
+        return new WitnessRunner() {
+            @Override
+            public WitnessResult run(WitnessRequest request) {
+                return WitnessResult.builder()
+                        .exitCode(exitCode)
+                        .passed(passed)
+                        .output("output")
+                        .summary(summary)
+                        .build();
+            }
+        };
+    }
+
+    private static Map<String, EvidenceViewModel> indexEvidence(List<EvidenceViewModel> views) {
+        Map<String, EvidenceViewModel> map = new LinkedHashMap<String, EvidenceViewModel>();
+        for (EvidenceViewModel view : views) {
+            map.put(view.getEvidenceId(), view);
+        }
+        return map;
     }
 
     @Test
