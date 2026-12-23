@@ -6,9 +6,20 @@ import io.github.lnyocly.ai4j.agent.model.AgentModelResult;
 import io.github.lnyocly.ai4j.agent.model.AgentModelStreamListener;
 import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.DecisionClaim;
+import io.github.lnyocly.ai4j.harness.DecisionFulfillment;
+import io.github.lnyocly.ai4j.harness.DecisionRecord;
+import io.github.lnyocly.ai4j.harness.DecisionStatus;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
+import io.github.lnyocly.ai4j.harness.FactRecord;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
+import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
 import io.github.lnyocly.ai4j.harness.ReviewVerdict;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.InMemoryFleetTransport;
@@ -306,5 +317,133 @@ public class HarnessFullCapabilityTest {
         Assert.assertTrue(warmup.contains("Java 8 baseline must be preserved"));
         Assert.assertTrue(warmup.contains("Use Git Worktree per coding worker"));
         Assert.assertTrue(warmup.length() <= 1300);
+    }
+
+    @Test
+    public void testCompactContextWarmupExcludesHistoricalKnowledge() throws Exception {
+        Path ws = tempFolder.newFolder("warmup-history-filter").toPath();
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, null, null, null);
+        HarnessCommandGateway gateway = cp.getGateway();
+        HarnessActor owner = HarnessActor.human("owner");
+        HarnessActor agent = HarnessActor.agent("worker");
+        String scope = "warmup-scope";
+
+        FactRecord supersededFact = gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-warmup-superseded").scopeKey(scope)
+                .statement("STALE_SUPERSEDED_FACT_RETRY_LOOP").source("test").build(), owner);
+        DecisionRecord supersededDec = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-warmup-superseded").scopeKey(scope)
+                .question("STALE_SUPERSEDED_DECISION_FLOW").chosenOption("old-flow").build(), agent);
+        gateway.resolveDecision(supersededDec.getDecisionId(), DecisionStatus.ACCEPTED, "old", owner);
+
+        String initialWarmup = cp.buildCompactContextWarmup(Collections.<Map<String, Object>>emptyList());
+        Assert.assertNotNull(initialWarmup);
+        Assert.assertTrue("fact must be active before supersession", initialWarmup.contains("STALE_SUPERSEDED_FACT_RETRY_LOOP"));
+        Assert.assertTrue("decision must be active before supersession", initialWarmup.contains("STALE_SUPERSEDED_DECISION_FLOW"));
+
+        FactRecord replacement = gateway.supersedeFact(supersededFact.getFactId(), HarnessFactSpec.builder()
+                .factId("fact-warmup-replacement").scopeKey(scope)
+                .statement("ACTIVE_FACT_CAPPED_BACKOFF").source("test").build(), "replace", owner);
+        markDecisionStatus(gateway, supersededDec.getDecisionId(), DecisionStatus.SUPERSEDED);
+
+        FactRecord invalidatedFact = gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-warmup-invalidated").scopeKey(scope)
+                .statement("STALE_INVALIDATED_FACT_ENV").source("test").build(), owner);
+        gateway.invalidateFact(invalidatedFact.getFactId(), "env retired", owner);
+
+        FactRecord pointedFact = gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-warmup-pointer-only").scopeKey(scope)
+                .statement("STALE_POINTER_FACT_RULE").source("test").build(), owner);
+        markFactSupersededBy(gateway, pointedFact.getFactId(), replacement.getFactId());
+
+        gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-warmup-audit-only").scopeKey(scope)
+                .statement("STALE_AUDIT_MODE_FACT_ONLY").source("test")
+                .metadata(Collections.<String, Object>singletonMap("auditMode", Boolean.TRUE)).build(), owner);
+        gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-warmup-current").scopeKey(scope)
+                .statement("ACTIVE_FACT_USE_JAVA8").source("test").build(), owner);
+
+        DecisionRecord falsifiedDec = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-warmup-falsified").scopeKey(scope)
+                .question("STALE_FALSIFIED_DECISION_FLOW").chosenOption("bad-refund")
+                .claims(Collections.singletonList(DecisionClaim.builder()
+                        .claimId("c1").statement("bad refund works").build()))
+                .build(), agent);
+        gateway.resolveDecision(falsifiedDec.getDecisionId(), DecisionStatus.ACCEPTED, "ok", owner);
+        gateway.reckonDecision(falsifiedDec.getDecisionId(),
+                Collections.singletonList(DecisionFulfillment.builder()
+                        .claimId("c1").satisfied(false).notes("incident").observer(owner).build()),
+                false, "falsified", owner);
+
+        DecisionRecord rejectedDec = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-warmup-rejected").scopeKey(scope)
+                .question("STALE_REJECTED_DECISION_FLOW").chosenOption("rejected-flow").build(), agent);
+        gateway.resolveDecision(rejectedDec.getDecisionId(), DecisionStatus.REJECTED, "no", owner);
+
+        DecisionRecord currentDec = gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-warmup-current").scopeKey(scope)
+                .question("ACTIVE_ACCEPTED_DECISION_FLOW").chosenOption("java8-flow").build(), agent);
+        gateway.resolveDecision(currentDec.getDecisionId(), DecisionStatus.ACCEPTED, "yes", owner);
+
+        Assert.assertEquals(6, gateway.listFactsInScope(scope).size());
+        Assert.assertEquals(4, gateway.listDecisionsInScope(scope).size());
+
+        String warmup = cp.buildCompactContextWarmup(Collections.<Map<String, Object>>emptyList());
+        Assert.assertNotNull(warmup);
+        Assert.assertTrue(warmup.contains("ACTIVE_FACT_CAPPED_BACKOFF"));
+        Assert.assertTrue(warmup.contains("ACTIVE_FACT_USE_JAVA8"));
+        Assert.assertTrue(warmup.contains("ACTIVE_ACCEPTED_DECISION_FLOW"));
+        Assert.assertFalse(warmup.contains("STALE_SUPERSEDED_FACT_RETRY_LOOP"));
+        Assert.assertFalse(warmup.contains("STALE_INVALIDATED_FACT_ENV"));
+        Assert.assertFalse(warmup.contains("STALE_POINTER_FACT_RULE"));
+        Assert.assertFalse(warmup.contains("STALE_AUDIT_MODE_FACT_ONLY"));
+        Assert.assertFalse(warmup.contains("STALE_SUPERSEDED_DECISION_FLOW"));
+        Assert.assertFalse(warmup.contains("STALE_FALSIFIED_DECISION_FLOW"));
+        Assert.assertFalse(warmup.contains("STALE_REJECTED_DECISION_FLOW"));
+        Assert.assertTrue("warmup format/length bound preserved", warmup.length() <= 1300);
+        gateway.close();
+    }
+
+    private static void markDecisionStatus(final HarnessCommandGateway gateway,
+                                           final String decisionId,
+                                           final DecisionStatus status) {
+        gateway.incrementalStore().inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
+            @Override
+            public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_DECISION, decisionId);
+                DecisionRecord decision = row.decode(DecisionRecord.class);
+                decision.setStatus(status);
+                decision.setVersion(Math.max(1L, decision.getVersion()) + 1L);
+                HarnessEntityRecord updated = HarnessEntityIndex.fromDecision(
+                        ctx.getTenantId(), ctx.getHarnessId(), decision);
+                updated.setEntityVersion(row.getEntityVersion() + 1L);
+                ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                ctx.appendEvent("decision.superseded", HarnessEntityIndex.TYPE_DECISION, decisionId,
+                        updated.getEntityVersion(), "human:owner",
+                        Collections.<String, Object>singletonMap("status", status.name()),
+                        updated.getPayloadJson(), null);
+                return null;
+            }
+        });
+    }
+
+    private static void markFactSupersededBy(final HarnessCommandGateway gateway,
+                                            final String factId,
+                                            final String supersededById) {
+        gateway.incrementalStore().inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
+            @Override
+            public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_FACT, factId);
+                FactRecord fact = row.decode(FactRecord.class);
+                fact.setSupersededByFactId(supersededById);
+                fact.setVersion(Math.max(1L, fact.getVersion()) + 1L);
+                HarnessEntityRecord updated = HarnessEntityIndex.fromFact(
+                        ctx.getTenantId(), ctx.getHarnessId(), fact);
+                updated.setEntityVersion(row.getEntityVersion() + 1L);
+                ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                return null;
+            }
+        });
     }
 }

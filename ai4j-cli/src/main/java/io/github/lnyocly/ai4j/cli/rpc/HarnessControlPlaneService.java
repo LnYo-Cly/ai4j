@@ -7,6 +7,7 @@ import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolRegistry;
 import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.ActiveKnowledgeContext;
 import io.github.lnyocly.ai4j.harness.AgentBlueprintRecord;
 import io.github.lnyocly.ai4j.harness.AgentBlueprintSpec;
 import io.github.lnyocly.ai4j.harness.BlockerExplanation;
@@ -580,7 +581,7 @@ final class HarnessControlPlaneService implements Closeable {
     /**
      * Builds a compact, bounded (~1200 char max) Harness live context block automatically injected
      * into Harness CEO prompts so the AI starts every turn aware of the active goal, open tasks,
-     * accepted decisions, recent facts, and available external runtimes without needing a cold lookup.
+     * active decisions, active facts, and available external runtimes without needing a cold lookup.
      */
     String buildCompactContextWarmup(List<Map<String, Object>> runtimeInstances) {
         try {
@@ -612,7 +613,7 @@ final class HarnessControlPlaneService implements Closeable {
                 int shownDecisions = 0;
                 for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_DECISION, null, null)) {
                     DecisionRecord d = row == null ? null : row.decode(DecisionRecord.class);
-                    if (d == null || d.getStatus() == DecisionStatus.REJECTED) {
+                    if (!ActiveKnowledgeContext.isActiveDecision(d)) {
                         continue;
                     }
                     if (shownDecisions == 0) {
@@ -630,7 +631,8 @@ final class HarnessControlPlaneService implements Closeable {
                 int shownFacts = 0;
                 for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_FACT, null, null)) {
                     FactRecord f = row == null ? null : row.decode(FactRecord.class);
-                    if (f == null || !f.isValid() || f.getStatement() == null || f.getStatement().trim().isEmpty()) {
+                    if (!ActiveKnowledgeContext.isActiveFact(f)
+                            || f.getStatement() == null || f.getStatement().trim().isEmpty()) {
                         continue;
                     }
                     if (shownFacts == 0) {

@@ -2,9 +2,14 @@ package io.github.lnyocly.ai4j.harness.projection;
 
 import io.github.lnyocly.ai4j.harness.BlockerExplanation;
 import io.github.lnyocly.ai4j.harness.ContentPinnedConsentSpec;
+import io.github.lnyocly.ai4j.harness.DecisionClaim;
+import io.github.lnyocly.ai4j.harness.DecisionFulfillment;
+import io.github.lnyocly.ai4j.harness.DecisionRecord;
+import io.github.lnyocly.ai4j.harness.DecisionStatus;
 import io.github.lnyocly.ai4j.harness.EscalationRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
+import io.github.lnyocly.ai4j.harness.FactRecord;
 import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
@@ -12,14 +17,20 @@ import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
 import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessEntityIndex;
+import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
+import io.github.lnyocly.ai4j.harness.HarnessIncrementalStore;
+import io.github.lnyocly.ai4j.harness.HarnessRule;
+import io.github.lnyocly.ai4j.harness.HarnessRuleSpec;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
 import io.github.lnyocly.ai4j.harness.MutationReceipt;
 import io.github.lnyocly.ai4j.harness.ReviewVerdict;
+import io.github.lnyocly.ai4j.harness.RuleKind;
 import io.github.lnyocly.ai4j.harness.SqliteHarnessStoreFactory;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
@@ -45,8 +56,10 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Verifies typed {@link RuntimeInstanceRecord}, unified three-client projection view models,
@@ -392,6 +405,180 @@ public class RuntimeInstanceAndProjectionTest {
                         .getCapabilities());
         Assert.assertTrue("Authorized owner must see complete available=true when prerequisites are met",
                 readyOwnerCaps.get(CapabilityEvaluator.ACTION_COMPLETE).isAvailable());
+    }
+
+    @Test
+    public void dossierSourcesSeparateActiveAndAuditAcrossStatusChangesOnSqlite() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-dossier-hyg-sqlite-");
+        try {
+            HarnessStore store = SqliteHarnessStoreFactory.open(
+                    tmp.resolve("harness.db"), tmp.resolve("native-tmp"), "tenant-dossier", "h-dossier");
+            try {
+                runDossierSourceFlow(store);
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    @Test
+    public void dossierSourcesSeparateActiveAndAuditAcrossStatusChangesOnFileStore() throws Exception {
+        Path tmp = Files.createTempDirectory("ai4j-dossier-hyg-file-");
+        try {
+            FileHarnessStore store = new FileHarnessStore(new FileHarnessConfig(tmp.resolve("ledger"), "default"));
+            try {
+                runDossierSourceFlow(store);
+            } finally {
+                store.close();
+            }
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
+    private void runDossierSourceFlow(HarnessStore store) {
+        final String scope = "dossier-hyg";
+        HarnessActor human = HarnessActor.human("owner-dossier");
+        HarnessCommandGateway gateway = new HarnessCommandGateway(store, HarnessContract.builder().build(), human);
+        DossierSynthesisService dossier = new DossierSynthesisService(gateway);
+
+        TaskRecord task = gateway.createTask(HarnessTaskSpec.builder()
+                .taskId("task-dossier-hyg").scopeKey(scope).title("Dossier source task").build(), human);
+
+        gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-d-active").scopeKey(scope).statement("Active memory statement").source("test").build(), human);
+        gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-d-sup").scopeKey(scope).statement("Superseded memory statement").source("test").build(), human);
+        gateway.recordFact(HarnessFactSpec.builder()
+                .factId("fact-d-inv").scopeKey(scope).statement("Invalidated memory statement").source("test").build(), human);
+
+        gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-d-active").scopeKey(scope).question("Current decision?").chosenOption("yes-current").build(), human);
+        gateway.resolveDecision("dec-d-active", DecisionStatus.ACCEPTED, "ok", human);
+        gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-d-sup").scopeKey(scope).question("Supersede candidate?").chosenOption("sup-opt").build(), human);
+        gateway.resolveDecision("dec-d-sup", DecisionStatus.ACCEPTED, "ok", human);
+        gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-d-fal").scopeKey(scope).question("Falsify candidate?").chosenOption("fal-opt")
+                .claims(Collections.singletonList(DecisionClaim.builder()
+                        .claimId("c1").statement("claim must hold").build()))
+                .build(), human);
+        gateway.resolveDecision("dec-d-fal", DecisionStatus.ACCEPTED, "ok", human);
+        gateway.proposeDecision(HarnessDecisionSpec.builder()
+                .decisionId("dec-d-rej").scopeKey(scope).question("Reject candidate?").chosenOption("rej-opt").build(), human);
+
+        gateway.promoteLesson("dec-d-active", lessonSpec("rule-d-active", "active-tool"), human);
+        gateway.promoteLesson("dec-d-active", lessonSpec("rule-d-revoked", "revoked-tool"), human);
+        gateway.promoteLesson("dec-d-sup", lessonSpec("rule-d-sup", "sup-tool"), human);
+        gateway.promoteLesson("dec-d-fal", lessonSpec("rule-d-fal", "fal-tool"), human);
+
+        Set<String> beforeKeys = itemKeys(dossier.pageSources(scope, 0L, 200).getItems());
+        Assert.assertTrue(beforeKeys.contains("FACT:fact-d-sup"));
+        Assert.assertTrue(beforeKeys.contains("DECISION:dec-d-sup"));
+        Assert.assertTrue(beforeKeys.contains("DECISION:dec-d-fal"));
+        Assert.assertTrue(beforeKeys.contains("DECISION:dec-d-rej"));
+        Assert.assertTrue(beforeKeys.contains("RULE:rule-d-sup"));
+        Assert.assertTrue(beforeKeys.contains("RULE:rule-d-fal"));
+        Assert.assertTrue(beforeKeys.contains("RULE:rule-d-revoked"));
+
+        // State transitions after creation: supersede, invalidate, supersede decision, falsify, reject, revoke rule.
+        gateway.supersedeFact("fact-d-sup", HarnessFactSpec.builder()
+                .factId("fact-d-replacement").scopeKey(scope)
+                .statement("Replacement memory statement").source("test").build(), "newer", human);
+        gateway.invalidateFact("fact-d-inv", "no longer true", human);
+        markDecisionStatus(gateway, "dec-d-sup", DecisionStatus.SUPERSEDED);
+        gateway.reckonDecision("dec-d-fal",
+                Collections.singletonList(DecisionFulfillment.builder()
+                        .claimId("c1").satisfied(false).notes("broken").observer(human).build()),
+                false, "falsified without revoking rules", human);
+        gateway.resolveDecision("dec-d-rej", DecisionStatus.REJECTED, "rejected", human);
+        Assert.assertFalse(gateway.revokeLesson("rule-d-revoked", human).isEnabled());
+
+        DossierSynthesisService.DossierSourcePage active = dossier.pageSources(scope, 0L, 200);
+        DossierSynthesisService.DossierSourcePage activeExplicit = dossier.pageSources(scope, 0L, 200, false);
+        DossierSynthesisService.DossierSourcePage audit = dossier.pageSources(scope, 0L, 200, true);
+
+        Assert.assertEquals(active.getTotalMatching(), activeExplicit.getTotalMatching());
+        Assert.assertEquals(itemKeys(active.getItems()), itemKeys(activeExplicit.getItems()));
+        Assert.assertEquals("active knowledge must shrink while audit keeps full history",
+                13, audit.getTotalMatching());
+        Assert.assertEquals(5, active.getTotalMatching());
+
+        Set<String> activeKeys = itemKeys(active.getItems());
+        Assert.assertEquals(new LinkedHashSet<String>(Arrays.asList(
+                "TASK:task-dossier-hyg",
+                "FACT:fact-d-active", "FACT:fact-d-replacement",
+                "DECISION:dec-d-active",
+                "RULE:rule-d-active")), activeKeys);
+        Set<String> auditKeys = itemKeys(audit.getItems());
+        Assert.assertTrue(auditKeys.containsAll(activeKeys));
+        Assert.assertTrue(auditKeys.containsAll(Arrays.asList(
+                "FACT:fact-d-sup", "FACT:fact-d-inv",
+                "DECISION:dec-d-sup", "DECISION:dec-d-fal", "DECISION:dec-d-rej",
+                "RULE:rule-d-sup", "RULE:rule-d-fal", "RULE:rule-d-revoked")));
+
+        // Bounded pagination reports active-only totals/hasMore in active mode and full totals in audit mode.
+        DossierSynthesisService.DossierSourcePage activePage = dossier.pageSources(scope, 0L, 2);
+        Assert.assertEquals(2, activePage.getItems().size());
+        Assert.assertTrue(activePage.isHasMore());
+        Assert.assertEquals(active.getTotalMatching(), activePage.getTotalMatching());
+        Assert.assertTrue(activePage.getNextWatermark() > 0L);
+        Assert.assertTrue(activeKeys.containsAll(itemKeys(activePage.getItems())));
+
+        DossierSynthesisService.DossierSourcePage auditPage = dossier.pageSources(scope, 0L, 2, true);
+        Assert.assertEquals(2, auditPage.getItems().size());
+        Assert.assertTrue(auditPage.isHasMore());
+        Assert.assertEquals(audit.getTotalMatching(), auditPage.getTotalMatching());
+
+        // Append-only source ledger is untouched and inactive rules were not disabled to fake filtering.
+        Assert.assertEquals(4, gateway.listFactsInScope(scope).size());
+        Assert.assertEquals(4, gateway.listDecisionsInScope(scope).size());
+        List<HarnessRule> allRules = gateway.listLearnedRulesInScope(scope);
+        Assert.assertEquals(4, allRules.size());
+        for (HarnessRule r : allRules) {
+            if ("rule-d-sup".equals(r.getRuleId()) || "rule-d-fal".equals(r.getRuleId())) {
+                Assert.assertTrue("rule disabled only in source view must stay enabled in ledger", r.isEnabled());
+            }
+        }
+        Assert.assertNotNull(task);
+    }
+
+    private static HarnessRuleSpec lessonSpec(String ruleId, String payload) {
+        return HarnessRuleSpec.builder()
+                .ruleId(ruleId).kind(RuleKind.REQUIRE_APPROVAL_FOR_TOOL).payload(payload).build();
+    }
+
+    private static Set<String> itemKeys(List<DossierSynthesisService.DossierSourceItem> items) {
+        Set<String> keys = new LinkedHashSet<String>();
+        for (DossierSynthesisService.DossierSourceItem item : items) {
+            keys.add(item.getEntityType() + ":" + item.getEntityId());
+        }
+        return keys;
+    }
+
+    private static void markDecisionStatus(final HarnessCommandGateway gateway,
+                                           final String decisionId,
+                                           final DecisionStatus status) {
+        gateway.incrementalStore().inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
+            @Override
+            public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_DECISION, decisionId);
+                DecisionRecord decision = row.decode(DecisionRecord.class);
+                decision.setStatus(status);
+                decision.setVersion(Math.max(1L, decision.getVersion()) + 1L);
+                HarnessEntityRecord updated = HarnessEntityIndex.fromDecision(
+                        ctx.getTenantId(), ctx.getHarnessId(), decision);
+                updated.setEntityVersion(row.getEntityVersion() + 1L);
+                ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                ctx.appendEvent("decision.superseded", HarnessEntityIndex.TYPE_DECISION, decisionId,
+                        updated.getEntityVersion(), "human:owner-dossier",
+                        Collections.<String, Object>singletonMap("status", status.name()),
+                        updated.getPayloadJson(), null);
+                return null;
+            }
+        });
     }
 
     private static Map<String, CapabilityAvailability> indexCapabilities(List<CapabilityAvailability> list) {
