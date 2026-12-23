@@ -1,3 +1,6 @@
+import { resolveCenterBaseUrl } from "@/api/centerClient"
+import { centerFetch } from "@/api/centerTransport"
+
 export interface AuthorizedProjectInfo {
   projectId: string
   gitRemotes?: string[]
@@ -92,9 +95,10 @@ export function parseInviteInput(raw: string, fallbackBaseUrl?: string): ParsedI
   return { baseUrl: fallback, token: input }
 }
 
-async function postJson<T>(url: string, body: unknown, fetchImpl?: typeof fetch): Promise<T> {
-  const doFetch = fetchImpl ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null)
-  if (!doFetch) throw new Error("fetch is unavailable")
+async function postJson<T>(baseUrl: string, action: "probe" | "consume", body: unknown, fetchImpl?: typeof fetch): Promise<T> {
+  const endpoint = resolveCenterBaseUrl(baseUrl)
+  const url = `${endpoint.apiBaseUrl}/invites/${action}`
+  const doFetch = fetchImpl ?? centerFetch(() => endpoint)
   let res: Response
   try {
     res = await doFetch(url, {
@@ -125,8 +129,7 @@ export function probeCenterInvite(
   token: string,
   fetchImpl?: typeof fetch,
 ): Promise<InviteProbeResponse> {
-  const url = `${stripTrailingSlash(baseUrl)}/api/harness/invites/probe`
-  return postJson<InviteProbeResponse>(url, { inviteToken: token }, fetchImpl)
+  return postJson<InviteProbeResponse>(baseUrl, "probe", { inviteToken: token }, fetchImpl)
 }
 
 export function consumeCenterInvite(
@@ -134,11 +137,10 @@ export function consumeCenterInvite(
   req: InviteConsumeRequest,
   fetchImpl?: typeof fetch,
 ): Promise<InviteConsumeResponse> {
-  const url = `${stripTrailingSlash(baseUrl)}/api/harness/invites/consume`
   const body: Record<string, unknown> = { inviteToken: req.inviteToken }
   if (req.tenantId) body.tenantId = req.tenantId
   if (req.deviceLabel) body.deviceLabel = req.deviceLabel
-  return postJson<InviteConsumeResponse>(url, body, fetchImpl)
+  return postJson<InviteConsumeResponse>(baseUrl, "consume", body, fetchImpl)
 }
 
 /**

@@ -46,6 +46,8 @@ export const { zh: centerZh, en: centerEn } = expandDotNamespaces({
     "auth.signInTitle": ["中心身份认证", "Center Sign-In"],
     "auth.discovering": ["正在从中心探测认证能力清单…", "Discovering authentication capabilities from Center…"],
     "auth.noMethods": ["中心未返回可用认证方式，请检查中心地址与网络连通性。", "Center reported no authentication methods. Verify endpoint URL and connectivity."],
+    "profile.invalidAddress": ["请输入 HTTP 或 HTTPS 地址，移除用户名、密码、查询参数和片段。", "Enter an HTTP or HTTPS address without user info, query parameters or fragments."],
+    "auth.discoveryOnly": ["远程 HTTP 仅可查看登录方式。请添加 HTTPS 地址，或使用安全隧道的本机回环地址登录并绑定项目。", "Remote HTTP only supports sign-in discovery. Add an HTTPS address or use a secure tunnel’s loopback address to sign in and bind a project."],
     "auth.providerLabel": ["认证插件", "Auth Provider"],
     "auth.signInAction": ["登录中心", "Sign In"],
     "auth.signingIn": ["登录中…", "Signing in…"],

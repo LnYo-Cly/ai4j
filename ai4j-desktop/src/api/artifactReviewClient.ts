@@ -6,6 +6,7 @@ import {
   resolveCenterBaseUrl,
 } from "./centerClient"
 import type { HarnessCenterM2Client } from "./centerDispatchClient"
+import { centerFetch } from "./centerTransport"
 import { enc } from "./http"
 
 export type ArtifactAvailabilityScope = "CENTER_PUBLISHED" | "REPO_REF" | "LOCAL_ONLY"
@@ -291,7 +292,7 @@ export class ArtifactReviewClient {
     this.getEndpointFn = () => endpoint
     this.getAccessTokenFn = () => token
     this.getTenantIdFn = () => tenantId
-    this.fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis)
+    this.fetchFn = options.fetchImpl ?? centerFetch(() => this.getEndpointFn())
   }
 
   static fromCenterClient(client: HarnessCenterClient, fetchImpl?: typeof fetch): ArtifactReviewClient {

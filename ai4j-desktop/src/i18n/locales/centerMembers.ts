@@ -14,6 +14,10 @@ export const { zh: centerW08Zh, en: centerW08En } = expandDotNamespaces({
     "multiCenter.switchAria": ["切换中心", "Switch center"],
 
     "binding.dialogTitle": ["绑定远程中心项目", "Bind Remote Center Project"],
+    "binding.signInRequired": ["请先登录此中心再绑定项目。", "Sign in to this center before binding a project."],
+    "binding.listFailed": ["无法加载授权项目，请刷新重试。", "Could not load authorized projects. Refresh to try again."],
+    "binding.accessDenied": ["无法确认当前租户下的项目权限，请核对项目 ID 和成员资格。", "Could not verify project access in this tenant. Check the project ID and membership."],
+    "binding.localFailed": ["本地服务未确认绑定，请检查服务状态后重试。", "The local service did not confirm the binding. Check its status and try again."],
     "binding.authorizedProjectsLabel": ["我有权限的远程账本", "Authorized Remote Ledgers"],
     "binding.loadingProjects": ["正在读取有权限的远程账本…", "Loading authorized remote ledgers…"],
     "binding.noAuthorizedProjects": ["当前账号尚未加入远程项目，可输入项目 ID 或先接受邀请。", "No authorized remote projects yet. Enter a project ID or accept an invite first."],

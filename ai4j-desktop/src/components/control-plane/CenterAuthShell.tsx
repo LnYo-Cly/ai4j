@@ -2,6 +2,7 @@ import { Building2, ChevronDown, ExternalLink, Globe, KeyRound, LogOut, Plus, Re
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH } from "@/api/centerClient"
+import { isDiscoveryOnlyHub, validHubAddress } from "@/api/centerTransport"
 import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterAuthPrincipal, CenterDepartmentInfo, CenterLoginPayload, CenterProfile, HubBootstrapStatus } from "@/api/centerTypes"
 import { AlertBanner, SelectBox } from "@/components/control-plane/centerPrimitives"
 import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
@@ -47,11 +48,12 @@ export function inferCredentialsType(
 
 export function CenterAuthShell({
   profiles, activeProfile, discovery, discovering = false, signingIn = false, principal,
-  departments = [], connectivityByCenter = {}, webHostedMode = false, embedded = false, bootstrapStatus = null, onOpenBindDialog,
+  departments = [], connectivityByCenter, webHostedMode = false, embedded = false, bootstrapStatus = null, onOpenBindDialog,
   onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
   onBrowserSso, onExchangeSsoCode,
 }: CenterAuthShellProps) {
   const { t } = useTranslation()
+  const discoveryOnly = isDiscoveryOnlyHub(activeProfile.baseUrl ?? "")
   const methods = discovery?.methods ?? []
   const [adding, setAdding] = useState(false)
   const [ssoCodeInput, setSsoCodeInput] = useState("")
@@ -66,14 +68,18 @@ export function CenterAuthShell({
     if (defaultMethod && !methods.some((m) => m.providerId === selectedProviderId)) setSelectedProviderId(defaultMethod.providerId)
   }, [defaultMethod, methods, selectedProviderId])
   useEffect(() => {
-    setFieldValues((prev) => ({ ...prev, tenantId: activeProfile.tenantId || prev.tenantId || "" }))
-  }, [activeProfile.id, activeProfile.tenantId])
+    setFieldValues({ tenantId: activeProfile.tenantId ?? "" })
+    setSsoCodeInput("")
+    setShowManualCode(false)
+  }, [activeProfile.id, activeProfile.baseUrl, activeProfile.tenantId])
 
   const activeMethod = useMemo(() => methods.find((m) => m.providerId === selectedProviderId) ?? defaultMethod, [methods, selectedProviderId, defaultMethod])
   const activeFields = useMemo(() => (activeMethod ? defaultLoginFields(activeMethod) : []), [activeMethod])
   const hasTenantField = activeFields.some((f) => f.trim() === "tenantId")
 
+  const validAddress = validHubAddress(draft.baseUrl.trim()) && !/[?#]/.test(draft.basePath)
   const handleSaveProfile = () => {
+    if (!validAddress) return
     const cleanUrl = draft.baseUrl.trim()
     onSaveProfile({
       id: `center-${Date.now()}`, name: draft.name.trim() || (cleanUrl ? cleanUrl.replace(/^https?:\/\//i, "") : "Same-Origin Center"),
@@ -106,8 +112,8 @@ export function CenterAuthShell({
     ["basePath", DEFAULT_CENTER_BASE_PATH, true],
   ] as const
 
-  const showMultiBar = !webHostedMode && (profiles.length > 1 || Boolean(onOpenBindDialog) || Object.keys(connectivityByCenter).length > 0)
-  const webConn = connectivityByCenter[activeProfile.id] ?? "unknown"
+  const showMultiBar = !webHostedMode && (profiles.length > 1 || Boolean(onOpenBindDialog) || Boolean(connectivityByCenter))
+  const webConn = connectivityByCenter?.[activeProfile.id] ?? "unknown"
   const webConnDot = webConn === "connected" ? "bg-[var(--radix-green-9)]" : webConn === "disconnected" ? "bg-[var(--radix-red-9)]" : "bg-[var(--radix-gray-8)]"
   const primaryFields = webHostedMode ? activeFields.filter((f) => f.trim() !== "tenantId") : activeFields
 
@@ -128,7 +134,7 @@ export function CenterAuthShell({
         <MultiCenterProfileBar
           profiles={profiles}
           activeProfileId={activeProfile.id}
-          connectivityByCenter={connectivityByCenter}
+          connectivityByCenter={connectivityByCenter ?? {}}
           onSelectProfile={onSelectProfile}
           onOpenBindDialog={onOpenBindDialog}
         />
@@ -200,8 +206,9 @@ export function CenterAuthShell({
           {draftInputs.map(([key, ph, mono]) => <Input key={key} value={draft[key]} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} placeholder={ph} className={`h-8 bg-[var(--ai4j-surface-0)] text-xs ${mono ? "font-mono" : ""}`} />)}
           <div className="flex items-center gap-1.5">
             <Input value={draft.tenant} onChange={(e) => setDraft((d) => ({ ...d, tenant: e.target.value }))} placeholder={t("center.profile.tenantPlaceholder")} className="h-8 bg-[var(--ai4j-surface-0)] font-mono text-xs" />
-            <Button size="sm" variant="primary" onClick={handleSaveProfile}>{t("common.save")}</Button>
+            <Button size="sm" variant="primary" disabled={!validAddress} onClick={handleSaveProfile}>{t("common.save")}</Button>
           </div>
+          {!validAddress && <p className="col-span-full text-xs text-[var(--ai4j-danger)]" role="alert">{t("center.profile.invalidAddress")}</p>}
         </div>
       )}
 
@@ -213,7 +220,8 @@ export function CenterAuthShell({
               <span>{t("center.auth.signInTitle")}</span>
             </div>
           )}
-          {discovering ? <div className="py-4 text-center text-xs text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner> : (
+          {discoveryOnly && <div role="status" data-testid="center-discovery-only"><AlertBanner tone="amber">{t("center.auth.discoveryOnly")}</AlertBanner></div>}
+          {discovering ? <div className="py-4 text-center text-xs text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? (discoveryOnly ? null : <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner>) : (
             <div className="space-y-4">
               {(!webHostedMode || methods.length > 1) && (
                 <div className={webHostedMode ? "grid grid-cols-2 gap-1 rounded-xl bg-[var(--ai4j-surface-1)] p-1" : "flex flex-wrap gap-1.5"} role="tablist" aria-label={t("center.auth.providerLabel")}>
@@ -240,7 +248,7 @@ export function CenterAuthShell({
                   })}
                 </div>
               )}
-              {activeMethod && (
+              {activeMethod && !discoveryOnly && (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()

@@ -18,7 +18,7 @@ import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterLoginP
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { getTenantRoleMeta } from "@/components/control-plane/hubRoleMeta"
-import { ProjectBindingDialog, type BindProjectRequest, type BindProjectResult } from "@/components/control-plane/members/ProjectBindingDialog"
+import { ProjectBindingDialog } from "@/components/control-plane/members/ProjectBindingDialog"
 import {
   EmptyDashedBox,
   SETTINGS_CARD_CLS,
@@ -32,7 +32,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { emitCenterBindingsUpdated } from "@/hooks/useCenterBindings"
 import { runBrowserSsoFlow } from "@/lib/centerBrowserSso"
-import { createProjectBindingEntry } from "@/lib/centerIsolation"
 import { loadCenterProfiles, saveCenterProfiles, upsertCenterProfile } from "@/lib/centerStore"
 import type { MeshHttpTransport } from "@/services/meshClient"
 
@@ -68,7 +67,8 @@ export function SettingsCenterSyncPanel({
   const [discoveryById, setDiscoveryById] = useState<Record<string, AuthMethodsDiscoveryResponse | null>>({})
   const [discoveringId, setDiscoveringId] = useState<string | null>(null)
   const [signingInId, setSigningInId] = useState<string | null>(null)
-  const [bindProfile, setBindProfile] = useState<CenterProfile | null>(null)
+  const [bindProfileId, setBindProfileId] = useState<string | null>(null)
+  const bindProfile = profState.profiles.find((p) => p.id === bindProfileId && p.principal && p.accessToken?.trim())
 
   const visibleProfiles = profState.profiles.filter((p) => !isPlaceholderLocalProfile(p))
 
@@ -217,21 +217,6 @@ export function SettingsCenterSyncPanel({
     toast(t("center.auth.signedOutToast"))
   }
 
-  const handleBindProject = async (req: BindProjectRequest): Promise<BindProjectResult> => {
-    const targetPath = req.localLedgerResolution === "PICK_ANOTHER_DIR" && req.alternateWorkspacePath ? req.alternateWorkspacePath : req.workspacePath
-    if (client && typeof client.request === "function") {
-      const raw = await client.request<Record<string, unknown>>("POST", "/harness/center/bindings/bind", {
-        centerId: req.centerId, centerName: req.centerName, centerUrl: req.centerUrl, tenantId: req.tenantId,
-        projectId: req.projectId, workspacePath: req.workspacePath, localLedgerResolution: req.localLedgerResolution,
-        alternateWorkspacePath: req.alternateWorkspacePath, allowedRepoRemotes: req.spec?.allowedRepoRemotes, repoFingerprint: req.spec?.repoFingerprint,
-      })
-      const binding = raw?.bound ? createProjectBindingEntry({ centerId: req.centerId, centerName: req.centerName, centerUrl: req.centerUrl, tenantId: req.tenantId, projectId: req.projectId, workspacePath: targetPath, localLedgerResolution: req.localLedgerResolution, migrationStatus: raw?.migrationPlanned ? "PLANNED" : undefined, spec: req.spec }) : null
-      return { bound: Boolean(raw?.bound), localLedgerPreserved: Boolean(raw?.localLedgerPreserved), migrationPlanned: Boolean(raw?.migrationPlanned), resolution: req.localLedgerResolution, binding }
-    }
-    const entry = createProjectBindingEntry({ centerId: req.centerId, centerName: req.centerName, centerUrl: req.centerUrl, tenantId: req.tenantId, projectId: req.projectId, workspacePath: targetPath, localLedgerResolution: req.localLedgerResolution, spec: req.spec })
-    return { bound: true, localLedgerPreserved: false, migrationPlanned: false, resolution: req.localLedgerResolution, binding: entry }
-  }
-
   return (
     <div data-testid="settings-center-panel" className="mx-auto max-w-3xl space-y-6">
       <SettingsSectionHeader icon={<Globe className="h-4 w-4 text-[var(--ai4j-text-muted)]" />} title={t("settings6.centerTitle")} />
@@ -271,7 +256,7 @@ export function SettingsCenterSyncPanel({
         ) : (
           <div className="space-y-3">
             {visibleProfiles.map((profile) => {
-              const signedIn = Boolean(profile.accessToken && profile.principal)
+              const signedIn = Boolean(profile.accessToken?.trim() && profile.principal)
               const primaryRole = profile.principal?.roles?.[0]
                 ? getTenantRoleMeta(profile.principal.roles[0], t).label
                 : null
@@ -299,7 +284,7 @@ export function SettingsCenterSyncPanel({
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {signedIn ? (
                         <>
-                          <Button size="sm" variant="primary" data-testid={`settings-center-bind-${profile.id}`} onClick={() => setBindProfile(profile)}>
+                          <Button size="sm" variant="primary" data-testid={`settings-center-bind-${profile.id}`} onClick={() => setBindProfileId(profile.id)}>
                             <Link2 className="h-3.5 w-3.5" />
                             <span>{t("center.settingsSync.bindProjectBtn")}</span>
                           </Button>
@@ -433,7 +418,7 @@ export function SettingsCenterSyncPanel({
       {bindProfile && (
         <ProjectBindingDialog
           open={Boolean(bindProfile)}
-          onOpenChange={(open) => { if (!open) setBindProfile(null) }}
+          onOpenChange={(open) => { if (!open) setBindProfileId(null) }}
           centerId={bindProfile.id}
           centerName={bindProfile.name}
           centerUrl={bindProfile.baseUrl}
@@ -442,10 +427,10 @@ export function SettingsCenterSyncPanel({
           defaultWorkspacePath={workspacePath}
           onListAuthorizedProjects={() => makeClient(bindProfile).listAuthorizedProjects().then((res) => res.projects)}
           onFetchBindingSpec={(pid) => makeClient(bindProfile).getProjectBindingSpec(pid)}
-          onBindProject={handleBindProject}
+          daemonClient={client}
           onBound={() => {
             emitCenterBindingsUpdated()
-            setBindProfile(null)
+            setBindProfileId(null)
           }}
           onToast={toast}
         />

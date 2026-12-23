@@ -2,6 +2,7 @@ import {
   DEFAULT_CENTER_BASE_PATH, normalizeBasePath, resolveCenterBaseUrl, type BrowserLocationLike,
 } from "@/api/centerClient"
 import type { CenterAuthPrincipal, CenterProfile } from "@/api/centerTypes"
+import { isDiscoveryOnlyHub } from "@/api/centerTransport"
 import { isTauriRuntime } from "@/lib/tauriBridge"
 
 export const CENTER_PROFILES_STORAGE_KEY = "ai4j:center:profiles:v1"
@@ -36,6 +37,10 @@ export function sanitizeCenterProfileForStorage(raw: CenterProfile): CenterProfi
     if (!FORBIDDEN_CREDENTIAL_KEYS.has(k.toLowerCase().replace(/[_-\s]/g, ""))) clean[k] = v
   }
   const baseUrl = typeof clean.baseUrl === "string" ? clean.baseUrl.trim() : ""
+  if (isDiscoveryOnlyHub(baseUrl)) {
+    delete clean.accessToken
+    delete clean.principal
+  }
   return {
     id: trimStr(clean.id) ?? `center-${Date.now()}`,
     name: trimStr(clean.name) ?? "Harness Center",

@@ -3,6 +3,7 @@ import {
   generateIdempotencyKey, resolveCenterBaseUrl, sendCenterJson,
 } from "./centerClient"
 import type * as M2 from "./centerDispatchTypes"
+import { centerFetch } from "./centerTransport"
 import { buildQuery, enc } from "./http"
 
 export interface HarnessCenterM2ClientOptions {
@@ -23,7 +24,7 @@ export class HarnessCenterM2Client {
     this.getEndpointFn = () => endpoint
     this.getAccessTokenFn = () => token
     this.getTenantIdFn = () => tenantId
-    this.fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis)
+    this.fetchFn = options.fetchImpl ?? centerFetch(() => this.getEndpointFn())
   }
 
   static fromCenterClient(client: HarnessCenterClient, fetchImpl?: typeof fetch): HarnessCenterM2Client {
