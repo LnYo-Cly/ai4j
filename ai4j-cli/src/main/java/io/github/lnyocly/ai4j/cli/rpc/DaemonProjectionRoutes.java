@@ -153,9 +153,12 @@ final class DaemonProjectionRoutes {
                     ? DaemonNativeHaRoutes.parseQueryLong(query, "cursor", 0L)
                     : DaemonNativeHaRoutes.parseQueryLong(query, "afterWatermark", 0L);
             int limit = DaemonNativeHaRoutes.parseQueryInt(query, "limit", DossierSynthesisService.DEFAULT_PAGE_LIMIT);
+            boolean includeHistorical = Boolean.parseBoolean(
+                    DaemonNativeHaRoutes.queryParam(query, "includeHistorical"));
             DossierSynthesisService dossier = new DossierSynthesisService(gateway);
             List<DossierSlotRecord> slots = dossier.listSlots(scope);
-            DossierSynthesisService.DossierSourcePage sources = dossier.pageSources(scope, cursor, limit);
+            DossierSynthesisService.DossierSourcePage sources =
+                    dossier.pageSources(scope, cursor, limit, includeHistorical);
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("slots", HarnessJson.convert(slots, Object.class));
             out.put("sources", HarnessJson.convert(sources, Object.class));

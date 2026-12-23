@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.harness;
 
 import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolExecution;
+import io.github.lnyocly.ai4j.harness.projection.DossierSynthesisService;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.Assert;
 import org.junit.Test;
@@ -123,6 +124,19 @@ public class ActiveKnowledgeContextHygieneTest {
             Assert.assertEquals(2, ((List<?>) auditView.get("facts")).size());
             Assert.assertEquals(4, ((List<?>) auditView.get("decisions")).size());
             Assert.assertEquals(1, ((List<?>) auditView.get("learnedRules")).size());
+
+            // Dossier source paging shares the exact same active/audit boundary as context assembly.
+            DossierSynthesisService dossier = new DossierSynthesisService(gateway);
+            List<DossierSynthesisService.DossierSourceItem> activeSources =
+                    dossier.pageSources("hyg-scope", 0L, 200).getItems();
+            List<DossierSynthesisService.DossierSourceItem> auditSources =
+                    dossier.pageSources("hyg-scope", 0L, 200, true).getItems();
+            Assert.assertEquals(1, countType(activeSources, HarnessEntityIndex.TYPE_FACT));
+            Assert.assertEquals(2, countType(auditSources, HarnessEntityIndex.TYPE_FACT));
+            Assert.assertEquals(1, countType(activeSources, HarnessEntityIndex.TYPE_DECISION));
+            Assert.assertEquals(4, countType(auditSources, HarnessEntityIndex.TYPE_DECISION));
+            Assert.assertEquals(0, countType(activeSources, HarnessEntityIndex.TYPE_RULE));
+            Assert.assertEquals(1, countType(auditSources, HarnessEntityIndex.TYPE_RULE));
         } finally {
             gateway.close();
         }
@@ -429,6 +443,16 @@ public class ActiveKnowledgeContextHygieneTest {
             }
         }
         return false;
+    }
+
+    private static long countType(List<DossierSynthesisService.DossierSourceItem> items, String entityType) {
+        long count = 0L;
+        for (DossierSynthesisService.DossierSourceItem item : items) {
+            if (entityType.equals(item.getEntityType())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static boolean containsRule(List<HarnessRule> rules, String id) {

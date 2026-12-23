@@ -4,6 +4,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.ApprovalMode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.DecisionClaim;
+import io.github.lnyocly.ai4j.harness.DecisionFulfillment;
+import io.github.lnyocly.ai4j.harness.DecisionStatus;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
+import io.github.lnyocly.ai4j.harness.HarnessJson;
+import io.github.lnyocly.ai4j.harness.HarnessRuleSpec;
+import io.github.lnyocly.ai4j.harness.RuleKind;
+import io.github.lnyocly.ai4j.harness.projection.DossierSynthesisService;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -23,7 +34,9 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
@@ -57,6 +70,113 @@ public class DaemonNativeHaRoutesHttpTest {
         if (originalUserHome != null) {
             System.setProperty("user.home", originalUserHome);
         }
+    }
+
+    @Test
+    public void dossierRouteSeparatesActiveAndAuditSourcePages() throws Exception {
+        Path ws = tempFolder.newFolder("ws-dossier-route-filter").toPath();
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, null, null, null);
+        HarnessCommandGateway gateway = cp.getGateway();
+        try {
+            HarnessActor owner = HarnessActor.human("owner");
+            String scope = "dossier-route-scope";
+            gateway.recordFact(HarnessFactSpec.builder()
+                    .factId("fact-r-cur").scopeKey(scope).statement("Current route fact").source("test").build(), owner);
+            gateway.recordFact(HarnessFactSpec.builder()
+                    .factId("fact-r-old").scopeKey(scope).statement("Old route fact").source("test").build(), owner);
+            gateway.supersedeFact("fact-r-old", HarnessFactSpec.builder()
+                    .factId("fact-r-new").scopeKey(scope).statement("Replacement route fact").source("test").build(),
+                    "supersede", owner);
+            gateway.recordFact(HarnessFactSpec.builder()
+                    .factId("fact-r-inv").scopeKey(scope).statement("Invalidated route fact").source("test").build(), owner);
+            gateway.invalidateFact("fact-r-inv", "stale", owner);
+
+            gateway.proposeDecision(HarnessDecisionSpec.builder()
+                    .decisionId("dec-r-active").scopeKey(scope).question("Active route question?").chosenOption("keep").build(), owner);
+            gateway.resolveDecision("dec-r-active", DecisionStatus.ACCEPTED, "yes", owner);
+            gateway.promoteLesson("dec-r-active", HarnessRuleSpec.builder()
+                    .ruleId("rule-r-active").kind(RuleKind.REQUIRE_APPROVAL_FOR_TOOL).payload("active-cmd").build(), owner);
+
+            gateway.proposeDecision(HarnessDecisionSpec.builder()
+                    .decisionId("dec-r-fal").scopeKey(scope).question("Falsified route question?").chosenOption("drop")
+                    .claims(Collections.singletonList(DecisionClaim.builder()
+                            .claimId("c1").statement("still valid").build()))
+                    .build(), owner);
+            gateway.resolveDecision("dec-r-fal", DecisionStatus.ACCEPTED, "yes", owner);
+            gateway.promoteLesson("dec-r-fal", HarnessRuleSpec.builder()
+                    .ruleId("rule-r-fal").kind(RuleKind.REQUIRE_APPROVAL_FOR_TOOL).payload("legacy-cmd").build(), owner);
+            gateway.reckonDecision("dec-r-fal",
+                    Collections.singletonList(DecisionFulfillment.builder()
+                            .claimId("c1").satisfied(false).notes("incident").observer(owner).build()),
+                    false, "falsified", owner);
+
+            new DossierSynthesisService(gateway).upsertSlot("slot-route-1", scope, null, null,
+                    "summary", "Summary", 0L, 100L, "# Summary", null, owner);
+
+            DaemonAuthContext auth = DaemonAuthContext.owner();
+            DossierSynthesisService.DossierSourcePage active = routeSources(cp, scope, "100", null, auth);
+            Set<String> activeIds = sourceIds(active);
+            assertTrue(activeIds.containsAll(Arrays.asList(
+                    "fact-r-cur", "fact-r-new", "dec-r-active", "rule-r-active")));
+            assertFalse(activeIds.contains("fact-r-old"));
+            assertFalse(activeIds.contains("fact-r-inv"));
+            assertFalse(activeIds.contains("dec-r-fal"));
+            assertFalse(activeIds.contains("rule-r-fal"));
+
+            DossierSynthesisService.DossierSourcePage audit = routeSources(cp, scope, "100", "true", auth);
+            Set<String> auditIds = sourceIds(audit);
+            assertTrue(auditIds.containsAll(Arrays.asList(
+                    "fact-r-cur", "fact-r-new", "fact-r-old", "fact-r-inv",
+                    "dec-r-active", "dec-r-fal", "rule-r-active", "rule-r-fal")));
+            assertTrue(audit.getTotalMatching() > active.getTotalMatching());
+
+            // Paged active route excludes stale items from page slots and keeps slots unchanged for both views.
+            DossierSynthesisService.DossierSourcePage activeFirst =
+                    routeSources(cp, scope, "1", null, auth);
+            assertEquals(1, activeFirst.getItems().size());
+            assertTrue(activeFirst.isHasMore());
+            assertEquals(active.getTotalMatching(), activeFirst.getTotalMatching());
+            assertTrue(activeIds.contains(activeFirst.getItems().get(0).getEntityId()));
+
+            Map<String, String> qActive = new LinkedHashMap<String, String>();
+            qActive.put("scope", scope);
+            qActive.put("limit", "100");
+            Map<String, String> qAudit = new LinkedHashMap<String, String>(qActive);
+            qAudit.put("includeHistorical", "true");
+            DaemonNativeHaRoutes.Response rActive = DaemonProjectionRoutes.handleHttp(
+                    "GET", "/harness/dossier", qActive, null, auth, cp, null);
+            DaemonNativeHaRoutes.Response rAudit = DaemonProjectionRoutes.handleHttp(
+                    "GET", "/harness/dossier", qAudit, null, auth, cp, null);
+            assertEquals(200, rActive.status);
+            assertEquals(200, rAudit.status);
+            assertEquals(rActive.payload.get("slots"), rAudit.payload.get("slots"));
+        } finally {
+            gateway.close();
+        }
+    }
+
+    private static DossierSynthesisService.DossierSourcePage routeSources(
+            HarnessControlPlaneService cp, String scope, String limit,
+            String includeHistorical, DaemonAuthContext auth) {
+        Map<String, String> query = new LinkedHashMap<String, String>();
+        query.put("scope", scope);
+        query.put("cursor", "0");
+        query.put("limit", limit);
+        if (includeHistorical != null) {
+            query.put("includeHistorical", includeHistorical);
+        }
+        DaemonNativeHaRoutes.Response resp = DaemonProjectionRoutes.handleHttp(
+                "GET", "/harness/dossier", query, null, auth, cp, null);
+        assertEquals(200, resp.status);
+        return HarnessJson.convert(resp.payload.get("sources"), DossierSynthesisService.DossierSourcePage.class);
+    }
+
+    private static Set<String> sourceIds(DossierSynthesisService.DossierSourcePage page) {
+        Set<String> ids = new LinkedHashSet<String>();
+        for (DossierSynthesisService.DossierSourceItem item : page.getItems()) {
+            ids.add(item.getEntityId());
+        }
+        return ids;
     }
 
     @Test
@@ -121,6 +241,12 @@ public class DaemonNativeHaRoutesHttpTest {
                     "GET", baseUrl + "/harness/dossier?cursor=0&limit=10", ownerToken, null)));
             assertTrue(dossierBefore.path("slots").isArray());
             assertTrue(dossierBefore.path("sources").path("items").size() >= 1);
+
+            ObjectNode dossierAuditHttp = CliJson.parseObject(assertOk(request(
+                    "GET", baseUrl + "/harness/dossier?cursor=0&limit=10&includeHistorical=true", ownerToken, null)));
+            assertTrue(dossierAuditHttp.path("sources").path("items").size() >= 1);
+            assertTrue(dossierAuditHttp.path("sources").path("totalMatching").asInt()
+                    >= dossierBefore.path("sources").path("totalMatching").asInt());
 
             HttpRes slotCreate = request("POST", baseUrl + "/harness/dossier/slot", workerCred.getToken(),
                     "{\"slotId\":\"slot_arch\",\"title\":\"Architecture Summary\",\"summary\":\"All routes wired\",\"citations\":[\"" + taskId + "\"],\"actor\":\"human:owner\"}");

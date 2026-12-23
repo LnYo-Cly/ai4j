@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness.projection;
 
+import io.github.lnyocly.ai4j.harness.ActiveKnowledgeContext;
 import io.github.lnyocly.ai4j.harness.DecisionRecord;
 import io.github.lnyocly.ai4j.harness.EvidenceRecord;
 import io.github.lnyocly.ai4j.harness.FactRecord;
@@ -81,12 +82,24 @@ public class DossierSynthesisService {
     }
 
     /**
-     * Pages bounded canonical ledger sources (tasks, decisions, facts, rules, evidence)
-     * ordered deterministically by {@code updatedAtEpochMs} then {@code entityType:entityId}.
+     * Pages active canonical ledger sources ordered deterministically by
+     * {@code updatedAtEpochMs} then {@code entityType:entityId}: decisions, facts and rules
+     * follow active knowledge semantics, while tasks and evidence remain unchanged.
      */
     public DossierSourcePage pageSources(final String scopeKey,
                                          final long afterWatermark,
                                          final int limit) {
+        return pageSources(scopeKey, afterWatermark, limit, false);
+    }
+
+    /**
+     * Pages canonical ledger sources; {@code includeHistorical=true} explicitly opts into
+     * the audit view retaining superseded, falsified, rejected, invalidated and revoked records.
+     */
+    public DossierSourcePage pageSources(final String scopeKey,
+                                         final long afterWatermark,
+                                         final int limit,
+                                         final boolean includeHistorical) {
         final String normalizedScope = HarnessSupport.trimToNull(scopeKey);
         final int effectiveLimit = limit <= 0 ? DEFAULT_PAGE_LIMIT : Math.min(limit, MAX_PAGE_LIMIT);
         return incrementalStore.inReadTransaction(new HarnessIncrementalStore.ReadTransactionAction<DossierSourcePage>() {
@@ -94,9 +107,9 @@ public class DossierSynthesisService {
             public DossierSourcePage execute(HarnessIncrementalStore.ReadContext ctx) {
                 List<DossierSourceItem> all = new ArrayList<DossierSourceItem>();
                 collectTasks(ctx, normalizedScope, afterWatermark, all);
-                collectDecisions(ctx, normalizedScope, afterWatermark, all);
-                collectFacts(ctx, normalizedScope, afterWatermark, all);
-                collectRules(ctx, normalizedScope, afterWatermark, all);
+                collectDecisions(ctx, normalizedScope, afterWatermark, includeHistorical, all);
+                collectFacts(ctx, normalizedScope, afterWatermark, includeHistorical, all);
+                collectRules(ctx, normalizedScope, afterWatermark, includeHistorical, all);
                 collectEvidence(ctx, normalizedScope, afterWatermark, all);
 
                 Collections.sort(all, new Comparator<DossierSourceItem>() {
@@ -277,10 +290,11 @@ public class DossierSynthesisService {
     }
 
     private void collectDecisions(HarnessIncrementalStore.ReadContext ctx, String scopeKey,
-                                  long afterWatermark, List<DossierSourceItem> out) {
+                                  long afterWatermark, boolean includeHistorical,
+                                  List<DossierSourceItem> out) {
         for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_DECISION, scopeKey, null)) {
             DecisionRecord r = row.decode(DecisionRecord.class);
-            if (r == null) {
+            if (r == null || (!includeHistorical && !ActiveKnowledgeContext.isActiveDecision(r))) {
                 continue;
             }
             long ts = Math.max(r.getCreatedAtEpochMs(), Math.max(r.getResolvedAtEpochMs(), r.getAmendedAtEpochMs()));
@@ -299,10 +313,11 @@ public class DossierSynthesisService {
     }
 
     private void collectFacts(HarnessIncrementalStore.ReadContext ctx, String scopeKey,
-                              long afterWatermark, List<DossierSourceItem> out) {
+                              long afterWatermark, boolean includeHistorical,
+                              List<DossierSourceItem> out) {
         for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_FACT, scopeKey, null)) {
             FactRecord r = row.decode(FactRecord.class);
-            if (r == null) {
+            if (r == null || (!includeHistorical && !ActiveKnowledgeContext.isActiveFact(r))) {
                 continue;
             }
             long ts = Math.max(r.getCreatedAtEpochMs(), r.getInvalidatedAtEpochMs());
@@ -321,12 +336,26 @@ public class DossierSynthesisService {
     }
 
     private void collectRules(HarnessIncrementalStore.ReadContext ctx, String scopeKey,
-                              long afterWatermark, List<DossierSourceItem> out) {
+                              long afterWatermark, boolean includeHistorical,
+                              List<DossierSourceItem> out) {
+        List<HarnessRule> rules = new ArrayList<HarnessRule>();
         for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_RULE, scopeKey, null)) {
-            HarnessRule r = row.decode(HarnessRule.class);
-            if (r == null) {
-                continue;
+            HarnessRule r = row == null ? null : row.decode(HarnessRule.class);
+            if (r != null) {
+                rules.add(r);
             }
+        }
+        if (!includeHistorical) {
+            List<DecisionRecord> decisions = new ArrayList<DecisionRecord>();
+            for (HarnessEntityRecord row : ctx.listEntitiesByType(HarnessEntityIndex.TYPE_DECISION, scopeKey, null)) {
+                DecisionRecord d = row == null ? null : row.decode(DecisionRecord.class);
+                if (d != null) {
+                    decisions.add(d);
+                }
+            }
+            rules = ActiveKnowledgeContext.activeRules(rules, decisions);
+        }
+        for (HarnessRule r : rules) {
             long ts = Math.max(r.getPromotedAtEpochMs(), r.getRevokedAtEpochMs());
             if (ts > afterWatermark) {
                 out.add(DossierSourceItem.builder()
