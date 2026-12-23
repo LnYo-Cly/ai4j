@@ -72,7 +72,9 @@ Default task closeout should cite `local-required` evidence. If a task needs a l
 
 `RG-001`, `RG-003`, `RG-007`, and `RG-008` also cover recursive deterministic discovery of nested `SKILL.md` / `skill.md` directories, no-follow symlink behavior, host-visible `disable-model-invocation`, and exclusion of manual-only Skills from the automatic catalog. Focused evidence is `SkillsIChatServiceTest` (core) and `CodingSkillSupportTest` (coding); this does not grant Skills additional Tool, MCP, or permission scope.
 
-### Desktop remote Hub transport and project binding (RG-033)
+### Desktop remote Hub transport and project binding
+
+These checks extend the existing RG-033 control plane gate. Include gateway prefixes for discovery and the public board. Verify the native transport rejects mismatched origins and paths outside the configured gateway.
 
 - Run `bun test tests/center-native-transport.test.tsx tests/center-control-plane.test.jsx tests/center-sse-connectivity.test.tsx tests/multi-center-isolation.test.tsx` from `ai4j-desktop` and `cargo test --lib --bins` from `src-tauri`. Build the frontend before testing the default Tauri feature set.
 - Remote Desktop REST, dispatch, invite, review, artifact and SSE calls use native IPC. Make browser fetch fail in the native tests. Preserve Web same-origin behavior, custom Hub base paths, status codes, binary artifact bytes, tenant/project scope, cursor and cancellation. The loopback fixture must see EOF after cancellation and must never receive a redirected request.

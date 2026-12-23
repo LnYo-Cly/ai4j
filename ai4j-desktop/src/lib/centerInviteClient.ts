@@ -111,7 +111,7 @@ async function postJson<T>(baseUrl: string, action: "probe" | "consume", body: u
       ok: false,
       errorCode: "CENTER_UNREACHABLE",
       message: err instanceof Error ? err.message : String(err),
-      nextStep: "Verify the Hub URL is reachable from this device, or use a LAN/Mesh address.",
+      nextStep: "Check the Hub address and use HTTPS or a protected loopback tunnel to join.",
     } as unknown as T
   }
   let parsed: unknown = null

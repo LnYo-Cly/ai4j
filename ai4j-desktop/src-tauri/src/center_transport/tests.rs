@@ -7,6 +7,7 @@ use tauri::ipc::InvokeResponseBody;
 fn get(url: &str) -> HubRequest {
     HubRequest {
         url: url.into(),
+        hub_url: Url::parse(url).unwrap().origin().ascii_serialization(),
         base_path: "/api/harness".into(),
         method: "GET".into(),
         headers: HashMap::new(),
@@ -38,6 +39,38 @@ fn remote_plaintext_only_accepts_public_discovery() {
         assert_eq!(prepare(login, false).err(), Some(INSECURE));
         assert!(prepare(get(&format!("{origin}/api/harness/events/stream")), true).is_err());
     }
+}
+
+#[test]
+fn gateway_routes_stay_within_the_selected_profile() {
+    let at_gateway = |url: &str| {
+        let mut request = get(url);
+        request.hub_url = "https://hub.example/gateway".into();
+        request
+    };
+    for path in [
+        "/api/auth/methods",
+        "/api/public/harness/board",
+        "/api/harness/auth/methods",
+        "/api/harness/projects",
+    ] {
+        assert!(prepare(
+            at_gateway(&format!("https://hub.example/gateway{path}")),
+            false
+        )
+        .is_ok());
+    }
+    for url in [
+        "https://other.example/gateway/api/harness/projects",
+        "https://hub.example:8443/gateway/api/harness/projects",
+        "https://hub.example/gateway2/api/auth/methods",
+        "https://hub.example/api/auth/methods",
+    ] {
+        assert!(prepare(at_gateway(url), false).is_err());
+    }
+    let mut plain = get("http://hub.example/gateway/api/auth/methods");
+    plain.hub_url = "http://hub.example/gateway".into();
+    assert!(prepare(plain, false).is_ok());
 }
 
 #[test]

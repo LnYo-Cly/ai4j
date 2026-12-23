@@ -52,6 +52,16 @@ test("public discovery falls back only on 404 and carries neither stored credent
   expect(browserCalls).toBe(0)
 })
 
+test("gateway prefix stays separate from the Hub API base path", async () => {
+  const hubUrl = "https://hub.example/gateway"
+  const client = new HarnessCenterClient({ baseUrl: hubUrl, basePath: "/control" })
+  replies.push({ status: 404, body: "" }, { status: 200, body: '{"methods":[]}' }, { status: 200, body: '{"enabled":true}' })
+  await client.discoverAuthMethods()
+  expect(await client.fetchPublicBoard()).toMatchObject({ enabled: true })
+  expect(calls.map(({ args }) => args.request.url)).toEqual([`${hubUrl}/api/auth/methods`, `${hubUrl}/control/auth/methods`, `${hubUrl}/api/public/harness/board`])
+  for (const { args } of calls) expect(args.request).toMatchObject({ hubUrl, basePath: "/control" })
+})
+
 test("native login and dispatch use current endpoint, tenant, token and idempotency key", async () => {
   const client = new HarnessCenterClient({ baseUrl: "https://first.example", accessToken: "previous", tenantId: "old-team" })
   const dispatch = HarnessCenterM2Client.fromCenterClient(client)
@@ -76,7 +86,9 @@ test("invitation and review clients follow the same Hub policy, preserving artif
   const baseUrl = "http://hub.example"
   const saved = sanitizeCenterProfileForStorage({ id: "old", name: "old", baseUrl, basePath: "/api/harness", accessToken: "old" })
   expect(saved.accessToken).toBeUndefined()
-  expect((await probeCenterInvite(baseUrl, "fixture")).ok).toBe(false)
+  const denied = await probeCenterInvite(baseUrl, "fixture")
+  expect(denied.ok).toBe(false)
+  expect(denied.nextStep).toContain("HTTPS")
   expect(calls).toHaveLength(0)
   replies.push({ status: 200, body: '{"ok":true}' }, { status: 200, binary: true, body: "AP+A", headers: { etag: "v1", "content-type": "image/png" } })
   expect((await probeCenterInvite("https://hub.example", "fixture")).ok).toBe(true)

@@ -15,6 +15,7 @@ const INSECURE: &str = "Hub sign-in requires HTTPS or a loopback tunnel";
 #[serde(rename_all = "camelCase")]
 pub struct HubRequest {
     url: String,
+    hub_url: String,
     base_path: String,
     method: String,
     headers: HashMap<String, String>,
@@ -32,7 +33,20 @@ fn is_loopback(url: &Url) -> bool {
 
 fn prepare(req: HubRequest, stream: bool) -> HubResult<RequestBuilder> {
     let url = Url::parse(&req.url).map_err(|_| INVALID)?;
-    let path = url.path();
+    let hub = Url::parse(&req.hub_url).map_err(|_| INVALID)?;
+    if url.origin() != hub.origin()
+        || !hub.username().is_empty()
+        || hub.password().is_some()
+        || hub.query().is_some()
+        || hub.fragment().is_some()
+    {
+        return Err(INVALID);
+    }
+    // Public routes are relative to the gateway, not the configured API base path.
+    let path = url
+        .path()
+        .strip_prefix(hub.path().trim_end_matches('/'))
+        .ok_or(INVALID)?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host().is_none()
         || !url.username().is_empty()
@@ -49,9 +63,16 @@ fn prepare(req: HubRequest, stream: bool) -> HubResult<RequestBuilder> {
         "PUT" => Method::PUT,
         _ => return Err(INVALID),
     };
-    let route = path.strip_prefix(&req.base_path).unwrap_or("");
-    let discovery = path == "/api/auth/methods" || route == "/auth/methods";
-    let public = discovery || path == "/api/public/harness/board";
+    let board = path == "/api/public/harness/board";
+    let manifest = path == "/api/auth/methods";
+    let route = if board || manifest {
+        ""
+    } else {
+        path.strip_prefix(&req.base_path)
+            .ok_or("Check the Hub address and API base path")?
+    };
+    let discovery = manifest || route == "/auth/methods";
+    let public = discovery || board;
     if public {
         if method != Method::GET || url.query().is_some() || stream {
             return Err(INVALID);

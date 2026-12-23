@@ -78,7 +78,7 @@ export function centerFetch(getEndpoint: () => ResolvedCenterEndpoint): typeof f
     }
     if (!isTauriRuntime()) return globalThis.fetch(input, { ...init, headers, redirect: "error" })
     init.signal?.throwIfAborted()
-    const request = { url, basePath: new URL(endpoint.apiBaseUrl).pathname, method, headers: Object.fromEntries(headers), body: init.body }
+    const request = { url, hubUrl: endpoint.origin, basePath: endpoint.basePath, method, headers: Object.fromEntries(headers), body: init.body }
     if (headers.get("accept") === "text/event-stream") return openStream(request, init.signal)
     const reply = await invokeTauri<{ status: number; body: string; binary: boolean; headers: Record<string, string> }>("center_request", { request })
       .catch((error) => { throw new Error(String(error)) })
