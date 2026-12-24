@@ -1857,6 +1857,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            center_transport::center_set_http_trust,
             center_transport::center_request,
             center_transport::center_stream_open,
             center_transport::center_stream_close,
@@ -1885,6 +1886,13 @@ pub fn run() {
             updater::open_external_url,
             updater::open_logs_dir
         ])
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                webview.state::<center_transport::HubStreams>().clear_http_trust();
+            }
+        })
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 if window.label() == "main" {

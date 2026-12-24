@@ -1,7 +1,8 @@
 import {
-  DEFAULT_CENTER_BASE_PATH, normalizeBasePath, resolveCenterBaseUrl, type BrowserLocationLike,
+  DEFAULT_CENTER_BASE_PATH, normalizeBasePath, profileEndpoint, resolveCenterBaseUrl, type BrowserLocationLike,
 } from "@/api/centerClient"
 import type { CenterAuthPrincipal, CenterProfile } from "@/api/centerTypes"
+import { httpGrant, retainHttpTrust, updateHttpSession } from "@/api/centerHttpTrust"
 import { isDiscoveryOnlyHub } from "@/api/centerTransport"
 import { isTauriRuntime } from "@/lib/tauriBridge"
 
@@ -93,6 +94,12 @@ export function detectSameOriginCenterProfile(loc?: BrowserLocationLike | null):
   }
 }
 
+export function withHttpSession(profile: CenterProfile): CenterProfile {
+  if (!isDiscoveryOnlyHub(profile.baseUrl)) return profile
+  const session = httpGrant(profileEndpoint(profile))?.session
+  return { ...profile, accessToken: undefined, principal: null, ...session }
+}
+
 export function loadCenterProfiles(
   storage?: StorageLike | null,
   loc?: BrowserLocationLike | null,
@@ -108,7 +115,7 @@ export function loadCenterProfiles(
       if (Array.isArray(parsed)) {
         profiles = parsed
           .filter((p): p is CenterProfile => Boolean(p && typeof p === "object"))
-          .map(sanitizeCenterProfileForStorage)
+          .map(sanitizeCenterProfileForStorage).map(withHttpSession)
           .filter((p) => !isStaleDesktopFakeProfile(p))
       }
       activeProfileId = store.getItem(CENTER_ACTIVE_PROFILE_STORAGE_KEY) || ""
@@ -130,6 +137,7 @@ export function loadCenterProfiles(
 }
 
 export function saveCenterProfiles(profiles: CenterProfile[], activeProfileId: string, storage?: StorageLike | null): void {
+  retainHttpTrust(profiles.map(profileEndpoint))
   const store = resolveStore(storage)
   if (!store) return
   try {
@@ -143,5 +151,12 @@ export function saveCenterProfiles(profiles: CenterProfile[], activeProfileId: s
 export function upsertCenterProfile(profiles: CenterProfile[], incoming: CenterProfile): CenterProfile[] {
   const clean = sanitizeCenterProfileForStorage(incoming)
   const idx = profiles.findIndex((p) => p.id === clean.id)
+  const previous = profiles[idx]
+  if (previous && (previous.baseUrl !== clean.baseUrl || previous.basePath !== clean.basePath)) {
+    clean.accessToken = undefined
+    clean.principal = null
+  } else if (isDiscoveryOnlyHub(clean.baseUrl)) {
+    updateHttpSession(profileEndpoint(clean), incoming)
+  }
   return idx < 0 ? [...profiles, clean] : profiles.map((p, i) => (i === idx ? clean : p))
 }

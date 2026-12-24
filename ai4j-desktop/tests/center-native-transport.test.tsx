@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
-import { HarnessCenterClient } from "../src/api/centerClient"
+import { HarnessCenterClient, profileEndpoint } from "../src/api/centerClient"
+import { changeHttpTrust, httpGrant } from "../src/api/centerHttpTrust"
+import { loadCenterProfiles, saveCenterProfiles, upsertCenterProfile } from "../src/lib/centerProfiles"
 import { ArtifactReviewClient } from "../src/api/artifactReviewClient"
 import { probeCenterInvite } from "../src/lib/centerInviteClient"
 import { sanitizeCenterProfileForStorage } from "../src/lib/centerProfiles"
@@ -50,6 +52,50 @@ test("public discovery falls back only on 404 and carries neither stored credent
   await expect(HarnessCenterM2Client.fromCenterClient(client).listAgentPackages()).rejects.toThrow("HTTPS")
   expect(calls).toHaveLength(2)
   expect(browserCalls).toBe(0)
+})
+
+test("removing the destination invalidates an outstanding native grant", async () => {
+  const endpoint = profileEndpoint({ id: "pending", baseUrl: "http://hub.example", basePath: "/api/harness" })
+  const receipt = changeHttpTrust(endpoint, true)
+  saveCenterProfiles([], "", null)
+  await receipt
+  expect(httpGrant(endpoint)).toBeUndefined()
+  expect(calls.map(c => c.args.trusted)).toEqual([true, false])
+})
+
+test("Desktop grants are explicit, isolated, and keep HTTP credentials in memory only", async () => {
+  const p = { id: "office", name: "Office", baseUrl: "http://10.10.0.2:8080/team", basePath: "/api/harness" }
+  const endpoint = profileEndpoint(p)
+  const store = new Map<string, string>()
+  const storage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value) } }
+  const options = { ...p, profileId: p.id }
+  await expect(new HarnessCenterClient(options).login({})).rejects.toThrow("HTTPS")
+  replies.push(new Error("denied"))
+  await expect(changeHttpTrust(endpoint, true)).rejects.toThrow("denied")
+  expect(httpGrant(endpoint)).toBeUndefined()
+  await changeHttpTrust(endpoint, true)
+  try {
+    expect(calls.at(-1)).toMatchObject({ cmd: "center_set_http_trust", args: { profileId: p.id, hubUrl: p.baseUrl, basePath: p.basePath, trusted: true } })
+    for (const change of [{ profileId: "other" }, { basePath: "/other" }, { baseUrl: p.baseUrl + "2" }, { baseUrl: "http://10.10.0.2:8081/team" }]) {
+      await expect(new HarnessCenterClient({ ...options, ...change }).login({})).rejects.toThrow("HTTPS")
+    }
+    const client = new HarnessCenterClient(options)
+    replies.push({ status: 200, body: '{"accessToken":"fixture-secret","principal":{"principalId":"person","tenantId":"team"}}' }, { status: 200, body: '{}' })
+    const session = await client.login({ providerId: "fixture" })
+    await HarnessCenterM2Client.fromCenterClient(client).dispatchReview("task", {}, "unique")
+    expect(calls.at(-1)?.args.request).toMatchObject({ profileId: p.id, headers: { authorization: "Bearer fixture-secret" } })
+    const profiles = upsertCenterProfile([p], { ...p, accessToken: session.accessToken, principal: session.principal })
+    saveCenterProfiles(profiles, p.id, storage)
+    expect([...store.values()].join("")).not.toContain("fixture-secret")
+    expect(loadCenterProfiles(storage).profiles[0].accessToken).toBe(session.accessToken)
+    await changeHttpTrust(endpoint, false)
+    expect(loadCenterProfiles(storage).profiles[0].accessToken).toBeUndefined()
+    await changeHttpTrust(endpoint, true)
+    await expect(client.me()).rejects.toThrow("HTTPS")
+    saveCenterProfiles([{ ...p, baseUrl: p.baseUrl + "2" }], p.id, storage)
+    expect(httpGrant(endpoint)).toBeUndefined()
+    expect(browserCalls).toBe(0)
+  } finally { await changeHttpTrust(endpoint, false) }
 })
 
 test("gateway prefix stays separate from the Hub API base path", async () => {

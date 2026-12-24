@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
 import { HarnessCenterM2Client } from "@/api/centerDispatchClient"
+import { useCenterHttpTrust } from "@/hooks/useCenterHttpTrust"
+import { withHttpSession } from "@/lib/centerProfiles"
 import { isDiscoveryOnlyHub } from "@/api/centerTransport"
 import {
   CenterApiError,
@@ -65,10 +67,11 @@ export function CenterOpsPanel({
   const { t } = useTranslation()
   const boundScope = (projectKey || "").trim()
   const [profState, setProfState] = useState(() => (initialProfiles?.length ? { profiles: initialProfiles, activeProfileId: initialProfiles[0].id } : loadCenterProfiles()))
-  const activeProfile = profState.profiles.find((p) => p.id === profState.activeProfileId) ?? profState.profiles[0]
-  const discoveryOnly = isDiscoveryOnlyHub(activeProfile.baseUrl)
+  const activeProfile = withHttpSession(profState.profiles.find((p) => p.id === profState.activeProfileId) ?? profState.profiles[0])
+  const httpTrust = useCenterHttpTrust()(activeProfile)
+  const discoveryOnly = isDiscoveryOnlyHub(activeProfile.baseUrl) && !httpTrust.httpTrusted
   const accessToken = discoveryOnly ? undefined : activeProfile.accessToken
-  const session = useMemo(() => ({ active: true }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath])
+  const session = useMemo(() => ({ active: true }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, discoveryOnly])
   const [stateSession, setStateSession] = useState(session)
   const [snapshot, setState] = useState(() => ({ ...createInitialCenterState(activeProfile?.tenantId), authDiscovery: initialAuthDiscovery }))
   // Do not start the next center's subscriptions or binding dialog with the previous principal.
@@ -93,7 +96,7 @@ export function CenterOpsPanel({
   const probeConsumedRef = useRef(false)
   const prevBoundRef = useRef(boundScope)
   const patchUi = useCallback((patch: Partial<typeof ui>) => setUi((u) => ({ ...u, ...patch })), [])
-  const client = useMemo(() => new HarnessCenterClient({ baseUrl: activeProfile.baseUrl, basePath: activeProfile.basePath, accessToken, tenantId: activeProfile.tenantId }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, accessToken, activeProfile.tenantId])
+  const client = useMemo(() => new HarnessCenterClient({ profileId: activeProfile.id, baseUrl: activeProfile.baseUrl, basePath: activeProfile.basePath, accessToken, tenantId: activeProfile.tenantId }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, accessToken, activeProfile.tenantId, discoveryOnly])
   const m2Client = useMemo(() => HarnessCenterM2Client.fromCenterClient(client), [client])
   const currentScopeFilter = scopeByProfile[activeProfile.id] ?? boundScope
   const currentSelectedTaskId = selectedTaskByProfile[activeProfile.id] ?? null
@@ -261,7 +264,10 @@ export function CenterOpsPanel({
     setState({ ...createInitialCenterState(activeProfile.tenantId), authDiscovery: reuse ? initialAuthDiscovery : null })
     if (!(reuse && initialAuthDiscovery)) void discoverAuth()
     if (accessToken) void client.me().then(hydratePrincipal).catch((err) => { if (session.active) handleCenterError(err) })
-    else if (!discoveryOnly && !(reuse && initialPublicBoard)) void refreshPublicBoard()
+    else if (!discoveryOnly && !(reuse && initialPublicBoard)) {
+      if (httpTrust.httpTrusted) patchUi({ showAuthShell: true })
+      void refreshPublicBoard()
+    }
     return () => { session.active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session])
@@ -405,7 +411,7 @@ export function CenterOpsPanel({
           {!state.principal && ui.publicBoard?.enabled && <div className="flex justify-end"><Button size="sm" variant="ghost" data-testid="center-back-to-public-board" onClick={() => patchUi({ showAuthShell: false })}><ArrowLeft className="h-3.5 w-3.5" /><span>{t("publicBoard.backToBoard")}</span></Button></div>}
           <CenterAuthShell
             profiles={profState.profiles} activeProfile={activeProfile} discovery={state.authDiscovery} discovering={ui.discovering} signingIn={ui.signingIn} principal={state.principal} departments={state.departments}
-            connectivityByCenter={connectivityByCenter} webHostedMode={false} bootstrapStatus={bootstrapStatus}
+            {...httpTrust} connectivityByCenter={connectivityByCenter} webHostedMode={false} bootstrapStatus={bootstrapStatus}
             onOpenBindDialog={canBind ? () => setBindDialogOpen(true) : undefined}
             onSelectProfile={(id) => persistProfiles(profState.profiles, id)} onSaveProfile={saveProfile}
             onRemoveProfile={(id) => {

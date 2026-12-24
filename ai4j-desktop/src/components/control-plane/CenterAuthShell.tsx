@@ -1,7 +1,7 @@
 import { Building2, ChevronDown, ExternalLink, Globe, KeyRound, LogOut, Plus, RefreshCw, Server, Shield, Trash2, UserCheck } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { DEFAULT_CENTER_BASE_PATH } from "@/api/centerClient"
+import { DEFAULT_CENTER_BASE_PATH, resolveCenterBaseUrl } from "@/api/centerClient"
 import { isDiscoveryOnlyHub, validHubAddress } from "@/api/centerTransport"
 import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterAuthPrincipal, CenterDepartmentInfo, CenterLoginPayload, CenterProfile, HubBootstrapStatus } from "@/api/centerTypes"
 import { AlertBanner, SelectBox } from "@/components/control-plane/centerPrimitives"
@@ -17,6 +17,8 @@ export interface CenterAuthShellProps {
   profiles: CenterProfile[]; activeProfile: CenterProfile; discovery: AuthMethodsDiscoveryResponse | null
   discovering?: boolean; signingIn?: boolean; principal: CenterAuthPrincipal | null; departments?: CenterDepartmentInfo[]
   connectivityByCenter?: Record<string, CenterConnectivityStatus>
+  httpTrusted?: boolean
+  onHttpTrustChange?: (trusted: boolean) => Promise<void>
   webHostedMode?: boolean
   embedded?: boolean
   bootstrapStatus?: HubBootstrapStatus | null
@@ -46,14 +48,54 @@ export function inferCredentialsType(
   return values.token?.trim() ? "BEARER_TOKEN" : undefined
 }
 
+function HttpTrustControl({ target, trusted, editing, onChange }: {
+  target: string; trusted: boolean; editing: boolean; onChange: (trusted: boolean) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const description = useId()
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const disabled = pending || (editing && !trusted)
+  const changeTrust = async (next: boolean) => {
+    if (disabled || next === trusted) return
+    setPending(true)
+    setFailed(false)
+    try { await onChange(next) }
+    catch { setFailed(true) }
+    finally { setPending(false) }
+  }
+  return (
+    <AlertBanner tone="amber" testId={trusted ? undefined : "center-discovery-only"}>
+      <div id={description}>
+        <p>{t("center.auth.httpTarget")} <code dir="ltr" className="select-text break-all font-semibold">{target}</code></p>
+        <p>{t("center.auth.httpRisk")} {t("center.auth.httpTrustDuration")}</p>
+        {editing && !trusted && <p>{t("center.auth.httpSaveFirst")}</p>}
+      </div>
+      <label className="mt-1 flex min-h-8 items-center gap-2 font-medium">
+        <input type="checkbox" data-testid="center-http-trust" aria-describedby={description} aria-busy={pending}
+          className="h-4 w-4 shrink-0 cursor-pointer disabled:cursor-not-allowed" checked={trusted} disabled={disabled}
+          onChange={(event) => void changeTrust(event.currentTarget.checked)} />
+        <span>{t("center.auth.httpTrust")} {trusted && t("center.auth.httpRevokeHint")}</span>
+      </label>
+      {failed && <p role="alert" className="font-semibold">{t("center.auth.httpTrustFailed")}</p>}
+    </AlertBanner>
+  )
+}
+
 export function CenterAuthShell({
   profiles, activeProfile, discovery, discovering = false, signingIn = false, principal,
   departments = [], connectivityByCenter, webHostedMode = false, embedded = false, bootstrapStatus = null, onOpenBindDialog,
   onSelectProfile, onSaveProfile, onRemoveProfile, onDiscover, onLogin, onLogout,
-  onBrowserSso, onExchangeSsoCode,
+  onBrowserSso, onExchangeSsoCode, httpTrusted = false, onHttpTrustChange,
 }: CenterAuthShellProps) {
   const { t } = useTranslation()
-  const discoveryOnly = isDiscoveryOnlyHub(activeProfile.baseUrl ?? "")
+  const remoteHttp = isDiscoveryOnlyHub(activeProfile.baseUrl ?? "")
+  const target = resolveCenterBaseUrl(activeProfile.baseUrl, activeProfile.basePath).apiBaseUrl
+  const saved = profiles.some((p) => p.id === activeProfile.id && p.baseUrl === activeProfile.baseUrl && p.basePath === activeProfile.basePath)
+  // Desktop settings embeds the compact Web layout. Only Desktop supplies the callback.
+  const changeTrust = remoteHttp && (!webHostedMode || embedded) && saved && validHubAddress(target) && validHubAddress(activeProfile.baseUrl)
+    ? onHttpTrustChange : undefined
+  const discoveryOnly = remoteHttp && !(changeTrust && httpTrusted)
   const methods = discovery?.methods ?? []
   const [adding, setAdding] = useState(false)
   const [ssoCodeInput, setSsoCodeInput] = useState("")
@@ -71,7 +113,7 @@ export function CenterAuthShell({
     setFieldValues({ tenantId: activeProfile.tenantId ?? "" })
     setSsoCodeInput("")
     setShowManualCode(false)
-  }, [activeProfile.id, activeProfile.baseUrl, activeProfile.tenantId])
+  }, [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, activeProfile.tenantId, discoveryOnly])
 
   const activeMethod = useMemo(() => methods.find((m) => m.providerId === selectedProviderId) ?? defaultMethod, [methods, selectedProviderId, defaultMethod])
   const activeFields = useMemo(() => (activeMethod ? defaultLoginFields(activeMethod) : []), [activeMethod])
@@ -212,6 +254,9 @@ export function CenterAuthShell({
         </div>
       )}
 
+      {changeTrust && (
+        <HttpTrustControl key={`${activeProfile.id}:${target}`} target={target} trusted={httpTrusted} editing={adding} onChange={changeTrust} />
+      )}
       {!principal && (
         <div className={webHostedMode ? "space-y-3" : "mt-3 space-y-3"}>
           {!webHostedMode && (
@@ -220,7 +265,7 @@ export function CenterAuthShell({
               <span>{t("center.auth.signInTitle")}</span>
             </div>
           )}
-          {discoveryOnly && <div role="status" data-testid="center-discovery-only"><AlertBanner tone="amber">{t("center.auth.discoveryOnly")}</AlertBanner></div>}
+          {discoveryOnly && !changeTrust && <div role="status" data-testid="center-discovery-only"><AlertBanner tone="amber">{t("center.auth.discoveryOnly")}</AlertBanner></div>}
           {discovering ? <div className="py-4 text-center text-xs text-[var(--ai4j-text-muted)]">{t("center.auth.discovering")}</div> : methods.length === 0 ? (discoveryOnly ? null : <AlertBanner tone="amber">{t("center.auth.noMethods")}</AlertBanner>) : (
             <div className="space-y-4">
               {(!webHostedMode || methods.length > 1) && (

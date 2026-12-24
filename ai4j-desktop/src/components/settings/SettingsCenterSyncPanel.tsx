@@ -12,6 +12,8 @@ import {
   Trash2,
 } from "lucide-react"
 import { useState } from "react"
+import { withHttpSession } from "@/lib/centerProfiles"
+import { useCenterHttpTrust } from "@/hooks/useCenterHttpTrust"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
 import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterLoginPayload, CenterProfile } from "@/api/centerTypes"
@@ -56,7 +58,9 @@ export function SettingsCenterSyncPanel({
 }: SettingsCenterSyncPanelProps) {
   const { t } = useTranslation()
   const toast = (msg: string) => onToast?.(msg)
-  const [profState, setProfState] = useState(() => loadCenterProfiles())
+  const [stored, setProfState] = useState(() => loadCenterProfiles())
+  const httpTrust = useCenterHttpTrust()
+  const profState = { ...stored, profiles: stored.profiles.map(withHttpSession) }
   const [addOpen, setAddOpen] = useState(false)
   const [draftUrl, setDraftUrl] = useState("")
   const [draftName, setDraftName] = useState("")
@@ -79,7 +83,7 @@ export function SettingsCenterSyncPanel({
 
   const makeClient = (p: CenterProfile) =>
     new HarnessCenterClient({
-      baseUrl: p.baseUrl,
+      profileId: p.id, baseUrl: p.baseUrl,
       basePath: p.basePath,
       accessToken: p.accessToken,
       tenantId: p.tenantId,
@@ -261,6 +265,7 @@ export function SettingsCenterSyncPanel({
                 ? getTenantRoleMeta(profile.principal.roles[0], t).label
                 : null
               const loginOpen = loginTargetId === profile.id && !signedIn
+              const { httpTrusted, onHttpTrustChange } = httpTrust(profile)
               return (
                 <div key={profile.id} data-testid={`settings-center-card-${profile.id}`} className={`${SETTINGS_CARD_CLS} space-y-3 py-4`}>
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -299,6 +304,12 @@ export function SettingsCenterSyncPanel({
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
+                          {httpTrusted && (
+                            <Button size="sm" variant="ghost" data-testid={`settings-revoke-http-${profile.id}`}
+                              onClick={() => void onHttpTrustChange?.(false).catch(() => toast(t("center.auth.httpTrustFailed")))}>
+                              {t("center.auth.revokeHttpTrust")}
+                            </Button>
+                          )}
                           <Button size="sm" variant="ghost" onClick={() => void handleLogout(profile)}>
                             <LogOut className="h-3.5 w-3.5" />
                             <span>{t("center.auth.signOutAction")}</span>
@@ -321,6 +332,7 @@ export function SettingsCenterSyncPanel({
                   {loginOpen && (
                     <div className="border-t border-[var(--ai4j-border-subtle)] pt-3">
                       <CenterAuthShell
+                        httpTrusted={httpTrusted} onHttpTrustChange={onHttpTrustChange}
                         profiles={[profile]}
                         activeProfile={profile}
                         discovery={discoveryById[profile.id] ?? null}

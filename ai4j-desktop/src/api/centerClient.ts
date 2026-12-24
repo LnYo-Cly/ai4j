@@ -8,9 +8,15 @@ import type * as CT from "./centerTypes"
 import { centerFetch } from "./centerTransport"
 import { buildQuery, enc, requestJson } from "./http"
 
+import { httpGrant } from "./centerHttpTrust"
+
 export { drainSseBuffer, type CenterSseSubscriptionHandle, type CenterSseSubscriptionOptions, type EventSourceLike, type ParsedSseMessage }
 export const DEFAULT_CENTER_BASE_PATH = "/api/harness"
-export interface ResolvedCenterEndpoint { origin: string; basePath: string; apiBaseUrl: string; isSameOrigin: boolean }
+export interface ResolvedCenterEndpoint { origin: string; basePath: string; apiBaseUrl: string; isSameOrigin: boolean; profileId?: string; httpGeneration?: number }
+
+export function profileEndpoint(profile: Pick<CT.CenterProfile, "baseUrl" | "basePath" | "id">) {
+  return { ...resolveCenterBaseUrl(profile.baseUrl, profile.basePath), profileId: profile.id }
+}
 export interface BrowserLocationLike { origin?: string; protocol?: string; hostname?: string }
 export interface CenterCursorQuery { scope?: string; status?: string; cursor?: string | null; limit?: number }
 
@@ -66,6 +72,7 @@ export function sendCenterJson<T>(
 }
 
 export interface HarnessCenterClientOptions {
+  profileId?: string
   baseUrl?: string; basePath?: string; accessToken?: string; tenantId?: string
   fetchImpl?: typeof fetch; eventSourceFactory?: (url: string) => EventSourceLike
   locationLike?: BrowserLocationLike | null
@@ -84,6 +91,10 @@ export class HarnessCenterClient {
 
   constructor(options: HarnessCenterClientOptions = {}) {
     this.endpoint = resolveCenterBaseUrl(options.baseUrl, options.basePath, options.locationLike)
+    if (options.profileId) {
+      this.endpoint.profileId = options.profileId
+      this.endpoint.httpGeneration = httpGrant(this.endpoint)?.generation
+    }
     this.accessToken = (options.accessToken || "").trim()
     this.tenantId = (options.tenantId || "").trim()
     this.fetchFn = options.fetchImpl ?? centerFetch(() => this.endpoint)
@@ -99,11 +110,11 @@ export class HarnessCenterClient {
   configure(update: { baseUrl?: string; basePath?: string; accessToken?: string; tenantId?: string }) {
     if (update.baseUrl !== undefined || update.basePath !== undefined) {
       const endpoint = resolveCenterBaseUrl(update.baseUrl ?? this.endpoint.origin, update.basePath ?? this.endpoint.basePath)
-      if (endpoint.apiBaseUrl !== this.endpoint.apiBaseUrl) {
+      if (endpoint.origin !== this.endpoint.origin || endpoint.basePath !== this.endpoint.basePath) {
         this.accessToken = ""
         this.tenantId = ""
+        this.endpoint = endpoint
       }
-      this.endpoint = endpoint
     }
     if (update.accessToken !== undefined) this.accessToken = update.accessToken.trim()
     if (update.tenantId !== undefined) this.tenantId = update.tenantId.trim()

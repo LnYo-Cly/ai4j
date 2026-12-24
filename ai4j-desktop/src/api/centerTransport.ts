@@ -1,4 +1,5 @@
 import { Channel, invokeTauri, isTauriRuntime } from "@/lib/tauriBridge"
+import { httpGrant } from "./centerHttpTrust"
 import type { ResolvedCenterEndpoint } from "./centerClient"
 
 export function validHubAddress(baseUrl: string): boolean {
@@ -69,19 +70,22 @@ export function centerFetch(getEndpoint: () => ResolvedCenterEndpoint): typeof f
     const method = init.method ?? "GET"
     if (!validHubAddress(endpoint.origin) || /[?#]/.test(endpoint.basePath)
       || new URL(url).origin !== new URL(endpoint.origin).origin) throw new Error("Invalid Hub address")
+    const native = isTauriRuntime()
+    const trusted = native && endpoint.httpGeneration !== undefined && endpoint.httpGeneration === httpGrant(endpoint)?.generation
     if (isDiscoveryOnlyHub(endpoint.origin)) {
-      if (method !== "GET" || init.body != null || headers.has("authorization") ||
-        (url !== `${endpoint.origin}/api/auth/methods` && url !== `${endpoint.apiBaseUrl}/auth/methods`)) {
-        throw new Error("Hub sign-in requires HTTPS or a loopback tunnel")
+      const discovery = url === `${endpoint.origin}/api/auth/methods` || url === `${endpoint.apiBaseUrl}/auth/methods`
+      if (!trusted && (!discovery || method !== "GET" || init.body != null || headers.has("authorization"))) {
+        throw new Error("Use HTTPS, a loopback tunnel, or explicitly trust this HTTP Hub in Desktop")
       }
-      headers.delete("x-ai4j-tenant-id")
+      if (discovery) headers.delete("x-ai4j-tenant-id")
     }
-    if (!isTauriRuntime()) return globalThis.fetch(input, { ...init, headers, redirect: "error" })
+    if (!native) return globalThis.fetch(input, { ...init, headers, redirect: "error" })
     init.signal?.throwIfAborted()
-    const request = { url, hubUrl: endpoint.origin, basePath: endpoint.basePath, method, headers: Object.fromEntries(headers), body: init.body }
+    const request = { url, profileId: trusted ? endpoint.profileId : undefined, hubUrl: endpoint.origin, basePath: endpoint.basePath, method, headers: Object.fromEntries(headers), body: init.body }
     if (headers.get("accept") === "text/event-stream") return openStream(request, init.signal)
     const reply = await invokeTauri<{ status: number; body: string; binary: boolean; headers: Record<string, string> }>("center_request", { request })
       .catch((error) => { throw new Error(String(error)) })
+    if (trusted && endpoint.httpGeneration !== httpGrant(endpoint)?.generation) throw new Error("Hub HTTP permission changed")
     const body = reply.binary ? Uint8Array.from(atob(reply.body), (c) => c.charCodeAt(0)) : reply.body
     return new Response([204, 205, 304].includes(reply.status) ? null : body, { status: reply.status, headers: reply.headers })
   }

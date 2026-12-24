@@ -4,9 +4,14 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use tauri::ipc::InvokeResponseBody;
 
+fn prepare(request: HubRequest, stream: bool) -> HubResult<RequestBuilder> {
+    super::prepare(request, stream, &HashSet::new()).map(|(builder, _)| builder)
+}
+
 fn get(url: &str) -> HubRequest {
     HubRequest {
         url: url.into(),
+        profile_id: None,
         hub_url: Url::parse(url).unwrap().origin().ascii_serialization(),
         base_path: "/api/harness".into(),
         method: "GET".into(),
@@ -39,6 +44,131 @@ fn remote_plaintext_only_accepts_public_discovery() {
         assert_eq!(prepare(login, false).err(), Some(INSECURE));
         assert!(prepare(get(&format!("{origin}/api/harness/events/stream")), true).is_err());
     }
+}
+
+#[test]
+fn http_trust_is_process_local_and_matches_the_full_endpoint_and_profile() {
+    let state = HubStreams::default();
+    let hub = "http://hub.example/gateway";
+    let login = |origin: &str, base: &str, profile: Option<&str>| {
+        let mut request = get(&format!("{origin}{base}/auth/login"));
+        request.hub_url = origin.into();
+        request.base_path = base.into();
+        request.profile_id = profile.map(String::from);
+        request.method = "POST".into();
+        request.body = Some("{}".into());
+        request
+            .headers
+            .insert("X-Ai4j-Tenant-Id".into(), "tenant".into());
+        request
+    };
+    let valid = || login(hub, "/control", Some("one"));
+    let allowed = |request| super::prepare(request, false, &state.0.lock().unwrap().grants).is_ok();
+    assert!(!allowed(valid()));
+    state
+        .set_trust(
+            "http://HUB.example:80/gateway/",
+            "/control/",
+            "one".into(),
+            true,
+        )
+        .unwrap();
+    assert!(allowed(valid()));
+    assert!(prepare(valid(), false).is_err());
+    for request in [
+        login("http://other.example/gateway", "/control", Some("one")),
+        login("http://hub.example:8888/gateway", "/control", Some("one")),
+        login("http://hub.example/other", "/control", Some("one")),
+        login(hub, "/other", Some("one")),
+        login(hub, "/control", Some("two")),
+        login(hub, "/control", None),
+    ] {
+        assert!(!allowed(request));
+    }
+    let mut forged = valid();
+    forged.url = "http://hub.example/other/control/auth/login".into();
+    assert!(!allowed(forged));
+    state
+        .set_trust(hub, "/control", "one".into(), false)
+        .unwrap();
+    assert!(!allowed(valid()));
+}
+
+#[test]
+fn trust_requires_a_separate_command_and_a_valid_remote_profile() {
+    let state = HubStreams::default();
+    let hub = "http://hub.example";
+    let mut payload = serde_json::json!({"hubUrl": hub, "url":"http://hub.example/api/harness/auth/me", "basePath":"/api/harness", "method":"GET", "headers":{}});
+    assert!(serde_json::from_value::<HubRequest>(payload.clone())
+        .unwrap()
+        .profile_id
+        .is_none());
+    payload["trusted"] = true.into();
+    assert!(serde_json::from_value::<HubRequest>(payload).is_err());
+    for (url, base, id) in [
+        (hub, "/api", " "),
+        (hub, "/../api", "one"),
+        ("http://user@hub.example", "/api", "one"),
+        ("http://hub.example/?q", "/api", "one"),
+        ("https://hub.example", "/api", "one"),
+        ("http://localhost", "/api", "one"),
+    ] {
+        assert!(state.set_trust(url, base, id.into(), true).is_err());
+    }
+}
+
+#[test]
+fn revocation_aborts_only_matching_streams_and_blocks_reconnect() {
+    let state = HubStreams::default();
+    let hub = "http://hub.example";
+    let base = "/api/harness";
+    let request = |id: &str| {
+        let mut req = get("http://hub.example/api/harness/events/stream");
+        req.profile_id = Some(id.into());
+        req.headers
+            .insert("Authorization".into(), "Bearer fixture".into());
+        req
+    };
+    let (tx, rx) = mpsc::channel();
+    let register = |profile: &'static str| {
+        state.set_trust(hub, base, profile.into(), true).unwrap();
+        let tx = tx.clone();
+        let events = Channel::new(move |message| {
+            if let InvokeResponseBody::Json(json) = message {
+                tx.send((profile, json)).unwrap();
+            }
+            Ok(())
+        });
+        let id = events.id();
+        let mut registry = state.0.lock().unwrap();
+        let (_, scope) = super::prepare(request(profile), true, &registry.grants).unwrap();
+        let handle = async_runtime::spawn(std::future::pending::<()>());
+        registry.streams.insert(
+            id,
+            ActiveStream {
+                events,
+                handle,
+                scope,
+            },
+        );
+        id
+    };
+    let first = register("one");
+    let second = register("two");
+    state.set_trust(hub, base, "one".into(), false).unwrap();
+    let (profile, json) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(profile, "one");
+    assert!(json.contains(INSECURE));
+    assert!(!state.0.lock().unwrap().streams.contains_key(&first));
+    assert!(state.0.lock().unwrap().streams.contains_key(&second));
+    assert_eq!(
+        state.open(request("one"), Channel::new(|_| Ok(()))).err(),
+        Some(INSECURE)
+    );
+    state.clear_http_trust();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap().0, "two");
+    assert!(state.0.lock().unwrap().streams.is_empty());
+    assert!(state.0.lock().unwrap().grants.is_empty());
 }
 
 #[test]
@@ -148,7 +278,7 @@ fn loopback_preserves_json_status_and_does_not_follow_redirects() {
         assert_eq!(body, b"{}");
         stream.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /elsewhere\r\nContent-Length: 2\r\n\r\n{}").unwrap();
     });
-    let reply = async_runtime::block_on(center_request(request)).unwrap();
+    let reply = async_runtime::block_on(execute(request, &HubStreams::default())).unwrap();
     server.join().unwrap();
     assert_eq!(reply.status, 307);
     assert_eq!(reply.body, "{}");
@@ -207,7 +337,7 @@ fn binary_artifact_keeps_non_utf8_bytes_and_download_headers() {
         receive(&stream);
         stream.write_all(b"HTTP/1.1 200 OK\r\nETag: v1\r\nContent-Type: image/png\r\nContent-Length: 3\r\n\r\n\x00\xff\x80").unwrap();
     });
-    let response = async_runtime::block_on(center_request(request)).unwrap();
+    let response = async_runtime::block_on(execute(request, &HubStreams::default())).unwrap();
     server.join().unwrap();
     assert!(response.binary);
     assert_eq!(response.body, "AP+A");
@@ -220,7 +350,7 @@ fn binary_artifact_keeps_non_utf8_bytes_and_download_headers() {
 fn live_discovery() {
     let origin = std::env::var("AI4J_TEST_HUB_ORIGIN").unwrap();
     let request = get(&format!("{origin}/api/auth/methods"));
-    let response = async_runtime::block_on(center_request(request)).unwrap();
+    let response = async_runtime::block_on(execute(request, &HubStreams::default())).unwrap();
     assert_eq!(response.status, 200);
     let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
     assert!(!body["methods"].as_array().unwrap().is_empty());

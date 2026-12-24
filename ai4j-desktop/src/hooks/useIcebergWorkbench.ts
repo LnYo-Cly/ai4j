@@ -61,7 +61,7 @@ export function buildIcebergInboxSyncKey(harnessOverview: HarnessOverview | null
 }
 const getAuthCenterProfiles = () => { try { return loadCenterProfiles().profiles.filter((p) => Boolean(p.accessToken?.trim())) } catch { return [] } }
 const makeCenterClient = (p: ReturnType<typeof getAuthCenterProfiles>[number]) =>
-  new HarnessCenterClient({ baseUrl: p.baseUrl, basePath: p.basePath, accessToken: p.accessToken, tenantId: p.tenantId })
+  new HarnessCenterClient({ profileId: p.id, baseUrl: p.baseUrl, basePath: p.basePath, accessToken: p.accessToken, tenantId: p.tenantId })
 
 async function withScopedLocalClient<T>(baseClient: DesktopDaemonClient, targetWorkspace: string | null | undefined, fn: (scoped: DesktopDaemonClient) => Promise<T>): Promise<T> {
   const currentWs = typeof baseClient.getWorkspace === "function" ? baseClient.getWorkspace() : null
