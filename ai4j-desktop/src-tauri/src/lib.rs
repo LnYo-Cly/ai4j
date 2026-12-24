@@ -13,6 +13,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
+mod center_transport;
 mod proxy_config;
 mod shell_env;
 mod standalone_service;
@@ -1847,6 +1848,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(DaemonProcessState::new())
+        .manage(center_transport::HubStreams::default())
         .manage(window_state::WindowStateTracker::new())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
@@ -1855,6 +1857,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            center_transport::center_set_http_trust,
+            center_transport::center_request,
+            center_transport::center_stream_open,
+            center_transport::center_stream_close,
             get_daemon_info,
             get_daemon_session_token,
             restart_daemon,
@@ -1880,6 +1886,13 @@ pub fn run() {
             updater::open_external_url,
             updater::open_logs_dir
         ])
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                webview.state::<center_transport::HubStreams>().clear_http_trust();
+            }
+        })
         .on_window_event(|window, event| match event {
             WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 if window.label() == "main" {

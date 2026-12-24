@@ -580,7 +580,7 @@ export default defineConfig({
           if (/\/node_modules\/(recharts|victory-vendor)\//.test(normalized)) {
             return "vendor-charts"
           }
-          if (/\/node_modules\/(@radix-ui|i18next|react-i18next)\//.test(normalized)) {
+          if (/\/node_modules\/(@radix-ui|i18next|react-i18next|sonner)\//.test(normalized)) {
             return "vendor-ui"
           }
           if (/\/node_modules\/(katex|rehype-katex|remark-math)\//.test(normalized)) {

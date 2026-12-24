@@ -89,17 +89,21 @@ export function MultiCenterProfileBar({
             <span>{t("centerW08.multiCenter.disconnectedNoFallback")}</span>
           </span>
         )}
-        {onOpenBindDialog && (
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid="multi-center-open-bind"
-            onClick={onOpenBindDialog}
-          >
-            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t("centerW08.multiCenter.bindProjectBtn")}</span>
-          </Button>
+        {!onOpenBindDialog && (
+          <span role="status" data-testid="multi-center-bind-login-required" className="text-xs text-[var(--ai4j-text-muted)]">
+            {t("centerW08.binding.signInRequired")}
+          </span>
         )}
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid="multi-center-open-bind"
+          disabled={!onOpenBindDialog || activeStatus === "disconnected"}
+          onClick={onOpenBindDialog}
+        >
+          <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{t("centerW08.multiCenter.bindProjectBtn")}</span>
+        </Button>
       </div>
     </div>
   )

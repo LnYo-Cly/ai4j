@@ -17,6 +17,8 @@ import { CenterAuthShell } from "../src/components/control-plane/CenterAuthShell
 import { CenterFleetTab } from "../src/components/control-plane/CenterFleetTab"
 import { CenterLedgerPane } from "../src/components/control-plane/CenterLedgerPane"
 import { CenterOpsPanel } from "../src/components/control-plane/CenterOpsPanel"
+import { SettingsCenterSyncPanel } from "../src/components/settings/SettingsCenterSyncPanel"
+import { CENTER_PROFILES_STORAGE_KEY } from "../src/lib/centerProfiles"
 import { MultiCenterProfileBar } from "../src/components/control-plane/members/MultiCenterProfileBar"
 import { ProjectBindingDialog } from "../src/components/control-plane/members/ProjectBindingDialog"
 import { ProjectMemberPanel } from "../src/components/control-plane/members/ProjectMemberPanel"
@@ -609,6 +611,132 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
     )
   })
 
+  test("Discovery without a session cannot open binding or restore credentials over HTTP", async () => {
+    const requests: string[] = []
+    const original = globalThis.fetch
+    let finishRestore!: (response: Response) => void
+    const pendingRestore = new Promise<Response>((resolve) => { finishRestore = resolve })
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      if (String(input).startsWith("https://previous.test/api/harness/auth/me")) return pendingRestore
+      return jsonResp({ methods: [{ providerId: "hub", authMode: "PASSWORD_TOKEN" }] })
+    }) as typeof fetch
+    try {
+      await mountInteractive(
+        <I18nextProvider i18n={i18n}>
+          <CenterOpsPanel initialProfiles={[
+            { id: "prev", name: "Previous", baseUrl: "https://previous.test", basePath: "/api/harness", accessToken: "test" },
+            { id: "a", name: "A", baseUrl: "https://a.test", basePath: "/api/harness" },
+            { id: "b", name: "B", baseUrl: "http://b.test", basePath: "/api/harness", accessToken: "stale" },
+          ]} onToast={() => {}} />
+        </I18nextProvider>, async ({ doc }) => {
+          expect(requests).toContain("https://previous.test/api/harness/auth/me")
+          for (const id of ["a", "b"]) {
+            await clickNode(doc.querySelector(`[data-testid="multi-center-pill-${id}"]`))
+            if (id === "a") await act(async () => { finishRestore(jsonResp({ principalId: "previous", tenantId: "old" })) })
+            expect(doc.querySelector('[data-testid="center-auth-principal"]')).toBeNull()
+            const button = doc.querySelector('[data-testid="multi-center-open-bind"]')
+            expect(button?.disabled).toBe(true)
+            expect(doc.querySelector('[data-testid="multi-center-bind-login-required"]')?.textContent).toContain(i18n.t("centerW08.binding.signInRequired"))
+            await clickNode(button)
+            expect(doc.querySelector('[data-testid="project-binding-dialog"]')).toBeNull()
+          }
+          expect(requests.filter((url) => url.startsWith("http://b.test"))).toEqual(["http://b.test/api/auth/methods"])
+        },
+      )
+    } finally { globalThis.fetch = original }
+  })
+
+  test("Settings ignores insecure saved sessions and does not report a bind when the local service is unavailable", async () => {
+    const stored = JSON.stringify(["https", "http"].map((scheme) => ({ id: scheme, name: scheme, baseUrl: `${scheme}://hub.test`,
+      basePath: "/api/harness", tenantId: "t", accessToken: "test", principal: { tenantId: "t", principalId: "reader" } })))
+    const spec = { centerId: "hub", tenantId: "t", projectId: "proj", memberStatus: "ACTIVE", allowedRepoRemotes: [], boundDeviceIds: [] }
+    const original = globalThis.fetch
+    const requests: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      return jsonResp(String(input).includes("binding-spec") ? spec : { projects: [spec] })
+    }) as typeof fetch
+    function Settings() {
+      window.localStorage.getItem = (key) => key === CENTER_PROFILES_STORAGE_KEY ? stored : null
+      return <SettingsCenterSyncPanel meshCard={<span />} workspacePath="/workspace" />
+    }
+    try {
+      await mountInteractive(<I18nextProvider i18n={i18n}><Settings /></I18nextProvider>, async ({ doc }) => {
+        expect(doc.querySelector('[data-testid="settings-center-bind-http"]')).toBeNull()
+        expect(doc.querySelector('[data-testid="settings-center-signin-http"]')).not.toBeNull()
+        await clickNode(doc.querySelector('[data-testid="settings-center-bind-https"]'))
+        await clickNode(doc.querySelector('[data-testid="project-binding-authorized-item-proj"]'))
+        await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
+        expect(requests).toEqual(["https://hub.test/api/harness/projects?tenantId=t", "https://hub.test/api/harness/projects/proj/binding-spec?tenantId=t"])
+        expect(doc.querySelector('[data-testid="project-binding-error"]')?.textContent).toContain(i18n.t("centerW08.binding.localFailed"))
+      })
+    } finally { globalThis.fetch = original }
+  })
+
+  test("Binding keeps drafts after failed list refresh and rejects stale projects, tenants and memberships", async () => {
+    const project: ProjectBindingSpec = { centerId: "hub", tenantId: "t1", projectId: "alpha", memberStatus: "ACTIVE", allowedRepoRemotes: [], boundDeviceIds: [] }
+    let loads = 0, binds = 0
+    let response = project
+    function Parent() {
+      const [version, redraw] = React.useState(0)
+      return <><button data-testid="redraw" onClick={() => redraw(version + 1)} />
+        <ProjectBindingDialog open onOpenChange={() => {}} centerId="a" tenantId="t1" defaultWorkspacePath="/start"
+          onListAuthorizedProjects={async () => { if (++loads === 1) throw new Error("offline"); return [project] }}
+          onFetchBindingSpec={async () => response} onBindProject={async () => { binds++; return { bound: true } }} />
+      </>
+    }
+    await mountInteractive(<I18nextProvider i18n={i18n}><Parent /></I18nextProvider>, async ({ doc }) => {
+      const field = (id: string) => doc.querySelector(`[data-testid="project-binding-${id}"]`)
+      expect(field("list-error")?.textContent).toContain(i18n.t("centerW08.binding.listFailed"))
+      await changeInput(field("workspace-path"), "/edited")
+      await changeInput(field("project-id"), "typed")
+      await clickNode(doc.querySelector('[data-testid="redraw"]'))
+      expect(loads).toBe(1)
+      await clickNode(field("refresh-projects"))
+      expect(loads).toBe(2)
+      expect(field("list-error")).toBeNull()
+      expect(field("workspace-path")?.value).toBe("/edited")
+      expect(field("project-id")?.value).toBe("typed")
+      await clickNode(field("authorized-item-alpha"))
+      response = { ...project, memberStatus: "REVOKED" }
+      await clickNode(field("submit"))
+      expect(field("error")?.textContent).toContain(i18n.t("centerW08.binding.accessDenied"))
+      await clickNode(field("authorized-item-alpha"))
+      await changeInput(field("project-id"), "manual")
+      expect(field("spec-preview")).toBeNull()
+      for (const patch of [{ projectId: "alpha" }, { tenantId: "other" }, { memberStatus: "REVOKED" as const }]) {
+        response = { ...project, projectId: "manual", ...patch }
+        await clickNode(field("submit"))
+        expect(field("error")?.textContent).toContain(i18n.t("centerW08.binding.accessDenied"))
+      }
+      expect(binds).toBe(0)
+    })
+  })
+
+  test("Switching centers discards outstanding list and authorization responses before local binding", async () => {
+    const old = { centerId: "hub", tenantId: "t", projectId: "old", memberStatus: "ACTIVE" as const, allowedRepoRemotes: [], boundDeviceIds: [] }
+    let resolveOld!: (spec: ProjectBindingSpec) => void
+    const pending = new Promise<ProjectBindingSpec>((resolve) => { resolveOld = resolve })
+    let binds = 0
+    function Switcher() {
+      const [id, switchCenter] = React.useState("a")
+      return <><button data-testid="switch" onClick={() => switchCenter("b")} />
+        <ProjectBindingDialog open onOpenChange={() => {}} centerId={id} tenantId="t" defaultWorkspacePath="/work" defaultProjectId={id === "a" ? "old" : "new"}
+          onListAuthorizedProjects={async () => id === "a" ? [await pending] : []}
+          onFetchBindingSpec={async () => pending} onBindProject={async () => { binds++; return { bound: true } }} />
+      </>
+    }
+    await mountInteractive(<I18nextProvider i18n={i18n}><Switcher /></I18nextProvider>, async ({ doc }) => {
+      await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
+      await clickNode(doc.querySelector('[data-testid="switch"]'))
+      await act(async () => { resolveOld(old) })
+      expect(binds).toBe(0)
+      expect(doc.querySelector('[data-testid="project-binding-authorized-item-old"]')).toBeNull()
+      expect(doc.querySelector('[data-testid="project-binding-project-id"]')?.value).toBe("new")
+    })
+  })
+
   test("T13 Interactive UI: ProjectBindingDialog fetches spec and presents 3 explicit choices on LOCAL_LEDGER_CHOICE_REQUIRED", async () => {
     const submittedResolutions: string[] = []
     const spec: ProjectBindingSpec = {
@@ -920,6 +1048,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
 
     // B2 + B4 + P1: CenterOpsPanel invokes real daemonClient.request("POST", "/harness/center/bindings/bind"), isolates scopeFilter per center & marks SSE disconnected on disconnect
     const bindRequests: Array<Record<string, unknown>> = []
+    const checks: string[] = []
     let failCenterA = false
     const origFetch = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -927,8 +1056,15 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
       if (failCenterA && url.startsWith("https://a.test")) {
         throw new TypeError("Failed to fetch")
       }
+      if (url.includes("/binding-spec")) {
+        checks.push(url)
+        if (!url.includes("/projects/proj-app/")) return jsonResp({ errorCode: "MEMBER_NOT_ACTIVE" }, 403)
+        return jsonResp({ centerId: "hub-default", tenantId: "t-a", projectId: "proj-app", memberStatus: "ACTIVE",
+          allowedRepoRemotes: ["https://git.test/app"], repoFingerprint: "latest", boundDeviceIds: [] })
+      }
+      if (url.includes("/projects?")) return jsonResp({ projects: [] })
       if (url.includes("/auth/methods")) return jsonResp({ methods: [{ providerId: "local", displayName: "Local", authMode: "LOCAL_SINGLE_OWNER", loginSupported: true, logoutSupported: true, tokenRevocationSupported: true, directorySupported: false, multiTenantSupported: true, loginFields: [], metadata: {} }], multiTenant: true, minEdgeProtocolVersion: 1, currentEdgeProtocolVersion: 1 })
-      if (url.includes("/auth/me")) return jsonResp({ principalId: "human:admin", tenantId: "t-a", displayName: "Admin", roles: ["ADMIN"] })
+      if (url.includes("/auth/me")) return jsonResp({ principalId: "human:admin", tenantId: url.startsWith("https://b.test/") ? "t-b" : "t-a", displayName: "Admin", roles: ["ADMIN"] })
       if (url.includes("/works") || url.includes("/tasks") || url.includes("/executions")) return jsonResp({ items: [], nextCursor: null, hasMore: false })
       if (url.includes("/agenda")) return jsonResp({ actorId: "human:admin", awaitingRuling: [], answeredPendingFollowUp: [] })
       if (url.includes("/nodes")) return jsonResp([])
@@ -959,24 +1095,37 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
           />
         </I18nextProvider>,
         async ({ doc }) => {
-          await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+          const waitForScope = async (tenant: string) => {
+            const deadline = Date.now() + 3000
+            while (Date.now() < deadline) {
+              const principal = doc.querySelector('[data-testid="center-auth-principal"]')
+              const scope = doc.querySelector(`[placeholder="${i18n.t("center.ledger.scopePlaceholder")}"]`)
+              if (principal?.textContent?.includes(tenant) && scope) return scope
+              await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+            }
+            throw new Error(`Timed out waiting for the signed-in scope filter for ${tenant}`)
+          }
           // B4: Set scopeFilter in Center A, switch to Center B -> Center B starts clean (no Center A scope leak)
-          const scopeInputA = doc.querySelector("input") as HTMLInputElement | null
-          expect(scopeInputA).not.toBeNull()
-          await changeInput(scopeInputA, "alpha-only")
-          expect((doc.querySelector("input") as HTMLInputElement).value).toBe("alpha-only")
+          await changeInput(await waitForScope("t-a"), "alpha-only")
+          expect((await waitForScope("t-a")).value).toBe("alpha-only")
           await clickNode(doc.querySelector('[data-testid="multi-center-pill-center-b"]'))
-          await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
-          expect((doc.querySelector("input") as HTMLInputElement).value).toBe("")
+          expect((await waitForScope("t-b")).value).toBe("")
           await clickNode(doc.querySelector('[data-testid="multi-center-pill-center-a"]'))
-          await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
-          expect((doc.querySelector("input") as HTMLInputElement).value).toBe("alpha-only")
+          expect((await waitForScope("t-a")).value).toBe("alpha-only")
 
           // B2: Open binding dialog, submit -> hits real daemonClient.request and surfaces 409 conflict
           await clickNode(doc.querySelector('[data-testid="multi-center-open-bind"]'))
+          await changeInput(doc.querySelector('[data-testid="project-binding-project-id"]'), "not-authorized")
+          await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
+          expect(bindRequests).toHaveLength(0)
+          expect(doc.querySelector('[data-testid="project-binding-error"]')?.textContent).toContain(i18n.t("centerW08.binding.accessDenied"))
           await changeInput(doc.querySelector('[data-testid="project-binding-project-id"]'), "proj-app")
           await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
           expect(bindRequests.length).toBe(1)
+          expect(checks[1]).toBe("https://a.test/api/harness/projects/proj-app/binding-spec?tenantId=t-a")
+          expect(bindRequests[0]).toMatchObject({ centerId: "center-a", tenantId: "t-a", projectId: "proj-app",
+            centerName: "Center A", allowedRepoRemotes: ["https://git.test/app"], repoFingerprint: "latest" })
+          expect(bindRequests[0]).not.toHaveProperty("bearerToken")
           expect(doc.querySelector('[data-testid="project-binding-local-ledger-conflict"]')).not.toBeNull()
 
           // Select MIGRATE_PLANNED and confirm -> submits second real daemon call
@@ -985,6 +1134,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
           await clickNode(doc.querySelector('[data-testid="project-binding-submit"]'))
           expect(bindRequests.length).toBe(2)
           expect(bindRequests[1].localLedgerResolution).toBe("MIGRATE_PLANNED")
+          expect(checks).toHaveLength(3)
 
           // P1: When Center A disconnects on refresh, ledger shows disconnected state AND SSE badge is NOT connected
           failCenterA = true
