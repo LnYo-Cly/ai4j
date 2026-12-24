@@ -141,6 +141,78 @@ final class RemoteCenterToolRouter {
         return toPlainMap(resp);
     }
 
+    Map<String, Object> waitWorkers(ObjectNode params,
+                                    BindingContext binding,
+                                    RemoteCenterSessionStore.Session session) throws IOException {
+        List<String> targetIds = new ArrayList<String>();
+        targetIds.addAll(stringList(params, "activityIds"));
+        targetIds.addAll(stringList(params, "executionIds"));
+        String single = firstNonBlank(optStr(params, "activityId"), optStr(params, "executionId"));
+        if (single != null && !targetIds.contains(single)) targetIds.add(single);
+        String mode = firstNonBlank(optStr(params, "mode"), "all");
+        boolean waitAny = "any".equalsIgnoreCase(mode);
+        int timeoutSec = params != null && params.has("timeoutSeconds") ? params.get("timeoutSeconds").asInt(30) : 30;
+        timeoutSec = Math.max(1, Math.min(timeoutSec, 300));
+        long deadline = System.currentTimeMillis() + timeoutSec * 1000L;
+
+        List<Map<String, Object>> completed = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> running = new ArrayList<Map<String, Object>>();
+        while (true) {
+            completed.clear();
+            running.clear();
+            JsonNode page = getJson(session, "/executions?scope=" + urlEncode(binding.projectId) + "&limit=100");
+            JsonNode items = page.path("items");
+            Map<String, JsonNode> byId = new LinkedHashMap<String, JsonNode>();
+            if (items.isArray()) {
+                for (JsonNode it : items) {
+                    String eid = trimToNull(it.path("executionId").asText(null));
+                    if (eid != null) byId.put(eid, it);
+                }
+            }
+            List<String> inspectIds = targetIds.isEmpty() ? new ArrayList<String>(byId.keySet()) : targetIds;
+            for (String id : inspectIds) {
+                JsonNode rec = byId.get(id);
+                if (rec == null) {
+                    Map<String, Object> m = new LinkedHashMap<String, Object>();
+                    m.put("executionId", id);
+                    m.put("status", "UNKNOWN");
+                    running.add(m);
+                    continue;
+                }
+                String st = rec.path("status").asText("").toUpperCase(Locale.ROOT);
+                Map<String, Object> m = toPlainMap(rec);
+                if ("SUCCEEDED".equals(st) || "COMPLETED".equals(st) || "FAILED".equals(st)
+                        || "CANCELLED".equals(st) || "TIMED_OUT".equals(st) || "FENCED".equals(st) || "ABORTED".equals(st)) {
+                    completed.add(m);
+                } else {
+                    running.add(m);
+                }
+            }
+            boolean done = inspectIds.isEmpty() || running.isEmpty() || (waitAny && !completed.isEmpty());
+            if (done || System.currentTimeMillis() >= deadline) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
+                out.put("completed", completed);
+                out.put("running", running);
+                out.put("allDone", Boolean.valueOf(running.isEmpty()));
+                out.put("timedOut", Boolean.valueOf(!done));
+                return out;
+            }
+            try {
+                Thread.sleep(1000L);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
+                out.put("completed", completed);
+                out.put("running", running);
+                out.put("allDone", Boolean.valueOf(running.isEmpty()));
+                out.put("timedOut", Boolean.TRUE);
+                return out;
+            }
+        }
+    }
+
     private String handleTaskManage(AgentToolCall call,
                                     ObjectNode args,
                                     BindingContext binding,

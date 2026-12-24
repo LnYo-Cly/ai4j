@@ -1064,6 +1064,15 @@ final class HarnessRuntimeOrchestrator {
      * Wait for one or more async Dispatched Workers to complete and collect their results/worktree diffs.
      */
     Map<String, Object> waitWorkers(ObjectNode params) {
+        RemoteCenterToolRouter.BindingContext remoteBinding = controlPlane.resolveRemoteBindingContext();
+        if (remoteBinding != null) {
+            RemoteCenterSessionStore.Session session = controlPlane.resolveRemoteSessionOrThrow(remoteBinding);
+            try {
+                return controlPlane.getRemoteToolRouter().waitWorkers(params, remoteBinding, session);
+            } catch (IOException ex) {
+                throw new IllegalStateException("Remote Hub waitWorkers failed: " + ex.getMessage(), ex);
+            }
+        }
         List<String> targetIds = stringList(params, "activityIds");
         String singleId = optStr(params, "activityId");
         if (singleId != null && !targetIds.contains(singleId)) {
