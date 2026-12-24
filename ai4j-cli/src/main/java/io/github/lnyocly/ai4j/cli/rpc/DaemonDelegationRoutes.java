@@ -439,6 +439,8 @@ final class DaemonDelegationRoutes {
             rawAction = "harness.center.connectivity";
         } else if (("POST".equals(m) || "DELETE".equals(m)) && "/harness/center/session".equals(path)) {
             rawAction = "harness.center.session";
+        } else if ("POST".equals(m) && ("/harness/center/edge/attach".equals(path) || "/harness/center/edge/detach".equals(path))) {
+            rawAction = "harness.center.edge";
         } else if ("POST".equals(m) && "/harness/center/bindings/bind".equals(path)) {
             rawAction = "harness.center.bind";
         } else if ("POST".equals(m) && "/harness/center/bindings/unbind".equals(path)) {

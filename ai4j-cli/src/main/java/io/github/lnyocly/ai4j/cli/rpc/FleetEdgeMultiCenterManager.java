@@ -310,6 +310,46 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
         return null;
     }
 
+    Map<String, Object> attachFromHttpPayload(com.fasterxml.jackson.databind.node.ObjectNode body) {
+        if (body == null) throw new IllegalArgumentException("edge attach payload is required");
+        String centerUrl = trimToNull(body.path("centerUrl").asText(null));
+        String credentialToken = trimToNull(body.path("credentialToken").asText(null));
+        if (centerUrl == null || credentialToken == null) {
+            throw new IllegalArgumentException("centerUrl and credentialToken are required");
+        }
+        List<String> tags = new ArrayList<String>();
+        com.fasterxml.jackson.databind.JsonNode tagsNode = body.get("tags");
+        if (tagsNode != null && tagsNode.isArray()) {
+            for (com.fasterxml.jackson.databind.JsonNode t : tagsNode) {
+                String v = t == null ? null : trimToNull(t.asText(null));
+                if (v != null) tags.add(v);
+            }
+        }
+        attach(new AttachOptions()
+                .centerId(trimToNull(body.path("centerId").asText(null)))
+                .centerUrl(centerUrl)
+                .basePath(trimToNull(body.path("basePath").asText(null)))
+                .tenantId(trimToNull(body.path("tenantId").asText(null)))
+                .centerToken(credentialToken)
+                .nodeId(trimToNull(body.path("nodeId").asText(null)))
+                .displayName(trimToNull(body.path("displayName").asText(null)))
+                .tags(tags)
+                .pollIntervalMs(body.path("pollIntervalMs").asLong(3000L))
+                .useWorktree(!body.has("useWorktree") || body.path("useWorktree").asBoolean(true))
+                .autoAccept(!body.has("autoAccept") || body.path("autoAccept").asBoolean(true)));
+        return statusSnapshot();
+    }
+
+    boolean detach(String centerId) {
+        String resolved = normalizeCenterId(centerId, null);
+        CenterEntry removed = centers.remove("center:" + resolved.toLowerCase(Locale.ROOT));
+        if (removed != null && removed.runner != null) {
+            removed.runner.close();
+            return true;
+        }
+        return false;
+    }
+
     boolean isHalted(String centerId) {
         FleetEdgeWorkerRunner runner = getRunner(centerId);
         return runner != null && runner.isHalted();

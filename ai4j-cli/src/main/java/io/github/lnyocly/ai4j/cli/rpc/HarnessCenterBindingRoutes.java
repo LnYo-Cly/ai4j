@@ -41,9 +41,16 @@ final class HarnessCenterBindingRoutes {
         }
     }
 
+    interface EdgeRunnerController {
+        Map<String, Object> snapshot();
+        Map<String, Object> attach(ObjectNode body);
+        boolean detach(String centerId);
+    }
+
     private final CenterBindingRegistryStore store;
     private final CenterSsoLoopbackService ssoLoopbackService;
     private final RemoteCenterSessionStore sessionStore;
+    private volatile EdgeRunnerController edgeController;
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store) {
         this(store, new CenterSsoLoopbackService(), new RemoteCenterSessionStore());
@@ -81,6 +88,10 @@ final class HarnessCenterBindingRoutes {
 
     RemoteCenterSessionStore remoteSessionStore() {
         return sessionStore;
+    }
+
+    void setEdgeRunnerController(EdgeRunnerController controller) {
+        this.edgeController = controller;
     }
 
     boolean isWorkspaceBoundToCenter(Path workspace) {
@@ -169,6 +180,33 @@ final class HarnessCenterBindingRoutes {
                     return methodNotAllowed(m, path);
                 }
                 return handleMigrate(body, activeWorkspace);
+            }
+            if ("/harness/center/edge".equals(path) && "GET".equals(m)) {
+                EdgeRunnerController ctrl = edgeController;
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", Boolean.TRUE);
+                out.put("fleetEdge", ctrl == null ? Collections.emptyMap() : ctrl.snapshot());
+                return new Response(200, "OK", out);
+            }
+            if ("/harness/center/edge/attach".equals(path) && "POST".equals(m)) {
+                EdgeRunnerController ctrl = edgeController;
+                if (ctrl == null) {
+                    return error(503, "Service Unavailable", "EDGE_UNAVAILABLE", "Local edge runner manager is unavailable");
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", Boolean.TRUE);
+                out.put("fleetEdge", ctrl.attach(body));
+                return new Response(200, "OK", out);
+            }
+            if ("/harness/center/edge/detach".equals(path) && "POST".equals(m)) {
+                EdgeRunnerController ctrl = edgeController;
+                String centerId = optStr(body, "centerId");
+                boolean detached = ctrl != null && centerId != null && ctrl.detach(centerId);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", Boolean.TRUE);
+                out.put("detached", Boolean.valueOf(detached));
+                out.put("fleetEdge", ctrl == null ? Collections.emptyMap() : ctrl.snapshot());
+                return new Response(200, "OK", out);
             }
             if ("/harness/center/session".equals(path)) {
                 if ("GET".equals(m)) {

@@ -538,7 +538,7 @@ export function CenterOpsPanel({
         />
       ) : effectiveSubTab === "fleet" ? (
         <CenterFleetTab
-          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} hideInnerRefresh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
+          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} activeCenter={webHostedMode ? undefined : { id: activeProfile.id, baseUrl: activeProfile.baseUrl, basePath: activeProfile.basePath, tenantId: state.principal.tenantId || activeProfile.tenantId }} hideLocalMesh={webHostedMode} hideInnerRefresh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
           onRefreshNodes={() => runVoid("refresh-nodes", null, () => client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))), undefined, false)}
           onIssueInvite={(opts) => runAction("issue-invite", opts.preboundNodeId ?? null, () => client.issueNodeInvite(opts), (r) => t("center.fleet.inviteIssuedToast", { nodeId: r.nodeId }), true)}
           onEnrollNode={(payload) => runAction("enroll-node", payload.nodeId ?? null, () => client.enrollNode(payload), (node) => t("centerW08.fleet.enrolledToast", { nodeId: node.nodeId, status: node.status }), true)}

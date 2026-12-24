@@ -227,6 +227,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.meshRoutes = new HarnessMeshRoutes(this.env);
         this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.hostLifecycleRoutes = HarnessHostLifecycleRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.daSessionRoutes = new HarnessDaSessionRoutes(new DaSessionProcessManager(this.env, null));
+        this.centerBindingRoutes.setEdgeRunnerController(new HarnessCenterBindingRoutes.EdgeRunnerController() { @Override public Map<String, Object> snapshot() { return fleetEdgeManager().statusSnapshot(); } @Override public Map<String, Object> attach(ObjectNode b) { return fleetEdgeManager().attachFromHttpPayload(b); } @Override public boolean detach(String id) { return fleetEdgeManager().detach(id); } });
         this.hubRoutes = new HarnessHubRoutes(this.env, this.defaultWorkspace, new HarnessHubProcessManager.LocalEdgeRegistrar() {
             @Override
             public boolean registerLocalEdge(String hubUrl, String nodeId, List<String> tags) {
