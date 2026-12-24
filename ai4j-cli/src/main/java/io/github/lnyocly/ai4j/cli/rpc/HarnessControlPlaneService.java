@@ -776,7 +776,12 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     boolean isProgressiveHarnessExpanded() {
-        if (requiresRemoteCenter()) return false;
+        RemoteCenterToolRouter.BindingContext remoteBinding = resolveRemoteBindingContext();
+        if (remoteBinding != null) {
+            RemoteCenterSessionStore store = remoteCenterSessions;
+            return store != null && store.resolveForBinding(
+                    remoteBinding.centerId, remoteBinding.centerUrl, remoteBinding.tenantId) != null;
+        }
         if (progressiveHarnessEngaged || activeGoal != null || activeExecutionId != null) {
             return true;
         }

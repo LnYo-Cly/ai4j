@@ -142,7 +142,8 @@ public class RemoteCenterChatTaskTest {
             registry.bindProject("center-1", hubUrl, "tenant-a", "proj-a", ws.toString(), null,
                     CenterBindingRegistryStore.RESOLUTION_MIGRATE_PLANNED, null, null, null);
 
-            // Without session, chat create still fails closed
+            // Without session, chat create still fails closed and progressive harness tools stay collapsed
+            assertFalse(cp.isProgressiveHarnessExpanded());
             assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(CREATE));
 
             // Push in-memory session via /harness/center/session
@@ -160,6 +161,7 @@ public class RemoteCenterChatTaskTest {
             HarnessCenterBindingRoutes.Response statusResp = routes.handleHttp("GET", "/harness/center/session", null, null, ws);
             assertEquals(200, statusResp.status);
             assertFalse("Token must never appear in GET status", CliJson.toJson(statusResp.payload).contains(expectedToken));
+            assertTrue("Signed-in remote session must expose dispatch/management tools", cp.isProgressiveHarnessExpanded());
 
             // Chat create with bogus local scopeKey is pinned to bound projectId "proj-a"
             String out = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
@@ -185,8 +187,9 @@ public class RemoteCenterChatTaskTest {
             assertEquals("task_hub_1", createdBodies.get(1).path("parentTaskId").asText());
             assertEquals("proj-a", createdBodies.get(1).path("scopeKey").asText());
 
-            // Clearing session immediately restores fail-closed rejection
+            // Clearing session immediately restores fail-closed rejection and hides expanded tools
             routes.handleHttp("POST", "/harness/center/session", null, CliJson.newObject().put("centerId", "center-1"), ws);
+            assertFalse(cp.isProgressiveHarnessExpanded());
             assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(CREATE));
             assertTrue(cp.getGateway().listTasks(cp.getScopeKey()).isEmpty());
             assertFalse(seenRequests.isEmpty());
