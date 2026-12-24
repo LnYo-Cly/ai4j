@@ -1,0 +1,214 @@
+package io.github.lnyocly.ai4j.cli.rpc;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.HarnessToolNames;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.Assert.*;
+
+public class RemoteCenterChatTaskTest {
+    @Rule public final TemporaryFolder folders = new TemporaryFolder();
+
+    private static AgentToolCall call(String name, String arguments) {
+        return AgentToolCall.builder().callId("chat-call").type("function").name(name).arguments(arguments).build();
+    }
+
+    private static final AgentToolCall CREATE = call(HarnessToolNames.TASK_MANAGE,
+            "{\"operation\":\"create\",\"title\":\"private-local-title\",\"goal\":\"local goal\"}");
+
+    @Test
+    public void projectBindingRejectsManagementBeforeCreatingAnExecutionAndUnbindRestoresLocalChat() throws Exception {
+        Path ws = folders.newFolder("project").toPath();
+        ProjectIsolationPolicyStore policy = new ProjectIsolationPolicyStore(ws);
+        try (HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "chat", () -> "agent", null)) {
+            policy.setRemoteCenterBinding(new ProjectIsolationPolicyStore.RemoteCenterBindingRef(
+                    "center", "tenant", "project", "https://private-host.invalid", "REMOTE_CENTER_REQUIRED"));
+            for (String name : HarnessToolNames.all()) {
+                AgentToolCall request = HarnessToolNames.TASK_MANAGE.equals(name) ? CREATE : call(name, "{}");
+                IllegalStateException error = assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(request));
+                assertTrue(error.getMessage().contains("REMOTE_CENTER_REQUIRED"));
+                assertTrue(error.getMessage().contains("Studio"));
+                assertTrue(error.getMessage().contains("工作看板"));
+                assertTrue(error.getMessage().contains("新建"));
+                assertFalse(error.getMessage().contains("private-host"));
+            }
+            assertFalse(cp.ensureBaselineInitialized());
+            assertTrue(cp.getGateway().getState().getExecutions().isEmpty());
+            assertTrue(cp.getGateway().listTasks(cp.getScopeKey()).isEmpty());
+            policy.setRemoteCenterBinding(null);
+            String output = cp.getToolExecutor().execute(CREATE);
+            assertTrue(CliJson.parseObject(output).hasNonNull("taskId"));
+            assertEquals(1, cp.getGateway().listTasks(cp.getScopeKey()).size());
+        }
+    }
+
+    @Test
+    public void registryOnlyBindingHidesExistingTasksEvenWhenCenterIsOffline() throws Exception {
+        Path ws = folders.newFolder("bound").toPath();
+        CenterBindingRegistryStore registry = new CenterBindingRegistryStore(folders.newFolder("daemon").toPath());
+        try (HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "chat", () -> "agent", null)) {
+            cp.setCenterBindings(registry);
+            String taskId = CliJson.parseObject(cp.getToolExecutor().execute(CREATE)).path("taskId").asText();
+            registry.bindProject("center", null, "tenant", "project", ws.toString(), null,
+                    CenterBindingRegistryStore.RESOLUTION_MIGRATE_PLANNED, null, null, null);
+            assertNull(new ProjectIsolationPolicyStore(ws).getRemoteCenterBinding());
+            registry.setCenterReachable("center", false, "private connection error");
+            assertFalse(cp.isProgressiveHarnessExpanded());
+            assertNull(cp.getActiveTaskId());
+            String context = cp.buildCompactContextWarmup(Collections.emptyList());
+            assertTrue(context.contains("REMOTE_CENTER_REQUIRED"));
+            assertFalse(context.contains("private-local-title"));
+            assertFalse(context.contains("private connection error"));
+            assertEquals(Collections.emptyList(), cp.overview("owner").get("tasks"));
+            assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"list\",\"scopeKey\":\"local::override\"}")));
+            assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(CREATE));
+            assertThrows(IllegalStateException.class, () -> cp.matchTasks(CliJson.newObject()));
+            assertThrows(IllegalStateException.class, () -> cp.readTaskDocs(taskId));
+            assertThrows(IllegalStateException.class, () -> cp.createTask(CliJson.newObject().put("title", "forbidden")));
+            assertEquals(1, cp.getGateway().listTasks(cp.getScopeKey()).size());
+        }
+    }
+
+    @Test
+    public void signedInRemoteSessionRoutesChatTaskCreateListSplitAndClearsOnLogout() throws Exception {
+        final List<String> seenRequests = new CopyOnWriteArrayList<String>();
+        final List<JsonNode> createdBodies = new CopyOnWriteArrayList<JsonNode>();
+        final String expectedToken = "secret-hub-session-token";
+        HttpServer hub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        hub.createContext("/api/harness", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange ex) throws IOException {
+                String path = ex.getRequestURI().getPath();
+                String method = ex.getRequestMethod();
+                seenRequests.add(method + " " + path);
+                String auth = ex.getRequestHeaders().getFirst("Authorization");
+                String tenant = ex.getRequestHeaders().getFirst("X-Ai4j-Tenant-Id");
+                if (!("Bearer " + expectedToken).equals(auth) || !"tenant-a".equals(tenant)) {
+                    respond(ex, 401, "{\"code\":\"UNAUTHORIZED\"}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/tasks".equals(path)) {
+                    String idem = ex.getRequestHeaders().getFirst("Idempotency-Key");
+                    assertNotNull("Idempotency-Key must be sent", idem);
+                    JsonNode body = CliJson.parseObject(readAll(ex.getRequestBody()));
+                    createdBodies.add(body);
+                    int idx = createdBodies.size();
+                    String id = "task_hub_" + idx;
+                    String resp = "{\"task\":{\"taskId\":\"" + id + "\",\"scopeKey\":\"" + body.path("scopeKey").asText()
+                            + "\",\"title\":\"" + body.path("title").asText() + "\",\"status\":\"PLANNED\"}}";
+                    respond(ex, 200, resp);
+                    return;
+                }
+                if ("GET".equals(method) && "/api/harness/tasks".equals(path)) {
+                    respond(ex, 200, "{\"items\":[{\"taskId\":\"task_hub_1\",\"scopeKey\":\"proj-a\",\"title\":\"Remote Title\",\"status\":\"PLANNED\"}],\"hasMore\":false}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/relations".equals(path)) {
+                    respond(ex, 200, "{\"ok\":true,\"type\":\"DEPENDS_ON\"}");
+                    return;
+                }
+                respond(ex, 200, "{\"items\":[]}");
+            }
+        });
+        hub.start();
+        String hubUrl = "http://127.0.0.1:" + hub.getAddress().getPort();
+        Path ws = folders.newFolder("remote-chat").toPath();
+        CenterBindingRegistryStore registry = new CenterBindingRegistryStore(folders.newFolder("daemon-state").toPath());
+        HarnessCenterBindingRoutes routes = new HarnessCenterBindingRoutes(registry);
+        try (HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "chat", () -> "agent", null)) {
+            cp.setCenterBindings(registry);
+            cp.setRemoteCenterSessions(routes.remoteSessionStore());
+            registry.bindProject("center-1", hubUrl, "tenant-a", "proj-a", ws.toString(), null,
+                    CenterBindingRegistryStore.RESOLUTION_MIGRATE_PLANNED, null, null, null);
+
+            // Without session, chat create still fails closed
+            assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(CREATE));
+
+            // Push in-memory session via /harness/center/session
+            ObjectNode sessionBody = CliJson.newObject()
+                    .put("centerId", "center-1")
+                    .put("baseUrl", hubUrl)
+                    .put("basePath", "/api/harness")
+                    .put("tenantId", "tenant-a")
+                    .put("accessToken", expectedToken)
+                    .put("principalId", "user-1");
+            HarnessCenterBindingRoutes.Response setResp = routes.handleHttp("POST", "/harness/center/session", null, sessionBody, ws);
+            assertEquals(200, setResp.status);
+            assertFalse("Token must never be echoed", CliJson.toJson(setResp.payload).contains(expectedToken));
+
+            HarnessCenterBindingRoutes.Response statusResp = routes.handleHttp("GET", "/harness/center/session", null, null, ws);
+            assertEquals(200, statusResp.status);
+            assertFalse("Token must never appear in GET status", CliJson.toJson(statusResp.payload).contains(expectedToken));
+
+            // Chat create with bogus local scopeKey is pinned to bound projectId "proj-a"
+            String out = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"create\",\"scopeKey\":\"G:/local/wrong\",\"title\":\"Remote Title\",\"goal\":\"Remote Goal\"}"));
+            JsonNode created = CliJson.parseObject(out);
+            assertEquals("task_hub_1", created.path("taskId").asText());
+            assertEquals("proj-a", created.path("scopeKey").asText());
+            assertEquals("proj-a", createdBodies.get(0).path("scopeKey").asText());
+            assertTrue("Must not create any local tasks", cp.getGateway().listTasks(cp.getScopeKey()).isEmpty());
+            assertTrue("Must not create any local executions", cp.getGateway().getState().getExecutions().isEmpty());
+
+            // Chat list & get route to remote Hub
+            String listOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE, "{\"operation\":\"list\"}"));
+            assertTrue(listOut.contains("task_hub_1"));
+            String getOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"get\",\"taskId\":\"task_hub_1\"}"));
+            assertEquals("task_hub_1", CliJson.parseObject(getOut).path("taskId").asText());
+
+            // Chat split creates child tasks under parentTaskId in remote Hub
+            String splitOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"split\",\"taskId\":\"task_hub_1\",\"children\":[{\"title\":\"Sub A\",\"goal\":\"G1\"}]}"));
+            assertTrue(splitOut.contains("task_hub_2"));
+            assertEquals("task_hub_1", createdBodies.get(1).path("parentTaskId").asText());
+            assertEquals("proj-a", createdBodies.get(1).path("scopeKey").asText());
+
+            // Clearing session immediately restores fail-closed rejection
+            routes.handleHttp("POST", "/harness/center/session", null, CliJson.newObject().put("centerId", "center-1"), ws);
+            assertThrows(IllegalStateException.class, () -> cp.getToolExecutor().execute(CREATE));
+            assertTrue(cp.getGateway().listTasks(cp.getScopeKey()).isEmpty());
+            assertFalse(seenRequests.isEmpty());
+        } finally {
+            hub.stop(0);
+        }
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        int n;
+        while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void respond(HttpExchange ex, int status, String json) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+}

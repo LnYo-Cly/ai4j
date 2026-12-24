@@ -1,0 +1,421 @@
+package io.github.lnyocly.ai4j.cli.rpc;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.HarnessToolNames;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Routes chat management and dispatch tool calls from a remote-bound workspace
+ * directly to the bound Harness Hub REST API using the in-memory session from
+ * {@link RemoteCenterSessionStore}.
+ *
+ * <p>Fail-closed contract: never falls back to the local ledger, never uses
+ * model-supplied scopeKey/tenantId to override the bound project, and never
+ * leaks access tokens or remote URLs in error messages.</p>
+ */
+final class RemoteCenterToolRouter {
+
+    private static final MediaType JSON_MEDIA = MediaType.parse("application/json; charset=utf-8");
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static final class BindingContext {
+        final String centerId;
+        final String centerUrl;
+        final String tenantId;
+        final String projectId;
+
+        BindingContext(String centerId, String centerUrl, String tenantId, String projectId) {
+            this.centerId = centerId;
+            this.centerUrl = centerUrl;
+            this.tenantId = tenantId;
+            this.projectId = projectId;
+        }
+    }
+
+    private final OkHttpClient httpClient;
+
+    RemoteCenterToolRouter() {
+        this(new OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build());
+    }
+
+    RemoteCenterToolRouter(OkHttpClient httpClient) {
+        this.httpClient = httpClient;
+    }
+
+    String executeManagementTool(AgentToolCall call,
+                                 BindingContext binding,
+                                 RemoteCenterSessionStore.Session session) throws IOException {
+        if (call == null || call.getName() == null) {
+            throw new IllegalArgumentException("tool call is required");
+        }
+        String name = call.getName();
+        ObjectNode args = CliJson.parseObjectOrNull(call.getArguments());
+        if (args == null) args = CliJson.newObject();
+
+        if (HarnessToolNames.TASK_MANAGE.equals(name)) {
+            return handleTaskManage(call, args, binding, session);
+        }
+        if (HarnessToolNames.CONTEXT_GET.equals(name)) {
+            return handleContextGet(binding, session);
+        }
+        if (HarnessToolNames.RELATION_MANAGE.equals(name)) {
+            return handleRelationManage(call, args, binding, session);
+        }
+        if (HarnessToolNames.SUBMISSION_REQUEST.equals(name)) {
+            return handleSubmissionRequest(call, args, binding, session);
+        }
+        throw new IllegalStateException(
+                CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED
+                        + " 远端中心模式暂不支持通过 `" + name + "` 写入本地账本；请使用任务管理（harness_task_manage）、"
+                        + "关系管理（harness_relation_manage）、上下文读取（harness_context_get）或派发工具操作远端 Hub。");
+    }
+
+    Map<String, Object> dispatchWorker(ObjectNode params,
+                                       BindingContext binding,
+                                       RemoteCenterSessionStore.Session session) throws IOException {
+        String taskId = optStr(params, "taskId");
+        if (taskId == null) {
+            throw new IllegalArgumentException("taskId is required for remote Hub dispatch");
+        }
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        payload.put("taskId", taskId);
+        payload.put("scopeKey", binding.projectId);
+        putIfPresent(payload, "agentId", firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId")));
+        putIfPresent(payload, "squadId", optStr(params, "squadId"));
+        putIfPresent(payload, "targetNodeId", optStr(params, "targetNodeId"));
+        putIfPresent(payload, "targetModel", firstNonBlank(optStr(params, "targetModel"), optStr(params, "model")));
+        putIfPresent(payload, "inputSummary", firstNonBlank(optStr(params, "instructions"), optStr(params, "inputSummary")));
+        List<String> tags = stringList(params, "requiredTags");
+        if (!tags.isEmpty()) payload.put("requiredTags", tags);
+        String idemKey = firstNonBlank(optStr(params, "idempotencyKey"), "chat-dispatch:" + taskId + ":" + UUID.randomUUID());
+        JsonNode resp = postJson(session, "/dispatch", payload, idemKey);
+        return toPlainMap(resp);
+    }
+
+    Map<String, Object> dispatchReviewer(ObjectNode params,
+                                         BindingContext binding,
+                                         RemoteCenterSessionStore.Session session) throws IOException {
+        String taskId = optStr(params, "taskId");
+        if (taskId == null) {
+            throw new IllegalArgumentException("taskId is required for remote Hub review dispatch");
+        }
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        putIfPresent(payload, "submissionId", optStr(params, "submissionId"));
+        putIfPresent(payload, "reviewerAgentId", firstNonBlank(optStr(params, "reviewerAgentId"), optStr(params, "agentId")));
+        putIfPresent(payload, "targetNodeId", optStr(params, "targetNodeId"));
+        putIfPresent(payload, "targetModel", firstNonBlank(optStr(params, "targetModel"), optStr(params, "model")));
+        putIfPresent(payload, "inputSummary", firstNonBlank(optStr(params, "instructions"), optStr(params, "inputSummary")));
+        List<String> tags = stringList(params, "requiredTags");
+        if (!tags.isEmpty()) payload.put("requiredTags", tags);
+        if (params.has("strictNodeIsolation")) {
+            payload.put("strictNodeIsolation", Boolean.valueOf(params.path("strictNodeIsolation").asBoolean(true)));
+        }
+        String idemKey = firstNonBlank(optStr(params, "idempotencyKey"), "chat-review:" + taskId + ":" + UUID.randomUUID());
+        JsonNode resp = postJson(session, "/tasks/" + urlEncode(taskId) + "/dispatch-review", payload, idemKey);
+        return toPlainMap(resp);
+    }
+
+    private String handleTaskManage(AgentToolCall call,
+                                    ObjectNode args,
+                                    BindingContext binding,
+                                    RemoteCenterSessionStore.Session session) throws IOException {
+        String op = optStr(args, "operation");
+        if (op == null) throw new IllegalArgumentException("operation is required");
+        String normalized = op.toLowerCase(Locale.ROOT);
+        if ("create".equals(normalized)) {
+            JsonNode task = createSingleTask(args, binding, session, derivedKey(call, "task.create"));
+            return CliJson.toJson(task);
+        }
+        if ("split".equals(normalized)) {
+            String parentId = optStr(args, "taskId");
+            if (parentId == null) throw new IllegalArgumentException("taskId is required for split");
+            JsonNode childrenNode = args.get("children");
+            if (childrenNode == null || !childrenNode.isArray() || childrenNode.size() == 0) {
+                throw new IllegalArgumentException("children array is required for split");
+            }
+            List<Object> created = new ArrayList<Object>();
+            String baseKey = derivedKey(call, "task.split." + parentId);
+            for (int i = 0; i < childrenNode.size(); i++) {
+                JsonNode child = childrenNode.get(i);
+                if (child == null || !child.isObject()) continue;
+                ObjectNode childObj = ((ObjectNode) child).deepCopy();
+                childObj.put("parentTaskId", parentId);
+                created.add(createSingleTask(childObj, binding, session, baseKey + ":" + i));
+            }
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("parentTaskId", parentId);
+            out.put("scopeKey", binding.projectId);
+            out.put("tasks", created);
+            return CliJson.toJson(out);
+        }
+        if ("list".equals(normalized) || "runnable".equals(normalized) || "list_runnable".equals(normalized)) {
+            String qs = "?scope=" + urlEncode(binding.projectId) + "&limit=100";
+            String status = optStr(args, "status");
+            if (status != null) qs += "&status=" + urlEncode(status);
+            JsonNode page = getJson(session, "/tasks" + qs);
+            JsonNode items = page.path("items");
+            if ("runnable".equals(normalized) || "list_runnable".equals(normalized)) {
+                ArrayNode runnable = MAPPER.createArrayNode();
+                if (items.isArray()) {
+                    for (JsonNode item : items) {
+                        String st = item.path("status").asText("").toUpperCase(Locale.ROOT);
+                        if ("PLANNED".equals(st) || "READY".equals(st) || "ACTIVE".equals(st)) {
+                            runnable.add(item);
+                        }
+                    }
+                }
+                return CliJson.toJson(runnable);
+            }
+            return CliJson.toJson(items.isArray() ? items : page);
+        }
+        if ("get".equals(normalized)) {
+            String taskId = optStr(args, "taskId");
+            if (taskId == null) throw new IllegalArgumentException("taskId is required");
+            JsonNode page = getJson(session, "/tasks?scope=" + urlEncode(binding.projectId) + "&limit=100");
+            JsonNode items = page.path("items");
+            if (items.isArray()) {
+                for (JsonNode item : items) {
+                    if (taskId.equals(item.path("taskId").asText(null))) {
+                        return CliJson.toJson(item);
+                    }
+                }
+            }
+            throw new IllegalStateException("Remote Hub task not found in bound project `" + binding.projectId + "`: " + taskId);
+        }
+        if ("transition".equals(normalized)) {
+            String taskId = optStr(args, "taskId");
+            String status = firstNonBlank(optStr(args, "targetStatus"), optStr(args, "status"));
+            if (taskId == null || status == null) {
+                throw new IllegalArgumentException("taskId and status are required for transition");
+            }
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("targetStatus", status);
+            putIfPresent(body, "reason", optStr(args, "reason"));
+            JsonNode resp = postJson(session, "/tasks/" + urlEncode(taskId) + "/transition",
+                    body, derivedKey(call, "task.transition." + taskId));
+            return CliJson.toJson(resp.has("task") ? resp.get("task") : resp);
+        }
+        if ("add_dependency".equals(normalized) || "add-dependency".equals(normalized)) {
+            String taskId = optStr(args, "taskId");
+            String depId = optStr(args, "dependencyTaskId");
+            if (taskId == null || depId == null) {
+                throw new IllegalArgumentException("taskId and dependencyTaskId are required");
+            }
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("scopeKey", binding.projectId);
+            body.put("type", "DEPENDS_ON");
+            body.put("fromId", taskId);
+            body.put("toId", depId);
+            JsonNode resp = postJson(session, "/relations", body, derivedKey(call, "task.dep." + taskId + "." + depId));
+            return CliJson.toJson(resp);
+        }
+        throw new IllegalStateException("Remote Hub does not support harness_task_manage operation `" + op + "`");
+    }
+
+    private JsonNode createSingleTask(ObjectNode args,
+                                      BindingContext binding,
+                                      RemoteCenterSessionStore.Session session,
+                                      String fallbackIdemKey) throws IOException {
+        String title = optStr(args, "title");
+        if (title == null) throw new IllegalArgumentException("title is required");
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        // Always pin scopeKey to the bound Hub projectId; ignore any model-supplied local path.
+        body.put("scopeKey", binding.projectId);
+        body.put("title", title);
+        putIfPresent(body, "goal", optStr(args, "goal"));
+        putIfPresent(body, "plan", optStr(args, "plan"));
+        putIfPresent(body, "taskId", optStr(args, "taskId"));
+        putIfPresent(body, "parentTaskId", optStr(args, "parentTaskId"));
+        putIfPresent(body, "workId", optStr(args, "workId"));
+        putIfPresent(body, "verticalKind", optStr(args, "verticalKind"));
+        putIfPresent(body, "targetNodeId", optStr(args, "targetNodeId"));
+        putIfPresent(body, "assignedAgentId", optStr(args, "assignedAgentId"));
+        List<String> reqTags = stringList(args, "requiredTags");
+        if (!reqTags.isEmpty()) body.put("requiredTags", reqTags);
+        List<String> tags = stringList(args, "tags");
+        if (!tags.isEmpty()) body.put("tags", tags);
+        if (args.has("metadata") && args.get("metadata").isObject()) {
+            body.put("metadata", toPlainMap(args.get("metadata")));
+        }
+        String idemKey = firstNonBlank(optStr(args, "idempotencyKey"), fallbackIdemKey);
+        JsonNode resp = postJson(session, "/tasks", body, idemKey);
+        JsonNode task = resp.has("task") ? resp.get("task") : resp;
+        String returnedId = task.path("taskId").asText("").trim();
+        String returnedScope = task.path("scopeKey").asText("").trim();
+        if (returnedId.isEmpty() || !binding.projectId.equals(returnedScope)) {
+            throw new IllegalStateException("HUB_TASK_UNCONFIRMED: remote Hub did not return a confirmed task in bound project `" + binding.projectId + "`");
+        }
+        return task;
+    }
+
+    private String handleContextGet(BindingContext binding,
+                                    RemoteCenterSessionStore.Session session) throws IOException {
+        String qs = "?scope=" + urlEncode(binding.projectId) + "&limit=50";
+        JsonNode tasks = getJson(session, "/tasks" + qs);
+        JsonNode works = getJson(session, "/works" + qs);
+        JsonNode agenda = getJson(session, "/agenda?scope=" + urlEncode(binding.projectId));
+        JsonNode nodes = getJson(session, "/nodes");
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
+        out.put("projectId", binding.projectId);
+        out.put("tenantId", binding.tenantId);
+        out.put("tasks", tasks.path("items"));
+        out.put("works", works.path("items"));
+        out.put("agenda", agenda);
+        out.put("nodes", nodes);
+        return CliJson.toJson(out);
+    }
+
+    private String handleRelationManage(AgentToolCall call,
+                                        ObjectNode args,
+                                        BindingContext binding,
+                                        RemoteCenterSessionStore.Session session) throws IOException {
+        String op = firstNonBlank(optStr(args, "operation"), "add").toLowerCase(Locale.ROOT);
+        if (!"add".equals(op) && !"create".equals(op)) {
+            throw new IllegalStateException("Remote Hub relation tool only supports add/create");
+        }
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("scopeKey", binding.projectId);
+        body.put("type", firstNonBlank(optStr(args, "type"), "DEPENDS_ON"));
+        body.put("fromId", firstNonBlank(optStr(args, "fromId"), optStr(args, "taskId")));
+        body.put("toId", firstNonBlank(optStr(args, "toId"), optStr(args, "dependencyTaskId")));
+        JsonNode resp = postJson(session, "/relations", body, derivedKey(call, "relation.add"));
+        return CliJson.toJson(resp);
+    }
+
+    private String handleSubmissionRequest(AgentToolCall call,
+                                           ObjectNode args,
+                                           BindingContext binding,
+                                           RemoteCenterSessionStore.Session session) throws IOException {
+        String taskId = optStr(args, "taskId");
+        if (taskId == null) throw new IllegalArgumentException("taskId is required for submission");
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        putIfPresent(body, "summary", optStr(args, "summary"));
+        putIfPresent(body, "executionId", optStr(args, "executionId"));
+        JsonNode resp = postJson(session, "/tasks/" + urlEncode(taskId) + "/submit",
+                body, derivedKey(call, "task.submit." + taskId));
+        return CliJson.toJson(resp);
+    }
+
+    private JsonNode getJson(RemoteCenterSessionStore.Session session, String relativePath) throws IOException {
+        Request request = new Request.Builder()
+                .url(session.getBaseUrl() + session.getBasePath() + relativePath)
+                .header("Authorization", "Bearer " + session.getAccessToken())
+                .header("X-Ai4j-Tenant-Id", session.getTenantId())
+                .header("Accept", "application/json")
+                .get()
+                .build();
+        return executeJson(request);
+    }
+
+    private JsonNode postJson(RemoteCenterSessionStore.Session session,
+                              String relativePath,
+                              Map<String, Object> payload,
+                              String idempotencyKey) throws IOException {
+        String json = CliJson.toJson(payload);
+        Request.Builder builder = new Request.Builder()
+                .url(session.getBaseUrl() + session.getBasePath() + relativePath)
+                .header("Authorization", "Bearer " + session.getAccessToken())
+                .header("X-Ai4j-Tenant-Id", session.getTenantId())
+                .header("Accept", "application/json")
+                .post(RequestBody.create(JSON_MEDIA, json));
+        if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
+            builder.header("Idempotency-Key", idempotencyKey.trim());
+        }
+        return executeJson(builder.build());
+    }
+
+    private JsonNode executeJson(Request request) throws IOException {
+        try (Response response = httpClient.newCall(request).execute()) {
+            ResponseBody body = response.body();
+            String raw = body == null ? "" : body.string();
+            int code = response.code();
+            if (code == 401 || code == 403) {
+                throw new IllegalStateException("HUB_AUTH_REQUIRED: 远端中心拒绝访问（HTTP " + code + "），请在 Studio 中重新登录远端中心后重试。");
+            }
+            if (code < 200 || code >= 300) {
+                String snippet = raw.length() > 240 ? raw.substring(0, 240) : raw;
+                throw new IllegalStateException("HUB_REQUEST_FAILED (HTTP " + code + "): " + snippet);
+            }
+            if (raw.trim().isEmpty()) return CliJson.newObject();
+            return MAPPER.readTree(raw);
+        }
+    }
+
+    private static String derivedKey(AgentToolCall call, String prefix) {
+        String callId = call == null ? null : trimToNull(call.getCallId());
+        return callId != null ? "chat:" + prefix + ":" + callId : "chat:" + prefix + ":" + UUID.randomUUID();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> toPlainMap(JsonNode node) {
+        if (node == null || !node.isObject()) return Collections.emptyMap();
+        return MAPPER.convertValue(node, Map.class);
+    }
+
+    private static List<String> stringList(ObjectNode node, String field) {
+        JsonNode arr = node == null ? null : node.get(field);
+        if (arr == null || !arr.isArray()) return Collections.emptyList();
+        List<String> out = new ArrayList<String>();
+        for (JsonNode item : arr) {
+            if (item != null && item.isTextual()) {
+                String v = trimToNull(item.asText());
+                if (v != null) out.add(v);
+            }
+        }
+        return out;
+    }
+
+    private static void putIfPresent(Map<String, Object> map, String key, String value) {
+        if (value != null) map.put(key, value);
+    }
+
+    private static String optStr(ObjectNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) return null;
+        return trimToNull(node.get(field).asText(null));
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String v : values) {
+            String t = trimToNull(v);
+            if (t != null) return t;
+        }
+        return null;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) return null;
+        String t = value.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    private static String urlEncode(String value) throws IOException {
+        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8.name());
+    }
+}

@@ -1511,6 +1511,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 normalized, env, properties, providerOverride, protocolOverride, modelOverride,
                 apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
                 agentFactorySupplier, sharedPluginManager, sharedPersonalKnowledge);
+        created.getHarnessControlPlane().setCenterBindings(centerBindingRoutes.bindingRegistryStore());
+        created.getHarnessControlPlane().setRemoteCenterSessions(centerBindingRoutes.remoteSessionStore());
         TuiBridgeService race = workspaces.putIfAbsent(key, created);
         if (race != null) {
             created.close();

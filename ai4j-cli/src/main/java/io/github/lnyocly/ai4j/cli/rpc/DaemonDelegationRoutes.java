@@ -437,6 +437,8 @@ final class DaemonDelegationRoutes {
             rawAction = "harness.host.offline";
         } else if ("POST".equals(m) && "/harness/center/connectivity".equals(path)) {
             rawAction = "harness.center.connectivity";
+        } else if (("POST".equals(m) || "DELETE".equals(m)) && "/harness/center/session".equals(path)) {
+            rawAction = "harness.center.session";
         } else if ("POST".equals(m) && "/harness/center/bindings/bind".equals(path)) {
             rawAction = "harness.center.bind";
         } else if ("POST".equals(m) && "/harness/center/bindings/unbind".equals(path)) {

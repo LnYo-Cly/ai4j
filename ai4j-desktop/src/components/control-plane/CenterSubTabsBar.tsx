@@ -19,16 +19,12 @@ export interface CenterSubTabsBarProps {
 export function CenterSubTabsBar({ current, adminOnly, webHostedMode, taskCount, nodeCount, onChange }: CenterSubTabsBarProps) {
   const { t } = useTranslation()
   const compactAdmin = adminOnly && !webHostedMode
-  const effective: CenterSubTab = compactAdmin && current !== "members" && current !== "fleet" ? "members" : current
-  const options = compactAdmin ? [
-    { value: "members" as const, label: t("centerW08.members.tabLabel") },
-    { value: "fleet" as const, label: t("center.tabs.fleet"), count: nodeCount },
-  ] : [
+  const options = [
     { value: "ledger" as const, label: t("center.tabs.ledger"), count: taskCount },
     { value: "members" as const, label: t("centerW08.members.tabLabel") },
     { value: "fleet" as const, label: t("center.tabs.fleet"), count: nodeCount },
     { value: "dispatch" as const, label: t("centerDispatch.tabLabel") },
     { value: "peers" as const, label: t("centerPeers.tabLabel") },
-  ]
-  return <SegmentedControl<CenterSubTab> value={effective} onValueChange={onChange} testIdPrefix="center-subtab" options={options} />
+  ].filter(({ value }) => !compactAdmin || (value !== "ledger" && value !== "peers"))
+  return <SegmentedControl<CenterSubTab> value={options.some(o => o.value === current) ? current : "members"} onValueChange={onChange} testIdPrefix="center-subtab" options={options} />
 }

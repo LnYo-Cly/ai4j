@@ -16,6 +16,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
+import type { ProjectBindingEntry } from "@/lib/centerIsolation"
+import { HubTaskDialog } from "./HubTaskDialog"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { DeliveryCertificate, HarnessBlockerExplanation, HarnessTask, HarnessTaskDocItem } from "@/types"
 import { CompactModal, CopyButton, EmptyState, FieldRow, PageShell, SearchField, SectionCard } from "./controlPlanePrimitives"
@@ -40,7 +42,13 @@ const LIST_FILTERS: Array<[ListStatusFilter, string]> = [["open", "harness.work.
 const STAGE_KEYS = ["stagePlan", "stageExec", "stageSubmit", "stageReview", "stageDone"] as const
 const INIT_DISPATCH = { runtimeId: "sdk-default", worktree: true, autoReview: true, verifyCmd: "", instructions: "" }
 
-export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTaskId = null }: { ctx: HarnessSubViewContext; initialSubMode?: WorkBoardSubMode; initialTaskId?: string | null }) {
+export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board", initialTaskId = null }: {
+  ctx: HarnessSubViewContext
+  hubBinding: ProjectBindingEntry | null
+  initialSubMode?: WorkBoardSubMode
+  initialTaskId?: string | null
+}) {
+  const [newTaskOpen, setNewTaskOpen] = useState(false)
   const { t } = useTranslation()
   const { overview, client, busyAction, runAction, onNavigate, onSwitchToHarnessChat } = ctx
   const [subMode, setSubMode] = useState<WorkBoardSubMode>(initialSubMode)
@@ -74,11 +82,11 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
   }, [initialTaskId])
 
   useEffect(() => {
-    if (subMode !== "board" || !selectedTaskId || docReaderOpen || dispatchOpen) return
+    if (subMode !== "board" || !selectedTaskId || docReaderOpen || dispatchOpen || newTaskOpen) return
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setSelectedTaskId(null) }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [subMode, selectedTaskId, docReaderOpen, dispatchOpen])
+  }, [subMode, selectedTaskId, docReaderOpen, dispatchOpen, newTaskOpen])
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -213,7 +221,19 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
             </button>
           )}
           {(subMode === "board" || subMode === "list" || subMode === "progress") && <SearchField value={search} onChange={setSearch} placeholder={t("harness.work.filterPlaceholder")} clearLabel={t("common.clearSearch")} className="w-56" inputClassName="border-transparent bg-[var(--ai4j-surface-1)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-elevated)]" />}
-          <Button size="sm" variant="secondary" onClick={() => onSwitchToHarnessChat(t(subMode === "works" ? "harness.prompts.newWork" : subMode === "todos" ? "harness.prompts.organizeTodos" : "harness.prompts.newTask"))}>
+          {hubBinding && newTaskOpen && (
+            <HubTaskDialog binding={hubBinding} onClose={() => setNewTaskOpen(false)} onCreated={(id) => {
+              setNewTaskOpen(false)
+              ctx.onToast(t("harness.work.hubTaskCreated", { id }))
+              void ctx.onRefreshOverview?.()
+            }} />
+          )}
+          <Button size="sm" variant="secondary" data-testid="harness-work-new" onClick={() => {
+            if (subMode === "works") onSwitchToHarnessChat(t("harness.prompts.newWork"))
+            else if (subMode === "todos") onSwitchToHarnessChat(t("harness.prompts.organizeTodos"))
+            else if (hubBinding) setNewTaskOpen(true)
+            else onSwitchToHarnessChat(t("harness.prompts.newTask"))
+          }}>
             <Plus className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t(subMode === "works" ? "harness.work.newWork" : subMode === "todos" ? "harness.work.organizeTodos" : "harness.work.newTask")}</span>
           </Button>
         </div>
@@ -295,12 +315,16 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {docs.length > 0 && <Button size="sm" variant="outline" onClick={() => setDocReaderOpen(true)}><Maximize2 className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.work.openReader")}</span></Button>}
                   <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.followUpTask", { id: selectedTask.taskId, title: selectedTask.title }))}><MessageSquare className="h-3.5 w-3.5" /><span>{t("harness.work.followUpInChat")}</span></Button>
-                  {selectedTask.status !== "DONE" && selectedTask.status !== "CANCELLED" && (
+                  {selectedTask.status !== "DONE" && selectedTask.status !== "CANCELLED" && (hubBinding ? (
+                    <Button size="sm" variant="outline" data-testid="hub-task-dispatch" onClick={() => onNavigate("center", { taskId: selectedTask.taskId })}>
+                      <Play className="h-3.5 w-3.5" /><span>{t("centerDispatch.tabLabel")}</span>
+                    </Button>
+                  ) : (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" className="h-7 w-7 px-0 text-[var(--ai4j-text-muted)]" aria-label={t("harness.work.moreActions")} title={t("harness.work.moreActions")}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => openDirectDispatch(selectedTask)}><Play className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.work.dispatchWorker")}</span></DropdownMenuItem></DropdownMenuContent>
                     </DropdownMenu>
-                  )}
+                  ))}
                 </div>
               </div>
 

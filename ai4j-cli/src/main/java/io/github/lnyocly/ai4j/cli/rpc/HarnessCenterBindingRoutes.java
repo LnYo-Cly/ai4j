@@ -43,17 +43,25 @@ final class HarnessCenterBindingRoutes {
 
     private final CenterBindingRegistryStore store;
     private final CenterSsoLoopbackService ssoLoopbackService;
+    private final RemoteCenterSessionStore sessionStore;
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store) {
-        this(store, new CenterSsoLoopbackService());
+        this(store, new CenterSsoLoopbackService(), new RemoteCenterSessionStore());
     }
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store, CenterSsoLoopbackService ssoLoopbackService) {
+        this(store, ssoLoopbackService, new RemoteCenterSessionStore());
+    }
+
+    HarnessCenterBindingRoutes(CenterBindingRegistryStore store,
+                               CenterSsoLoopbackService ssoLoopbackService,
+                               RemoteCenterSessionStore sessionStore) {
         if (store == null) {
             throw new IllegalArgumentException("CenterBindingRegistryStore is required");
         }
         this.store = store;
         this.ssoLoopbackService = ssoLoopbackService == null ? new CenterSsoLoopbackService() : ssoLoopbackService;
+        this.sessionStore = sessionStore == null ? new RemoteCenterSessionStore() : sessionStore;
     }
 
     static HarnessCenterBindingRoutes createDefault(Path daemonInfoFile, Path ai4jHome) {
@@ -69,6 +77,10 @@ final class HarnessCenterBindingRoutes {
 
     CenterBindingRegistryStore bindingRegistryStore() {
         return store;
+    }
+
+    RemoteCenterSessionStore remoteSessionStore() {
+        return sessionStore;
     }
 
     boolean isWorkspaceBoundToCenter(Path workspace) {
@@ -157,6 +169,57 @@ final class HarnessCenterBindingRoutes {
                     return methodNotAllowed(m, path);
                 }
                 return handleMigrate(body, activeWorkspace);
+            }
+            if ("/harness/center/session".equals(path)) {
+                if ("GET".equals(m)) {
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("ok", Boolean.TRUE);
+                    out.put("sessions", sessionStore.listRedactedStatus());
+                    return new Response(200, "OK", out);
+                }
+                if ("POST".equals(m)) {
+                    String centerId = optStr(body, "centerId");
+                    if (centerId == null) {
+                        return error(400, "Bad Request", "INVALID_SESSION", "centerId is required");
+                    }
+                    String accessToken = optStr(body, "accessToken");
+                    if (accessToken == null) {
+                        boolean removed = sessionStore.remove(centerId);
+                        Map<String, Object> out = new LinkedHashMap<String, Object>();
+                        out.put("ok", Boolean.TRUE);
+                        out.put("centerId", centerId);
+                        out.put("authenticated", Boolean.FALSE);
+                        out.put("cleared", Boolean.valueOf(removed));
+                        return new Response(200, "OK", out);
+                    }
+                    RemoteCenterSessionStore.Session saved = sessionStore.put(
+                            centerId,
+                            optStr(body, "baseUrl"),
+                            optStr(body, "basePath"),
+                            optStr(body, "tenantId"),
+                            accessToken,
+                            optStr(body, "principalId"));
+                    if (saved == null) {
+                        return error(400, "Bad Request", "INVALID_SESSION", "Valid centerId, http(s) baseUrl, and accessToken are required");
+                    }
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("ok", Boolean.TRUE);
+                    out.put("session", saved.toRedactedMap());
+                    return new Response(200, "OK", out);
+                }
+                if ("DELETE".equals(m)) {
+                    String centerId = firstNonBlank(optStr(body, "centerId"), q.get("centerId"));
+                    if (centerId == null) {
+                        sessionStore.clear();
+                    } else {
+                        sessionStore.remove(centerId);
+                    }
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("ok", Boolean.TRUE);
+                    out.put("cleared", Boolean.TRUE);
+                    return new Response(200, "OK", out);
+                }
+                return methodNotAllowed(m, path);
             }
             if ("/harness/center/sso/start".equals(path)) {
                 if (!"POST".equals(m)) {

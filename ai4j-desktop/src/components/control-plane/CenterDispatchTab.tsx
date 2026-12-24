@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input"
 export interface CenterDispatchTabProps {
   m2Client: HarnessCenterM2Client
   tasks: CenterTaskRecord[]
+  initialTaskId?: string
   executions: CenterExecutionRecord[]
   recentEvents?: CenterSseEventFrame[]
   hideInnerRefresh?: boolean
@@ -30,13 +31,13 @@ const EXTRA_INPUTS = [
   ["model", "dispatch-model-input", "centerDispatch.form.modelLabel", "centerDispatch.form.modelPlaceholder"],
 ] as const
 
-export function CenterDispatchTab({ m2Client, tasks, executions, recentEvents = [], hideInnerRefresh = false, onRefreshCenter, onError, onToast }: CenterDispatchTabProps) {
+export function CenterDispatchTab({ m2Client, initialTaskId, tasks, executions, recentEvents = [], hideInnerRefresh = false, onRefreshCenter, onError, onToast }: CenterDispatchTabProps) {
   const { t } = useTranslation()
   const [pkgs, setPkgs] = useState({
     agents: [] as AgentBlueprintRecord[], squads: [] as SquadPackageRecord[], loading: false, modalOpen: false,
     inspected: null as { name: string; versionsCount: number; summary: string } | null,
   })
-  const [form, setForm] = useState({ taskId: "", agentId: "", squadId: "", tags: "", nodeId: "", model: "", summary: "" })
+  const [form, setForm] = useState({ taskId: initialTaskId ?? "", agentId: "", squadId: "", tags: "", nodeId: "", model: "", summary: "" })
   const [matchState, setMatchState] = useState({ candidates: [] as DispatchCandidateMatch[], meta: null as { eligible: number; total: number } | null, latest: null as DispatchResult | null })
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
