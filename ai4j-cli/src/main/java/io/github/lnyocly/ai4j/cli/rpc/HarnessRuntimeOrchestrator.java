@@ -637,15 +637,7 @@ final class HarnessRuntimeOrchestrator {
     // ---- 3. Dispatched Worker (Task-Bound Independent Execution on SDK / ACP / A2A) ----
 
     Map<String, Object> dispatchWorker(ObjectNode params) {
-        RemoteCenterToolRouter.BindingContext remoteBinding = controlPlane.resolveRemoteBindingContext();
-        if (remoteBinding != null) {
-            RemoteCenterSessionStore.Session session = controlPlane.resolveRemoteSessionOrThrow(remoteBinding);
-            try {
-                return controlPlane.getRemoteToolRouter().dispatchWorker(params, remoteBinding, session);
-            } catch (IOException ex) {
-                throw new IllegalStateException("Remote Hub dispatch failed: " + ex.getMessage(), ex);
-            }
-        }
+        if (controlPlane.requiresRemoteCenter()) return controlPlane.executeRemoteDispatch("worker", params);
         controlPlane.markProgressiveHarnessEngaged();
         String taskId = optStr(params, "taskId");
         final String workerName = firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId"), "general-governed-agent");
@@ -1064,15 +1056,7 @@ final class HarnessRuntimeOrchestrator {
      * Wait for one or more async Dispatched Workers to complete and collect their results/worktree diffs.
      */
     Map<String, Object> waitWorkers(ObjectNode params) {
-        RemoteCenterToolRouter.BindingContext remoteBinding = controlPlane.resolveRemoteBindingContext();
-        if (remoteBinding != null) {
-            RemoteCenterSessionStore.Session session = controlPlane.resolveRemoteSessionOrThrow(remoteBinding);
-            try {
-                return controlPlane.getRemoteToolRouter().waitWorkers(params, remoteBinding, session);
-            } catch (IOException ex) {
-                throw new IllegalStateException("Remote Hub waitWorkers failed: " + ex.getMessage(), ex);
-            }
-        }
+        if (controlPlane.requiresRemoteCenter()) return controlPlane.executeRemoteDispatch("wait", params);
         List<String> targetIds = stringList(params, "activityIds");
         String singleId = optStr(params, "activityId");
         if (singleId != null && !targetIds.contains(singleId)) {
@@ -1351,15 +1335,7 @@ final class HarnessRuntimeOrchestrator {
     // ---- 4. Independent Closeout Reviewer (Task-Bound Worker with Hard Verification Gate) ----
 
     Map<String, Object> dispatchReviewer(ObjectNode params) {
-        RemoteCenterToolRouter.BindingContext remoteBinding = controlPlane.resolveRemoteBindingContext();
-        if (remoteBinding != null) {
-            RemoteCenterSessionStore.Session session = controlPlane.resolveRemoteSessionOrThrow(remoteBinding);
-            try {
-                return controlPlane.getRemoteToolRouter().dispatchReviewer(params, remoteBinding, session);
-            } catch (IOException ex) {
-                throw new IllegalStateException("Remote Hub review dispatch failed: " + ex.getMessage(), ex);
-            }
-        }
+        if (controlPlane.requiresRemoteCenter()) return controlPlane.executeRemoteDispatch("reviewer", params);
         String taskId = optStr(params, "taskId");
         String submissionId = optStr(params, "submissionId");
         String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), defaultWorkerRuntimeId());

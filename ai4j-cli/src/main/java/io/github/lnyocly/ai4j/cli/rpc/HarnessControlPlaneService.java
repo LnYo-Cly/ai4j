@@ -346,6 +346,19 @@ final class HarnessControlPlaneService implements Closeable {
         return remoteToolRouter;
     }
 
+    Map<String, Object> executeRemoteDispatch(String kind, ObjectNode params) {
+        RemoteCenterToolRouter.BindingContext binding = resolveRemoteBindingContext();
+        RemoteCenterSessionStore.Session session = resolveRemoteSessionOrThrow(binding);
+        try {
+            if ("worker".equals(kind)) return remoteToolRouter.dispatchWorker(params, binding, session);
+            if ("reviewer".equals(kind)) return remoteToolRouter.dispatchReviewer(params, binding, session);
+            if ("wait".equals(kind)) return remoteToolRouter.waitWorkers(params, binding, session);
+            throw new IllegalArgumentException("Unsupported remote dispatch kind: " + kind);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Remote Hub " + kind + " failed: " + ex.getMessage(), ex);
+        }
+    }
+
     boolean requiresRemoteCenter() {
         // Binding can change while a chat is open. Never use a model-supplied scope or connectivity as authority.
         return resolveRemoteBindingContext() != null;

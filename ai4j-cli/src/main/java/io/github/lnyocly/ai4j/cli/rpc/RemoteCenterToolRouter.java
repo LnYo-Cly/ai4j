@@ -353,6 +353,8 @@ final class RemoteCenterToolRouter {
         JsonNode works = getJson(session, "/works" + qs);
         JsonNode agenda = getJson(session, "/agenda?scope=" + urlEncode(binding.projectId));
         JsonNode nodes = getJson(session, "/nodes");
+        JsonNode agentPkgs = getJsonQuietly(session, "/packages/agents");
+        JsonNode squadPkgs = getJsonQuietly(session, "/packages/squads");
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
         out.put("projectId", binding.projectId);
@@ -361,7 +363,17 @@ final class RemoteCenterToolRouter {
         out.put("works", works.path("items"));
         out.put("agenda", agenda);
         out.put("nodes", nodes);
+        out.put("agentPackages", agentPkgs == null ? Collections.emptyList() : agentPkgs.path("packages"));
+        out.put("squadPackages", squadPkgs == null ? Collections.emptyList() : squadPkgs.path("packages"));
         return CliJson.toJson(out);
+    }
+
+    private JsonNode getJsonQuietly(RemoteCenterSessionStore.Session session, String relativePath) {
+        try {
+            return getJson(session, relativePath);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private String handleRelationManage(AgentToolCall call,

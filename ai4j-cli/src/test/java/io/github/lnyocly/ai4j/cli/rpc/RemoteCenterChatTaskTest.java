@@ -128,6 +128,14 @@ public class RemoteCenterChatTaskTest {
                     respond(ex, 200, "{\"ok\":true,\"type\":\"DEPENDS_ON\"}");
                     return;
                 }
+                if ("GET".equals(method) && "/api/harness/packages/agents".equals(path)) {
+                    respond(ex, 200, "{\"packages\":[{\"name\":\"acp-coder\",\"role\":\"worker\"}]}");
+                    return;
+                }
+                if ("GET".equals(method) && "/api/harness/packages/squads".equals(path)) {
+                    respond(ex, 200, "{\"packages\":[]}");
+                    return;
+                }
                 respond(ex, 200, "{\"items\":[]}");
             }
         });
@@ -186,6 +194,14 @@ public class RemoteCenterChatTaskTest {
             assertTrue(splitOut.contains("task_hub_2"));
             assertEquals("task_hub_1", createdBodies.get(1).path("parentTaskId").asText());
             assertEquals("proj-a", createdBodies.get(1).path("scopeKey").asText());
+
+            // Chat context_get includes installed Hub agentPackages
+            String ctxOut = cp.getToolExecutor().execute(call(HarnessToolNames.CONTEXT_GET, "{}"));
+            assertTrue("context_get must surface Hub agentPackages", ctxOut.contains("acp-coder"));
+
+            // HTTP/2 stream reset errors must be classified as retryable
+            assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("stream was reset: CANCEL")));
+            assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("HTTP/2 GOAWAY")));
 
             // Clearing session immediately restores fail-closed rejection and hides expanded tools
             routes.handleHttp("POST", "/harness/center/session", null, CliJson.newObject().put("centerId", "center-1"), ws);
