@@ -305,7 +305,7 @@ final class WorkerPromptContextBuilder {
         props.put("capabilities", new Tool.Function.Property("array", "Optional capabilities list", null, null));
         return new Tool("function", new Tool.Function(
                 HarnessRuntimeOrchestrator.TOOL_AGENT_PACKAGE_MANAGE,
-                "List, validate, or install declarative agent-package/v1 identity packages (AI4J SDK or ACP CLI workers/reviewers) on the bound remote Harness Hub.",
+                "List, validate, or install declarative agent-package/v1 identity packages (AI4J SDK or ACP CLI workers/reviewers) on the bound remote Harness Hub. Installing an ACP package with runtimeType=acp + acpCommand + acpArgs lets Edge nodes launch that ACP CLI directly without creating any local runtime-instances.json entry or calling external CLIs.",
                 new Tool.Function.Parameter("object", props, Collections.singletonList("operation"))
         ));
     }

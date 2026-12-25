@@ -677,7 +677,7 @@ final class HarnessControlPlaneService implements Closeable {
                         + (remoteBinding.tenantId == null ? "default" : remoteBinding.tenantId)
                         + "`）。请直接使用 `harness_task_manage`、`harness_context_get`、`harness_relation_manage`、"
                         + "`harness_agent_package_manage`、`harness_dispatch_worker`、`harness_dispatch_reviewer` 操作远端 Hub 任务，禁止写入本地个人账本。"
-                        + "派工前若 Hub 尚未安装 Agent 身份包，先查看 `harness_context_get` 返回的 `localAcpRuntimes`，并主动询问用户：使用内置 ai4j-sdk、自行配置 ACP Agent，或由你在对话中通过 `harness_agent_package_manage` 直接生成并安装声明式 Agent/Reviewer 身份包。";
+                        + "派工前若 Hub 尚未安装 Agent 身份包，先查看 `harness_context_get` 返回的 `localAcpRuntimes`，并主动询问用户：使用内置 ai4j-sdk、自行配置 ACP Agent，或由你在对话中通过 `harness_agent_package_manage` 直接生成并安装声明式 Agent/Reviewer 身份包（安装带 `runtimeType=acp`、`acpCommand`、`acpArgs` 的身份包后，边缘节点可直接拉起对应 ACP 进程，无需额外修改本地 `runtime-instances.json`）。";
             }
             return REMOTE_TASK_GUIDANCE;
         }

@@ -162,7 +162,22 @@ final class SkillSlashInjector {
                 byLowerName.put(key, new SkillEntry(name, desc, path, dir, src, invocable, inline));
             }
         }
+        Set<String> excluded = resolveExcludedSkills();
+        if (!excluded.isEmpty()) {
+            for (String ex : excluded) byLowerName.remove(ex);
+        }
         return new ArrayList<SkillEntry>(byLowerName.values());
+    }
+
+    private static Set<String> resolveExcludedSkills() {
+        String raw = System.getenv("AI4J_EXCLUDE_SKILLS");
+        if (raw == null || raw.trim().isEmpty()) return Collections.emptySet();
+        Set<String> out = new java.util.LinkedHashSet<String>();
+        for (String part : raw.split("[,;\\s]+")) {
+            String t = part.trim().toLowerCase(Locale.ROOT);
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
     }
 
     List<Map<String, Object>> toApiList(List<SkillEntry> skills) {
