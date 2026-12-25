@@ -3,6 +3,15 @@
     "test_weather_http": {
       "type": "http",
       "url": "http://127.0.0.1:8000/mcp"
+    },
+    "floo": {
+      "type": "streamable_http",
+      "url": "https://api.getfloo.com/mcp",
+      "protocolProfile": "AUTO",
+      "headers": {
+        "Authorization": "Bearer ${FLOO_KEY}"
+      },
+      "enabled": false
     }
   }
 }
