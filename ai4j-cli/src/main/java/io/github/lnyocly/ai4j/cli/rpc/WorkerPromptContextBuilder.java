@@ -387,6 +387,96 @@ final class WorkerPromptContextBuilder {
         ));
     }
 
+    @SuppressWarnings("unchecked")
+    static boolean applyAcpSessionUpdate(Map<String, Object> activity,
+                                         com.fasterxml.jackson.databind.JsonNode update,
+                                         StringBuilder collectedChunks) {
+        if (update == null || update.isMissingNode() || update.isNull()) return false;
+        String type = update.path("sessionUpdate").asText("").toLowerCase(java.util.Locale.ROOT);
+        String delta = update.path("content").path("text").asText("");
+        List<Map<String, Object>> steps = (activity != null && activity.get("steps") instanceof List)
+                ? (List<Map<String, Object>>) activity.get("steps") : null;
+        boolean changed = false;
+
+        if (!delta.isEmpty()) {
+            if (type.contains("thought")) {
+                if (steps != null) {
+                    Map<String, Object> last = steps.isEmpty() ? null : steps.get(steps.size() - 1);
+                    if (last != null && "thinking".equals(last.get("kind")) && "running".equals(last.get("status"))) {
+                        String prev = String.valueOf(last.get("summary") == null ? "" : last.get("summary"));
+                        String next = prev + delta;
+                        last.put("summary", next.length() > 4000 ? next.substring(next.length() - 4000) : next);
+                    } else {
+                        Map<String, Object> st = new LinkedHashMap<String, Object>();
+                        st.put("kind", "thinking");
+                        st.put("name", "Thinking");
+                        st.put("status", "running");
+                        st.put("summary", delta.length() > 4000 ? delta.substring(0, 4000) : delta);
+                        st.put("ts", Long.valueOf(System.currentTimeMillis()));
+                        steps.add(st);
+                        while (steps.size() > 60) steps.remove(0);
+                    }
+                    changed = true;
+                }
+            } else {
+                completeRunningThinking(steps);
+                if (collectedChunks != null) {
+                    collectedChunks.append(delta);
+                    if (activity != null) {
+                        String full = collectedChunks.toString();
+                        activity.put("liveOutput", full.length() > 4000 ? full.substring(full.length() - 4000) : full);
+                    }
+                }
+                changed = true;
+            }
+        }
+
+        if (steps != null && type.contains("tool")) {
+            completeRunningThinking(steps);
+            String callId = update.path("toolCallId").asText("").trim();
+            String toolTitle = update.path("title").asText("").trim();
+            String rawStatus = update.path("status").asText("").trim().toLowerCase(java.util.Locale.ROOT);
+            String normStatus = ("completed".equals(rawStatus) || "succeeded".equals(rawStatus) || "done".equals(rawStatus)) ? "completed"
+                    : ("failed".equals(rawStatus) || "error".equals(rawStatus) || "cancelled".equals(rawStatus)) ? "failed" : "running";
+            String detail = clip(update.path("kind").asText(""), 80);
+            Map<String, Object> matched = null;
+            for (int i = steps.size() - 1; i >= 0; i--) {
+                Map<String, Object> st = steps.get(i);
+                if (!"tool".equals(st.get("kind"))) continue;
+                if (!callId.isEmpty() && callId.equals(st.get("callId"))) { matched = st; break; }
+                if (callId.isEmpty() && !toolTitle.isEmpty() && "running".equals(st.get("status")) && toolTitle.equals(st.get("name"))) { matched = st; break; }
+            }
+            if (matched != null) {
+                matched.put("status", normStatus);
+                if (!toolTitle.isEmpty()) matched.put("name", toolTitle);
+                if (!detail.isEmpty()) matched.put("summary", detail);
+                changed = true;
+            } else if (!toolTitle.isEmpty()) {
+                Map<String, Object> st = new LinkedHashMap<String, Object>();
+                st.put("kind", "tool");
+                if (!callId.isEmpty()) st.put("callId", callId);
+                st.put("name", toolTitle);
+                st.put("status", normStatus);
+                st.put("summary", detail);
+                st.put("ts", Long.valueOf(System.currentTimeMillis()));
+                steps.add(st);
+                while (steps.size() > 60) steps.remove(0);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static void completeRunningThinking(List<Map<String, Object>> steps) {
+        if (steps == null) return;
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            Map<String, Object> st = steps.get(i);
+            if ("thinking".equals(st.get("kind")) && "running".equals(st.get("status"))) {
+                st.put("status", "completed");
+            }
+        }
+    }
+
     private static boolean isActiveForReadSet(HarnessCommandGateway gateway, String executionId) {
         if (gateway == null || executionId == null || executionId.trim().isEmpty()) {
             return false;

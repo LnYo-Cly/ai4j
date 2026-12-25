@@ -2005,25 +2005,12 @@ final class HarnessRuntimeOrchestrator {
             }
             if (collectedChunks != null && "session/update".equals(rpcMethod)) {
                 JsonNode update = msg.path("params").path("update");
-                String delta = update.path("content").path("text").asText("");
-                if (!delta.isEmpty()) {
-                    collectedChunks.append(delta);
-                    if (activity != null) {
-                        activity.put("liveOutput", clip(collectedChunks.toString(), 4000));
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmitAt >= 400L) {
-                            lastEmitAt = now;
-                            notifyUpdated();
-                        }
+                if (WorkerPromptContextBuilder.applyAcpSessionUpdate(activity, update, collectedChunks) && activity != null) {
+                    long now = System.currentTimeMillis();
+                    if (update.path("sessionUpdate").asText("").contains("tool") || now - lastEmitAt >= 400L) {
+                        lastEmitAt = now;
+                        notifyUpdated();
                     }
-                }
-                String toolTitle = update.path("title").asText("");
-                String sessionUpdateType = update.path("sessionUpdate").asText("");
-                if (activity != null && !toolTitle.isEmpty() && sessionUpdateType.contains("tool")) {
-                    appendActivityStep(activity, "tool", toolTitle,
-                            "completed".equalsIgnoreCase(update.path("status").asText("")) ? "completed" : "running",
-                            clip(update.path("kind").asText(""), 80));
-                    notifyUpdated();
                 }
             }
             if (msg.has("id") && msg.get("id").asInt(-1) == expectedId) {
