@@ -23,7 +23,8 @@ export interface AskUserWizardField {
 
 function extractPath(raw: unknown): string | null {
   if (!raw || typeof raw !== "object") return null
-  const p = (raw as { path?: unknown }).path
+  const obj = raw as { "@path"?: unknown; path?: unknown }
+  const p = obj["@path"] ?? obj.path
   return typeof p === "string" && p.trim() ? p.trim() : null
 }
 
@@ -105,10 +106,13 @@ export function AskUserWizardCard({
   const clampedIdx = Math.min(stepIdx, Math.max(0, fields.length - 1))
   const current = fields[clampedIdx]
   const isLast = clampedIdx >= fields.length - 1
-  const currentValue = resolveDynamicValue({ path: current.path }, surface.dataModel)
+  const currentValue = resolveDynamicValue({ "@path": current.path }, surface.dataModel)
   const otherActive = Boolean(otherActiveByPath[current.path])
   const otherText = otherTextByPath[current.path] ?? ""
   const submitting = busyAction === "submitForm"
+
+  const isChoiceOtherLabel = (opt: NormalizedOption) => /^(其他|other)\b|（自由填写）|（自定义/i.test(opt.label.trim())
+  const filteredOptions = useMemo(() => current.options.filter((o) => !isChoiceOtherLabel(o)), [current.options])
 
   const selectedValues = useMemo(() => {
     if (Array.isArray(currentValue)) return currentValue.map(String)
@@ -138,7 +142,7 @@ export function AskUserWizardCard({
   const updateOtherText = (text: string) => {
     setOtherTextByPath((prev) => ({ ...prev, [current.path]: text }))
     if (current.multiple) {
-      const presetValues = new Set(current.options.map((o) => o.value))
+      const presetValues = new Set(filteredOptions.map((o) => o.value))
       const base = selectedValues.filter((v) => presetValues.has(v))
       onUpdatePath(surface.surfaceId, current.path, text.trim() ? [...base, text] : base)
     } else {
@@ -211,7 +215,7 @@ export function AskUserWizardCard({
 
       {current.component === "ChoicePicker" ? (
         <div className="space-y-1.5">
-          {current.options.map((opt, idx) => {
+          {filteredOptions.map((opt, idx) => {
             const selected = !otherActive && selectedValues.includes(opt.value)
             return (
               <button
@@ -261,7 +265,7 @@ export function AskUserWizardCard({
                 ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] font-semibold text-[var(--ai4j-accent-text)]"
                 : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-muted)]",
             )}>
-              {current.options.length + 1}
+              {filteredOptions.length + 1}
             </span>
             {otherActive ? (
               <input
