@@ -306,7 +306,13 @@ final class FleetEdgeExecutionSupport {
             rt.put("args", new ArrayList<String>(plan.acpArgs));
             if (plan.model != null) rt.put("model", plan.model);
             Object isolation = plan.metadata.get("isolationMode");
-            if (isolation != null) rt.put("isolationMode", isolation);
+            // Local subscription/OAuth ACP CLIs (kimi, claude, codex, gemini) store auth under host HOME;
+            // default Hub-dispatched ACP packages to shared unless explicitly overridden.
+            rt.put("isolationMode", isolation != null ? isolation : AcpProcessIsolationSupport.MODE_SHARED);
+            Object permMode = plan.metadata.get("permissionMode");
+            // Unattended isolated-worktree coding executions must be able to run git/test/da commands
+            // without every ACP session/request_permission being auto-cancelled.
+            rt.put("permissionMode", permMode != null ? permMode : (readOnly ? "read-only" : "bypass"));
             return rt;
         }
         String runtimeId = (targetModel != null

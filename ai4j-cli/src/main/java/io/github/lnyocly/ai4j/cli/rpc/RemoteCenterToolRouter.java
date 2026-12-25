@@ -247,6 +247,10 @@ final class RemoteCenterToolRouter {
         putIfPresent(meta, "acpCommand", optStr(params, "acpCommand"));
         List<String> acpArgs = stringList(params, "acpArgs");
         if (!acpArgs.isEmpty()) meta.put("acpArgs", acpArgs);
+        if ("acp".equalsIgnoreCase(runtimeType)) {
+            meta.put("isolationMode", firstNonBlank(optStr(params, "isolationMode"), "shared"));
+            meta.put("permissionMode", firstNonBlank(optStr(params, "permissionMode"), reviewEligible ? "read-only" : "bypass"));
+        }
         if (params.has("readOnly") || reviewEligible) {
             meta.put("readOnly", Boolean.valueOf(params.has("readOnly") ? params.path("readOnly").asBoolean(false) : reviewEligible));
         }
