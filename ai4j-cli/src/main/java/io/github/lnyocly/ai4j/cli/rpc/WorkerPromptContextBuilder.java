@@ -264,13 +264,49 @@ final class WorkerPromptContextBuilder {
         }
     }
 
+    static List<String> defaultUserSkillDirectories() {
+        List<String> dirs = new java.util.ArrayList<String>();
+        String home = System.getProperty("user.home");
+        if (home != null && !home.trim().isEmpty()) {
+            java.nio.file.Path homePath = java.nio.file.Paths.get(home);
+            for (String rel : new String[]{".agents/skills", ".ai4j/skills", ".claude/skills"}) {
+                java.nio.file.Path p = homePath.resolve(rel).toAbsolutePath().normalize();
+                if (java.nio.file.Files.isDirectory(p)) dirs.add(p.toString());
+            }
+        }
+        return dirs;
+    }
+
     static List<Object> buildCeoTools() {
         return Collections.unmodifiableList(Arrays.<Object>asList(
                 buildTeamRunTool(),
                 buildDispatchWorkerTool(),
                 buildWorkerWaitTool(),
                 buildWorktreeMergeTool(),
-                buildDispatchReviewerTool()
+                buildDispatchReviewerTool(),
+                buildAgentPackageManageTool()
+        ));
+    }
+
+    private static Tool buildAgentPackageManageTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("operation", new Tool.Function.Property("string", "Operation: list, validate, or install", null, null));
+        props.put("name", new Tool.Function.Property("string", "Agent package name (e.g. acp-coder, acp-reviewer, sdk-coder)", null, null));
+        props.put("displayName", new Tool.Function.Property("string", "Human-readable display name", null, null));
+        props.put("role", new Tool.Function.Property("string", "worker (default) or reviewer", null, null));
+        props.put("model", new Tool.Function.Property("string", "Optional default model id", null, null));
+        props.put("systemPrompt", new Tool.Function.Property("string", "Optional concise role instructions", null, null));
+        props.put("reviewEligible", new Tool.Function.Property("boolean", "Set true for independent reviewer packages", null, null));
+        props.put("readOnly", new Tool.Function.Property("boolean", "Set true for read-only reviewers", null, null));
+        props.put("runtimeType", new Tool.Function.Property("string", "sdk (built-in ai4j-sdk) or acp (external ACP CLI)", null, null));
+        props.put("acpCommand", new Tool.Function.Property("string", "ACP CLI command when runtimeType=acp (e.g. kimi, dsh, opencode, agy, gemini, codex-acp, claude-agent-acp)", null, null));
+        props.put("acpArgs", new Tool.Function.Property("array", "ACP CLI args array (e.g. [\"acp\"] or [\"--experimental-acp\"])", null, null));
+        props.put("requiredTags", new Tool.Function.Property("array", "Optional edge node tags (e.g. [\"acp\",\"coding\"] or [\"review\"])", null, null));
+        props.put("capabilities", new Tool.Function.Property("array", "Optional capabilities list", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_AGENT_PACKAGE_MANAGE,
+                "List, validate, or install declarative agent-package/v1 identity packages (AI4J SDK or ACP CLI workers/reviewers) on the bound remote Harness Hub.",
+                new Tool.Function.Parameter("object", props, Collections.singletonList("operation"))
         ));
     }
 

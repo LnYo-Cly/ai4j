@@ -344,7 +344,9 @@ final class FleetEdgeExecutionSupport {
             sb.append("Work in isolated worktree `").append(EdgeWorkspaceGitSupport.toPosixPath(worktree.path.toString()))
                     .append("` on branch `").append(worktree.branch).append("` (base origin/main). ");
         }
-        sb.append("Deliver concrete, verified changes and report concisely.");
+        sb.append("Execution discipline: (1) inspect with glob/grep/read in parallel batches instead of serial bash cat/sed/grep; ")
+                .append("(2) when a relevant skill (e.g. do-anything) is listed in available skills, read its SKILL.md on demand instead of dumping large CLI schemas; ")
+                .append("(3) once the current code state and root cause are confirmed, stop repetitive git-history exploration and move directly to verification, minimal edits, and a concise evidence-backed report.");
         return sb.toString();
     }
 

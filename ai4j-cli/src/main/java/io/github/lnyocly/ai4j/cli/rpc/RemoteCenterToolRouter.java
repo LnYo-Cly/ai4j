@@ -70,7 +70,8 @@ final class RemoteCenterToolRouter {
 
     String executeManagementTool(AgentToolCall call,
                                  BindingContext binding,
-                                 RemoteCenterSessionStore.Session session) throws IOException {
+                                 RemoteCenterSessionStore.Session session,
+                                 List<Map<String, Object>> localAcpRuntimes) throws IOException {
         if (call == null || call.getName() == null) {
             throw new IllegalArgumentException("tool call is required");
         }
@@ -82,7 +83,7 @@ final class RemoteCenterToolRouter {
             return handleTaskManage(call, args, binding, session);
         }
         if (HarnessToolNames.CONTEXT_GET.equals(name)) {
-            return handleContextGet(binding, session);
+            return handleContextGet(binding, session, localAcpRuntimes);
         }
         if (HarnessToolNames.RELATION_MANAGE.equals(name)) {
             return handleRelationManage(call, args, binding, session);
@@ -211,6 +212,49 @@ final class RemoteCenterToolRouter {
                 return out;
             }
         }
+    }
+
+    Map<String, Object> manageAgentPackage(ObjectNode params,
+                                           RemoteCenterSessionStore.Session session) throws IOException {
+        String op = firstNonBlank(optStr(params, "operation"), "list").toLowerCase(Locale.ROOT);
+        if ("list".equals(op)) {
+            return toPlainMap(getJson(session, "/packages/agents"));
+        }
+        if (!"validate".equals(op) && !"install".equals(op)) {
+            throw new IllegalArgumentException("Unsupported agent package operation: " + op);
+        }
+        String name = optStr(params, "name");
+        if (name == null) throw new IllegalArgumentException("name is required for agent package " + op);
+        Map<String, Object> manifest = new LinkedHashMap<String, Object>();
+        manifest.put("schema", "agent-package/v1");
+        manifest.put("name", name);
+        manifest.put("displayName", firstNonBlank(optStr(params, "displayName"), name));
+        String role = firstNonBlank(optStr(params, "role"), "worker");
+        manifest.put("role", role);
+        putIfPresent(manifest, "model", optStr(params, "model"));
+        putIfPresent(manifest, "systemPrompt", optStr(params, "systemPrompt"));
+        boolean reviewEligible = params.has("reviewEligible")
+                ? params.path("reviewEligible").asBoolean(false)
+                : role.toLowerCase(Locale.ROOT).contains("review");
+        manifest.put("reviewEligible", Boolean.valueOf(reviewEligible));
+        List<String> reqTags = stringList(params, "requiredTags");
+        if (!reqTags.isEmpty()) manifest.put("requiredTags", reqTags);
+        List<String> caps = stringList(params, "capabilities");
+        if (!caps.isEmpty()) manifest.put("capabilities", caps);
+        Map<String, Object> meta = new LinkedHashMap<String, Object>();
+        String runtimeType = firstNonBlank(optStr(params, "runtimeType"), optStr(params, "acpCommand") != null ? "acp" : "sdk");
+        meta.put("runtimeType", runtimeType);
+        putIfPresent(meta, "acpCommand", optStr(params, "acpCommand"));
+        List<String> acpArgs = stringList(params, "acpArgs");
+        if (!acpArgs.isEmpty()) meta.put("acpArgs", acpArgs);
+        if (params.has("readOnly") || reviewEligible) {
+            meta.put("readOnly", Boolean.valueOf(params.has("readOnly") ? params.path("readOnly").asBoolean(false) : reviewEligible));
+        }
+        manifest.put("metadata", meta);
+        String idemKey = "install".equals(op)
+                ? firstNonBlank(optStr(params, "idempotencyKey"), "chat-pkg:" + name + ":" + UUID.randomUUID())
+                : null;
+        return toPlainMap(postJson(session, "/packages/agents/" + op, manifest, idemKey));
     }
 
     private String handleTaskManage(AgentToolCall call,
@@ -347,7 +391,8 @@ final class RemoteCenterToolRouter {
     }
 
     private String handleContextGet(BindingContext binding,
-                                    RemoteCenterSessionStore.Session session) throws IOException {
+                                    RemoteCenterSessionStore.Session session,
+                                    List<Map<String, Object>> localAcpRuntimes) throws IOException {
         String qs = "?scope=" + urlEncode(binding.projectId) + "&limit=50";
         JsonNode tasks = getJson(session, "/tasks" + qs);
         JsonNode works = getJson(session, "/works" + qs);
@@ -365,6 +410,7 @@ final class RemoteCenterToolRouter {
         out.put("nodes", nodes);
         out.put("agentPackages", agentPkgs == null ? Collections.emptyList() : agentPkgs.path("packages"));
         out.put("squadPackages", squadPkgs == null ? Collections.emptyList() : squadPkgs.path("packages"));
+        if (localAcpRuntimes != null) out.put("localAcpRuntimes", localAcpRuntimes);
         return CliJson.toJson(out);
     }
 

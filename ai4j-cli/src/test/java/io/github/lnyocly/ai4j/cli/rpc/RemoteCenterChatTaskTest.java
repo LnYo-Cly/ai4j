@@ -132,6 +132,11 @@ public class RemoteCenterChatTaskTest {
                     respond(ex, 200, "{\"packages\":[{\"name\":\"acp-coder\",\"role\":\"worker\"}]}");
                     return;
                 }
+                if ("POST".equals(method) && "/api/harness/packages/agents/install".equals(path)) {
+                    JsonNode body = CliJson.parseObject(readAll(ex.getRequestBody()));
+                    respond(ex, 200, "{\"package\":{\"name\":\"" + body.path("name").asText() + "\",\"version\":1}}");
+                    return;
+                }
                 if ("GET".equals(method) && "/api/harness/packages/squads".equals(path)) {
                     respond(ex, 200, "{\"packages\":[]}");
                     return;
@@ -198,6 +203,11 @@ public class RemoteCenterChatTaskTest {
             // Chat context_get includes installed Hub agentPackages
             String ctxOut = cp.getToolExecutor().execute(call(HarnessToolNames.CONTEXT_GET, "{}"));
             assertTrue("context_get must surface Hub agentPackages", ctxOut.contains("acp-coder"));
+
+            // Chat agent package install routes to Hub /packages/agents/install
+            java.util.Map<String, Object> pkgResp = cp.executeRemoteDispatch("package", CliJson.parseObject(
+                    "{\"operation\":\"install\",\"name\":\"kimi-coder\",\"role\":\"worker\",\"runtimeType\":\"acp\",\"acpCommand\":\"kimi\",\"acpArgs\":[\"acp\"]}"));
+            assertTrue(CliJson.toJson(pkgResp).contains("kimi-coder"));
 
             // HTTP/2 stream reset errors must be classified as retryable
             assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("stream was reset: CANCEL")));

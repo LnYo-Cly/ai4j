@@ -93,6 +93,7 @@ final class HarnessRuntimeOrchestrator {
     static final String TOOL_WORKER_WAIT = "harness_worker_wait";
     static final String TOOL_WORKTREE_MERGE = "harness_worktree_merge";
     static final String TOOL_DISPATCH_REVIEWER = "harness_dispatch_reviewer";
+    static final String TOOL_AGENT_PACKAGE_MANAGE = "harness_agent_package_manage";
 
     static final int DEFAULT_CODING_MAX_STEPS = 40;
     static final int DEFAULT_REVIEW_MAX_STEPS = 12;
@@ -204,6 +205,7 @@ final class HarnessRuntimeOrchestrator {
         if (this.controlPlane != null) {
             this.controlPlane.setOnEscalationAnswered(this::onEscalationAnswered);
             this.controlPlane.setOnTaskCompleted(tid -> { this.worktreeBindingStore.cleanupTaskWorktree(tid); this.autoClaimScheduler.triggerNow(); });
+            this.controlPlane.setLocalAcpRuntimesSupplier(() -> listDetectedInstallations(false));
         }
         this.ceoTools = WorkerPromptContextBuilder.buildCeoTools();
     }
@@ -356,7 +358,8 @@ final class HarnessRuntimeOrchestrator {
                 || TOOL_DISPATCH_WORKER.equals(name)
                 || TOOL_WORKER_WAIT.equals(name)
                 || TOOL_WORKTREE_MERGE.equals(name)
-                || TOOL_DISPATCH_REVIEWER.equals(name);
+                || TOOL_DISPATCH_REVIEWER.equals(name)
+                || TOOL_AGENT_PACKAGE_MANAGE.equals(name);
     }
 
     AgentToolRegistry createToolRegistry() {
@@ -399,6 +402,9 @@ final class HarnessRuntimeOrchestrator {
                 }
                 if (TOOL_DISPATCH_REVIEWER.equals(call.getName())) {
                     return CliJson.toJson(dispatchReviewer(args));
+                }
+                if (TOOL_AGENT_PACKAGE_MANAGE.equals(call.getName())) {
+                    return CliJson.toJson(controlPlane.executeRemoteDispatch("package", args));
                 }
                 return null;
             }
@@ -1658,6 +1664,7 @@ final class HarnessRuntimeOrchestrator {
 
         WorkspaceContext wsCtx = WorkspaceContext.builder()
                 .rootPath((effectiveDir == null ? workspacePath : effectiveDir).toString())
+                .skillDirectories(WorkerPromptContextBuilder.defaultUserSkillDirectories())
                 .build();
         CodingAgentOptions codingOpts = CodingAgentOptions.builder()
                 .includeBuiltInTools(true)

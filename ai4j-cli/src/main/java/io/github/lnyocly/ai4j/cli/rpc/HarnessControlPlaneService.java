@@ -131,6 +131,7 @@ final class HarnessControlPlaneService implements Closeable {
     private final ProjectIsolationPolicyStore workspacePolicy;
     private volatile CenterBindingRegistryStore centerBindings;
     private volatile RemoteCenterSessionStore remoteCenterSessions;
+    private volatile Supplier<List<Map<String, Object>>> localAcpRuntimesSupplier;
     private volatile RemoteCenterToolRouter remoteToolRouter = new RemoteCenterToolRouter();
     private static final String REMOTE_TASK_GUIDANCE = CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED
             + " 当前工作区绑定了远端中心，禁止读写本地个人任务账本。请在 Studio 中登录已绑定的远端中心后重试，"
@@ -308,6 +309,10 @@ final class HarnessControlPlaneService implements Closeable {
         this.remoteCenterSessions = sessions;
     }
 
+    void setLocalAcpRuntimesSupplier(Supplier<List<Map<String, Object>>> supplier) {
+        this.localAcpRuntimesSupplier = supplier;
+    }
+
     void setRemoteToolRouter(RemoteCenterToolRouter router) {
         if (router != null) this.remoteToolRouter = router;
     }
@@ -353,6 +358,7 @@ final class HarnessControlPlaneService implements Closeable {
             if ("worker".equals(kind)) return remoteToolRouter.dispatchWorker(params, binding, session);
             if ("reviewer".equals(kind)) return remoteToolRouter.dispatchReviewer(params, binding, session);
             if ("wait".equals(kind)) return remoteToolRouter.waitWorkers(params, binding, session);
+            if ("package".equals(kind)) return remoteToolRouter.manageAgentPackage(params, session);
             throw new IllegalArgumentException("Unsupported remote dispatch kind: " + kind);
         } catch (IOException ex) {
             throw new IllegalStateException("Remote Hub " + kind + " failed: " + ex.getMessage(), ex);
@@ -670,7 +676,8 @@ final class HarnessControlPlaneService implements Closeable {
                         + " 当前工作区已绑定远端中心项目 `" + remoteBinding.projectId + "`（租户 `"
                         + (remoteBinding.tenantId == null ? "default" : remoteBinding.tenantId)
                         + "`）。请直接使用 `harness_task_manage`、`harness_context_get`、`harness_relation_manage`、"
-                        + "`harness_dispatch_worker`、`harness_dispatch_reviewer` 操作远端 Hub 任务，禁止写入本地个人账本。";
+                        + "`harness_agent_package_manage`、`harness_dispatch_worker`、`harness_dispatch_reviewer` 操作远端 Hub 任务，禁止写入本地个人账本。"
+                        + "派工前若 Hub 尚未安装 Agent 身份包，先查看 `harness_context_get` 返回的 `localAcpRuntimes`，并主动询问用户：使用内置 ai4j-sdk、自行配置 ACP Agent，或由你在对话中通过 `harness_agent_package_manage` 直接生成并安装声明式 Agent/Reviewer 身份包。";
             }
             return REMOTE_TASK_GUIDANCE;
         }
@@ -824,7 +831,8 @@ final class HarnessControlPlaneService implements Closeable {
                 RemoteCenterToolRouter.BindingContext remoteBinding = resolveRemoteBindingContext();
                 if (remoteBinding != null) {
                     RemoteCenterSessionStore.Session session = resolveRemoteSessionOrThrow(remoteBinding);
-                    return remoteToolRouter.executeManagementTool(call, remoteBinding, session);
+                    List<Map<String, Object>> localAcps = localAcpRuntimesSupplier == null ? null : localAcpRuntimesSupplier.get();
+                    return remoteToolRouter.executeManagementTool(call, remoteBinding, session, localAcps);
                 }
                 progressiveHarnessEngaged = true;
                 HarnessExecutionContext ctx = ensureActiveExecutionContext();
