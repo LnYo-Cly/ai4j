@@ -885,8 +885,8 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
         // 1) Locked model selector is strictly disabled / read-only and displays locked model · runtime
         const lockedModelBtn = container.querySelector('[data-testid="worker-locked-model"]')
         expect(lockedModelBtn).not.toBeNull()
-        expect(lockedModelBtn!.disabled).toBe(true)
-        expect(lockedModelBtn!.getAttribute("aria-disabled")).toBe("true")
+        expect(lockedModelBtn!.tagName.toLowerCase()).toBe("span")
+        expect(lockedModelBtn!.getAttribute("aria-disabled")).toBeNull()
         expect(lockedModelBtn!.textContent).toContain("claude-sonnet-4 pool-alpha")
         expect(getReactProps(lockedModelBtn!).onClick).toBeUndefined()
 
@@ -933,7 +933,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
         })
         expect(container.querySelectorAll('[data-testid="worker-steer-sent-item"]')).toHaveLength(2)
 
-        // 3) Completed Worker: InlineTokenComposer becomes disabled, locked model remains disabled, follow-up button works
+        // 3) Completed Worker: InlineTokenComposer becomes disabled, locked model remains read-only, follow-up button works
         await act(async () => {
           root.render(
             <I18nextProvider i18n={i18n}>
@@ -946,7 +946,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
         expect(doneEditor!.getAttribute("data-disabled")).toBe("true")
         expect(container.querySelector('[data-testid="worker-steer-send-btn"]')!.disabled).toBe(true)
         const doneLocked = container.querySelector('[data-testid="worker-locked-model"]')
-        expect(doneLocked!.disabled).toBe(true)
+        expect(doneLocked!.tagName.toLowerCase()).toBe("span")
         expect(doneLocked!.textContent).toContain("gpt-4.1 sdk-default")
 
         const followBtn = container

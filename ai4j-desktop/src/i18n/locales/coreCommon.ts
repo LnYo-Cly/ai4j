@@ -7,6 +7,7 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     save: ["保存", "Save"],
     close: ["关闭", "Close"],
     copy: ["复制", "Copy"],
+    copyFailed: ["复制失败", "Copy failed"],
     copied: ["已复制", "Copied"],
     delete: ["删除", "Delete"],
     remove: ["移除", "Remove"],

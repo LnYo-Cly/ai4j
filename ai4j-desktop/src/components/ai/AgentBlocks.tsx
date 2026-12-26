@@ -132,7 +132,7 @@ export function ToolCallCard({ tool, processMode = "concise", onOpenFile, onOpen
 
   return (
     <div className="my-0.5">
-      <div role={hasDetails ? "button" : undefined} tabIndex={hasDetails ? 0 : undefined} onClick={() => hasDetails && setOpen((v) => !v)} onKeyDown={onRowKey} className={cn("group flex w-full items-center gap-1.5 rounded-md px-1.5 py-[3.5px] text-left text-[12px] transition-colors", isError ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300" : "hover:bg-[var(--ai4j-alpha-subtle)]", hasDetails && "cursor-pointer")}>
+      <div aria-expanded={hasDetails ? open : undefined} role={hasDetails ? "button" : undefined} tabIndex={hasDetails ? 0 : undefined} onClick={() => hasDetails && setOpen((v) => !v)} onKeyDown={onRowKey} className={cn("group flex w-full items-center gap-1.5 rounded-md px-1.5 py-[3.5px] text-left text-[12px] transition-colors", isError ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300" : "hover:bg-[var(--ai4j-alpha-subtle)]", hasDetails && "cursor-pointer")}>
         {hasDetails ? <Chevron className={cn("h-3.5 w-3.5 shrink-0", isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]")} /> : <span className="w-3.5 shrink-0" />}
         {isFile && parsedFile ? (
           <>

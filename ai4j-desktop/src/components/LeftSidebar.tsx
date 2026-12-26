@@ -16,6 +16,7 @@ import { Tip } from "@/components/ui/tooltip"
 import { getCollapsedSidebarWidth, handleTitlebarMouseDown, isMacPlatform, isMacTauriDesktop } from "@/components/WindowControls"
 import { SessionRowStatus, SessionStructureIcon, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
+import { UpdateCapsule } from "@/components/workbench/UpdateCapsule"
 import { ResidentCeoSidebarEntry } from "@/components/workbench/ResidentCeoSidebarEntry"
 import { MobileQuickPairPopover } from "@/components/workbench/MobileQuickPairPopover"
 import { useImeGuard } from "@/hooks/useImeGuard"
@@ -150,6 +151,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
     return !((ui.archiveFilter === "active" && archived) || (ui.archiveFilter === "archived" && !archived))
   })
 
+  const hasRemoteWorkspace = orderedWorkspaces.some((w) => isRemoteBoundWorkspace(w, projectBindings))
   const basenameCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const w of orderedWorkspaces) {
@@ -474,7 +476,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
                       {qualifier && <span data-testid="sidebar-workspace-qualifier" className="shrink-0 truncate max-w-[72px] text-xs text-[var(--ai4j-text-dim)]">{qualifier}</span>}
                       <WorkspaceAttentionIndicator summary={active ? attention.workspaceSummary : null} fallbackRunning={wsRunning} expanded={expanded} />
                       {remoteBound && !centerDisconnected && <span data-testid="sidebar-remote-center-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">{t("transparentHub.route.connected")}</span>}
-                      {!remoteBound && <span data-testid="sidebar-local-ledger-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-text-muted)]">{t("transparentHub.route.local")}</span>}
+                      {!remoteBound && hasRemoteWorkspace && !qualifier && <span data-testid="sidebar-local-ledger-badge" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-alpha-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-text-muted)]">{t("transparentHub.route.local")}</span>}
                       {centerDisconnected && <span data-testid="sidebar-center-disconnected" className="shrink-0 rounded-[var(--ai4j-radius-xs)] bg-[var(--ai4j-danger-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-danger)]">{t("centerW08.sidebar.centerDisconnected")}</span>}
                       {meta && <span className={cn("shrink-0 rounded px-1 py-0.5", meta.tagCls)}>{meta.literal ?? t(meta.labelKey!)}</span>}
                     </button>
@@ -551,6 +553,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               {!open && !connected && <span data-testid={authMismatch ? "sidebar-daemon-auth-mismatch" : "sidebar-daemon-disconnected"} className={cn("absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-1)]", authMismatch ? "bg-rose-500" : "bg-amber-500")} />}
             </button>
           </Tip>
+          <UpdateCapsule compact={!open} />
           {open && showMobileQuickPair && (
             <MobileQuickPairPopover
               daemonClient={daemonClient}

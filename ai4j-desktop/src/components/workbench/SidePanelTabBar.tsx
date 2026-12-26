@@ -1,5 +1,5 @@
 import { X } from "lucide-react"
-import type React from "react"
+import React, { useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
@@ -36,8 +36,12 @@ export function toFileTabKey(path: string): string {
  */
 export function SidePanelTabBar({ toolTabs, fileTabs, activeKey, onSelect, onCloseTool, onCloseFile }: SidePanelTabBarProps) {
   const { t } = useTranslation()
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+  }, [activeKey])
   return (
-    <div data-testid="side-panel-tab-bar" role="tablist" className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1 [scrollbar-width:none]">
+    <div ref={strip} data-testid="side-panel-tab-bar" role="tablist" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none]">
       {toolTabs.map((tab) => {
         const Icon = tab.icon
         const active = activeKey === tab.target

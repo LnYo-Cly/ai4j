@@ -397,6 +397,7 @@ describe("Workspace tree, General Chats, Cold-start landing & Center Settings UX
     )
     const toggleMatches = html.match(/data-testid="sidebar-workspace-toggle"/g) ?? []
     expect(toggleMatches).toHaveLength(1)
+    expect(html).not.toContain('data-testid="sidebar-local-ledger-badge"')
     expect(html).toContain('data-testid="sidebar-general-chats"')
   })
 })

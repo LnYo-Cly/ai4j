@@ -24,6 +24,22 @@ steps:
       key: Escape
   - browser.click:
       testid: resident-ceo-toggle
+  - browser.wait:
+      testid: sidebar-workspace-toggle
+  - browser.click:
+      testid: header-side-panel-btn
+  - browser.click:
+      testid: side-panel-new-tab-btn
+  - browser.click:
+      testid: side-panel-launcher-tool-agents
+  - browser.wait:
+      testid: worker-view-toolbar
+  - browser.click:
+      testid: side-panel-tool-tab-changes
+  - browser.click:
+      testid: side-panel-tool-tab-agents
+  - browser.click:
+      testid: side-panel-close-btn
   - browser.click:
       testid: nav-utility-settings
   - browser.wait:

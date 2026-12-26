@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
+import { AgentLoopFoldBlock } from "../src/components/workbench/AgentLoopFoldBlock"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
 import { DesktopNotificationRow } from "../src/components/settings/DesktopNotificationRow"
 import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
@@ -36,4 +37,36 @@ test("denied web permission blocks web delivery but preserves native app prefere
     if (original) Object.defineProperty(globalThis, "Notification", original)
     else delete globalThis.Notification
   }
+})
+
+const call = (id, command, status = "success", verb = "bash") => ({
+  id, kind: "tool", tool: { id, verb, target: command, status, rawOutput: "detail-output", durationMs: 1 },
+})
+const renderLoop = (steps, processMode, props) =>
+  renderToStaticMarkup(<AgentLoopFoldBlock steps={steps} processMode={processMode} {...props} />)
+
+test("each process density changes what is initially visible", () => {
+  const steps = [call("a", "git show HEAD"), call("b", "git show HEAD~1")]
+  expect(renderLoop(steps, "concise")).not.toContain("agent-loop-fold-body")
+  expect(renderLoop(steps, "standard")).toContain('data-cluster="gitShow"')
+  const detailed = renderLoop(steps, "detailed")
+  expect(detailed).toContain("git show HEAD~1")
+  expect(detailed).not.toContain("detail-output")
+  expect(renderLoop(steps, "expanded")).toContain("detail-output")
+  expect(renderLoop(steps, "expanded", { expanded: false })).not.toContain("agent-loop-fold-body")
+})
+
+test("waits and reads cluster separately, leaving errors, approvals and compound commands visible", () => {
+  const wait = (id, status) => call(id, "harness_worker_wait", status, "WorkerWait")
+  const steps = [
+    wait("a"), wait("b"), call("c", "one", "success", "read"), call("d", "two", "success", "read"),
+    call("e", "git show HEAD"), call("f", "git show HEAD && git add ."),
+    wait("g"), wait("h", "awaiting_approval"), wait("i"), wait("j", "error"), wait("k"),
+  ]
+  const html = renderLoop(steps, "concise")
+  expect(html.match(/data-cluster="wait"/g)).toHaveLength(1)
+  expect(html.match(/data-cluster="explore"/g)).toHaveLength(1)
+  expect(html).not.toContain('data-cluster="gitShow"')
+  expect(html).toContain("git add .")
+  expect(renderLoop([wait("a"), wait("b")], "standard", { renderPluginTool: () => <span>custom</span> })).not.toContain("exploration-group-toggle")
 })

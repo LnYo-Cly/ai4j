@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowUp, Bot, ChevronLeft, Columns2, Cpu, FileDiff, FolderGit2, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, Plus, RefreshCw, Search, Send, Users, X } from "lucide-react"
+import { AlertCircle, ArrowUp, Bot, Copy, ChevronLeft, Columns2, Cpu, FileDiff, FolderGit2, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, Plus, RefreshCw, Search, Send, Users, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -6,7 +6,7 @@ import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenCompo
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Badge } from "@/components/ui/badge"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
-import { SegmentedControl } from "@/components/ui/segmented-control"
+import { WorkerViewSelector } from "./WorkerViewSelector"
 import { AgentChannelTimeline } from "@/components/workbench/AgentChannelTimeline"
 import { AgentLoopFoldBlock, mapWorkerStepsToLoopSteps, type AgentLoopStep } from "@/components/workbench/AgentLoopFoldBlock"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
@@ -161,12 +161,24 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   const filtered = activities.filter((a) => (listFilter.status === "all" || normalizeWorkerStatus(a.status) === listFilter.status) && (!q || [a.id, a.label, a.role || "", a.summary || "", a.taskId || "", a.runtimeInstanceId || "", a.runtimeType || ""].join(" ").toLowerCase().includes(q)))
   const outputText = (p.liveStreamText || worker?.liveOutput || worker?.outputPreview || "").trim()
   const entityMeta = resolveAgentEntityKind(worker)
+  const fullLabel = worker?.label || worker?.role || worker?.id || ""
+  const displayLabel = entityMeta.isolatedWorktree ? fullLabel.replace(/ · wt\]$/, "]") : fullLabel
+  const taskId = worker?.taskId
+  const copyTask = async () => {
+    if (!taskId) return
+    try {
+      await navigator.clipboard.writeText(taskId)
+      p.onToast?.(t("common.copied"))
+    } catch {
+      p.onToast?.(t("common.copyFailed"))
+    }
+  }
 
   return (
     <div data-testid="worker-detail-pane" data-view-mode={viewMode} className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
       {!p.hideToolbar && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
-          <SegmentedControl<WorkerPaneViewMode> size="xs" value={viewMode} onValueChange={setViewMode} options={[{ value: "detail", label: t("overviewPanel.workerViewDetail") }, { value: "list", label: t("overviewPanel.workerViewList"), count: activities.length }, { value: "canvas", label: t("overviewPanel.workerViewCanvas") }, { value: "channel", label: t("overviewPanel.workerViewChannel") }]} />
+          <WorkerViewSelector value={viewMode} onChange={setViewMode} count={activities.length} />
           <div className="flex shrink-0 items-center gap-1">
             {p.client.dispatchWorker && (
               <button type="button" data-testid="worker-quick-dispatch-btn" onClick={() => setDispatchBar((prev) => ({ ...prev, open: !prev.open }))} className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 font-mono text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]">
@@ -229,7 +241,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               {catIcon(worker.category)}
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{worker.label || worker.role || worker.id}</span>
+                  <span title={fullLabel} className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{displayLabel}</span>
                   <span data-testid="worker-detail-entity-kind" className="inline-flex shrink-0 items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-xs text-[var(--ai4j-text-secondary)]">{entityMeta.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(entityMeta.labelKey)}</span></span>
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs text-[var(--ai4j-text-dim)]">
@@ -239,7 +251,13 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
                       <span className="truncate">{worktreePath}</span>
                     </span>
                   )}
-                  {worker.taskId && <span>{worker.taskId}</span>}
+                  {taskId && (
+                    <button type="button" title={taskId} data-testid="worker-copy-task" onClick={copyTask}
+                      aria-label={t("common.copy") + " " + taskId}
+                      className="inline-flex cursor-pointer items-center gap-1 hover:text-[var(--ai4j-text-primary)]">
+                      {taskId.replace(/^(task_[a-f0-9]{8})[a-f0-9]+$/i, "$1…")}<Copy className="size-3" />
+                    </button>
+                  )}
                   {worker.durationMs && worker.durationMs > 0 ? <><span>{formatDuration(worker.durationMs)}</span></> : null}
                   {startedAtMs && <><span>{formatRelativeTime(startedAtMs)}</span></>}
                 </div>
@@ -278,7 +296,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               <div className="mt-2 flex items-center justify-between gap-2 text-[13px]">
                 <div className="flex min-w-0 items-center gap-1">{!isRunning && p.onFollowUpAgent && <button type="button" onClick={() => p.onFollowUpAgent?.(worker.label || worker.id)} className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)]"><MessageSquare className="h-3 w-3 shrink-0" /><span className="truncate">{t("overviewPanel.workerFollowUpMain")}</span></button>}</div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  <button type="button" disabled aria-disabled="true" data-testid="worker-locked-model" title={t("overviewPanel.workerModelLockedHint")} aria-label={`${t("overviewPanel.workerModelLocked")}: ${lockedModel.label}`} className="inline-flex h-7 max-w-[156px] cursor-not-allowed items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 font-medium text-[var(--ai4j-text-muted)] opacity-85 sm:max-w-[200px] sm:px-2.5"><Lock className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="truncate font-mono">{lockedModel.label}</span></button>
+                  <span data-testid="worker-locked-model" title={t("overviewPanel.workerModelLockedHint")} aria-label={`${t("overviewPanel.workerModelLocked")}: ${lockedModel.label}`} className="inline-flex h-7 max-w-[156px] items-center gap-1.5 text-[var(--ai4j-text-muted)] sm:max-w-[200px]"><Lock className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" /><span className="truncate font-mono">{lockedModel.label}</span></span>
                   <button type="button" data-testid="worker-steer-send-btn" disabled={!canSteer || !steer.draft.trim() || steer.busy} onClick={() => void handleSendSteer()} title={t("overviewPanel.workerSteerSend")} aria-label={t("overviewPanel.workerSteerSend")} className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] transition-colors hover:bg-[var(--ai4j-accent-hover)] disabled:cursor-not-allowed disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-dim)]">{steer.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}</button>
                 </div>
               </div>
