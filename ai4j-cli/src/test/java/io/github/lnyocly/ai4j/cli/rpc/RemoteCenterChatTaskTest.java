@@ -290,9 +290,10 @@ public class RemoteCenterChatTaskTest {
                     "{\"operation\":\"install\",\"name\":\"kimi-coder\",\"role\":\"worker\",\"runtimeType\":\"acp\",\"acpCommand\":\"kimi\",\"acpArgs\":[\"acp\"]}"));
             assertTrue(CliJson.toJson(pkgResp).contains("kimi-coder"));
 
-            // HTTP/2 stream resets and ACP fetch/connection errors must be classified as retryable/transient
+            // HTTP/2 stream resets, first-token timeouts, and ACP fetch/connection errors must be classified as retryable/transient
             assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("stream was reset: CANCEL")));
             assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("HTTP/2 GOAWAY")));
+            assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("Timed out waiting for first model stream event after 120000 ms")));
             assertEquals(RuntimePoolRouter.FailureKind.TRANSIENT_FAILURE,
                     RuntimePoolFailureClassifier.classify(new RuntimeException("ACP RPC error: fetch failed (provider.connection_error)")));
             assertEquals(RuntimePoolRouter.FailureKind.TRANSIENT_FAILURE,

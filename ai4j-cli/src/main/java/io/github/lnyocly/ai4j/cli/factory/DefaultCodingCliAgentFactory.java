@@ -81,7 +81,7 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
 
     WorkspaceTrustGate trustGate = new WorkspaceTrustGate();
 
-    static final long CLI_STREAM_FIRST_TOKEN_TIMEOUT_MS = 30000L;
+    static final long CLI_STREAM_FIRST_TOKEN_TIMEOUT_MS = 120000L;
     static final int CLI_STREAM_MAX_RETRIES = 2;
     static final long CLI_STREAM_RETRY_BACKOFF_MS = 1500L;
     static final String EXPERIMENTAL_SUBAGENT_TOOL_NAME = "subagent_background_worker";

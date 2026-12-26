@@ -391,20 +391,43 @@ final class RemoteCenterToolRouter {
             String executionId = firstNonBlank(optStr(args, "executionId"), optStr(args, "taskId"));
             if (executionId == null) throw new IllegalArgumentException("executionId is required for recover_execution");
             Map<String, Object> body = new LinkedHashMap<String, Object>();
-            String defaultMode = "cancel_execution".equals(normalized) ? "CANCEL" : "REQUEUE";
-            body.put("mode", firstNonBlank(optStr(args, "mode"), defaultMode).toUpperCase(Locale.ROOT));
-            body.put("force", Boolean.valueOf(!args.has("force") || args.path("force").asBoolean(true)));
+            String rawMode = firstNonBlank(optStr(args, "mode"), "cancel_execution".equals(normalized) ? "MARK_UNKNOWN" : "REQUEUE")
+                    .toUpperCase(Locale.ROOT);
             String targetNode = firstNonBlank(optStr(args, "targetNodeId"),
-                    "REQUEUE".equalsIgnoreCase(String.valueOf(body.get("mode"))) ? resolvePreferredOnlineNodeId(session) : null);
-            putIfPresent(body, "targetNodeId", targetNode);
+                    ("REQUEUE".equals(rawMode) || "REASSIGN".equals(rawMode)) ? resolvePreferredOnlineNodeId(session) : null);
+            String effectiveMode;
+            if ("CANCEL".equals(rawMode) || "FAIL".equals(rawMode) || "MARK_UNKNOWN".equals(rawMode)) {
+                effectiveMode = "MARK_UNKNOWN";
+            } else if ("REASSIGN".equals(rawMode) || ("REQUEUE".equals(rawMode) && targetNode != null)) {
+                effectiveMode = "REASSIGN";
+            } else {
+                effectiveMode = "REQUEUE";
+            }
+            body.put("mode", effectiveMode);
+            body.put("force", Boolean.valueOf(!args.has("force") || args.path("force").asBoolean(true)));
+            if (!"MARK_UNKNOWN".equals(effectiveMode)) {
+                putIfPresent(body, "targetNodeId", targetNode);
+            }
             putIfPresent(body, "reason", firstNonBlank(optStr(args, "reason"), "Recovered via chat control plane"));
-            JsonNode resp = postJson(session, "/executions/" + urlEncode(executionId) + "/recover",
-                    body, derivedKey(call, "exec.recover." + executionId));
-            return CliJson.toJson(resp);
+            try {
+                JsonNode resp = postJson(session, "/executions/" + urlEncode(executionId) + "/recover",
+                        body, derivedKey(call, "exec.recover." + executionId));
+                return CliJson.toJson(resp);
+            } catch (IllegalStateException ex) {
+                if (ex.getMessage() != null && ex.getMessage().contains("EXECUTION_NOT_RECOVERABLE")) {
+                    throw new IllegalStateException(ex.getMessage()
+                            + "（提示：当前已部署的远端 Hub 版本不允许直接恢复卡在离线旧节点的 READY 执行；"
+                            + "请勿继续重试该执行，可基于对应父任务用 harness_task_manage(operation=\"create\") 新建替代子任务，并直接用 harness_dispatch_worker 派发给在线节点 "
+                            + (targetNode == null ? "" : targetNode) + "）", ex);
+                }
+                throw ex;
+            }
         }
         if ("recover_stale".equals(normalized) || "recover-stale".equals(normalized)) {
             Map<String, Object> body = new LinkedHashMap<String, Object>();
-            body.put("mode", firstNonBlank(optStr(args, "mode"), "REQUEUE").toUpperCase(Locale.ROOT));
+            String rawMode = firstNonBlank(optStr(args, "mode"), "REQUEUE").toUpperCase(Locale.ROOT);
+            body.put("mode", ("CANCEL".equals(rawMode) || "FAIL".equals(rawMode) || "MARK_UNKNOWN".equals(rawMode))
+                    ? "MARK_UNKNOWN" : "REQUEUE");
             body.put("staleNodeThresholdMs", Long.valueOf(args.has("staleNodeThresholdMs") ? args.path("staleNodeThresholdMs").asLong(60_000L) : 60_000L));
             putIfPresent(body, "reason", firstNonBlank(optStr(args, "reason"), "Recover stale dispatches pinned to offline nodes"));
             JsonNode resp = postJson(session, "/dispatch/recover", body, derivedKey(call, "dispatch.recover"));

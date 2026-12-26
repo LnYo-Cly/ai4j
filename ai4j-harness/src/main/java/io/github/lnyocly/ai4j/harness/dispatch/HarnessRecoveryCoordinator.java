@@ -171,9 +171,10 @@ final class HarnessRecoveryCoordinator {
                             "execution not found: " + executionId);
                 }
                 validatePreconditions(execution, execRow.getEntityVersion(), request);
-                if (execution.getStatus() != ExecutionStatus.RUNNING) {
+                boolean wasReady = execution.getStatus() == ExecutionStatus.READY;
+                if (execution.getStatus() != ExecutionStatus.RUNNING && !wasReady) {
                     throw new HarnessConflictException(ERROR_EXECUTION_NOT_RECOVERABLE,
-                            "only RUNNING executions can be recovered (status=" + execution.getStatus()
+                            "only RUNNING or stale READY executions can be recovered (status=" + execution.getStatus()
                                     + "): " + executionId);
                 }
 
@@ -184,8 +185,9 @@ final class HarnessRecoveryCoordinator {
 
                 LeaseRecord activeLease = prevLeaseId == null ? null : ctx.getLease(prevLeaseId);
                 FleetNodeRecord assignedNode = prevNodeId == null ? null : ctx.getNode(prevNodeId);
-                String eligibilityReason = resolveEligibilityReason(
-                        activeLease, assignedNode, staleThreshold, effectiveNow, request.isForce(), executionId);
+                String eligibilityReason = wasReady
+                        ? resolveReadyEligibilityReason(assignedNode, staleThreshold, effectiveNow, request.isForce(), executionId)
+                        : resolveEligibilityReason(activeLease, assignedNode, staleThreshold, effectiveNow, request.isForce(), executionId);
                 String finalReason = explicitReason != null ? explicitReason : eligibilityReason;
 
                 // Release all unreleased active leases for this execution while preserving fencing_token history.
@@ -252,7 +254,7 @@ final class HarnessRecoveryCoordinator {
                             updatedTask.getPayloadJson(), null);
                 }
 
-                if (assignedNode != null && assignedNode.getActiveExecutions() > 0) {
+                if (!wasReady && assignedNode != null && assignedNode.getActiveExecutions() > 0) {
                     assignedNode.setActiveExecutions(Math.max(0, assignedNode.getActiveExecutions() - 1));
                     assignedNode.setVersion(Math.max(1L, assignedNode.getVersion()) + 1L);
                     ctx.upsertNode(assignedNode);
@@ -385,6 +387,30 @@ final class HarnessRecoveryCoordinator {
                 && (now - node.getLastHeartbeatEpochMs()) > staleThreshold;
     }
 
+    private static String resolveReadyEligibilityReason(FleetNodeRecord targetNode,
+                                                        long staleThreshold,
+                                                        long effectiveNow,
+                                                        boolean force,
+                                                        String executionId) {
+        if (targetNode != null) {
+            if (targetNode.getStatus() == FleetNodeStatus.REVOKED) {
+                return "target fleet node is REVOKED: " + targetNode.getNodeId();
+            }
+            if (targetNode.getStatus() == FleetNodeStatus.UNREGISTERED) {
+                return "target fleet node is UNREGISTERED: " + targetNode.getNodeId();
+            }
+            if (staleThreshold > 0L && targetNode.getLastHeartbeatEpochMs() > 0L
+                    && (effectiveNow - targetNode.getLastHeartbeatEpochMs()) > staleThreshold) {
+                return "target fleet node heartbeat stale: " + targetNode.getNodeId();
+            }
+        }
+        if (force) {
+            return "operator forced recovery of READY execution";
+        }
+        throw new HarnessConflictException(ERROR_EXECUTION_LEASE_STILL_ACTIVE,
+                "READY execution target node is healthy; pass force=true to override: " + executionId);
+    }
+
     static String resolveExecutionNodeId(ExecutionRecord execution) {
         if (execution == null) {
             return null;
@@ -393,7 +419,11 @@ final class HarnessRecoveryCoordinator {
         if (assigned != null) {
             return assigned;
         }
-        return ExecutionExclusionMatcher.extractNodeIdFromWorkerId(execution.getWorkerId());
+        String fromWorker = ExecutionExclusionMatcher.extractNodeIdFromWorkerId(execution.getWorkerId());
+        if (fromWorker != null) {
+            return fromWorker;
+        }
+        return HarnessSupport.trimToNull(execution.getTargetNodeId());
     }
 
     private boolean isLeaseExpiredOrMissing(ExecutionRecord execution, long now) {

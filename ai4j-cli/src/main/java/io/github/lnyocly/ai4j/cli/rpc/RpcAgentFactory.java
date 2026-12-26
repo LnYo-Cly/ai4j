@@ -748,6 +748,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                         || lower.contains("premature eof")
                         || lower.contains("read timed out")
                         || lower.contains("connect timed out")
+                        || lower.contains("timed out waiting for")
                         || lower.contains("socket closed")
                         || lower.contains("connection refused")
                         || lower.contains("try again")) {
