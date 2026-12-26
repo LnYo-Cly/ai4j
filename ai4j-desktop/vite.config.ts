@@ -580,6 +580,7 @@ export default defineConfig({
           if (/\/node_modules\/(recharts|victory-vendor)\//.test(normalized)) {
             return "vendor-charts"
           }
+          if (normalized.includes("/node_modules/sonner/")) return "vendor-sonner"
           if (/\/node_modules\/(@radix-ui|i18next|react-i18next)\//.test(normalized)) {
             return "vendor-ui"
           }

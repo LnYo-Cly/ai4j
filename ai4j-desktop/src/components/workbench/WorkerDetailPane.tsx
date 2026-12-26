@@ -246,7 +246,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              {p.onOpenWorkerPane && (
+              {!p.hideToolbar && p.onOpenWorkerPane && (
                 <button type="button" data-testid="worker-open-in-pane-btn" title={t("panes.openWorkerInPane")} aria-label={t("panes.openWorkerInPane")} onClick={() => p.onOpenWorkerPane?.(worker)} className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]">
                   <Columns2 className="h-3.5 w-3.5" />
                 </button>
