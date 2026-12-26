@@ -15,6 +15,7 @@ import { HarnessWorkBoardTab, type WorkBoardSubMode } from "@/components/control
 import { type HarnessNavId, type HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { Button } from "@/components/ui/button"
 import { CENTER_BINDINGS_UPDATED_EVENT, emitCenterBindingsUpdated, useCenterBindings } from "@/hooks/useCenterBindings"
+import { rehydrateSavedHttpTrusts } from "@/hooks/useCenterHttpTrust"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -98,6 +99,7 @@ export function HarnessView(props: HarnessViewProps) {
     hubAuthKeyRef.current = currentHubAuthKey()
     setHubState((prev) => ({ ...prev, loading: true, error: null }))
     try {
+      await rehydrateSavedHttpTrusts()
       const mapped = await fetchHubLedgerOverview(hubBinding)
       syncHubSessionToDaemon(client, resolveHubProfileForBinding(hubBinding))
       hubLoadingRef.current = false

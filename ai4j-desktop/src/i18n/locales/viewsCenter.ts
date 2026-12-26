@@ -51,7 +51,7 @@ export const { zh: centerZh, en: centerEn } = expandDotNamespaces({
     "auth.httpTarget": ["已保存的 Hub API 地址", "Saved Hub API URL"],
     "auth.httpRisk": ["HTTP 不加密密码、令牌或项目数据，传输途中可能被截获或篡改。建议使用 HTTPS。", "HTTP sends passwords, tokens and project data without encryption. Others on the network could read or alter them. Use HTTPS when possible."],
     "auth.httpTrust": ["我信任此网络，允许通过 HTTP 登录并访问上述地址", "I trust this network and allow sign-in and access over HTTP at the URL above"],
-    "auth.httpTrustDuration": ["退出 Studio 或重新加载页面后需重新授权。最小化到托盘会保留授权。", "Quit Studio or reload the page to clear access. Hiding the window in the tray keeps access active."],
+    "auth.httpTrustDuration": ["仅针对此地址生效；取消勾选、修改地址或退出登录后立即撤销。", "Applies only to this exact URL; unchecking, changing the URL, or signing out revokes access immediately."],
     "auth.httpRevokeHint": ["取消勾选即可撤销授权。", "Clear the checkbox to revoke access."],
     "auth.revokeHttpTrust": ["撤销 HTTP 授权", "Revoke HTTP access"],
     "auth.httpSaveFirst": ["请先保存新地址，再为该地址授权。", "Save the new address before granting access to it."],
