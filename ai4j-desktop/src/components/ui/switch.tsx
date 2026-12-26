@@ -24,9 +24,9 @@ export function Switch({
       aria-checked={checked}
       disabled={disabled}
       className={cn(
-        "relative inline-flex shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
+        "relative inline-flex shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai4j-accent)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
         isSm ? "h-[18px] w-[32px]" : "h-[20px] w-[36px]",
-        checked ? "bg-zinc-900 dark:bg-blue-500" : "bg-zinc-200 dark:bg-zinc-700/90",
+        checked ? "bg-[var(--ai4j-accent)]" : "bg-[var(--ai4j-border-strong)]",
         className,
       )}
       {...props}
@@ -37,8 +37,8 @@ export function Switch({
     >
       <span
         className={cn(
-          "inline-block rounded-full bg-white shadow-xs transition-transform",
-          !checked && "dark:bg-zinc-200",
+          "inline-block rounded-full shadow-xs transition-transform",
+          checked ? "bg-[var(--ai4j-accent-fg)]" : "bg-[var(--ai4j-surface-0)]",
           isSm ? "h-[14px] w-[14px]" : "h-[16px] w-[16px]",
           checked
             ? isSm

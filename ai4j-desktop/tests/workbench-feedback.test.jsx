@@ -1,3 +1,7 @@
+import { PermissionDropdownButton } from "../src/components/ai/ComposerParts"
+import { SettingsSidebar } from "../src/components/settings/SettingsSidebar"
+import { Switch } from "../src/components/ui/switch"
+import { localizeSettingsField } from "../src/i18n/settingsSchema"
 import { expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
@@ -69,4 +73,20 @@ test("waits and reads cluster separately, leaving errors, approvals and compound
   expect(html).not.toContain('data-cluster="gitShow"')
   expect(html).toContain("git add .")
   expect(renderLoop([wait("a"), wait("b")], "standard", { renderPluginTool: () => <span>custom</span> })).not.toContain("exploration-group-toggle")
+})
+
+test("settings statuses are named and full access alone uses a warning icon", () => {
+  const nav = renderToStaticMarkup(<SettingsSidebar width={208} activeId="general" searchQuery="" activeLocale="zh-CN"
+    remoteStatus={{ enabled: true }} poolAlertCount={2} />)
+  expect(nav).toContain("远程访问已启用")
+  expect(nav).toContain("模型池有 2 条提醒")
+  for (const mode of ["auto", "manual", "safe"]) {
+    const trigger = renderToStaticMarkup(<PermissionDropdownButton approvalMode={mode} />)
+    expect(trigger.includes("--ai4j-warning")).toBe(mode === "auto")
+  }
+  expect(renderToStaticMarkup(<Switch checked />)).toContain("bg-[var(--ai4j-accent)]")
+  for (const locale of ["zh-CN", "en"]) {
+    expect(localizeSettingsField(locale, "shell", "profile", "", "pwsh / cmd").description ?? "").toBe("")
+    expect(localizeSettingsField(locale, "security", "piiMaskEnabled", "", "默认关闭").description).not.toMatch(/默认关闭|off by default/)
+  }
 })

@@ -824,6 +824,7 @@ describe("TP-M1-04: WorkerDetailPane (Chat style, InlineTokenComposer steer, D24
           expect(foldBlock!.getAttribute("data-running")).toBe("true")
           expect(Number(foldBlock!.getAttribute("data-step-count"))).toBe(3)
 
+          expect(container.querySelector('[data-testid="worker-last-step"]')?.textContent).toContain(lang === "en" ? "Last step" : "最近步骤")
           // Expand fold block and verify worker steps appear cleanly
           const foldToggle = container.querySelector('[data-testid="agent-loop-fold-toggle"]')
           expect(foldToggle).not.toBeNull()

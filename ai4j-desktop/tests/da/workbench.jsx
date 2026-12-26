@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { TranscriptWidthControl } from "@/components/settings/TranscriptWidthControl"
+import { PermissionDropdownButton } from "@/components/ai/ComposerParts"
 import { LeftSidebar } from "@/components/LeftSidebar"
 import { AgentLoopFoldBlock } from "@/components/workbench/AgentLoopFoldBlock"
 import { setAppUpdateStateForTests, useAppUpdate } from "@/hooks/useAppUpdate"
@@ -22,7 +24,7 @@ const gitClient = { getGitState: async () => ({
   isGitRepo: true, currentBranch: "main", dirtyCount: 3, branches: ["main", "feature"],
   worktrees: [{ branch: "main", path: workspace, isMain: true, isCurrent: true }, { branch: "feature", path: "/feature" }],
 }) }
-const worker = { id: "worker-1", label: "Reviewer [acp · wt]", category: "worker", taskId: "task_2120f75816dd495f8b78027b7b4573ac", status: "running" }
+const worker = { id: "worker-1", label: "Reviewer [acp · wt]", category: "worker", taskId: "task_2120f75816dd495f8b78027b7b4573ac", status: "running", steps: [{ kind: "tool", name: "read", status: "running", ts: Date.now() }] }
 const steps = ["git show HEAD", "git show HEAD~1"].map(command => ({
   id: command, kind: "tool", tool: { id: command, verb: "bash", target: command, status: "success", rawOutput: "commit detail" },
 }))
@@ -34,6 +36,7 @@ const snapshot = { sessionId: "chat", workspace, workspaceName: "Demo", todos: [
 const noop = () => {}
 
 function Workbench() {
+  const [width, setWidth] = useState(64)
   const [mode, setMode] = useState("concise")
   const [target, setTarget] = useState("worker")
   const { modalOpen } = useAppUpdate()
@@ -44,10 +47,16 @@ function Workbench() {
   useEffect(() => { session.applySnapshot(snapshot) }, [])
   return <div className="flex h-screen">
     <LeftSidebar open navPage="workbench" workspacePath={workspace} workspaceName="Demo" workspaces={[snapshot]}
-      sessions={[]} pluginMainPanels={[]} projectBindings={[binding]} connected
+      activeSessionId="chat" sessions={[{ sessionId: "chat", workspace, summary: "当前会话", updatedAt: Date.now() }]} pluginMainPanels={[]} projectBindings={[binding]} connected
       centerConnectivity={{ hub: connected ? "connected" : "disconnected" }} onSelectNav={noop}
       onRefresh={noop} onToggleOpen={noop} onNewSession={noop} onSwitchWorkspace={noop} />
     <main className="flex-1 space-y-4 p-6">
+      <TranscriptWidthControl value={width} label="对话栏宽度" onSave={async next => {
+        await new Promise(resolve => setTimeout(resolve, 800))
+        setWidth(next)
+      }} />
+      <output data-testid="saved-width">已存宽度 {width}</output>
+      <PermissionDropdownButton approvalMode="auto" compact onSelectApprovalMode={noop} />
       <button data-testid="reconnect" onClick={() => setConnected(true)}>重新连接</button>
       <GitWorktreePopover gitClient={gitClient} workspacePath={workspace} onSwitchWorkspace={noop} />
       <DesktopNotificationRow enabled={enabled} onToggle={setEnabled} />

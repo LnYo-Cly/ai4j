@@ -1,5 +1,6 @@
+import { TranscriptWidthControl } from "@/components/settings/TranscriptWidthControl"
 import { DesktopNotificationRow } from "@/components/settings/DesktopNotificationRow"
-import { BookOpen, Check, ChevronRight, Globe, Languages, Users, X } from "lucide-react"
+import { BookOpen, Check, ChevronRight, Users, X } from "lucide-react"
 import type React from "react"
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -152,7 +153,11 @@ export function SettingsView({
   const renderField = (section: SettingsSectionDescriptor, field: SettingsFieldDescriptor) => {
     const val = (settings?.values?.[section.namespace] ?? {})[field.key]
     const busy = savingKey === `${section.namespace}.${field.key}`
-    if (field.type === "boolean") return <Switch checked={Boolean(val)} disabled={busy} onCheckedChange={(next) => void commitField(section.namespace, field.key, next)} />
+    const label = localizeSettingsField(activeLocale, section.id, field.key, field.label).label
+    if (section.namespace === "general" && field.key === "transcriptWidthPercent") {
+      return <TranscriptWidthControl label={label} value={Number(val ?? 64)} onSave={next => commitField(section.namespace, field.key, next)} />
+    }
+    if (field.type === "boolean") return <Switch aria-label={label} checked={Boolean(val)} disabled={busy} onCheckedChange={(next) => void commitField(section.namespace, field.key, next)} />
     if (field.type === "select" && field.options) {
       const selected = String(val ?? field.options[0] ?? "")
       const opts = field.options.map((opt) => ({ value: opt, label: localizeSettingsOption(activeLocale, section.id, field.key, opt) }))
@@ -181,6 +186,7 @@ export function SettingsView({
     return <SettingsRow key={`${section.namespace}.${field.key}`} title={loc.label} description={loc.description} control={renderField(section, field)} badge={badgeTitle && <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-xs font-normal text-[var(--ai4j-text-muted)]">{badgeTitle}</span>} />
   }
 
+  const generalCard = "divide-y divide-[var(--ai4j-border-subtle)] rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] px-4"
   const renderSchemaSectionBlock = (section: SettingsSectionDescriptor) => {
     const locSec = localizeSettingsSection(activeLocale, section.id, section.title, section.description)
     return (
@@ -189,7 +195,7 @@ export function SettingsView({
           <h3 className="text-[15px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">{locSec.title}</h3>
           {section.namespace === "web" && webConfig && <span className="font-mono text-xs text-[var(--ai4j-text-dim)]">{t("settingsView.webStrategySummary", { searchMode: webConfig.searchMode, clientProvider: webConfig.effectiveClientSearchProvider, fetchProvider: webConfig.fetchProvider })}</span>}
         </div>
-        <div className={SETTINGS_DIVIDE_CARD_CLS}>{section.fields.map((field) => renderSchemaRow(section, field))}</div>
+        <div className={GENERAL_SCHEMA_IDS.has(section.id) ? generalCard : SETTINGS_DIVIDE_CARD_CLS}>{section.fields.map((field) => renderSchemaRow(section, field))}</div>
       </div>
     )
   }
@@ -228,10 +234,13 @@ export function SettingsView({
             <div className="mx-auto max-w-3xl space-y-6">
               <SettingsSectionHeader title={getSettingsSectionLabel(SETTINGS_GENERAL_ID, activeLocale)} />
               <div className="space-y-6">
-                <div className={SETTINGS_DIVIDE_CARD_CLS}>
-                  <SettingsRow icon={<Languages className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.displayLanguage")} control={<SegmentedControl<"zh-CN" | "en"> size="sm" value={activeLocale === "en" ? "en" : "zh-CN"} onValueChange={(code) => setAppLanguage(code)} options={[{ value: "zh-CN", label: t("settingsView.localeZh") }, { value: "en", label: "English" }]} />} />
-                  {onToggleDesktopNotifications && <DesktopNotificationRow enabled={desktopNotificationsEnabled} onToggle={onToggleDesktopNotifications} />}
-                </div>
+                <section className="space-y-2">
+                  <h3 className="text-[15px] font-semibold tracking-tight">{t("settingsView.languageNotifications")}</h3>
+                  <div className={generalCard}>
+                    <SettingsRow title={t("settings.displayLanguage")} control={<SegmentedControl<"zh-CN" | "en"> size="sm" value={activeLocale === "en" ? "en" : "zh-CN"} onValueChange={(code) => setAppLanguage(code)} options={[{ value: "zh-CN", label: t("settingsView.localeZh") }, { value: "en", label: "English" }]} />} />
+                    {onToggleDesktopNotifications && <DesktopNotificationRow enabled={desktopNotificationsEnabled} onToggle={onToggleDesktopNotifications} />}
+                  </div>
+                </section>
                 {generalSchemaSections.map(renderSchemaSectionBlock)}
               </div>
             </div>

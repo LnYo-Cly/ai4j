@@ -6,6 +6,7 @@ vars:
 steps:
   - browser.open:
       url: ${base}
+      headless: true
       width: 1600
       height: 1000
   - browser.wait:
@@ -16,6 +17,35 @@ steps:
     expect:
       - path: $.text
         equals: Demo中心不可达
+  - browser.click:
+      testid: transcript-width
+  - browser.press:
+      key: End
+  - browser.wait:
+      text: 已存宽度 90
+  - browser.click:
+      testid: transcript-width-reset
+  - browser.wait:
+      text: 已存宽度 64
+  - browser.read:
+      testid: composer-permission-trigger
+      attribute: data-approval-mode
+    expect:
+      - path: $.value
+        equals: auto
+      - path: $.text
+        contains: 完全权限
+  - browser.read:
+      testid: sidebar-session-chat
+      attribute: aria-current
+    expect:
+      - path: $.value
+        equals: page
+  - browser.read:
+      testid: worker-last-step
+    expect:
+      - path: $.text
+        contains: 最近步骤
   - browser.click:
       testid: reconnect
   - browser.wait:
@@ -76,6 +106,10 @@ steps:
         equals: task_2120f75816dd495f8b78027b7b4573ac
   - browser.click:
       testid: worker-copy-task
+  - browser.read_clipboard: {}
+    expect:
+      - path: $.text
+        equals: task_2120f75816dd495f8b78027b7b4573ac
   - browser.click:
       testid: sidebar-update
   - browser.wait:

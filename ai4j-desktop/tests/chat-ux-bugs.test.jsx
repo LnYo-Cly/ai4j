@@ -468,7 +468,7 @@ test("Bug 5: LeftSidebar removes active highlight when activeSessionId becomes n
   )
   expect(selectedHtml).toContain("请求介绍项目")
   expect(selectedHtml).toContain('data-active="true"')
-  expect(selectedHtml).toContain("bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]")
+  expect(selectedHtml).toContain("bg-[var(--ai4j-accent-soft)] font-semibold")
   expect(selectedHtml).not.toContain("bg-blue-500")
 
   // After clicking new conversation (activeSessionId === null), no session row stays selected
@@ -479,6 +479,6 @@ test("Bug 5: LeftSidebar removes active highlight when activeSessionId becomes n
   )
   expect(clearedHtml).toContain("请求介绍项目")
   expect(clearedHtml).not.toContain('data-active="true"')
-  expect(clearedHtml).not.toContain("bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]")
+  expect(clearedHtml).not.toContain("bg-[var(--ai4j-accent-soft)] font-semibold")
   expect(clearedHtml).not.toContain("bg-blue-500")
 })
