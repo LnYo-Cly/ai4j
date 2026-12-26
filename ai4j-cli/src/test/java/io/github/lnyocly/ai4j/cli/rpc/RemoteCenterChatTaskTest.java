@@ -209,6 +209,10 @@ public class RemoteCenterChatTaskTest {
             assertEquals(200, statusResp.status);
             assertFalse("Token must never appear in GET status", CliJson.toJson(statusResp.payload).contains(expectedToken));
             assertTrue("Signed-in remote session must expose dispatch/management tools", cp.isProgressiveHarnessExpanded());
+            String signedInWarmup = cp.buildCompactContextWarmup(Collections.emptyList());
+            assertTrue(signedInWarmup.contains("harness_dispatch_worker"));
+            assertTrue(signedInWarmup.contains("harness_dispatch_reviewer"));
+            assertTrue(signedInWarmup.contains("recover_stale"));
 
             // Chat create with bogus local scopeKey is pinned to bound projectId "proj-a"
             String out = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,

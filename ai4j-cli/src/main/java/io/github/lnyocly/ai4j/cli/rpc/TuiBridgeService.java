@@ -3873,7 +3873,7 @@ public class TuiBridgeService implements Closeable {
         } catch (Exception ignored) {
         }
         String harnessWarmup = null;
-        if ("harness".equalsIgnoreCase(modeForTurn)) {
+        if ("harness".equalsIgnoreCase(modeForTurn) || harnessControlPlane.requiresRemoteCenter()) {
             try {
                 harnessWarmup = harnessControlPlane.buildCompactContextWarmup(harnessOrchestrator.listRuntimeInstances());
             } catch (Exception ignored) {
