@@ -246,6 +246,29 @@ public class RemoteCenterChatTaskTest {
             assertEquals(RuntimePoolRouter.FailureKind.TRANSIENT_FAILURE,
                     RuntimePoolFailureClassifier.classify(new RuntimeException("stream was reset: CANCEL")));
 
+            // FleetEdgeLinkStore persists metadata without plaintext token and restores encrypted token via RuntimeSecretVault
+            Path linkDir = folders.newFolder("edge-links").toPath();
+            FleetEdgeLinkStore linkStore = new FleetEdgeLinkStore(linkDir);
+            String edgeSecret = "edge-credential-secret-xyz";
+            linkStore.save(new FleetEdgeMultiCenterManager.AttachOptions()
+                    .centerId("center-1")
+                    .centerUrl(hubUrl)
+                    .basePath("/api/harness")
+                    .tenantId("tenant-a")
+                    .centerToken(edgeSecret)
+                    .nodeId("edge-desktop-08")
+                    .displayName("edge-desktop-08")
+                    .tags(Collections.singletonList("acp")));
+            String rawLinksFile = new String(java.nio.file.Files.readAllBytes(linkStore.getLinksFile()), StandardCharsets.UTF_8);
+            assertFalse("Edge link metadata must never store plaintext token", rawLinksFile.contains(edgeSecret));
+            assertTrue(rawLinksFile.contains("edge-desktop-08"));
+            List<FleetEdgeMultiCenterManager.AttachOptions> loadedLinks = linkStore.loadAll();
+            assertEquals(1, loadedLinks.size());
+            assertEquals("edge-desktop-08", loadedLinks.get(0).nodeId);
+            assertEquals(edgeSecret, loadedLinks.get(0).centerToken);
+            linkStore.remove("center-1");
+            assertTrue(linkStore.loadAll().isEmpty());
+
             // Clearing session immediately restores fail-closed rejection and hides expanded tools
             routes.handleHttp("POST", "/harness/center/session", null, CliJson.newObject().put("centerId", "center-1"), ws);
             assertFalse(cp.isProgressiveHarnessExpanded());

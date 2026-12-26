@@ -6,6 +6,7 @@ import { HarnessCenterM2Client } from "@/api/centerDispatchClient"
 import { useCenterHttpTrust } from "@/hooks/useCenterHttpTrust"
 import { withHttpSession } from "@/lib/centerProfiles"
 import { isDiscoveryOnlyHub } from "@/api/centerTransport"
+import { ensureLocalEdgeConnected } from "@/lib/autoConnectLocalEdge"
 import { syncHubSessionToDaemon } from "@/lib/transparentHubLedger"
 import {
   CenterApiError,
@@ -310,35 +311,29 @@ export function CenterOpsPanel({
 
   const completeSignedInSession = useCallback(async (s: CenterAuthSession, providerId?: string) => {
     if (!session.active || discoveryOnly) return
-    saveProfile({
-      ...activeProfile,
-      providerId: providerId || activeProfile.providerId,
-      tenantId: s.principal.tenantId,
-      accessToken: s.accessToken,
-      principal: s.principal,
-      lastConnectedAt: Date.now(),
-    })
+    const nextProfile: CenterProfile = {
+      ...activeProfile, providerId: providerId || activeProfile.providerId, tenantId: s.principal.tenantId,
+      httpTrusted: isDiscoveryOnlyHub(activeProfile.baseUrl) ? true : activeProfile.httpTrusted,
+      accessToken: s.accessToken, principal: s.principal, lastConnectedAt: Date.now(),
+    }
+    saveProfile(nextProfile)
     onToast(t("center.auth.signedInToast", { tenant: s.principal.tenantId, name: s.principal.displayName || s.principal.principalId }))
     await hydratePrincipal(s.principal)
-  }, [activeProfile, discoveryOnly, hydratePrincipal, onToast, saveProfile, session, t])
-
-  const handleLogin = (payload: CenterLoginPayload) => withFlag("signingIn", async () => {
-    const s = await client.login(payload)
-    await completeSignedInSession(s, payload.providerId)
-  })
-  const handleExchangeSsoCode = useCallback((code: string) => withFlag("signingIn", async () => {
-    const s = await client.exchangeSsoCode(code)
-    await completeSignedInSession(s, "auth-hub-oidc")
-  }), [client, completeSignedInSession, withFlag])
-  const handleBrowserSso = useCallback((method: AuthCapabilityManifest, tenantId?: string) => withFlag("signingIn", async () => {
-    const res = await runBrowserSsoFlow({
-      client, method, tenantId, webHostedMode, daemonClient,
-    })
-    if (res.session) {
-      await completeSignedInSession(res.session, method.providerId)
-    } else if (res.awaitingManualCode) {
-      onToast(t("center.auth.ssoManualCodeHint"))
+    if (!webHostedMode && daemonClient) {
+      void ensureLocalEdgeConnected({ daemonClient, profile: nextProfile, centerClient: client }).then((res) => {
+        if (res.status === "connected" && res.nodeId) {
+          onToast(t("center.fleet.localEdgeAttachedToast", { nodeId: res.nodeId }))
+          void client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))).catch(() => undefined)
+        }
+      })
     }
+  }, [activeProfile, client, daemonClient, discoveryOnly, hydratePrincipal, onToast, saveProfile, session, t, webHostedMode])
+  const handleLogin = (payload: CenterLoginPayload) => withFlag("signingIn", async () => { await completeSignedInSession(await client.login(payload), payload.providerId) })
+  const handleExchangeSsoCode = useCallback((code: string) => withFlag("signingIn", async () => { await completeSignedInSession(await client.exchangeSsoCode(code), "auth-hub-oidc") }), [client, completeSignedInSession, withFlag])
+  const handleBrowserSso = useCallback((method: AuthCapabilityManifest, tenantId?: string) => withFlag("signingIn", async () => {
+    const res = await runBrowserSsoFlow({ client, method, tenantId, webHostedMode, daemonClient })
+    if (res.session) await completeSignedInSession(res.session, method.providerId)
+    else if (res.awaitingManualCode) onToast(t("center.auth.ssoManualCodeHint"))
   }), [client, completeSignedInSession, daemonClient, onToast, t, webHostedMode, withFlag])
 
   const ssoUrlConsumedRef = useRef(false)

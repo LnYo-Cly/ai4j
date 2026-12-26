@@ -9,6 +9,9 @@ import { CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { nextAvailableDesktopNodeId, setLocalEdgeAutoConnectDisabled } from "@/lib/autoConnectLocalEdge"
+
+export { nextAvailableDesktopNodeId }
 
 export interface LocalEdgeTargetCenter {
   id: string
@@ -32,15 +35,6 @@ interface EdgeStatusResponse {
   fleetEdge?: {
     centers?: Record<string, EdgeCenterStatus>
   }
-}
-
-export function nextAvailableDesktopNodeId(existingNodes?: ReadonlyArray<{ nodeId?: string }>): string {
-  const taken = new Set((existingNodes ?? []).map((n) => (n?.nodeId || "").trim().toLowerCase()).filter(Boolean))
-  for (let i = 1; i <= 99; i += 1) {
-    const candidate = `edge-desktop-${String(i).padStart(2, "0")}`
-    if (!taken.has(candidate)) return candidate
-  }
-  return `edge-desktop-${Date.now().toString(36).slice(-4)}`
 }
 
 export function LocalEdgeConnectCard({
@@ -113,6 +107,7 @@ export function LocalEdgeConnectCard({
         useWorktree: true,
         autoAccept: true,
       })
+      setLocalEdgeAutoConnectDisabled(center.id, false)
       await loadStatus()
       await onRefreshNodes()
       onToast(t("center.fleet.localEdgeAttachedToast", { nodeId: approved.node.nodeId || resolvedNodeId }))
@@ -127,6 +122,7 @@ export function LocalEdgeConnectCard({
     setBusy(true)
     setError("")
     try {
+      setLocalEdgeAutoConnectDisabled(center.id, true)
       await transport.request("POST", "/harness/center/edge/detach", { centerId: center.id })
       await loadStatus()
       onToast(t("center.fleet.localEdgeDetachedToast"))

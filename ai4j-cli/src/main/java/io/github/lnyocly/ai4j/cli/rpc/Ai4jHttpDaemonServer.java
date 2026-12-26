@@ -326,7 +326,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private volatile FleetEdgeMultiCenterManager fleetEdgeManager;
     FleetEdgeMultiCenterManager fleetEdgeManager() {
         FleetEdgeMultiCenterManager m = this.fleetEdgeManager;
-        if (m == null) { synchronized (this) { m = this.fleetEdgeManager; if (m == null) { m = new FleetEdgeMultiCenterManager(centerBindingRoutes.bindingRegistryStore(), new FleetEdgeMultiCenterManager.WorkspaceHandlerResolver() { @Override public FleetEdgeWorkerRunner.CancellableExecutionHandler handlerFor(final String workspacePath, final boolean useWorktree) { final TuiBridgeService service = getOrCreateWorkspaceService(workspacePath); return new FleetEdgeWorkerRunner.CancellableExecutionHandler() { @Override public FleetEdgeWorkerRunner.ExecutionOutput execute(io.github.lnyocly.ai4j.harness.ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) throws Exception { return service.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree, context); } }; } }); this.fleetEdgeManager = m; } } }
+        if (m == null) { synchronized (this) { m = this.fleetEdgeManager; if (m == null) { m = new FleetEdgeMultiCenterManager(centerBindingRoutes.bindingRegistryStore(), new FleetEdgeMultiCenterManager.WorkspaceHandlerResolver() { @Override public FleetEdgeWorkerRunner.CancellableExecutionHandler handlerFor(final String workspacePath, final boolean useWorktree) { final TuiBridgeService service = getOrCreateWorkspaceService(workspacePath); return new FleetEdgeWorkerRunner.CancellableExecutionHandler() { @Override public FleetEdgeWorkerRunner.ExecutionOutput execute(io.github.lnyocly.ai4j.harness.ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) throws Exception { return service.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree, context); } }; } }); m.restorePersistedLinks(); this.fleetEdgeManager = m; } } }
         return m;
     }
     void setFleetEdgeRunner(FleetEdgeWorkerRunner runner) { fleetEdgeManager().registerLegacyRunner(runner); }
@@ -360,7 +360,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         ready.put("workspace", defaultWorkspace.toString());
         ready.put("configured", Boolean.valueOf(defaultService.isConfigured()));
         ready.put("startedAt", Long.valueOf(System.currentTimeMillis()));
-        FleetEdgeMultiCenterManager edgeMgr = this.fleetEdgeManager;
+        FleetEdgeMultiCenterManager edgeMgr = fleetEdgeManager();
         if (edgeMgr != null && edgeMgr.hasRunners()) {
             ready.put("fleetEdge", edgeMgr.statusSnapshot());
         }
