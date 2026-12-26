@@ -279,6 +279,8 @@ describe("ResidentCeoSidebarEntry pinned workspace row", () => {
     )
     expect(html).toContain("sidebar-resident-ceo-entry")
     expect(html).toContain('data-policy="advisory-only"')
+    expect(html).toContain('data-testid="resident-ceo-toggle"')
+    expect(html).not.toMatch(/<details[^>]*\sopen[ =>]/)
     expect(html).toContain("仅建议")
     expect(html).toContain("只读沙箱")
     expect(html).toContain("休眠中")

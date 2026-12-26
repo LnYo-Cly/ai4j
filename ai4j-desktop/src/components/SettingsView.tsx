@@ -1,4 +1,5 @@
-import { Bell, BookOpen, Check, ChevronRight, Globe, Languages, Users, X } from "lucide-react"
+import { DesktopNotificationRow } from "@/components/settings/DesktopNotificationRow"
+import { BookOpen, Check, ChevronRight, Globe, Languages, Users, X } from "lucide-react"
 import type React from "react"
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -229,7 +230,7 @@ export function SettingsView({
               <div className="space-y-6">
                 <div className={SETTINGS_DIVIDE_CARD_CLS}>
                   <SettingsRow icon={<Languages className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.displayLanguage")} control={<SegmentedControl<"zh-CN" | "en"> size="sm" value={activeLocale === "en" ? "en" : "zh-CN"} onValueChange={(code) => setAppLanguage(code)} options={[{ value: "zh-CN", label: t("settingsView.localeZh") }, { value: "en", label: "English" }]} />} />
-                  {onToggleDesktopNotifications && <SettingsRow icon={<Bell className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />} title={t("settings.desktopNotifications")} description={typeof window !== "undefined" && "Notification" in window && Notification.permission === "denied" ? t("settings.desktopNotificationsDenied") : undefined} control={<Switch checked={desktopNotificationsEnabled} onCheckedChange={onToggleDesktopNotifications} />} />}
+                  {onToggleDesktopNotifications && <DesktopNotificationRow enabled={desktopNotificationsEnabled} onToggle={onToggleDesktopNotifications} />}
                 </div>
                 {generalSchemaSections.map(renderSchemaSectionBlock)}
               </div>

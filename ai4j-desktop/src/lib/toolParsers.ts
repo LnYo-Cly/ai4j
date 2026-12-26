@@ -93,7 +93,10 @@ const TOOL_GROUPS: ReadonlyArray<[ToolArchetype, boolean, readonly string[]]> = 
   ["orchestration", false, [
     "subagent", "subagent_fork", "list_agents:agent_list", "wait_agent", "send_message",
     "harness_dispatch_worker:worker", "harness_dispatch_reviewer:reviewer",
-    "harness_worker_wait", "harness_subagent_run", "harness_team_run:teamrun", "harness_worktree_merge",
+    "harness_task_manage:harnesstask", "harness_context_get:harnessctx", "harness_fact_record:harnessfact",
+    "harness_decision_propose:harnessdec", "harness_evidence_record:harnessevid", "harness_relation_manage:harnessrel",
+    "harness_control_request:harnessctrl", "harness_submission_request:harnesssub", "harness_goal_manage:harnessgoal",
+    "harness_worker_wait:workerwait", "harness_subagent_run", "harness_team_run:teamrun", "harness_worktree_merge",
   ]],
   ["structured", false, ["ask_user", "runtime_inspect:inspect", "plugin_manager:pluginmgr"]],
 ]

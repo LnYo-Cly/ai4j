@@ -1,0 +1,62 @@
+import React, { useEffect, useState } from "react"
+import { createRoot } from "react-dom/client"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { LeftSidebar } from "@/components/LeftSidebar"
+import { ToolCallCard } from "@/components/ai/AgentBlocks"
+import { DesktopNotificationRow } from "@/components/settings/DesktopNotificationRow"
+import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
+import { SessionTodoChecklist } from "@/components/workbench/SessionTodoChecklist"
+import { SidePanelHost } from "@/components/workbench/SidePanelHost"
+import { useAppSessionState } from "@/hooks/useAppSessionState"
+import { createProjectBindingEntry } from "@/lib/centerIsolation"
+import { setAppLanguage } from "@/i18n"
+import "@/styles.css"
+
+setAppLanguage("zh-CN")
+Object.defineProperty(window, "Notification", { configurable: true, value: { permission: "denied" } })
+const workspace = "/workspace"
+const client = { getWorkspace: () => workspace }
+const gitClient = { getGitState: async () => ({
+  isGitRepo: true, currentBranch: "main", dirtyCount: 3, branches: ["main", "feature"],
+  worktrees: [{ branch: "main", path: workspace, isMain: true, isCurrent: true }, { branch: "feature", path: "/feature" }],
+}) }
+const worker = { id: "worker-1", label: "Reviewer", category: "subagent", status: "running" }
+const binding = createProjectBindingEntry({ centerId: "hub", tenantId: "team", projectId: "demo", workspacePath: workspace })
+const snapshot = { sessionId: "chat", workspace, workspaceName: "Demo", todos: [
+  { id: "1", label: "准备工作区", status: "done" }, { id: "2", label: "检查变更", status: "active" },
+] }
+const noop = () => {}
+
+function Workbench() {
+  const session = useAppSessionState(client, {})
+  const [connected, setConnected] = useState(false)
+  const [opened, setOpened] = useState("")
+  const [enabled, setEnabled] = useState(true)
+  useEffect(() => { session.applySnapshot(snapshot) }, [])
+  return <div className="flex h-screen">
+    <LeftSidebar open navPage="workbench" workspacePath={workspace} workspaceName="Demo" workspaces={[snapshot]}
+      sessions={[]} pluginMainPanels={[]} projectBindings={[binding]} connected
+      centerConnectivity={{ hub: connected ? "connected" : "disconnected" }} onSelectNav={noop}
+      onRefresh={noop} onToggleOpen={noop} onNewSession={noop} onSwitchWorkspace={noop} />
+    <main className="flex-1 space-y-4 p-6">
+      <button data-testid="reconnect" onClick={() => setConnected(true)}>重新连接</button>
+      <GitWorktreePopover gitClient={gitClient} workspacePath={workspace} onSwitchWorkspace={noop} />
+      <DesktopNotificationRow enabled={enabled} onToggle={setEnabled} />
+      <div data-testid="tools">
+        {[
+          ["HarnessTask", "harness_task_manage", { taskId: "task_2120" }],
+          ["Worker", "harness_dispatch_worker", { agentId: "acp-coder" }],
+          ["WorkerWait", "harness_worker_wait", { activityIds: ["a", "b"] }],
+        ].map(([verb, target, args]) => <ToolCallCard key={verb} tool={{ id: verb, verb, target, arguments: JSON.stringify(args), status: "done" }} />)}
+      </div>
+      <SessionTodoChecklist sessionId={session.activeSessionId} todos={session.todos} open={session.taskTrayOpen}
+        onToggleOpen={() => session.set.setTaskTrayOpen(v => !v)} />
+      <button data-testid="refresh" onClick={() => session.applySnapshot(snapshot)}>刷新任务</button>
+      <button data-testid="switch" onClick={() => session.applySnapshot({ ...snapshot, sessionId: "next" })}>切换会话</button>
+      <output data-testid="opened">{opened}</output>
+    </main>
+    <SidePanelHost open activeTarget="worker" width={420} client={client} selectedWorkerId={worker.id}
+      deliverables={[]} agents={{ activities: [worker] }} onOpenWorkerPane={item => setOpened(item.id)} onClose={noop} onSelectTarget={noop} />
+  </div>
+}
+createRoot(document.getElementById("root")).render(<TooltipProvider><Workbench /></TooltipProvider>)

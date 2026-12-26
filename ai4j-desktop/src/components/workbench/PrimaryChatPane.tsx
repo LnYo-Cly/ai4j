@@ -144,10 +144,7 @@ export const PrimaryChatPane = React.memo(function PrimaryChatPane(p: PrimaryCha
                       sessionId={session.activeSessionId}
                       todos={session.todos}
                       open={session.taskTrayOpen}
-                      onToggleOpen={() => {
-                        session.refs.todoTrayUserToggledRef.current = true
-                        session.set.setTaskTrayOpen((v) => !v)
-                      }}
+                      onToggleOpen={() => session.set.setTaskTrayOpen((v) => !v)}
                     />
                   )}
                   {(session.queuedPrompts.length > 0 || p.activeApproval || p.activeQuestion || a2ui.activeBlockingSurface || session.canRedo) && (

@@ -112,7 +112,16 @@ export function ToolCallCard({ tool, processMode = "concise", onOpenFile, onOpen
 
   const hasDetails = Boolean(tool.rawOutput || tool.arguments || tool.summary || tool.diff?.patch || commandText)
   const label = archetype.verbKey ? t(archetype.verbKey) : tool.verb
-  const subtitle = archetype.archetype === "plugin" ? formatPluginCollapsedSubtitle(tool) || tool.target || tool.summary || "" : isTerminal ? commandDesc || firstLine(commandText || tool.target || tool.summary || "", 120) : rosterRows ? t("agentBlocks.agentCount", { count: rosterRows.length }) : parsedFile ? parsedFile.basename : tool.target || tool.summary || ""
+  const harness = archetype.verbKey?.startsWith("tools.verbs.harness_")
+  const waitIds = parsedArgs?.activityIds
+  const harnessTarget = harness && (
+    (archetype.verbKey === "tools.verbs.harness_worker_wait" && Array.isArray(waitIds) && waitIds.length
+      ? t("agentBlocks.agentCount", { count: waitIds.length })
+      : strProp(parsedArgs, "agentId", "reviewerId", "taskId", "activityId", "title", "objective"))
+    || [tool.target, tool.summary].find((value) => value && !/^harness_\w+$/i.test(value.trim()) && value !== tool.verb)
+    || ""
+  )
+  const subtitle = harness ? harnessTarget : archetype.archetype === "plugin" ? formatPluginCollapsedSubtitle(tool) || tool.target || tool.summary || "" : isTerminal ? commandDesc || firstLine(commandText || tool.target || tool.summary || "", 120) : rosterRows ? t("agentBlocks.agentCount", { count: rosterRows.length }) : parsedFile ? parsedFile.basename : tool.target || tool.summary || ""
   const isError = tool.status === "error"
   const Chevron = open ? ChevronUp : ChevronRight
   const onRowKey = (e: KeyboardEvent) => {

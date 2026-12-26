@@ -1,0 +1,51 @@
+name: Studio workbench and notification preference
+project: ai4j-desktop
+layer: e2e
+vars:
+  base: http://127.0.0.1:5173
+steps:
+  - browser.open:
+      url: ${base}
+      width: 1600
+      height: 1000
+      permissions: [notifications]
+  - browser.wait:
+      testid: resident-ceo-toggle
+      timeout_ms: 30000
+  - browser.click:
+      testid: resident-ceo-toggle
+  - browser.wait:
+      testid: resident-ceo-reset-btn
+  - browser.click:
+      testid: resident-ceo-policy-settings-btn
+  - browser.wait:
+      testid: resident-ceo-policy-dialog
+  - browser.press:
+      key: Escape
+  - browser.click:
+      testid: resident-ceo-toggle
+  - browser.click:
+      testid: nav-utility-settings
+  - browser.wait:
+      testid: desktop-notification-row
+      timeout_ms: 15000
+  - browser.click:
+      role: switch
+      name: 桌面系统通知
+  - browser.read:
+      role: switch
+      name: 桌面系统通知
+      attribute: aria-checked
+    expect:
+      - path: $.value
+        equals: "false"
+  - browser.click:
+      role: switch
+      name: 桌面系统通知
+  - browser.read:
+      role: switch
+      name: 桌面系统通知
+      attribute: aria-checked
+    expect:
+      - path: $.value
+        equals: "true"

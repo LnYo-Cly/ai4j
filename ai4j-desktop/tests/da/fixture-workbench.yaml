@@ -1,0 +1,73 @@
+name: Desktop workbench controlled states
+project: ai4j-desktop
+layer: e2e
+vars:
+  base: http://127.0.0.1:5173
+steps:
+  - browser.open:
+      url: ${base}
+      width: 1600
+      height: 1000
+  - browser.wait:
+      testid: sidebar-center-disconnected
+      timeout_ms: 15000
+  - browser.read:
+      testid: sidebar-workspace-toggle
+    expect:
+      - path: $.text
+        equals: Demo中心不可达
+  - browser.click:
+      testid: reconnect
+  - browser.wait:
+      testid: sidebar-remote-center-badge
+  - browser.read:
+      testid: desktop-notification-row
+    expect:
+      - path: $.text
+        contains: 已阻止
+  - browser.read:
+      testid: tools
+    expect:
+      - path: $.text
+        contains: task_2120
+      - path: $.text
+        contains: acp-coder
+      - path: $.text
+        contains: 2 个智能体
+  - browser.read:
+      testid: session-todo-toggle
+      attribute: aria-expanded
+    expect:
+      - path: $.value
+        equals: "false"
+  - browser.click:
+      testid: session-todo-toggle
+  - browser.click:
+      testid: refresh
+  - browser.wait:
+      testid: session-todo-list
+  - browser.click:
+      testid: switch
+  - browser.read:
+      testid: session-todo-toggle
+      attribute: aria-expanded
+    expect:
+      - path: $.value
+        equals: "false"
+  - browser.click:
+      role: button
+      name: 在中心窗格查看子会话
+  - browser.read:
+      testid: opened
+    expect:
+      - path: $.text
+        equals: worker-1
+  - browser.read:
+      testid: git-worktree-trigger
+    expect:
+      - path: $.text
+        equals: main3
+  - browser.click:
+      testid: git-worktree-trigger
+  - browser.wait:
+      text: 活跃 Worktrees 2
