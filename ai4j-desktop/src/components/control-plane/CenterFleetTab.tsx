@@ -126,7 +126,7 @@ export function CenterFleetTab({
       </div>
       {!hideLocalMesh && meshTransport && activeCenter && (
         <LocalEdgeConnectCard
-          transport={meshTransport} center={activeCenter}
+          transport={meshTransport} center={activeCenter} existingNodes={nodes}
           onIssueInvite={onIssueInvite} onEnrollNode={onEnrollNode} onApproveNode={onApproveNode}
           onRefreshNodes={onRefreshNodes} onToast={onToast}
         />

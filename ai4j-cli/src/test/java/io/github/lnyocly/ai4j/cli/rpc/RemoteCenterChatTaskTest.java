@@ -141,6 +141,22 @@ public class RemoteCenterChatTaskTest {
                     respond(ex, 200, "{\"packages\":[]}");
                     return;
                 }
+                if ("GET".equals(method) && "/api/harness/executions".equals(path)) {
+                    respond(ex, 200, "{\"items\":[{\"executionId\":\"exe_hub_1\",\"taskId\":\"task_hub_1\",\"status\":\"SUCCEEDED\"}]}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/tasks/task_hub_1/complete".equals(path)) {
+                    respond(ex, 200, "{\"task\":{\"taskId\":\"task_hub_1\",\"scopeKey\":\"proj-a\",\"status\":\"DONE\"}}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/submissions/sub_1/consents".equals(path)) {
+                    respond(ex, 200, "{\"ok\":true,\"decision\":\"APPROVED\"}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/submissions/sub_1/reviews".equals(path)) {
+                    respond(ex, 200, "{\"ok\":true,\"verdict\":\"APPROVED\"}");
+                    return;
+                }
                 respond(ex, 200, "{\"items\":[]}");
             }
         });
@@ -186,12 +202,24 @@ public class RemoteCenterChatTaskTest {
             assertTrue("Must not create any local tasks", cp.getGateway().listTasks(cp.getScopeKey()).isEmpty());
             assertTrue("Must not create any local executions", cp.getGateway().getState().getExecutions().isEmpty());
 
-            // Chat list & get route to remote Hub
+            // Chat list & get route to remote Hub (get includes matching executions)
             String listOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE, "{\"operation\":\"list\"}"));
             assertTrue(listOut.contains("task_hub_1"));
             String getOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
                     "{\"operation\":\"get\",\"taskId\":\"task_hub_1\"}"));
             assertEquals("task_hub_1", CliJson.parseObject(getOut).path("taskId").asText());
+            assertTrue("task get must include matching executions", getOut.contains("exe_hub_1"));
+
+            // Chat complete & submission consent/review route to remote Hub
+            String completeOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"complete\",\"taskId\":\"task_hub_1\",\"summary\":\"done\"}"));
+            assertEquals("DONE", CliJson.parseObject(completeOut).path("status").asText());
+            String consentOut = cp.getToolExecutor().execute(call(HarnessToolNames.SUBMISSION_REQUEST,
+                    "{\"operation\":\"consent\",\"submissionId\":\"sub_1\",\"decision\":\"APPROVED\"}"));
+            assertTrue(consentOut.contains("APPROVED"));
+            String reviewOut = cp.getToolExecutor().execute(call(HarnessToolNames.SUBMISSION_REQUEST,
+                    "{\"operation\":\"review\",\"submissionId\":\"sub_1\",\"verdict\":\"APPROVED\"}"));
+            assertTrue(reviewOut.contains("APPROVED"));
 
             // Chat split creates child tasks under parentTaskId in remote Hub
             String splitOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
@@ -200,18 +228,23 @@ public class RemoteCenterChatTaskTest {
             assertEquals("task_hub_1", createdBodies.get(1).path("parentTaskId").asText());
             assertEquals("proj-a", createdBodies.get(1).path("scopeKey").asText());
 
-            // Chat context_get includes installed Hub agentPackages
+            // Chat context_get includes installed Hub agentPackages and executions
             String ctxOut = cp.getToolExecutor().execute(call(HarnessToolNames.CONTEXT_GET, "{}"));
             assertTrue("context_get must surface Hub agentPackages", ctxOut.contains("acp-coder"));
+            assertTrue("context_get must surface Hub executions", ctxOut.contains("exe_hub_1"));
 
             // Chat agent package install routes to Hub /packages/agents/install
             java.util.Map<String, Object> pkgResp = cp.executeRemoteDispatch("package", CliJson.parseObject(
                     "{\"operation\":\"install\",\"name\":\"kimi-coder\",\"role\":\"worker\",\"runtimeType\":\"acp\",\"acpCommand\":\"kimi\",\"acpArgs\":[\"acp\"]}"));
             assertTrue(CliJson.toJson(pkgResp).contains("kimi-coder"));
 
-            // HTTP/2 stream reset errors must be classified as retryable
+            // HTTP/2 stream resets and ACP fetch/connection errors must be classified as retryable/transient
             assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("stream was reset: CANCEL")));
             assertTrue(RpcAgentFactory.isRetryableModelFailure(new RuntimeException("HTTP/2 GOAWAY")));
+            assertEquals(RuntimePoolRouter.FailureKind.TRANSIENT_FAILURE,
+                    RuntimePoolFailureClassifier.classify(new RuntimeException("ACP RPC error: fetch failed (provider.connection_error)")));
+            assertEquals(RuntimePoolRouter.FailureKind.TRANSIENT_FAILURE,
+                    RuntimePoolFailureClassifier.classify(new RuntimeException("stream was reset: CANCEL")));
 
             // Clearing session immediately restores fail-closed rejection and hides expanded tools
             routes.handleHttp("POST", "/harness/center/session", null, CliJson.newObject().put("centerId", "center-1"), ws);

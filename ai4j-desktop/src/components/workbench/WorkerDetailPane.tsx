@@ -30,11 +30,27 @@ export interface WorkerDetailPaneProps {
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void; onToast?: (msg: string) => void
 }
 
-const catIcon = (act: Pick<AgentActivityItem, "category" | "runtimeType" | "runtimeInstanceId" | "label" | "role"> & { agentId?: string; targetModel?: string }) => {
+const catIcon = (act: Pick<AgentActivityItem, "category" | "runtimeType" | "runtimeInstanceId" | "label" | "role"> & {
+  agentId?: string
+  targetModel?: string
+  command?: string
+  clientKind?: string
+  identityPlan?: { acpCommand?: string }
+}) => {
   if (act.category === "team") return <Users className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
   if (act.category === "subagent") return <Bot className="h-3.5 w-3.5 shrink-0 text-violet-500" />
-  if (act.runtimeType || act.runtimeInstanceId || act.agentId) {
-    return <AgentCliIcon className="h-3.5 w-3.5 shrink-0" runtimeType={act.runtimeType} id={act.runtimeInstanceId || act.agentId} name={act.label || act.role || act.targetModel} />
+  if (act.runtimeType || act.runtimeInstanceId || act.agentId || act.command || act.identityPlan?.acpCommand) {
+    return (
+      <AgentCliIcon
+        className="h-3.5 w-3.5 shrink-0"
+        runtimeType={act.runtimeType}
+        clientKind={act.clientKind}
+        command={act.command || act.identityPlan?.acpCommand}
+        id={act.runtimeInstanceId || act.agentId}
+        name={act.label || act.role}
+        providerId={act.targetModel}
+      />
+    )
   }
   return <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
 }

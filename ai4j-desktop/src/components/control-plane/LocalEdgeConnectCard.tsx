@@ -1,5 +1,5 @@
 import { Cpu, Plug, Unplug } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type {
   CenterNodeApproveResponse, CenterNodeEnrollPayload, CenterNodeInviteResponse, CenterFleetNodeRecord,
@@ -22,6 +22,7 @@ interface EdgeCenterStatus {
   running?: boolean
   halted?: boolean
   lastError?: string | null
+  lastExecutionError?: string | null
   claimedCount?: number
   completedCount?: number
 }
@@ -33,11 +34,21 @@ interface EdgeStatusResponse {
   }
 }
 
+export function nextAvailableDesktopNodeId(existingNodes?: ReadonlyArray<{ nodeId?: string }>): string {
+  const taken = new Set((existingNodes ?? []).map((n) => (n?.nodeId || "").trim().toLowerCase()).filter(Boolean))
+  for (let i = 1; i <= 99; i += 1) {
+    const candidate = `edge-desktop-${String(i).padStart(2, "0")}`
+    if (!taken.has(candidate)) return candidate
+  }
+  return `edge-desktop-${Date.now().toString(36).slice(-4)}`
+}
+
 export function LocalEdgeConnectCard({
-  transport, center, onIssueInvite, onEnrollNode, onApproveNode, onRefreshNodes, onToast,
+  transport, center, existingNodes, onIssueInvite, onEnrollNode, onApproveNode, onRefreshNodes, onToast,
 }: {
   transport: MeshHttpTransport
   center: LocalEdgeTargetCenter
+  existingNodes?: ReadonlyArray<Pick<CenterFleetNodeRecord, "nodeId">>
   onIssueInvite: (opts: { preboundNodeId?: string; ttlMillis?: number }) => Promise<CenterNodeInviteResponse | null>
   onEnrollNode?: (payload: CenterNodeEnrollPayload) => Promise<CenterFleetNodeRecord | null>
   onApproveNode: (nodeId: string) => Promise<CenterNodeApproveResponse | null>
@@ -45,11 +56,18 @@ export function LocalEdgeConnectCard({
   onToast: (msg: string) => void
 }) {
   const { t } = useTranslation()
-  const [nodeId, setNodeId] = useState("edge-desktop-01")
+  const [nodeId, setNodeId] = useState(() => nextAvailableDesktopNodeId(existingNodes))
+  const userEditedNodeIdRef = useRef(false)
   const [tagsText, setTagsText] = useState("acp, coding, review")
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<EdgeCenterStatus | null>(null)
   const [error, setError] = useState("")
+
+  useEffect(() => {
+    if (!userEditedNodeIdRef.current) {
+      setNodeId(nextAvailableDesktopNodeId(existingNodes))
+    }
+  }, [existingNodes])
 
   const loadStatus = useCallback(async () => {
     try {
@@ -147,9 +165,23 @@ export function LocalEdgeConnectCard({
       </div>
       {!running && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Input data-testid="center-fleet-local-node-id" value={nodeId} onChange={(e) => setNodeId(e.target.value)} placeholder="edge-desktop-01" className="h-8 font-mono text-xs" />
+          <Input
+            data-testid="center-fleet-local-node-id"
+            value={nodeId}
+            onChange={(e) => {
+              userEditedNodeIdRef.current = true
+              setNodeId(e.target.value)
+            }}
+            placeholder="edge-desktop-01"
+            className="h-8 font-mono text-xs"
+          />
           <Input data-testid="center-fleet-local-node-tags" value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="acp, coding, review" className="h-8 font-mono text-xs" />
         </div>
+      )}
+      {(status?.lastExecutionError || status?.lastError) && (
+        <p className="truncate font-mono text-[11px] text-amber-600 dark:text-amber-400" title={status?.lastExecutionError || status?.lastError || undefined}>
+          {status?.lastExecutionError || status?.lastError}
+        </p>
       )}
       {error && <p role="alert" className="text-xs text-[var(--ai4j-danger)]">{error}</p>}
     </div>

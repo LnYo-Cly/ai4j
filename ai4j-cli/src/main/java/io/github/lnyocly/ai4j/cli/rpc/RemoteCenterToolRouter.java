@@ -322,11 +322,32 @@ final class RemoteCenterToolRouter {
             if (items.isArray()) {
                 for (JsonNode item : items) {
                     if (taskId.equals(item.path("taskId").asText(null))) {
-                        return CliJson.toJson(item);
+                        Map<String, Object> detail = new LinkedHashMap<String, Object>(toPlainMap(item));
+                        JsonNode execPage = getJsonQuietly(session, "/executions?scope=" + urlEncode(binding.projectId) + "&limit=100");
+                        if (execPage != null && execPage.path("items").isArray()) {
+                            List<Map<String, Object>> matching = new ArrayList<Map<String, Object>>();
+                            for (JsonNode ex : execPage.path("items")) {
+                                if (taskId.equals(ex.path("taskId").asText(null))) {
+                                    matching.add(toPlainMap(ex));
+                                }
+                            }
+                            detail.put("executions", matching);
+                        }
+                        return CliJson.toJson(detail);
                     }
                 }
             }
             throw new IllegalStateException("Remote Hub task not found in bound project `" + binding.projectId + "`: " + taskId);
+        }
+        if ("complete".equals(normalized)) {
+            String taskId = optStr(args, "taskId");
+            if (taskId == null) throw new IllegalArgumentException("taskId is required for complete");
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            putIfPresent(body, "summary", firstNonBlank(optStr(args, "summary"), optStr(args, "reason")));
+            putIfPresent(body, "submissionId", optStr(args, "submissionId"));
+            JsonNode resp = postJson(session, "/tasks/" + urlEncode(taskId) + "/complete",
+                    body, derivedKey(call, "task.complete." + taskId));
+            return CliJson.toJson(resp.has("task") ? resp.get("task") : resp);
         }
         if ("transition".equals(normalized)) {
             String taskId = optStr(args, "taskId");
@@ -355,7 +376,8 @@ final class RemoteCenterToolRouter {
             JsonNode resp = postJson(session, "/relations", body, derivedKey(call, "task.dep." + taskId + "." + depId));
             return CliJson.toJson(resp);
         }
-        throw new IllegalStateException("Remote Hub does not support harness_task_manage operation `" + op + "`");
+        throw new IllegalStateException("Remote Hub does not support harness_task_manage operation `" + op
+                + "` (supported: create, split, list, runnable, get, transition, complete, add_dependency; pass updated task instructions in harness_dispatch_worker).");
     }
 
     private JsonNode createSingleTask(ObjectNode args,
@@ -402,6 +424,7 @@ final class RemoteCenterToolRouter {
         JsonNode works = getJson(session, "/works" + qs);
         JsonNode agenda = getJson(session, "/agenda?scope=" + urlEncode(binding.projectId));
         JsonNode nodes = getJson(session, "/nodes");
+        JsonNode executions = getJsonQuietly(session, "/executions?scope=" + urlEncode(binding.projectId) + "&limit=30");
         JsonNode agentPkgs = getJsonQuietly(session, "/packages/agents");
         JsonNode squadPkgs = getJsonQuietly(session, "/packages/squads");
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -412,6 +435,7 @@ final class RemoteCenterToolRouter {
         out.put("works", works.path("items"));
         out.put("agenda", agenda);
         out.put("nodes", nodes);
+        out.put("executions", executions == null ? Collections.emptyList() : executions.path("items"));
         out.put("agentPackages", agentPkgs == null ? Collections.emptyList() : agentPkgs.path("packages"));
         out.put("squadPackages", squadPkgs == null ? Collections.emptyList() : squadPkgs.path("packages"));
         if (localAcpRuntimes != null) out.put("localAcpRuntimes", localAcpRuntimes);
@@ -447,6 +471,27 @@ final class RemoteCenterToolRouter {
                                            ObjectNode args,
                                            BindingContext binding,
                                            RemoteCenterSessionStore.Session session) throws IOException {
+        String op = firstNonBlank(optStr(args, "operation"), "submit").toLowerCase(Locale.ROOT);
+        if ("consent".equals(op) || "grant_consent".equals(op)) {
+            String submissionId = optStr(args, "submissionId");
+            if (submissionId == null) throw new IllegalArgumentException("submissionId is required for consent");
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            putIfPresent(body, "decision", firstNonBlank(optStr(args, "decision"), "APPROVED"));
+            putIfPresent(body, "notes", firstNonBlank(optStr(args, "notes"), optStr(args, "summary"), optStr(args, "reason")));
+            JsonNode resp = postJson(session, "/submissions/" + urlEncode(submissionId) + "/consents",
+                    body, derivedKey(call, "submission.consent." + submissionId));
+            return CliJson.toJson(resp);
+        }
+        if ("review".equals(op)) {
+            String submissionId = optStr(args, "submissionId");
+            if (submissionId == null) throw new IllegalArgumentException("submissionId is required for review");
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            putIfPresent(body, "verdict", firstNonBlank(optStr(args, "verdict"), "APPROVED"));
+            putIfPresent(body, "summary", firstNonBlank(optStr(args, "summary"), optStr(args, "notes")));
+            JsonNode resp = postJson(session, "/submissions/" + urlEncode(submissionId) + "/reviews",
+                    body, derivedKey(call, "submission.review." + submissionId));
+            return CliJson.toJson(resp);
+        }
         String taskId = optStr(args, "taskId");
         if (taskId == null) throw new IllegalArgumentException("taskId is required for submission");
         Map<String, Object> body = new LinkedHashMap<String, Object>();

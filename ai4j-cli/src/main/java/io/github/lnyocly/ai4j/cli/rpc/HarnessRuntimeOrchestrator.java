@@ -94,6 +94,7 @@ final class HarnessRuntimeOrchestrator {
     static final String TOOL_WORKTREE_MERGE = "harness_worktree_merge";
     static final String TOOL_DISPATCH_REVIEWER = "harness_dispatch_reviewer";
     static final String TOOL_AGENT_PACKAGE_MANAGE = "harness_agent_package_manage";
+    static final String TOOL_RUNTIME_MANAGE = "harness_runtime_manage";
 
     static final int DEFAULT_CODING_MAX_STEPS = 40;
     static final int DEFAULT_REVIEW_MAX_STEPS = 12;
@@ -359,7 +360,8 @@ final class HarnessRuntimeOrchestrator {
                 || TOOL_WORKER_WAIT.equals(name)
                 || TOOL_WORKTREE_MERGE.equals(name)
                 || TOOL_DISPATCH_REVIEWER.equals(name)
-                || TOOL_AGENT_PACKAGE_MANAGE.equals(name);
+                || TOOL_AGENT_PACKAGE_MANAGE.equals(name)
+                || TOOL_RUNTIME_MANAGE.equals(name);
     }
 
     AgentToolRegistry createToolRegistry() {
@@ -405,6 +407,9 @@ final class HarnessRuntimeOrchestrator {
                 }
                 if (TOOL_AGENT_PACKAGE_MANAGE.equals(call.getName())) {
                     return CliJson.toJson(controlPlane.executeRemoteDispatch("package", args));
+                }
+                if (TOOL_RUNTIME_MANAGE.equals(call.getName())) {
+                    return CliJson.toJson(HarnessRuntimePoolRoutes.handleRuntimeManageTool(args, HarnessRuntimeOrchestrator.this));
                 }
                 return null;
             }
@@ -1617,11 +1622,11 @@ final class HarnessRuntimeOrchestrator {
         final String taskId = activity != null && activity.get("taskId") != null ? String.valueOf(activity.get("taskId")) : null;
         final String ledgerKey = activity != null && activity.get("ledgerKey") != null ? String.valueOf(activity.get("ledgerKey"))
                 : ("local:" + (controlPlane == null ? workspacePath.toString() : controlPlane.getScopeKey()));
-        return poolRouter.executeWithFailover(reqId, poolGroup, null, targetModel, 0, taskId, ledgerKey, true, listRuntimeInstances(),
+        return poolRouter.executeWithFailover(reqId, poolGroup, readOnly ? RUNTIME_SDK : null, targetModel, 0, taskId, ledgerKey, true, listRuntimeInstances(),
                 projectPolicy, profileResolver.resolveWorkspaceActiveProfile(),
                 entry -> { Map<String, Object> h = profileResolver.hydrateWithProfile(entry, secretVault, runtimeInstances); if (targetModel != null && HarnessRuntimePoolRoutes.matchesModel(entry, targetModel)) { h.put("model", targetModel); } else if (runtime != null && reqId.equals(entry.get("id")) && runtime.get("model") != null) { h.put("model", runtime.get("model")); } return h; },
                 hydrated -> invokeSingleRuntimeAttempt(hydrated, systemPrompt, userPrompt, activity, enableTools, readOnly, effectiveDir, maxSteps, handle),
-                selected -> { if (activity != null && selected.get("id") != null) { activity.put("runtimeInstanceId", selected.get("id")); activity.put("runtimeType", selected.get("runtimeType")); notifyUpdated(); } },
+                selected -> { if (activity != null && selected.get("id") != null) { activity.put("runtimeInstanceId", selected.get("id")); activity.put("runtimeType", selected.get("runtimeType")); if (selected.get("command") != null) activity.put("command", selected.get("command")); if (selected.get("clientKind") != null) activity.put("clientKind", selected.get("clientKind")); notifyUpdated(); } },
                 () -> { if (activity != null) { activity.put("status", "queued"); activity.put("queuedAtMs", Long.valueOf(System.currentTimeMillis())); notifyUpdated(); } },
                 () -> { if (activity != null) { activity.put("status", "running"); notifyUpdated(); } });
     }
@@ -1984,8 +1989,9 @@ final class HarnessRuntimeOrchestrator {
             String rpcMethod = msg.path("method").asText("");
             if (("session/request_permission".equals(rpcMethod) || "request_permission".equals(rpcMethod)) && msg.has("id")) {
                 boolean bypass = "bypass".equalsIgnoreCase(permissionMode);
+                boolean readOnlyPerm = "read-only".equalsIgnoreCase(permissionMode);
                 FleetEdgeRuntimeHooks.RuntimeState edgeState = FleetEdgeRuntimeHooks.currentState();
-                if (!bypass && edgeState != null) {
+                if (!bypass && !readOnlyPerm && edgeState != null) {
                     String title = msg.path("params").path("toolCall").path("title").asText(rpcMethod);
                     edgeState.bridgeEscalation("ACP unattended permission request: " + title,
                             Arrays.asList("approve", "reject"), "reject",
