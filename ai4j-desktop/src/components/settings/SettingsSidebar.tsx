@@ -1,3 +1,4 @@
+import { Tip } from "@/components/ui/tooltip"
 import { ArrowLeft, BarChart3, BookOpen, Bot, Brain, Cpu, Globe, Info, Network, Palette, Search, Server, ShieldCheck, Sliders, Smartphone, X, type LucideIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import {
@@ -159,27 +160,30 @@ export function SettingsSidebar({
               {visibleItems.map(({ id, icon: Icon }) => {
                 const selected = !hasQuery && activeSection === id
                 const dotColor = id === SETTINGS_MODELS_ID && poolAlertCount > 0 ? "bg-rose-500" : id === SETTINGS_REMOTE_ID && remoteStatus?.enabled ? "bg-emerald-500" : undefined
+                const status = dotColor && (id === SETTINGS_MODELS_ID ? t("settingsView.modelAlerts", { count: poolAlertCount }) : t("settingsView.remoteEnabled"))
                 return (
-                  <button
-                    key={id}
-                    type="button"
-                    data-testid={`settings-nav-${id}`}
-                    aria-current={selected ? "page" : undefined}
-                    onClick={() => {
-                      onSelectSection(id)
-                      if (searchQuery) onSearchChange("")
-                    }}
-                    className={cn(
-                      "flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 sm:w-full cursor-pointer",
-                      selected
-                        ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-                        : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-                    )}
-                  >
-                    <Icon className={cn("h-4 w-4 shrink-0 transition-colors", selected ? "text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-dim)]")} />
-                    <span className="min-w-0 flex-1 truncate">{getSettingsSectionLabel(id, locale)}</span>
-                    {dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotColor)} />}
-                  </button>
+                  <Tip key={id} content={status} side="right">
+                    <button
+                      aria-label={status ? `${getSettingsSectionLabel(id, locale)} · ${status}` : undefined}
+                      type="button"
+                      data-testid={`settings-nav-${id}`}
+                      aria-current={selected ? "page" : undefined}
+                      onClick={() => {
+                        onSelectSection(id)
+                        if (searchQuery) onSearchChange("")
+                      }}
+                      className={cn(
+                        "flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 sm:w-full cursor-pointer",
+                        selected
+                          ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                          : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
+                      )}
+                    >
+                      <Icon className={cn("h-4 w-4 shrink-0 transition-colors", selected ? "text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-dim)]")} />
+                      <span className="min-w-0 flex-1 truncate">{getSettingsSectionLabel(id, locale)}</span>
+                      {dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dotColor)} />}
+                    </button>
+                  </Tip>
                 )
               })}
             </div>

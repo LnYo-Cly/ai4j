@@ -159,6 +159,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
   for (const a of activities) counts[normalizeWorkerStatus(a.status)] += 1
   const q = listFilter.query.trim().toLowerCase()
   const filtered = activities.filter((a) => (listFilter.status === "all" || normalizeWorkerStatus(a.status) === listFilter.status) && (!q || [a.id, a.label, a.role || "", a.summary || "", a.taskId || "", a.runtimeInstanceId || "", a.runtimeType || ""].join(" ").toLowerCase().includes(q)))
+  const lastStepAt = isRunning ? worker?.steps?.reduce((latest, step) => Math.max(latest, step.ts ?? 0), 0) : undefined
   const outputText = (p.liveStreamText || worker?.liveOutput || worker?.outputPreview || "").trim()
   const entityMeta = resolveAgentEntityKind(worker)
   const fullLabel = worker?.label || worker?.role || worker?.id || ""
@@ -274,7 +275,8 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
           </div>
           <div data-testid="worker-transcript" className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-[13px] sm:px-3.5">
             {worker.summary && <div className="ml-auto max-w-[92%] rounded-2xl bg-[var(--ai4j-surface-2)] px-3.5 py-2 leading-relaxed text-[var(--ai4j-text-primary)]"><div className="mb-0.5 font-medium text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerTaskPrompt")}</div><div className="whitespace-pre-wrap break-words">{worker.summary}</div></div>}
-            <AgentLoopFoldBlock steps={loopSteps} running={isRunning} liveTitle={isRunning && loopSteps.length === 0 ? t("overviewPanel.workerWaitingOutput") : undefined} elapsedSec={elapsedSec} totalDurationMs={worker.durationMs} onOpenFile={p.onOpenFile} />
+            {lastStepAt ? <div data-testid="worker-last-step" className="text-xs tabular-nums text-[var(--ai4j-text-muted)]">{t("overviewPanel.workerLastStep", { time: new Date(lastStepAt).toLocaleTimeString() })}</div> : null}
+            <AgentLoopFoldBlock steps={loopSteps} running={isRunning} liveTitle={isRunning && loopSteps.length === 0 ? t(outputText ? "overviewPanel.workerHasOutput" : "overviewPanel.workerWaitingOutput") : undefined} elapsedSec={elapsedSec} totalDurationMs={worker.durationMs} onOpenFile={p.onOpenFile} />
             {workerSteers.map((st) => <div key={st.id} data-testid="worker-steer-sent-item" className="ml-auto flex max-w-[92%] items-start gap-1.5 rounded-2xl border border-blue-500/25 bg-blue-500/10 px-3 py-1.5 text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{st.text}</span><span className="shrink-0 font-mono text-[var(--ai4j-text-dim)]">{st.timestamp}</span></div>)}
             {outputText ? <div data-testid="worker-output-prose" className="min-w-0 text-[14px] leading-relaxed text-[var(--ai4j-text-primary)]"><MarkdownRenderer content={outputText} streaming={isRunning} onOpenFile={p.onOpenFile} /></div> : !isRunning && loopSteps.length === 0 && !worker.error ? <div className="py-4 text-center text-[var(--ai4j-text-dim)]">{t("overviewPanel.workerNoOutput")}</div> : null}
             {worker.changedFiles && worker.changedFiles.length > 0 && (

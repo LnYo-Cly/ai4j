@@ -1,4 +1,3 @@
-import { Bell } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { SettingsRow } from "@/components/settings/settingsPrimitives"
@@ -31,7 +30,7 @@ export function DesktopNotificationRow({ enabled, onToggle }: { enabled: boolean
     }
   }, [enabled])
   const title = t("settings.desktopNotifications")
-  return <SettingsRow testId="desktop-notification-row" icon={<Bell className="size-3.5 text-[var(--ai4j-text-muted)]" />} title={title}
+  return <SettingsRow testId="desktop-notification-row" title={title}
     description={blocked ? t(getTauriInvoke() ? "settings.browserFallbackDenied" : "settings.desktopNotificationsDenied") : undefined}
     control={blocked && !getTauriInvoke()
       ? <span role="status" className="text-xs text-[var(--ai4j-warning)]">{t("settings.notificationBlocked")}</span>

@@ -236,7 +236,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
       <DropdownMenuItem variant={variant} onSelect={onSelect}><Icon className={cn("h-3.5 w-3.5", cls)} /><span>{t(key)}</span></DropdownMenuItem>
     )
     return (
-      <div key={`${normalizeTreeWorkspaceKey(targetWs)}:${s.sessionId}`} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? NAV_ACTIVE : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
+      <div key={`${normalizeTreeWorkspaceKey(targetWs)}:${s.sessionId}`} data-active={isActiveNav ? "true" : undefined} className={cn("group relative flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors", depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2", depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2", isActiveNav ? "bg-[var(--ai4j-accent-soft)] font-semibold text-[var(--ai4j-text-primary)] ring-1 ring-inset ring-[var(--ai4j-accent-border)]" : s.archived ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]" : NAV_IDLE)}>
         <SessionStructureIcon isForked={depth > 0 || Boolean(s.parentSessionId)} pinned={s.pinned} archived={s.archived} />
         {isRenaming ? (
           <input type="text" autoFocus value={ui.rename!.draft} onChange={(e) => patchUi({ rename: { id: s.sessionId, draft: e.target.value, workspacePath: targetWs } })} {...renameIme.compositionProps} onBlur={() => void submitRename()} onKeyDown={(e) => {
@@ -246,7 +246,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
           }} className="min-w-0 flex-1 rounded bg-[var(--ai4j-surface-0)] px-1.5 py-0.5 text-[13px] text-[var(--ai4j-text-primary)] ring-1 ring-[var(--ai4j-accent)] focus:outline-none" />
         ) : (
           <>
-            <button type="button" title={`${title}${s.model ? ` ${s.model}` : ""}`} onClick={() => {
+            <button type="button" data-testid={`sidebar-session-${s.sessionId}`} aria-current={isActiveNav ? "page" : undefined} title={`${title}${s.model ? ` ${s.model}` : ""}`} onClick={() => {
               if (isRowWsActive) {
                 attention.markRead(s.sessionId, s.updatedAt)
                 onResumeSession(s.sessionId)
@@ -260,7 +260,7 @@ export const LeftSidebar = React.memo(function LeftSidebar({
               e.stopPropagation()
               startRename()
             }} className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer">
-              <span className="min-w-0 flex-1 truncate">{title}</span>
+              <span className="min-w-0 flex-1 truncate leading-5">{title}</span>
               <SessionRowStatus sessionId={s.sessionId} level={level} route={route} updatedAt={s.updatedAt} />
             </button>
             <DropdownMenu>

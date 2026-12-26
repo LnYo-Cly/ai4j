@@ -65,3 +65,27 @@ steps:
     expect:
       - path: $.value
         equals: "true"
+  - browser.wait:
+      text: 语言与通知
+  - browser.wait:
+      text: 对话与布局
+  - browser.click:
+      testid: transcript-width
+  - browser.press:
+      key: End
+  - browser.read:
+      testid: transcript-width
+      attribute: aria-valuetext
+    expect:
+      - path: $.value
+        equals: "90%"
+  - browser.wait:
+      text: 已保存
+  - browser.click:
+      testid: transcript-width-reset
+  - browser.read:
+      testid: transcript-width
+      attribute: aria-valuetext
+    expect:
+      - path: $.value
+        equals: "64%"
