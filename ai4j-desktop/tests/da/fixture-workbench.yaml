@@ -17,6 +17,16 @@ steps:
     expect:
       - path: $.text
         equals: Demo中心不可达
+  - browser.click:
+      testid: transcript-width
+  - browser.press:
+      key: End
+  - browser.wait:
+      text: 已存宽度 90
+  - browser.click:
+      testid: transcript-width-reset
+  - browser.wait:
+      text: 已存宽度 64
   - browser.read:
       testid: composer-permission-trigger
       attribute: data-approval-mode

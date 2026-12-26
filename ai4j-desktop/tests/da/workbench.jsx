@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { TranscriptWidthControl } from "@/components/settings/TranscriptWidthControl"
 import { PermissionDropdownButton } from "@/components/ai/ComposerParts"
 import { LeftSidebar } from "@/components/LeftSidebar"
 import { AgentLoopFoldBlock } from "@/components/workbench/AgentLoopFoldBlock"
@@ -35,6 +36,7 @@ const snapshot = { sessionId: "chat", workspace, workspaceName: "Demo", todos: [
 const noop = () => {}
 
 function Workbench() {
+  const [width, setWidth] = useState(64)
   const [mode, setMode] = useState("concise")
   const [target, setTarget] = useState("worker")
   const { modalOpen } = useAppUpdate()
@@ -49,6 +51,11 @@ function Workbench() {
       centerConnectivity={{ hub: connected ? "connected" : "disconnected" }} onSelectNav={noop}
       onRefresh={noop} onToggleOpen={noop} onNewSession={noop} onSwitchWorkspace={noop} />
     <main className="flex-1 space-y-4 p-6">
+      <TranscriptWidthControl value={width} label="对话栏宽度" onSave={async next => {
+        await new Promise(resolve => setTimeout(resolve, 800))
+        setWidth(next)
+      }} />
+      <output data-testid="saved-width">已存宽度 {width}</output>
       <PermissionDropdownButton approvalMode="auto" compact onSelectApprovalMode={noop} />
       <button data-testid="reconnect" onClick={() => setConnected(true)}>重新连接</button>
       <GitWorktreePopover gitClient={gitClient} workspacePath={workspace} onSwitchWorkspace={noop} />

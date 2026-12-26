@@ -155,7 +155,7 @@ export function SettingsView({
     const busy = savingKey === `${section.namespace}.${field.key}`
     const label = localizeSettingsField(activeLocale, section.id, field.key, field.label).label
     if (section.namespace === "general" && field.key === "transcriptWidthPercent") {
-      return <TranscriptWidthControl label={label} value={Number(val ?? 64)} busy={busy} onSave={next => commitField(section.namespace, field.key, next)} />
+      return <TranscriptWidthControl label={label} value={Number(val ?? 64)} onSave={next => commitField(section.namespace, field.key, next)} />
     }
     if (field.type === "boolean") return <Switch aria-label={label} checked={Boolean(val)} disabled={busy} onCheckedChange={(next) => void commitField(section.namespace, field.key, next)} />
     if (field.type === "select" && field.options) {
