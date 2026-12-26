@@ -394,8 +394,8 @@ describe("TP-M2-06 Done #5: D30 Mobile Workbench (< 768px & >= 768px)", () => {
       expect(byId(container, "worker-detail-pane")?.querySelector('[role="tablist"]')).toBeNull()
 
       const lockedModel = byId(container, "worker-locked-model")
-      expect(lockedModel?.disabled).toBe(true)
-      expect(lockedModel?.getAttribute("aria-disabled")).toBe("true")
+      expect(lockedModel?.tagName.toLowerCase()).toBe("span")
+      expect(lockedModel?.getAttribute("aria-disabled")).toBeNull()
       expect(lockedModel?.textContent).toContain("claude-sonnet-4")
 
       await clickNode(byId(container, "side-panel-mobile-back"))

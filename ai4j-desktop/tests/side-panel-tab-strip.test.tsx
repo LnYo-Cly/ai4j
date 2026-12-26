@@ -161,7 +161,7 @@ describe("Right-panel tab strip: tool views and file tabs coexist, switch and cl
       })
       await act(async () => { root.render(<I18nextProvider i18n={i18n}><SidePanelHost {...props} /></I18nextProvider>) })
 
-      expect(container.querySelector('[data-testid="side-panel-tab-bar"]')).not.toBeNull()
+      expect(container.querySelector('[data-side-panel-header="true"]')?.querySelector('[data-testid="side-panel-tab-bar"]')).toBeTruthy()
       expect(container.querySelector('[data-testid="side-panel-tool-tab-changes"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="side-panel-file-tab"]')).not.toBeNull()
       expect(getReactProps(container.querySelector('[data-testid="side-panel-tool-tab-changes"]')!).disabled).toBeFalsy()

@@ -127,7 +127,7 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
         running={false}
         defaultExpanded={true}
         totalDurationMs={1200}
-        processMode="expanded"
+        processMode="standard"
       />,
     )
     expect(html).toContain("2")

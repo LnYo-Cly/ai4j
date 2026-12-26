@@ -62,6 +62,55 @@ steps:
     expect:
       - path: $.text
         equals: worker-1
+  - browser.wait:
+      testid: side-panel-tab-bar
+  - browser.wait:
+      testid: worker-view-toolbar
+  - browser.read:
+      testid: worker-copy-task
+      attribute: title
+    expect:
+      - path: $.text
+        contains: task_2120f758…
+      - path: $.value
+        equals: task_2120f75816dd495f8b78027b7b4573ac
+  - browser.click:
+      testid: worker-copy-task
+  - browser.click:
+      testid: sidebar-update
+  - browser.wait:
+      testid: update-open
+  - browser.read:
+      within:
+        testid: process
+      testid: agent-loop-fold-toggle
+      attribute: aria-expanded
+    expect:
+      - path: $.value
+        equals: "false"
+  - browser.click:
+      testid: standard
+  - browser.click:
+      testid: exploration-group-toggle
+  - browser.read:
+      testid: process
+    expect:
+      - path: $.text
+        contains: git show HEAD~1
+  - browser.click:
+      testid: detailed
+  - browser.read:
+      testid: process
+    expect:
+      - path: $.text
+        contains: git show HEAD~1
+  - browser.click:
+      testid: expanded
+  - browser.read:
+      testid: process
+    expect:
+      - path: $.text
+        contains: commit detail
   - browser.read:
       testid: git-worktree-trigger
     expect:

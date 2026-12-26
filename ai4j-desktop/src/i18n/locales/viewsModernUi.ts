@@ -87,6 +87,9 @@ export const { zh: modernUiZh, en: modernUiEn } = expandDotNamespaces({
     toggleLabel: ["展开或收起任务清单", "Toggle task checklist"],
   },
   tools: {
+    mcpLists: ["MCP 工具列表 × {{count}}", "MCP tool lists × {{count}}"],
+    gitShowGroup: ["git show · {{count}} 次", "Inspected Git objects {{count}} times"],
+    workerWaitGroup: ["等待 Worker · {{count}} 次", "Worker waits · {{count}}"],
     exploredGroup: ["探索了 {{parts}}", "Explored {{parts}}"],
     exploredFiles: ["{{count}} 个文件", "{{count}} files"],
     exploredSearches: ["{{count}} 次检索", "{{count}} searches"],
