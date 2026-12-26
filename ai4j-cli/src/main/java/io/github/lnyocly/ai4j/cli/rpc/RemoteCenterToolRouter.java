@@ -109,14 +109,25 @@ final class RemoteCenterToolRouter {
         payload.put("scopeKey", binding.projectId);
         putIfPresent(payload, "agentId", firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId")));
         putIfPresent(payload, "squadId", optStr(params, "squadId"));
-        putIfPresent(payload, "targetNodeId", optStr(params, "targetNodeId"));
+        String resolvedNodeId = firstNonBlank(optStr(params, "targetNodeId"), resolvePreferredOnlineNodeId(session));
+        putIfPresent(payload, "targetNodeId", resolvedNodeId);
         putIfPresent(payload, "targetModel", firstNonBlank(optStr(params, "targetModel"), optStr(params, "model")));
         putIfPresent(payload, "inputSummary", firstNonBlank(optStr(params, "instructions"), optStr(params, "inputSummary")));
         List<String> tags = stringList(params, "requiredTags");
         if (!tags.isEmpty()) payload.put("requiredTags", tags);
         String idemKey = firstNonBlank(optStr(params, "idempotencyKey"), "chat-dispatch:" + taskId + ":" + UUID.randomUUID());
-        JsonNode resp = postJson(session, "/dispatch", payload, idemKey);
-        return toPlainMap(resp);
+        try {
+            JsonNode resp = postJson(session, "/dispatch", payload, idemKey);
+            return toPlainMap(resp);
+        } catch (IllegalStateException ex) {
+            if (ex.getMessage() != null && ex.getMessage().contains("HTTP 409")) {
+                throw new IllegalStateException(ex.getMessage()
+                        + "（提示：若该任务存在卡在离线旧节点的 READY/RUNNING 执行，请调用 harness_task_manage(operation=\"recover_execution\", executionId=..., mode=\"REQUEUE\", targetNodeId=\""
+                        + (resolvedNodeId == null ? "" : resolvedNodeId)
+                        + "\") 或 operation=\"recover_stale\" 后再重试）", ex);
+            }
+            throw ex;
+        }
     }
 
     Map<String, Object> dispatchReviewer(ObjectNode params,
@@ -129,7 +140,7 @@ final class RemoteCenterToolRouter {
         Map<String, Object> payload = new LinkedHashMap<String, Object>();
         putIfPresent(payload, "submissionId", optStr(params, "submissionId"));
         putIfPresent(payload, "reviewerAgentId", firstNonBlank(optStr(params, "reviewerAgentId"), optStr(params, "agentId")));
-        putIfPresent(payload, "targetNodeId", optStr(params, "targetNodeId"));
+        putIfPresent(payload, "targetNodeId", firstNonBlank(optStr(params, "targetNodeId"), resolvePreferredOnlineNodeId(session)));
         putIfPresent(payload, "targetModel", firstNonBlank(optStr(params, "targetModel"), optStr(params, "model")));
         putIfPresent(payload, "inputSummary", firstNonBlank(optStr(params, "instructions"), optStr(params, "inputSummary")));
         List<String> tags = stringList(params, "requiredTags");
@@ -376,8 +387,31 @@ final class RemoteCenterToolRouter {
             JsonNode resp = postJson(session, "/relations", body, derivedKey(call, "task.dep." + taskId + "." + depId));
             return CliJson.toJson(resp);
         }
+        if ("recover_execution".equals(normalized) || "recover-execution".equals(normalized) || "cancel_execution".equals(normalized)) {
+            String executionId = firstNonBlank(optStr(args, "executionId"), optStr(args, "taskId"));
+            if (executionId == null) throw new IllegalArgumentException("executionId is required for recover_execution");
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            String defaultMode = "cancel_execution".equals(normalized) ? "CANCEL" : "REQUEUE";
+            body.put("mode", firstNonBlank(optStr(args, "mode"), defaultMode).toUpperCase(Locale.ROOT));
+            body.put("force", Boolean.valueOf(!args.has("force") || args.path("force").asBoolean(true)));
+            String targetNode = firstNonBlank(optStr(args, "targetNodeId"),
+                    "REQUEUE".equalsIgnoreCase(String.valueOf(body.get("mode"))) ? resolvePreferredOnlineNodeId(session) : null);
+            putIfPresent(body, "targetNodeId", targetNode);
+            putIfPresent(body, "reason", firstNonBlank(optStr(args, "reason"), "Recovered via chat control plane"));
+            JsonNode resp = postJson(session, "/executions/" + urlEncode(executionId) + "/recover",
+                    body, derivedKey(call, "exec.recover." + executionId));
+            return CliJson.toJson(resp);
+        }
+        if ("recover_stale".equals(normalized) || "recover-stale".equals(normalized)) {
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("mode", firstNonBlank(optStr(args, "mode"), "REQUEUE").toUpperCase(Locale.ROOT));
+            body.put("staleNodeThresholdMs", Long.valueOf(args.has("staleNodeThresholdMs") ? args.path("staleNodeThresholdMs").asLong(60_000L) : 60_000L));
+            putIfPresent(body, "reason", firstNonBlank(optStr(args, "reason"), "Recover stale dispatches pinned to offline nodes"));
+            JsonNode resp = postJson(session, "/dispatch/recover", body, derivedKey(call, "dispatch.recover"));
+            return CliJson.toJson(resp);
+        }
         throw new IllegalStateException("Remote Hub does not support harness_task_manage operation `" + op
-                + "` (supported: create, split, list, runnable, get, transition, complete, add_dependency; pass updated task instructions in harness_dispatch_worker).");
+                + "` (supported: create, split, list, runnable, get, transition, complete, add_dependency, recover_execution, recover_stale; pass updated task instructions in harness_dispatch_worker).");
     }
 
     private JsonNode createSingleTask(ObjectNode args,
@@ -448,6 +482,29 @@ final class RemoteCenterToolRouter {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    private String resolvePreferredOnlineNodeId(RemoteCenterSessionStore.Session session) {
+        JsonNode nodesResp = getJsonQuietly(session, "/nodes");
+        if (nodesResp == null) return null;
+        JsonNode arr = nodesResp.isArray() ? nodesResp : nodesResp.path("nodes");
+        if (!arr.isArray()) arr = nodesResp.path("items");
+        if (!arr.isArray()) return null;
+        String bestId = null;
+        long bestHb = -1L;
+        for (JsonNode n : arr) {
+            if (n == null || !n.isObject()) continue;
+            String status = n.path("status").asText("").toUpperCase(Locale.ROOT);
+            if (!"ACTIVE".equals(status)) continue;
+            String nid = trimToNull(n.path("nodeId").asText(null));
+            if (nid == null) continue;
+            long hb = n.path("lastHeartbeatEpochMs").asLong(0L);
+            if (bestId == null || hb > bestHb) {
+                bestId = nid;
+                bestHb = hb;
+            }
+        }
+        return bestId;
     }
 
     private String handleRelationManage(AgentToolCall call,

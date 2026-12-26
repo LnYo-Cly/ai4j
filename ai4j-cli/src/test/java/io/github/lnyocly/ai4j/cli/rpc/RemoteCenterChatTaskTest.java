@@ -137,6 +137,24 @@ public class RemoteCenterChatTaskTest {
                     respond(ex, 200, "{\"package\":{\"name\":\"" + body.path("name").asText() + "\",\"version\":1}}");
                     return;
                 }
+                if ("GET".equals(method) && "/api/harness/nodes".equals(path)) {
+                    respond(ex, 200, "{\"nodes\":[{\"nodeId\":\"edge-desktop-06\",\"status\":\"ACTIVE\",\"lastHeartbeatEpochMs\":1000},{\"nodeId\":\"edge-desktop-08\",\"status\":\"ACTIVE\",\"lastHeartbeatEpochMs\":999999999}]}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/dispatch".equals(path)) {
+                    JsonNode body = CliJson.parseObject(readAll(ex.getRequestBody()));
+                    respond(ex, 200, "{\"dispatch\":{\"targetNodeId\":\"" + body.path("targetNodeId").asText() + "\"}}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/executions/exe_stale_1/recover".equals(path)) {
+                    JsonNode body = CliJson.parseObject(readAll(ex.getRequestBody()));
+                    respond(ex, 200, "{\"recovery\":{\"requeued\":true,\"mode\":\"" + body.path("mode").asText() + "\",\"targetNodeId\":\"" + body.path("targetNodeId").asText() + "\"}}");
+                    return;
+                }
+                if ("POST".equals(method) && "/api/harness/dispatch/recover".equals(path)) {
+                    respond(ex, 200, "{\"recoveredCount\":1}");
+                    return;
+                }
                 if ("GET".equals(method) && "/api/harness/packages/squads".equals(path)) {
                     respond(ex, 200, "{\"packages\":[]}");
                     return;
@@ -232,6 +250,36 @@ public class RemoteCenterChatTaskTest {
             String ctxOut = cp.getToolExecutor().execute(call(HarnessToolNames.CONTEXT_GET, "{}"));
             assertTrue("context_get must surface Hub agentPackages", ctxOut.contains("acp-coder"));
             assertTrue("context_get must surface Hub executions", ctxOut.contains("exe_hub_1"));
+
+            // Dispatch without targetNodeId automatically picks the freshest-heartbeat online node over stale ACTIVE nodes
+            java.util.Map<String, Object> dispResp = cp.executeRemoteDispatch("worker", CliJson.parseObject(
+                    "{\"taskId\":\"task_hub_1\",\"instructions\":\"run\"}"));
+            assertTrue("Dispatch must pick freshest node edge-desktop-08, got: " + dispResp,
+                    CliJson.toJson(dispResp).contains("edge-desktop-08"));
+
+            // Remote execution recovery routes to /executions/{id}/recover and /dispatch/recover
+            String recOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"recover_execution\",\"executionId\":\"exe_stale_1\",\"mode\":\"REQUEUE\"}"));
+            assertTrue(recOut.contains("edge-desktop-08"));
+            String staleOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
+                    "{\"operation\":\"recover_stale\",\"mode\":\"REQUEUE\"}"));
+            assertTrue(staleOut.contains("recoveredCount"));
+
+            // Async JSON-RPC write + stderr drain completes cleanly for large (>32KB) payloads without pipe deadlock
+            StringBuilder bigPrompt = new StringBuilder();
+            for (int i = 0; i < 4000; i++) bigPrompt.append("abcdefghij");
+            java.io.StringWriter sw = new java.io.StringWriter();
+            java.util.concurrent.atomic.AtomicReference<IOException> wErr = new java.util.concurrent.atomic.AtomicReference<IOException>();
+            Thread writer = AcpProcessIoSupport.sendJsonRpcAsync(new java.io.BufferedWriter(sw), 9, "session/prompt",
+                    Collections.<String, Object>singletonMap("text", bigPrompt.toString()), wErr);
+            writer.join(5000L);
+            assertFalse(writer.isAlive());
+            assertNull(wErr.get());
+            assertTrue(sw.toString().contains("\"method\":\"session/prompt\""));
+            StringBuilder errTail = AcpProcessIoSupport.startProcessStderrDrain(
+                    new java.io.ByteArrayInputStream("line1\nline2\n".getBytes(StandardCharsets.UTF_8)), "test-stderr");
+            Thread.sleep(50L);
+            assertTrue(AcpProcessIoSupport.readStderrTail(errTail).contains("line2"));
 
             // Chat agent package install routes to Hub /packages/agents/install
             java.util.Map<String, Object> pkgResp = cp.executeRemoteDispatch("package", CliJson.parseObject(

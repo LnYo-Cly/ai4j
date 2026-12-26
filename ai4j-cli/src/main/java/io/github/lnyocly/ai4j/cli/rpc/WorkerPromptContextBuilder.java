@@ -352,6 +352,7 @@ final class WorkerPromptContextBuilder {
         props.put("title", new Tool.Function.Property("string", "Task title when auto-creating a task", null, null));
         props.put("verticalKind", new Tool.Function.Property("string", "Domain vertical: coding, research, ops, governance, data, writing, general", null, null));
         props.put("agentId", new Tool.Function.Property("string", "Worker identity name (e.g. coding-worker, research-worker, ops-worker)", null, null));
+        props.put("targetNodeId", new Tool.Function.Property("string", "Optional target online Fleet Edge nodeId (e.g. edge-desktop-08); when omitted, routes to the freshest online node", null, null));
         props.put("instructions", new Tool.Function.Property("string", "Complete 5-part delegation packet (background, request, output, constraints, checkpoints)", null, null));
         props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id: sdk-default (built-in), or an ACP / A2A instance id", null, null));
         props.put("worktree", new Tool.Function.Property("boolean", "Isolate this worker in its own Git worktree under .worktrees/task-<id> (defaults to true for async Git workers)", null, null));
@@ -399,6 +400,7 @@ final class WorkerPromptContextBuilder {
         Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
         props.put("taskId", new Tool.Function.Property("string", "Task id whose current submission should be independently reviewed", null, null));
         props.put("submissionId", new Tool.Function.Property("string", "Optional explicit Submission id", null, null));
+        props.put("targetNodeId", new Tool.Function.Property("string", "Optional target online Fleet Edge nodeId; when omitted, routes to the freshest online node", null, null));
         props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id for the independent reviewer (default sdk-default)", null, null));
         props.put("verifyCommand", new Tool.Function.Property("string", "Optional hard verification shell command to run in the task worktree/workspace before rendering verdict", null, null));
         return new Tool("function", new Tool.Function(

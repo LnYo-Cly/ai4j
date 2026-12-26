@@ -677,6 +677,7 @@ final class HarnessControlPlaneService implements Closeable {
                         + (remoteBinding.tenantId == null ? "default" : remoteBinding.tenantId)
                         + "`）。请直接使用 `harness_task_manage`、`harness_context_get`、`harness_relation_manage`、"
                         + "`harness_agent_package_manage`、`harness_dispatch_worker`、`harness_dispatch_reviewer` 操作远端 Hub 任务，禁止写入本地个人账本。"
+                        + "若某个远端执行卡在离线旧节点上（如 409 CONFLICT 或长时间 READY），直接调用 `harness_task_manage(operation=\"recover_execution\", executionId=..., mode=\"REQUEUE\", targetNodeId=<在线节点>)` 或 `operation=\"recover_stale\"`，严禁写临时脚本或调用外部 CLI。"
                         + "派工前若 Hub 尚未安装 Agent 身份包，先查看 `harness_context_get` 返回的 `localAcpRuntimes`，用一次简短的 `ask_user`（选择题，切勿让用户手填启动命令/参数/ID/模型，这些直接从 `localAcpRuntimes` 自动推导）询问用户：① 选择执行引擎（内置 ai4j-sdk 或本机已就绪的 ACP CLI）；② 认证方式（复用本机官方 OAuth/CLI 登录态，或去「设置」安全配置中转站 baseUrl/apiKey——严禁在对话中索取明文 API Key）。用户确认后直接用 `harness_agent_package_manage` 安装带 `runtimeType=acp`、`acpCommand`、`acpArgs` 的身份包即可，边缘节点会直接拉起对应 ACP 进程，无需修改本地 `runtime-instances.json`。";
             }
             return REMOTE_TASK_GUIDANCE;

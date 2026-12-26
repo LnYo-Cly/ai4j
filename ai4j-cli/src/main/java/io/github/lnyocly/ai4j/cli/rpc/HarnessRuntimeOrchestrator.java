@@ -1896,6 +1896,7 @@ final class HarnessRuntimeOrchestrator {
         AcpProcessIsolationSupport.AcpIsolationPlan isolationPlan = AcpProcessIsolationSupport.applyToProcessBuilder(
                 pb, profileResolver.hydrateWithProfile(runtime, secretVault, runtimeInstances), configDir);
         Process proc = pb.start();
+        final StringBuilder stderrTail = AcpProcessIoSupport.startProcessStderrDrain(proc.getErrorStream(), "ai4j-acp-worker-stderr");
         if (handle != null) {
             handle.registerProcess(proc);
         }
@@ -1924,11 +1925,13 @@ final class HarnessRuntimeOrchestrator {
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
             nextRpcId = RuntimeConnectivityProbeSupport.applySessionModelSelection(stdin, stdout, sessionId, sessResp.path("result"), runtime.get("model") == null ? null : String.valueOf(runtime.get("model")), nextRpcId);
             nextRpcId = RuntimeConnectivityProbeSupport.applySessionModeSelection(stdin, stdout, sessionId, sessResp.path("result"), isolationPlan.getPermissionMode(), nextRpcId);
-            // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached; append KV-safe Wiki delta if changed)
+            // 3. ACP session/prompt (send asynchronously so large prompts never deadlock against stdout/stderr OS pipes)
             String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
-            sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
+            java.util.concurrent.atomic.AtomicReference<IOException> promptWriteErr = new java.util.concurrent.atomic.AtomicReference<IOException>();
+            AcpProcessIoSupport.sendJsonRpcAsync(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))), promptWriteErr);
             StringBuilder collected = new StringBuilder();
             ObjectNode promptResp = readJsonRpcResponse(stdout, stdin, nextRpcId, collected, activity, isolationPlan.getPermissionMode());
+            if (promptWriteErr.get() != null) throw promptWriteErr.get();
             String finalText = collected.toString().trim();
             if (finalText.isEmpty()) {
                 String fallback = promptResp.path("result").path("output").asText("");
@@ -1938,6 +1941,9 @@ final class HarnessRuntimeOrchestrator {
                 finalText = fallback;
             }
             return finalText;
+        } catch (IOException ex) {
+            String errTail = AcpProcessIoSupport.readStderrTail(stderrTail);
+            throw errTail.isEmpty() ? ex : new IOException(ex.getMessage() + " (stderr: " + errTail + ")", ex);
         } finally {
             if (handle != null) {
                 handle.clearProcess(proc);
@@ -1960,9 +1966,11 @@ final class HarnessRuntimeOrchestrator {
         frame.put("id", id);
         frame.put("method", method);
         frame.put("params", params);
-        stdin.write(CliJson.toJson(frame));
-        stdin.write("\n");
-        stdin.flush();
+        synchronized (stdin) {
+            stdin.write(CliJson.toJson(frame));
+            stdin.write("\n");
+            stdin.flush();
+        }
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout, int expectedId, StringBuilder collectedChunks) throws IOException {
@@ -2003,9 +2011,11 @@ final class HarnessRuntimeOrchestrator {
                     reply.put("jsonrpc", "2.0");
                     reply.put("id", msg.get("id"));
                     reply.put("result", mapOf("outcome", outcome));
-                    stdin.write(CliJson.toJson(reply));
-                    stdin.write("\n");
-                    stdin.flush();
+                    synchronized (stdin) {
+                        stdin.write(CliJson.toJson(reply));
+                        stdin.write("\n");
+                        stdin.flush();
+                    }
                 }
                 continue;
             }
