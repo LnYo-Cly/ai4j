@@ -330,6 +330,16 @@ final class FleetEdgeExecutionSupport {
         if (readOnly && HarnessRuntimeOrchestrator.RUNTIME_ACP.equalsIgnoreCase(String.valueOf(rt.get("runtimeType")))) {
             rt = new LinkedHashMap<String, Object>(owner.resolveRuntimeForDispatch("sdk-default", null, targetModel));
         }
+        if (HarnessRuntimeOrchestrator.RUNTIME_ACP.equalsIgnoreCase(String.valueOf(rt.get("runtimeType")))) {
+            Object permMode = plan.metadata.get("permissionMode");
+            if (readOnly) {
+                rt.put("permissionMode", "read-only");
+            } else if (permMode != null && !String.valueOf(permMode).trim().isEmpty()) {
+                rt.put("permissionMode", permMode);
+            } else if (rt.get("permissionMode") == null || String.valueOf(rt.get("permissionMode")).trim().isEmpty()) {
+                rt.put("permissionMode", "bypass");
+            }
+        }
         if (targetModel != null && RuntimePoolFailureClassifier.isBuiltin(rt)) {
             rt.put("model", targetModel);
         }
