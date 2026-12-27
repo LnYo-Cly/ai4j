@@ -220,6 +220,7 @@ export function createHubClientForBinding(binding: ProjectBindingEntry, profiles
   }
   return {
     client: new HarnessCenterClient({
+      profileId: profile?.id,
       baseUrl: profile?.isSameOrigin ? "" : baseUrl,
       basePath: profile?.basePath,
       accessToken,

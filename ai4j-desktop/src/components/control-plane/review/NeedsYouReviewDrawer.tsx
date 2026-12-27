@@ -22,7 +22,7 @@ export function NeedsYouReviewDrawer({ target, receipts, onClose, onRefresh, onT
   const reviewClient = useMemo(() => {
     if (!profile) return null
     const center = new HarnessCenterClient({
-      baseUrl: profile.baseUrl, basePath: profile.basePath,
+      profileId: profile.id, baseUrl: profile.baseUrl, basePath: profile.basePath,
       accessToken: profile.accessToken, tenantId: profile.tenantId,
     })
     return ArtifactReviewClient.fromCenterClient(center)
