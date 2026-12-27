@@ -85,6 +85,10 @@ These checks extend the existing RG-033 control plane gate. Include gateway pref
 - Exercise both account surfaces. Discovery alone cannot enable binding. Verify list failure and retry, 403 and stale responses, active membership in the selected tenant and project, and daemon confirmation before success. Inspect the isolated binding registry after DA replay.
 - For opt-in live discovery set `AI4J_TEST_HUB_ORIGIN` to a public origin and run `cargo test --lib center_transport::tests::live_discovery -- --ignored`. This checks only the public manifest. Record authenticated live acceptance separately.
 
+## Edge Git delivery
+
+Run `EdgeWorkspaceGitReworkDeliveryTest` alongside `FleetEdgeGitDeliveryTest` and `LocalLedgerMigrationAndReworkBranchTest`. Local bare remotes cover recovery of deleted checkouts and remote-only branches, clean worker commits reaching draft creation, no-op delivery, and pinned leases after rebase. Peer updates and non-task branches must survive rejected pushes. Only the GitHub CLI is simulated.
+
 ## Live And Credential Opt-in Gates
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |
