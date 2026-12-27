@@ -333,6 +333,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     final AtomicLong deliveredOutboxCount = new AtomicLong(0L);
     private volatile long lastPollEpochMs = 0L;
     volatile String lastError = null;
+    volatile String lastExecutionError = null;
     private volatile String protocolUpgradeGuidance = null;
     private volatile boolean joined = false;
     private ScheduledExecutorService scheduler;
@@ -683,6 +684,8 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
             }
             outcome = FleetEdgeOutcomeGuard.guardOutcome(
                     FleetEdgeCenterClients.buildFailureOutcome(nodeId, exec, ex));
+            lastExecutionError = exec.getExecutionId() + ": "
+                    + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
         } finally {
             if (heartbeatFuture != null) {
                 heartbeatFuture.cancel(false);
@@ -756,6 +759,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         m.put("pendingConflictCount", Integer.valueOf(conflictStore.pendingCount()));
         m.put("outboxDir", outbox.getOutboxDir().toString()); m.put("lastPollEpochMs", Long.valueOf(lastPollEpochMs));
         if (lastError != null) m.put("lastError", lastError);
+        if (lastExecutionError != null) m.put("lastExecutionError", lastExecutionError);
         return m;
     }
 

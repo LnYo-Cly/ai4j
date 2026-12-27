@@ -47,7 +47,12 @@ const fmtElapsed = (sec: number, t: TFunction) => {
 }
 
 export function mapWorkerStepsToLoopSteps(rawSteps: Array<{ kind: string; name?: string; status?: string; summary?: string; ts?: number }>): AgentLoopStep[] {
-  return rawSteps.map((s, idx) => ({ id: `worker-step-${idx}-${s.ts ?? idx}`, kind: "action", label: s.name || s.kind || "step", detail: s.summary, status: WORKER_STATUS[(s.status || "").toLowerCase()] ?? "success" }))
+  return rawSteps.map((s, idx) => {
+    if ((s.kind || "").toLowerCase() === "thinking" && s.summary?.trim()) {
+      return { id: `worker-step-${idx}-${s.ts ?? idx}`, kind: "thinking", text: s.summary, streaming: (s.status || "").toLowerCase() === "running" }
+    }
+    return { id: `worker-step-${idx}-${s.ts ?? idx}`, kind: "action", label: s.name || s.kind || "step", detail: s.summary, status: WORKER_STATUS[(s.status || "").toLowerCase()] ?? "success" }
+  })
 }
 
 export type AssistantTimelineSegment =
@@ -359,7 +364,7 @@ function AgentLoopContent({ steps, running = false, liveTitle, elapsedSec, total
             if (step.kind === "context") return <ContextInjectionBlock defaultOpen={processMode === "expanded"} key={step.id} block={step.context} />
             if (step.kind === "note") return <div key={step.id} className="my-1 pl-1 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text} className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1" /></div>
             if (step.kind === "steer") return <div key={step.id} data-steer-anchor={step.id} className="my-1 flex items-start gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[13px] text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{step.text}</span>{step.timestamp && <span className="shrink-0 font-mono text-xs text-[var(--ai4j-text-dim)]">{step.timestamp}</span>}</div>
-            if (step.kind === "action") return <div key={step.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-[3px] text-[12px] text-[var(--ai4j-text-secondary)]">{step.status === "running" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : step.status === "error" ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}<span className="shrink-0 font-medium">{step.label}</span>{step.detail && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]"> {step.detail}</span>}{step.durationMs && step.durationMs > 0 ? <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(step.durationMs)}</span> : null}</div>
+            if (step.kind === "action") return <div key={step.id} className="flex min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-1.5 py-[3px] text-[12px] text-[var(--ai4j-text-secondary)]">{step.status === "running" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : step.status === "error" ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}<span title={step.label} className="min-w-0 flex-1 truncate font-medium">{step.label}</span>{step.detail && <span title={step.detail} className="max-w-[35%] shrink-0 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]">{step.detail}</span>}{step.durationMs && step.durationMs > 0 ? <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(step.durationMs)}</span> : null}</div>
             const pluginNode = renderPluginTool?.(step.tool)
             return pluginNode ? <div key={step.id}>{pluginNode}</div> : isWebToolVerb(step.tool.verb) ? <WebSearchToolCard key={step.id} tool={step.tool} nested processMode={processMode} /> : <ToolCallCard key={step.id} tool={step.tool} processMode={processMode} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />
           })}

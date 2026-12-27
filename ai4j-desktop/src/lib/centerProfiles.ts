@@ -38,7 +38,8 @@ export function sanitizeCenterProfileForStorage(raw: CenterProfile): CenterProfi
     if (!FORBIDDEN_CREDENTIAL_KEYS.has(k.toLowerCase().replace(/[_-\s]/g, ""))) clean[k] = v
   }
   const baseUrl = typeof clean.baseUrl === "string" ? clean.baseUrl.trim() : ""
-  if (isDiscoveryOnlyHub(baseUrl)) {
+  const httpTrusted = isDiscoveryOnlyHub(baseUrl) ? Boolean(clean.httpTrusted) : false
+  if (isDiscoveryOnlyHub(baseUrl) && !httpTrusted) {
     delete clean.accessToken
     delete clean.principal
   }
@@ -50,6 +51,7 @@ export function sanitizeCenterProfileForStorage(raw: CenterProfile): CenterProfi
     tenantId: trimStr(clean.tenantId),
     isSameOrigin: Boolean(clean.isSameOrigin || !baseUrl),
     providerId: typeof clean.providerId === "string" ? clean.providerId : undefined,
+    httpTrusted: httpTrusted || undefined,
     accessToken: typeof clean.accessToken === "string" ? clean.accessToken : undefined,
     principal: (clean.principal as CenterAuthPrincipal | null | undefined) ?? null,
     lastConnectedAt: typeof clean.lastConnectedAt === "number" ? clean.lastConnectedAt : undefined,
@@ -96,8 +98,18 @@ export function detectSameOriginCenterProfile(loc?: BrowserLocationLike | null):
 
 export function withHttpSession(profile: CenterProfile): CenterProfile {
   if (!isDiscoveryOnlyHub(profile.baseUrl)) return profile
-  const session = httpGrant(profileEndpoint(profile))?.session
-  return { ...profile, accessToken: undefined, principal: null, ...session }
+  const grant = httpGrant(profileEndpoint(profile))
+  if (grant) {
+    return {
+      ...profile,
+      httpTrusted: true,
+      accessToken: grant.session?.accessToken ?? (profile.httpTrusted ? profile.accessToken : undefined),
+      principal: grant.session?.principal ?? (profile.httpTrusted ? profile.principal : null),
+      tenantId: grant.session?.tenantId ?? profile.tenantId,
+    }
+  }
+  if (profile.httpTrusted) return profile
+  return { ...profile, accessToken: undefined, principal: null }
 }
 
 export function loadCenterProfiles(
@@ -149,14 +161,18 @@ export function saveCenterProfiles(profiles: CenterProfile[], activeProfileId: s
 }
 
 export function upsertCenterProfile(profiles: CenterProfile[], incoming: CenterProfile): CenterProfile[] {
-  const clean = sanitizeCenterProfileForStorage(incoming)
+  const existing = profiles.find((p) => p.id === incoming.id)
+  const sameEndpoint = !existing || (existing.baseUrl === incoming.baseUrl && existing.basePath === incoming.basePath)
+  const trustedGrant = sameEndpoint && isDiscoveryOnlyHub(incoming.baseUrl) && Boolean(httpGrant(profileEndpoint(incoming)))
+  const clean = sanitizeCenterProfileForStorage(trustedGrant ? { ...incoming, httpTrusted: true } : incoming)
   const idx = profiles.findIndex((p) => p.id === clean.id)
   const previous = profiles[idx]
   if (previous && (previous.baseUrl !== clean.baseUrl || previous.basePath !== clean.basePath)) {
+    clean.httpTrusted = undefined
     clean.accessToken = undefined
     clean.principal = null
   } else if (isDiscoveryOnlyHub(clean.baseUrl)) {
-    updateHttpSession(profileEndpoint(clean), incoming)
+    updateHttpSession(profileEndpoint(clean), clean)
   }
   return idx < 0 ? [...profiles, clean] : profiles.map((p, i) => (i === idx ? clean : p))
 }

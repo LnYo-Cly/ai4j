@@ -96,6 +96,56 @@ final class HarnessRuntimePoolRoutes {
         throw new IllegalArgumentException("Unsupported runtime pool RPC method: " + method);
     }
 
+    static Map<String, Object> handleRuntimeManageTool(ObjectNode params, HarnessRuntimeOrchestrator orchestrator) {
+        if (orchestrator == null) {
+            throw new IllegalStateException("HarnessRuntimeOrchestrator is not initialized");
+        }
+        String op = firstNonBlank(optStr(params, "operation"), "list").toLowerCase(Locale.ROOT);
+        if ("list".equals(op)) {
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("runtimes", orchestrator.listRuntimeInstances());
+            out.put("acpPresets", orchestrator.listAcpPresets());
+            return out;
+        }
+        if (params != null && (optStr(params, "apiKey") != null || optStr(params, "token") != null
+                || (params.has("secretEnv") && params.get("secretEnv").isObject() && params.get("secretEnv").size() > 0))) {
+            throw new IllegalArgumentException(
+                    "Do not pass plaintext apiKey/token/secretEnv via chat tools. Use local CLI OAuth (isolationMode=shared) or configure provider credentials securely in Studio Settings.");
+        }
+        if ("create".equals(op) || "register".equals(op) || "upsert".equals(op)) {
+            ObjectNode copy = params == null ? CliJson.newObject() : params.deepCopy();
+            String rtType = firstNonBlank(optStr(copy, "runtimeType"), optStr(copy, "type"),
+                    optStr(copy, "command") != null ? HarnessRuntimeOrchestrator.RUNTIME_ACP : HarnessRuntimeOrchestrator.RUNTIME_SDK);
+            copy.put("runtimeType", rtType);
+            if (HarnessRuntimeOrchestrator.RUNTIME_ACP.equalsIgnoreCase(rtType)) {
+                if (optStr(copy, "isolationMode") == null) {
+                    copy.put("isolationMode", AcpProcessIsolationSupport.MODE_SHARED);
+                }
+                if (optStr(copy, "permissionMode") == null) {
+                    copy.put("permissionMode", "bypass");
+                }
+            }
+            if (optStr(copy, "name") == null && optStr(copy, "id") != null) {
+                copy.put("name", optStr(copy, "id"));
+            }
+            return orchestrator.createRuntimeInstance(copy);
+        }
+        if ("update".equals(op)) {
+            return orchestrator.updateRuntimeInstance(params);
+        }
+        if ("remove".equals(op) || "delete".equals(op)) {
+            return orchestrator.removeRuntimeInstance(params);
+        }
+        if ("probe".equals(op)) {
+            return orchestrator.probeRuntimeInstance(params);
+        }
+        if ("reset_circuit".equals(op) || "reset-circuit".equals(op)) {
+            return orchestrator.resetRuntimeCircuit(params);
+        }
+        throw new IllegalArgumentException("Unsupported harness_runtime_manage operation: " + op
+                + " (supported: list, create, update, remove, probe, reset_circuit)");
+    }
+
     static RuntimePoolRouter.RuntimeEventSink createEventSink(
             final BiConsumer<String, Map<String, Object>> eventEmitter,
             final Runnable onHarnessUpdated) {

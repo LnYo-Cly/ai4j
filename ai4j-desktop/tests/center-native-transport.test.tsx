@@ -63,7 +63,7 @@ test("removing the destination invalidates an outstanding native grant", async (
   expect(calls.map(c => c.args.trusted)).toEqual([true, false])
 })
 
-test("Desktop grants are explicit, isolated, and keep HTTP credentials in memory only", async () => {
+test("Desktop grants are explicit, isolated, and remember trust+session only when explicitly trusted", async () => {
   const p = { id: "office", name: "Office", baseUrl: "http://10.10.0.2:8080/team", basePath: "/api/harness" }
   const endpoint = profileEndpoint(p)
   const store = new Map<string, string>()
@@ -73,6 +73,9 @@ test("Desktop grants are explicit, isolated, and keep HTTP credentials in memory
   replies.push(new Error("denied"))
   await expect(changeHttpTrust(endpoint, true)).rejects.toThrow("denied")
   expect(httpGrant(endpoint)).toBeUndefined()
+  // Untrusted HTTP profile still strips credentials on storage
+  saveCenterProfiles([{ ...p, accessToken: "untrusted-secret" }], p.id, storage)
+  expect([...store.values()].join("")).not.toContain("untrusted-secret")
   await changeHttpTrust(endpoint, true)
   try {
     expect(calls.at(-1)).toMatchObject({ cmd: "center_set_http_trust", args: { profileId: p.id, hubUrl: p.baseUrl, basePath: p.basePath, trusted: true } })
@@ -86,14 +89,21 @@ test("Desktop grants are explicit, isolated, and keep HTTP credentials in memory
     expect(calls.at(-1)?.args.request).toMatchObject({ profileId: p.id, headers: { authorization: "Bearer fixture-secret" } })
     const profiles = upsertCenterProfile([p], { ...p, accessToken: session.accessToken, principal: session.principal })
     saveCenterProfiles(profiles, p.id, storage)
-    expect([...store.values()].join("")).not.toContain("fixture-secret")
+    // Explicitly trusted HTTP profile persists httpTrusted + session across restarts
+    expect(loadCenterProfiles(storage).profiles[0].httpTrusted).toBe(true)
     expect(loadCenterProfiles(storage).profiles[0].accessToken).toBe(session.accessToken)
+    // Revoking trust clears native grant and credentials when saved untrusted
     await changeHttpTrust(endpoint, false)
+    saveCenterProfiles([{ ...profiles[0], httpTrusted: undefined }], p.id, storage)
     expect(loadCenterProfiles(storage).profiles[0].accessToken).toBeUndefined()
     await changeHttpTrust(endpoint, true)
     await expect(client.me()).rejects.toThrow("HTTPS")
-    saveCenterProfiles([{ ...p, baseUrl: p.baseUrl + "2" }], p.id, storage)
+    // Changing baseUrl immediately drops trust and saved session
+    const moved = upsertCenterProfile(profiles, { ...profiles[0], baseUrl: p.baseUrl + "2" })
+    saveCenterProfiles(moved, p.id, storage)
     expect(httpGrant(endpoint)).toBeUndefined()
+    expect(loadCenterProfiles(storage).profiles[0].httpTrusted).toBeUndefined()
+    expect(loadCenterProfiles(storage).profiles[0].accessToken).toBeUndefined()
     expect(browserCalls).toBe(0)
   } finally { await changeHttpTrust(endpoint, false) }
 })

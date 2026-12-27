@@ -744,11 +744,11 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                         || lower.contains("temporarily unavailable")
                         || lower.contains("connection reset")
                         || lower.contains("broken pipe")
-                        || lower.contains("unexpected end of stream")
-                        || lower.contains("stream closed")
+                        || lower.contains("unexpected end of stream") || lower.contains("stream closed") || lower.contains("stream was reset") || lower.contains("rst_stream") || lower.contains("goaway")
                         || lower.contains("premature eof")
                         || lower.contains("read timed out")
                         || lower.contains("connect timed out")
+                        || lower.contains("timed out waiting for")
                         || lower.contains("socket closed")
                         || lower.contains("connection refused")
                         || lower.contains("try again")) {

@@ -227,6 +227,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.meshRoutes = new HarnessMeshRoutes(this.env);
         this.centerBindingRoutes = HarnessCenterBindingRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.hostLifecycleRoutes = HarnessHostLifecycleRoutes.createDefault(this.daemonInfoFile, ai4jHome); this.daSessionRoutes = new HarnessDaSessionRoutes(new DaSessionProcessManager(this.env, null));
+        this.centerBindingRoutes.setEdgeRunnerController(new HarnessCenterBindingRoutes.EdgeRunnerController() { @Override public Map<String, Object> snapshot() { return fleetEdgeManager().statusSnapshot(); } @Override public Map<String, Object> attach(ObjectNode b) { return fleetEdgeManager().attachFromHttpPayload(b); } @Override public boolean detach(String id) { return fleetEdgeManager().detach(id); } });
         this.hubRoutes = new HarnessHubRoutes(this.env, this.defaultWorkspace, new HarnessHubProcessManager.LocalEdgeRegistrar() {
             @Override
             public boolean registerLocalEdge(String hubUrl, String nodeId, List<String> tags) {
@@ -325,7 +326,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private volatile FleetEdgeMultiCenterManager fleetEdgeManager;
     FleetEdgeMultiCenterManager fleetEdgeManager() {
         FleetEdgeMultiCenterManager m = this.fleetEdgeManager;
-        if (m == null) { synchronized (this) { m = this.fleetEdgeManager; if (m == null) { m = new FleetEdgeMultiCenterManager(centerBindingRoutes.bindingRegistryStore(), new FleetEdgeMultiCenterManager.WorkspaceHandlerResolver() { @Override public FleetEdgeWorkerRunner.CancellableExecutionHandler handlerFor(final String workspacePath, final boolean useWorktree) { final TuiBridgeService service = getOrCreateWorkspaceService(workspacePath); return new FleetEdgeWorkerRunner.CancellableExecutionHandler() { @Override public FleetEdgeWorkerRunner.ExecutionOutput execute(io.github.lnyocly.ai4j.harness.ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) throws Exception { return service.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree, context); } }; } }); this.fleetEdgeManager = m; } } }
+        if (m == null) { synchronized (this) { m = this.fleetEdgeManager; if (m == null) { m = new FleetEdgeMultiCenterManager(centerBindingRoutes.bindingRegistryStore(), new FleetEdgeMultiCenterManager.WorkspaceHandlerResolver() { @Override public FleetEdgeWorkerRunner.CancellableExecutionHandler handlerFor(final String workspacePath, final boolean useWorktree) { final TuiBridgeService service = getOrCreateWorkspaceService(workspacePath); return new FleetEdgeWorkerRunner.CancellableExecutionHandler() { @Override public FleetEdgeWorkerRunner.ExecutionOutput execute(io.github.lnyocly.ai4j.harness.ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) throws Exception { return service.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree, context); } }; } }); m.restorePersistedLinks(); this.fleetEdgeManager = m; } } }
         return m;
     }
     void setFleetEdgeRunner(FleetEdgeWorkerRunner runner) { fleetEdgeManager().registerLegacyRunner(runner); }
@@ -359,7 +360,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         ready.put("workspace", defaultWorkspace.toString());
         ready.put("configured", Boolean.valueOf(defaultService.isConfigured()));
         ready.put("startedAt", Long.valueOf(System.currentTimeMillis()));
-        FleetEdgeMultiCenterManager edgeMgr = this.fleetEdgeManager;
+        FleetEdgeMultiCenterManager edgeMgr = fleetEdgeManager();
         if (edgeMgr != null && edgeMgr.hasRunners()) {
             ready.put("fleetEdge", edgeMgr.statusSnapshot());
         }
@@ -1511,6 +1512,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 normalized, env, properties, providerOverride, protocolOverride, modelOverride,
                 apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
                 agentFactorySupplier, sharedPluginManager, sharedPersonalKnowledge);
+        created.getHarnessControlPlane().setCenterBindings(centerBindingRoutes.bindingRegistryStore());
+        created.getHarnessControlPlane().setRemoteCenterSessions(centerBindingRoutes.remoteSessionStore());
         TuiBridgeService race = workspaces.putIfAbsent(key, created);
         if (race != null) {
             created.close();

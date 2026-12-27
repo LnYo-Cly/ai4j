@@ -128,6 +128,14 @@ final class HarnessControlPlaneService implements Closeable {
     ));
 
     private final Path workspacePath;
+    private final ProjectIsolationPolicyStore workspacePolicy;
+    private volatile CenterBindingRegistryStore centerBindings;
+    private volatile RemoteCenterSessionStore remoteCenterSessions;
+    private volatile Supplier<List<Map<String, Object>>> localAcpRuntimesSupplier;
+    private volatile RemoteCenterToolRouter remoteToolRouter = new RemoteCenterToolRouter();
+    private static final String REMOTE_TASK_GUIDANCE = CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED
+            + " 当前工作区绑定了远端中心，禁止读写本地个人任务账本。请在 Studio 中登录已绑定的远端中心后重试，"
+            + "或前往工作看板新建/查看远端任务。请勿改用本地账本或索取登录凭据。";
     private final String scopeKey;
     private final Path storeDir;
     private final Path settingsFile;
@@ -181,6 +189,7 @@ final class HarnessControlPlaneService implements Closeable {
                                HarnessStore customStore,
                                HarnessBlobStore blobStore) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
+        this.workspacePolicy = new ProjectIsolationPolicyStore(this.workspacePath);
         this.scopeKey = HarnessSupport.normalizeScope(this.workspacePath.toString());
         this.sessionIdSupplier = sessionIdSupplier;
         this.actorIdSupplier = actorIdSupplier;
@@ -292,12 +301,85 @@ final class HarnessControlPlaneService implements Closeable {
         return storeDir;
     }
 
+    void setCenterBindings(CenterBindingRegistryStore bindings) {
+        this.centerBindings = bindings;
+    }
+
+    void setRemoteCenterSessions(RemoteCenterSessionStore sessions) {
+        this.remoteCenterSessions = sessions;
+    }
+
+    void setLocalAcpRuntimesSupplier(Supplier<List<Map<String, Object>>> supplier) {
+        this.localAcpRuntimesSupplier = supplier;
+    }
+
+    void setRemoteToolRouter(RemoteCenterToolRouter router) {
+        if (router != null) this.remoteToolRouter = router;
+    }
+
+    RemoteCenterToolRouter.BindingContext resolveRemoteBindingContext() {
+        CenterBindingRegistryStore registry = centerBindings;
+        if (registry != null) {
+            CenterBindingRegistryStore.CenterBindingRecord rec = registry.findByWorkspacePath(workspacePath.toString());
+            if (rec != null) {
+                return new RemoteCenterToolRouter.BindingContext(
+                        rec.getCenterId(), rec.getCenterUrl(), rec.getTenantId(), rec.getProjectId());
+            }
+        }
+        ProjectIsolationPolicyStore.RemoteCenterBindingRef binding = workspacePolicy.getRemoteCenterBinding();
+        if (binding != null && CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED.equals(binding.getAuthority())) {
+            return new RemoteCenterToolRouter.BindingContext(
+                    binding.getCenterId(), binding.getCenterUrl(), binding.getTenantId(), binding.getProjectId());
+        }
+        return null;
+    }
+
+    RemoteCenterSessionStore.Session resolveRemoteSessionOrThrow(RemoteCenterToolRouter.BindingContext binding) {
+        if (binding == null || binding.centerId == null || binding.projectId == null) {
+            throw new IllegalStateException(REMOTE_TASK_GUIDANCE);
+        }
+        RemoteCenterSessionStore store = remoteCenterSessions;
+        RemoteCenterSessionStore.Session session = store == null ? null
+                : store.resolveForBinding(binding.centerId, binding.centerUrl, binding.tenantId);
+        if (session == null) {
+            throw new IllegalStateException(REMOTE_TASK_GUIDANCE);
+        }
+        return session;
+    }
+
+    RemoteCenterToolRouter getRemoteToolRouter() {
+        return remoteToolRouter;
+    }
+
+    Map<String, Object> executeRemoteDispatch(String kind, ObjectNode params) {
+        RemoteCenterToolRouter.BindingContext binding = resolveRemoteBindingContext();
+        RemoteCenterSessionStore.Session session = resolveRemoteSessionOrThrow(binding);
+        try {
+            if ("worker".equals(kind)) return remoteToolRouter.dispatchWorker(params, binding, session);
+            if ("reviewer".equals(kind)) return remoteToolRouter.dispatchReviewer(params, binding, session);
+            if ("wait".equals(kind)) return remoteToolRouter.waitWorkers(params, binding, session);
+            if ("package".equals(kind)) return remoteToolRouter.manageAgentPackage(params, session);
+            throw new IllegalArgumentException("Unsupported remote dispatch kind: " + kind);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Remote Hub " + kind + " failed: " + ex.getMessage(), ex);
+        }
+    }
+
+    boolean requiresRemoteCenter() {
+        // Binding can change while a chat is open. Never use a model-supplied scope or connectivity as authority.
+        return resolveRemoteBindingContext() != null;
+    }
+
+    void requireLocalTasks() {
+        if (requiresRemoteCenter()) throw new IllegalStateException(REMOTE_TASK_GUIDANCE);
+    }
+
     String getActiveTaskId() {
-        return activeTaskId;
+        return requiresRemoteCenter() ? null : activeTaskId;
     }
 
     String getActiveExecutionId() {
-        return activeExecutionId;
+        return requiresRemoteCenter() ? null : activeExecutionId;
     }
 
     int getRemoteNodeCount() {
@@ -584,6 +666,23 @@ final class HarnessControlPlaneService implements Closeable {
      * active decisions, active facts, and available external runtimes without needing a cold lookup.
      */
     String buildCompactContextWarmup(List<Map<String, Object>> runtimeInstances) {
+        RemoteCenterToolRouter.BindingContext remoteBinding = resolveRemoteBindingContext();
+        if (remoteBinding != null) {
+            RemoteCenterSessionStore store = remoteCenterSessions;
+            boolean signedIn = store != null
+                    && store.resolveForBinding(remoteBinding.centerId, remoteBinding.centerUrl, remoteBinding.tenantId) != null;
+            if (signedIn) {
+                return CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED
+                        + " 当前工作区已绑定远端中心项目 `" + remoteBinding.projectId + "`（租户 `"
+                        + (remoteBinding.tenantId == null ? "default" : remoteBinding.tenantId)
+                        + "`）。你作为远端协作中心的**统筹主控**，面对开发、修复、测试、提 PR 或评审需求时："
+                        + "（1）先调用 `harness_context_get` 核对远端已有任务、近期执行（`executions`）、在线边缘节点（`nodes`）与已安装身份包（`agentPackages`），禁止写入本地个人账本；"
+                        + "（2）**不要**绕过远端 Hub 在主对话里手工新建本地 worktree 并直接下场修改业务代码或跑依赖安装——应复用/拆分远端任务（`harness_task_manage`），通过 `harness_dispatch_worker` 派发给远端在线节点上已安装的 Worker 身份包（边缘节点会自动创建隔离 worktree、提交分支与 Draft PR），用 `harness_worker_wait` 跟踪完成，提交后通过 `harness_dispatch_reviewer` 派发独立审阅者完成评审与返工闭环；"
+                        + "（3）若某个远端执行卡在离线旧节点上（如 409 CONFLICT 或长时间 READY），直接调用 `harness_task_manage(operation=\"recover_execution\", executionId=..., mode=\"REQUEUE\", targetNodeId=<在线节点>)` 或 `operation=\"recover_stale\"`，严禁写临时脚本或调用外部 CLI；"
+                        + "（4）仅当 Hub 尚未安装任何 Agent 身份包时，再参考 `localAcpRuntimes` 用一次简短的 `ask_user` 选择题向用户确认引擎与认证方式（严禁让用户手填启动命令/参数/ID/模型或索取明文 API Key），确认后用 `harness_agent_package_manage` 安装。";
+            }
+            return REMOTE_TASK_GUIDANCE;
+        }
         try {
             final StringBuilder sb = new StringBuilder();
             if (activeGoal != null && activeGoal.get("title") != null) {
@@ -699,6 +798,12 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     boolean isProgressiveHarnessExpanded() {
+        RemoteCenterToolRouter.BindingContext remoteBinding = resolveRemoteBindingContext();
+        if (remoteBinding != null) {
+            RemoteCenterSessionStore store = remoteCenterSessions;
+            return store != null && store.resolveForBinding(
+                    remoteBinding.centerId, remoteBinding.centerUrl, remoteBinding.tenantId) != null;
+        }
         if (progressiveHarnessEngaged || activeGoal != null || activeExecutionId != null) {
             return true;
         }
@@ -724,6 +829,12 @@ final class HarnessControlPlaneService implements Closeable {
             public String execute(AgentToolCall call) throws Exception {
                 if (call == null || !HarnessToolNames.isManagementTool(call.getName())) {
                     return null;
+                }
+                RemoteCenterToolRouter.BindingContext remoteBinding = resolveRemoteBindingContext();
+                if (remoteBinding != null) {
+                    RemoteCenterSessionStore.Session session = resolveRemoteSessionOrThrow(remoteBinding);
+                    List<Map<String, Object>> localAcps = localAcpRuntimesSupplier == null ? null : localAcpRuntimesSupplier.get();
+                    return remoteToolRouter.executeManagementTool(call, remoteBinding, session, localAcps);
                 }
                 progressiveHarnessEngaged = true;
                 HarnessExecutionContext ctx = ensureActiveExecutionContext();
@@ -850,6 +961,7 @@ final class HarnessControlPlaneService implements Closeable {
      * reflects active constraints without waiting for the first task creation.
      */
     synchronized boolean ensureBaselineInitialized() {
+        if (requiresRemoteCenter()) return false;
         boolean hasAnyDomainRecord = !gateway.listTasks(scopeKey).isEmpty()
                 || !gateway.listFactsInScope(scopeKey).isEmpty()
                 || !gateway.listDecisionsInScope(scopeKey).isEmpty()
@@ -875,12 +987,21 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> overview(String actorId) {
+        if (requiresRemoteCenter()) {
+            Map<String, Object> remote = new LinkedHashMap<String, Object>();
+            remote.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
+            remote.put("degradedToLocal", false);
+            remote.put("message", REMOTE_TASK_GUIDANCE);
+            remote.put("tasks", Collections.emptyList());
+            return remote;
+        }
         return HarnessOverviewAssembler.buildOverview(this, actorId);
     }
 
     // ---- Task & Execution Lifecycle ----
 
     Map<String, Object> createTask(ObjectNode params) {
+        requireLocalTasks();
         String title = requiredString(params, "title");
         String goal = optionalString(params, "goal");
         String plan = optionalString(params, "plan");
@@ -931,21 +1052,33 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> updateTask(ObjectNode params) {
+        requireLocalTasks();
         return HarnessPrimarySessionSupport.updateTask(gateway, params, resolveActor(params, HarnessActor.human("owner")),
                 this::notifyChanged, id -> materializeTaskPackage(id, "Task updated."));
     }
 
-    Map<String, Object> matchTasks(ObjectNode params) { return HarnessTaskMatchSupport.matchTasks(gateway.listTasks(scopeKey), params); }
+    Map<String, Object> matchTasks(ObjectNode params) {
+        requireLocalTasks();
+        return HarnessTaskMatchSupport.matchTasks(gateway.listTasks(scopeKey), params);
+    }
     Map<String, Object> recordEvidence(ObjectNode params) {
+        requireLocalTasks();
         Map<String, Object> res = HarnessTaskMatchSupport.recordEvidence(gateway, scopeKey, activeExecutionId, params, resolveActor(params, HarnessActor.agent("ai4j-agent")));
         if (res.get("taskId") instanceof String) materializeTaskPackage((String) res.get("taskId"), "Evidence recorded.");
         notifyChanged();
         return res;
     }
-    Map<String, Object> previewTaskOverlaps(ObjectNode params) { return HarnessOverlapBridgeSupport.previewCreateOverlaps(gateway, scopeKey, params); }
-    Map<String, Object> addTaskRelation(ObjectNode params) { return HarnessOverlapBridgeSupport.addTaskRelation(gateway, scopeKey, params, resolveActor(params, HarnessActor.human("owner")), this::notifyChanged); }
+    Map<String, Object> previewTaskOverlaps(ObjectNode params) {
+        requireLocalTasks();
+        return HarnessOverlapBridgeSupport.previewCreateOverlaps(gateway, scopeKey, params);
+    }
+    Map<String, Object> addTaskRelation(ObjectNode params) {
+        requireLocalTasks();
+        return HarnessOverlapBridgeSupport.addTaskRelation(gateway, scopeKey, params, resolveActor(params, HarnessActor.human("owner")), this::notifyChanged);
+    }
 
     Map<String, Object> startTask(ObjectNode params) {
+        requireLocalTasks();
         String taskId = requiredString(params, "taskId");
         String targetNodeId = optionalString(params, "targetNodeId");
         String workerId = optionalString(params, "workerId");
@@ -992,6 +1125,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> transitionTask(ObjectNode params) {
+        requireLocalTasks();
         String taskId = requiredString(params, "taskId");
         String statusRaw = requiredString(params, "status");
         String reason = optionalString(params, "reason");
@@ -1006,6 +1140,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> submitTask(ObjectNode params) {
+        requireLocalTasks();
         String taskId = requiredString(params, "taskId");
         TaskRecord task = gateway.getTask(taskId);
         if (task == null) {
@@ -1075,6 +1210,7 @@ final class HarnessControlPlaneService implements Closeable {
     // ---- Governance: Typed Execution Review, Content-Pinned Consent & Completion ----
 
     Map<String, Object> submitExecutionReview(ObjectNode params) {
+        requireLocalTasks();
         DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.review.submit");
         String submissionId = requiredString(params, "submissionId");
         String verdictRaw = requiredString(params, "verdict");
@@ -1128,6 +1264,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> signConsent(ObjectNode params) {
+        requireLocalTasks();
         DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.consent.sign");
         String submissionId = requiredString(params, "submissionId");
         HarnessState state = gateway.getState();
@@ -1180,6 +1317,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> completeTask(ObjectNode params) {
+        requireLocalTasks();
         DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.task.complete");
         String taskId = requiredString(params, "taskId");
         TaskRecord task = gateway.getTask(taskId);
@@ -1215,6 +1353,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> deliveryCertificate(ObjectNode params) {
+        requireLocalTasks();
         String taskId = requiredString(params, "taskId");
         TaskRecord task = gateway.getTask(taskId);
         if (task == null) {
@@ -1259,6 +1398,7 @@ final class HarnessControlPlaneService implements Closeable {
     // ---- Escalation, Steer, Explain ----
 
     Map<String, Object> answerEscalation(ObjectNode params) {
+        requireLocalTasks();
         String escalationId = requiredString(params, "escalationId");
         String answer = optionalString(params, "answer");
         String selectedOption = optionalString(params, "selectedOption");
@@ -1279,6 +1419,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> steerExecution(ObjectNode params) {
+        requireLocalTasks();
         String executionId = requiredString(params, "executionId");
         String instructions = requiredString(params, "instructions");
         ExecutionRecord exec = gateway.getExecution(executionId);
@@ -1299,6 +1440,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> explain(ObjectNode params) {
+        requireLocalTasks();
         String entityRef = requiredString(params, "entityRef");
         BlockerExplanation exp = gateway.explain(entityRef);
         return Collections.<String, Object>singletonMap("explanation", toPlainObject(exp));
@@ -1345,6 +1487,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> promoteTodo(ObjectNode params) {
+        requireLocalTasks();
         String todoId = requiredString(params, "todoId");
         String verticalKind = optionalString(params, "verticalKind");
         TaskRecord task = gateway.promoteTodoToTask(
@@ -1567,6 +1710,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> startSquadRun(ObjectNode params) {
+        requireLocalTasks();
         String objective = requiredString(params, "objective");
         String leaderId = optionalString(params, "leaderId");
         if (leaderId == null) leaderId = "lead-architect";
@@ -1970,11 +2114,13 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> readTaskDocs(String taskId) {
+        requireLocalTasks();
         Path taskDir = safeTrim(taskId) == null ? null : resolveBuiltinTaskDir(taskId);
         return TaskPackageDocManager.readTaskDocs(storeDir, workspacePath, gateway, scopeKey, taskDir, taskId);
     }
 
     Map<String, Object> inspectEntity(String kind, String id) {
+        requireLocalTasks();
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         String normKind = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
         out.put("kind", normKind);

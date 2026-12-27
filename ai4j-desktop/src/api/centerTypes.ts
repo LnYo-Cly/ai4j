@@ -399,6 +399,7 @@ export interface CenterConflictAlert {
 export interface CenterProfile {
   id: string; name: string; baseUrl: string; basePath: string
   tenantId?: string; isSameOrigin?: boolean; providerId?: string
+  httpTrusted?: boolean
   accessToken?: string; principal?: CenterAuthPrincipal | null; lastConnectedAt?: number
   connectivity?: "connected" | "disconnected" | "unknown"; lastError?: string | null
 }

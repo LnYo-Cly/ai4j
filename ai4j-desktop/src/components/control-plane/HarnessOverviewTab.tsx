@@ -40,7 +40,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const runningActivities = activities.filter((a) => a.status === "running")
   const openTodos = todos.filter((item) => item.status !== "PROMOTED" && item.status !== "DONE")
   const readyRuntimes = runtimes.filter((r) => r.health === "ready" || r.health === "online").length
-  const doneCount = overview?.stats.doneTasks ?? tasks.filter((item) => item.status === "DONE").length
+  const doneCount = overview?.stats?.doneTasks ?? tasks.filter((item) => item.status === "DONE").length
   const recentProgressDays = useMemo(() => buildProgressDayGroups({ events: overview?.events ?? [], tasks }).slice(0, 3), [overview?.events, tasks])
   const attentionTotal = escalations.length + proposedDecisions.length + inReviewTasks.length
 

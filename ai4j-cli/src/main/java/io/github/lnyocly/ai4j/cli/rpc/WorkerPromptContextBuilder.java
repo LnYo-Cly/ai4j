@@ -264,13 +264,70 @@ final class WorkerPromptContextBuilder {
         }
     }
 
+    static List<String> defaultUserSkillDirectories() {
+        List<String> dirs = new java.util.ArrayList<String>();
+        String home = System.getProperty("user.home");
+        if (home != null && !home.trim().isEmpty()) {
+            java.nio.file.Path homePath = java.nio.file.Paths.get(home);
+            for (String rel : new String[]{".agents/skills", ".ai4j/skills", ".claude/skills"}) {
+                java.nio.file.Path p = homePath.resolve(rel).toAbsolutePath().normalize();
+                if (java.nio.file.Files.isDirectory(p)) dirs.add(p.toString());
+            }
+        }
+        return dirs;
+    }
+
     static List<Object> buildCeoTools() {
         return Collections.unmodifiableList(Arrays.<Object>asList(
                 buildTeamRunTool(),
                 buildDispatchWorkerTool(),
                 buildWorkerWaitTool(),
                 buildWorktreeMergeTool(),
-                buildDispatchReviewerTool()
+                buildDispatchReviewerTool(),
+                buildAgentPackageManageTool(),
+                buildRuntimeManageTool()
+        ));
+    }
+
+    private static Tool buildRuntimeManageTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("operation", new Tool.Function.Property("string", "Operation: list, create, update, remove, probe, or reset_circuit", null, null));
+        props.put("id", new Tool.Function.Property("string", "Runtime instance id (e.g. kimi-acp, claude-acp, codex-acp)", null, null));
+        props.put("name", new Tool.Function.Property("string", "Display name for the runtime instance", null, null));
+        props.put("runtimeType", new Tool.Function.Property("string", "Runtime type: acp, ai4j-sdk, or a2a", null, null));
+        props.put("command", new Tool.Function.Property("string", "ACP CLI command (e.g. kimi, claude-agent-acp, codex-acp, opencode, gemini)", null, null));
+        props.put("args", new Tool.Function.Property("array", "ACP CLI arguments array (e.g. [\"acp\"])", null, null));
+        props.put("model", new Tool.Function.Property("string", "Optional default model id", null, null));
+        props.put("isolationMode", new Tool.Function.Property("string", "shared (default for chat ACP, reuses host CLI login) or isolated", null, null));
+        props.put("permissionMode", new Tool.Function.Property("string", "bypass (default for coding ACP), read-only, auto, or safe", null, null));
+        props.put("tags", new Tool.Function.Property("array", "Optional tags array (e.g. [\"acp\",\"coding\",\"review\"])", null, null));
+        props.put("mode", new Tool.Function.Property("string", "For probe: discover, test, or omit for quick executable probe", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_RUNTIME_MANAGE,
+                "Manage local AI4J Studio runtime instances (list, create, update, remove, probe, reset_circuit) without writing ad-hoc scripts or editing runtime-instances.json. Never pass plaintext API keys or tokens; use shared host CLI login or Studio Settings.",
+                new Tool.Function.Parameter("object", props, Collections.singletonList("operation"))
+        ));
+    }
+
+    private static Tool buildAgentPackageManageTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("operation", new Tool.Function.Property("string", "Operation: list, validate, or install", null, null));
+        props.put("name", new Tool.Function.Property("string", "Agent package name (e.g. acp-coder, acp-reviewer, sdk-coder)", null, null));
+        props.put("displayName", new Tool.Function.Property("string", "Human-readable display name", null, null));
+        props.put("role", new Tool.Function.Property("string", "worker (default) or reviewer", null, null));
+        props.put("model", new Tool.Function.Property("string", "Optional default model id", null, null));
+        props.put("systemPrompt", new Tool.Function.Property("string", "Optional concise role instructions", null, null));
+        props.put("reviewEligible", new Tool.Function.Property("boolean", "Set true for independent reviewer packages", null, null));
+        props.put("readOnly", new Tool.Function.Property("boolean", "Set true for read-only reviewers", null, null));
+        props.put("runtimeType", new Tool.Function.Property("string", "sdk (built-in ai4j-sdk) or acp (external ACP CLI)", null, null));
+        props.put("acpCommand", new Tool.Function.Property("string", "ACP CLI command when runtimeType=acp (e.g. kimi, dsh, opencode, agy, gemini, codex-acp, claude-agent-acp)", null, null));
+        props.put("acpArgs", new Tool.Function.Property("array", "ACP CLI args array (e.g. [\"acp\"] or [\"--experimental-acp\"])", null, null));
+        props.put("requiredTags", new Tool.Function.Property("array", "Optional edge node tags (e.g. [\"acp\",\"coding\"] or [\"review\"])", null, null));
+        props.put("capabilities", new Tool.Function.Property("array", "Optional capabilities list", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_AGENT_PACKAGE_MANAGE,
+                "List, validate, or install declarative agent-package/v1 identity packages (AI4J SDK or ACP CLI workers/reviewers) on the bound remote Harness Hub. Installing an ACP package with runtimeType=acp + acpCommand + acpArgs lets Edge nodes launch that ACP CLI directly without creating any local runtime-instances.json entry or calling external CLIs.",
+                new Tool.Function.Parameter("object", props, Collections.singletonList("operation"))
         ));
     }
 
@@ -295,6 +352,7 @@ final class WorkerPromptContextBuilder {
         props.put("title", new Tool.Function.Property("string", "Task title when auto-creating a task", null, null));
         props.put("verticalKind", new Tool.Function.Property("string", "Domain vertical: coding, research, ops, governance, data, writing, general", null, null));
         props.put("agentId", new Tool.Function.Property("string", "Worker identity name (e.g. coding-worker, research-worker, ops-worker)", null, null));
+        props.put("targetNodeId", new Tool.Function.Property("string", "Optional target online Fleet Edge nodeId (e.g. edge-desktop-08); when omitted, routes to the freshest online node", null, null));
         props.put("instructions", new Tool.Function.Property("string", "Complete 5-part delegation packet (background, request, output, constraints, checkpoints)", null, null));
         props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id: sdk-default (built-in), or an ACP / A2A instance id", null, null));
         props.put("worktree", new Tool.Function.Property("boolean", "Isolate this worker in its own Git worktree under .worktrees/task-<id> (defaults to true for async Git workers)", null, null));
@@ -342,6 +400,7 @@ final class WorkerPromptContextBuilder {
         Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
         props.put("taskId", new Tool.Function.Property("string", "Task id whose current submission should be independently reviewed", null, null));
         props.put("submissionId", new Tool.Function.Property("string", "Optional explicit Submission id", null, null));
+        props.put("targetNodeId", new Tool.Function.Property("string", "Optional target online Fleet Edge nodeId; when omitted, routes to the freshest online node", null, null));
         props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id for the independent reviewer (default sdk-default)", null, null));
         props.put("verifyCommand", new Tool.Function.Property("string", "Optional hard verification shell command to run in the task worktree/workspace before rendering verdict", null, null));
         return new Tool("function", new Tool.Function(
@@ -349,6 +408,96 @@ final class WorkerPromptContextBuilder {
                 "Dispatch an independent read-only `closeout-reviewer` Agent with real git diff and hard command verification gate to objectively evaluate a submitted Task and record APPROVED or CHANGES_REQUESTED.",
                 new Tool.Function.Parameter("object", props, Collections.<String>emptyList())
         ));
+    }
+
+    @SuppressWarnings("unchecked")
+    static boolean applyAcpSessionUpdate(Map<String, Object> activity,
+                                         com.fasterxml.jackson.databind.JsonNode update,
+                                         StringBuilder collectedChunks) {
+        if (update == null || update.isMissingNode() || update.isNull()) return false;
+        String type = update.path("sessionUpdate").asText("").toLowerCase(java.util.Locale.ROOT);
+        String delta = update.path("content").path("text").asText("");
+        List<Map<String, Object>> steps = (activity != null && activity.get("steps") instanceof List)
+                ? (List<Map<String, Object>>) activity.get("steps") : null;
+        boolean changed = false;
+
+        if (!delta.isEmpty()) {
+            if (type.contains("thought")) {
+                if (steps != null) {
+                    Map<String, Object> last = steps.isEmpty() ? null : steps.get(steps.size() - 1);
+                    if (last != null && "thinking".equals(last.get("kind")) && "running".equals(last.get("status"))) {
+                        String prev = String.valueOf(last.get("summary") == null ? "" : last.get("summary"));
+                        String next = prev + delta;
+                        last.put("summary", next.length() > 4000 ? next.substring(next.length() - 4000) : next);
+                    } else {
+                        Map<String, Object> st = new LinkedHashMap<String, Object>();
+                        st.put("kind", "thinking");
+                        st.put("name", "Thinking");
+                        st.put("status", "running");
+                        st.put("summary", delta.length() > 4000 ? delta.substring(0, 4000) : delta);
+                        st.put("ts", Long.valueOf(System.currentTimeMillis()));
+                        steps.add(st);
+                        while (steps.size() > 60) steps.remove(0);
+                    }
+                    changed = true;
+                }
+            } else {
+                completeRunningThinking(steps);
+                if (collectedChunks != null) {
+                    collectedChunks.append(delta);
+                    if (activity != null) {
+                        String full = collectedChunks.toString();
+                        activity.put("liveOutput", full.length() > 4000 ? full.substring(full.length() - 4000) : full);
+                    }
+                }
+                changed = true;
+            }
+        }
+
+        if (steps != null && type.contains("tool")) {
+            completeRunningThinking(steps);
+            String callId = update.path("toolCallId").asText("").trim();
+            String toolTitle = update.path("title").asText("").trim();
+            String rawStatus = update.path("status").asText("").trim().toLowerCase(java.util.Locale.ROOT);
+            String normStatus = ("completed".equals(rawStatus) || "succeeded".equals(rawStatus) || "done".equals(rawStatus)) ? "completed"
+                    : ("failed".equals(rawStatus) || "error".equals(rawStatus) || "cancelled".equals(rawStatus)) ? "failed" : "running";
+            String detail = clip(update.path("kind").asText(""), 80);
+            Map<String, Object> matched = null;
+            for (int i = steps.size() - 1; i >= 0; i--) {
+                Map<String, Object> st = steps.get(i);
+                if (!"tool".equals(st.get("kind"))) continue;
+                if (!callId.isEmpty() && callId.equals(st.get("callId"))) { matched = st; break; }
+                if (callId.isEmpty() && !toolTitle.isEmpty() && "running".equals(st.get("status")) && toolTitle.equals(st.get("name"))) { matched = st; break; }
+            }
+            if (matched != null) {
+                matched.put("status", normStatus);
+                if (!toolTitle.isEmpty()) matched.put("name", toolTitle);
+                if (!detail.isEmpty()) matched.put("summary", detail);
+                changed = true;
+            } else if (!toolTitle.isEmpty()) {
+                Map<String, Object> st = new LinkedHashMap<String, Object>();
+                st.put("kind", "tool");
+                if (!callId.isEmpty()) st.put("callId", callId);
+                st.put("name", toolTitle);
+                st.put("status", normStatus);
+                st.put("summary", detail);
+                st.put("ts", Long.valueOf(System.currentTimeMillis()));
+                steps.add(st);
+                while (steps.size() > 60) steps.remove(0);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static void completeRunningThinking(List<Map<String, Object>> steps) {
+        if (steps == null) return;
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            Map<String, Object> st = steps.get(i);
+            if ("thinking".equals(st.get("kind")) && "running".equals(st.get("status"))) {
+                st.put("status", "completed");
+            }
+        }
     }
 
     private static boolean isActiveForReadSet(HarnessCommandGateway gateway, String executionId) {

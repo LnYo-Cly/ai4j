@@ -111,7 +111,7 @@ final class FleetEdgeExecutionSupport {
         }
 
         String targetModel = firstText(exec.getTargetModel(), plan.model);
-        boolean useAcp = plan.isAcp() && !readOnly && plan.acpCommand != null;
+        boolean useAcp = plan.isAcp() && plan.acpCommand != null;
         if (context != null) {
             context.setRuntimeMode(useAcp ? "acp" : "sdk");
         }
@@ -121,7 +121,7 @@ final class FleetEdgeExecutionSupport {
 
         Map<String, Object> activity = owner.beginActivity(
                 HarnessRuntimeOrchestrator.CATEGORY_WORKER,
-                "fleet-edge [" + runtimeType + (worktree != null ? " · wt" : "") + "]",
+                "fleet-edge [" + runtimeType + (worktree != null ? " · wt" : (readOnly ? " · ro" : "")) + "]",
                 runtimeId, runtimeType, taskId, exec.getExecutionId(),
                 "Fleet Edge Execution: " + clip(prompt, 76));
         activity.put("ledgerKey", "remote:" + firstText(exec.getScopeKey(), "fleet"));
@@ -130,6 +130,13 @@ final class FleetEdgeExecutionSupport {
         }
         if (plan.agentId != null) {
             activity.put("agentId", plan.agentId);
+        }
+        Object cmdObj = runtime.get("command") != null ? runtime.get("command") : plan.acpCommand;
+        if (cmdObj != null && !String.valueOf(cmdObj).trim().isEmpty()) {
+            activity.put("command", String.valueOf(cmdObj).trim());
+        }
+        if (runtime.get("clientKind") != null) {
+            activity.put("clientKind", runtime.get("clientKind"));
         }
         activity.put("identityPlan", plan.toMap());
 
@@ -306,7 +313,13 @@ final class FleetEdgeExecutionSupport {
             rt.put("args", new ArrayList<String>(plan.acpArgs));
             if (plan.model != null) rt.put("model", plan.model);
             Object isolation = plan.metadata.get("isolationMode");
-            if (isolation != null) rt.put("isolationMode", isolation);
+            // Local subscription/OAuth ACP CLIs (kimi, claude, codex, gemini) store auth under host HOME;
+            // default Hub-dispatched ACP packages to shared unless explicitly overridden.
+            rt.put("isolationMode", isolation != null ? isolation : AcpProcessIsolationSupport.MODE_SHARED);
+            Object permMode = plan.metadata.get("permissionMode");
+            // Read-only reviewers must stay read-only regardless of metadata; unattended isolated-worktree
+            // coding executions default to bypass so git/test/da commands are not auto-cancelled.
+            rt.put("permissionMode", readOnly ? "read-only" : (permMode != null ? permMode : "bypass"));
             return rt;
         }
         String runtimeId = (targetModel != null
@@ -316,6 +329,16 @@ final class FleetEdgeExecutionSupport {
                 owner.resolveRuntimeForDispatch(runtimeId, null, targetModel));
         if (readOnly && HarnessRuntimeOrchestrator.RUNTIME_ACP.equalsIgnoreCase(String.valueOf(rt.get("runtimeType")))) {
             rt = new LinkedHashMap<String, Object>(owner.resolveRuntimeForDispatch("sdk-default", null, targetModel));
+        }
+        if (HarnessRuntimeOrchestrator.RUNTIME_ACP.equalsIgnoreCase(String.valueOf(rt.get("runtimeType")))) {
+            Object permMode = plan.metadata.get("permissionMode");
+            if (readOnly) {
+                rt.put("permissionMode", "read-only");
+            } else if (permMode != null && !String.valueOf(permMode).trim().isEmpty()) {
+                rt.put("permissionMode", permMode);
+            } else if (rt.get("permissionMode") == null || String.valueOf(rt.get("permissionMode")).trim().isEmpty()) {
+                rt.put("permissionMode", "bypass");
+            }
         }
         if (targetModel != null && RuntimePoolFailureClassifier.isBuiltin(rt)) {
             rt.put("model", targetModel);
@@ -344,7 +367,9 @@ final class FleetEdgeExecutionSupport {
             sb.append("Work in isolated worktree `").append(EdgeWorkspaceGitSupport.toPosixPath(worktree.path.toString()))
                     .append("` on branch `").append(worktree.branch).append("` (base origin/main). ");
         }
-        sb.append("Deliver concrete, verified changes and report concisely.");
+        sb.append("Execution discipline: (1) inspect with glob/grep/read in parallel batches instead of serial bash cat/sed/grep; ")
+                .append("(2) when a relevant skill (e.g. do-anything) is listed in available skills, read its SKILL.md on demand instead of dumping large CLI schemas; ")
+                .append("(3) once the current code state and root cause are confirmed, stop repetitive git-history exploration and move directly to verification, minimal edits, and a concise evidence-backed report.");
         return sb.toString();
     }
 

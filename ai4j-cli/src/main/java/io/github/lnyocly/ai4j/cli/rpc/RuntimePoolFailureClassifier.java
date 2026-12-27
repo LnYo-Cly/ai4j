@@ -211,6 +211,11 @@ final class RuntimePoolFailureClassifier {
     private static boolean isTransientMessage(String lower) {
         return lower.contains("timeout")
                 || lower.contains("timed out")
+                || lower.contains("fetch failed")
+                || lower.contains("connection_error")
+                || lower.contains("stream was reset")
+                || lower.contains("rst_stream")
+                || lower.contains("goaway")
                 || lower.contains("connection reset")
                 || lower.contains("connection refused")
                 || lower.contains("broken pipe")

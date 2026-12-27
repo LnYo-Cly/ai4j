@@ -210,7 +210,8 @@ describe("Transparent Hub ledger routing and fail-closed mode badge", () => {
       expect(adminHtml).toContain('data-testid="center-subtab-members"')
       expect(adminHtml).toContain('data-testid="center-subtab-fleet"')
       expect(adminHtml).not.toContain('data-testid="center-subtab-ledger"')
-      expect(adminHtml).not.toContain('data-testid="center-subtab-dispatch"')
+      expect(adminHtml).toContain('data-testid="center-subtab-dispatch"')
+      expect(adminHtml).not.toContain('data-testid="center-subtab-peers"')
 
       const webHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>

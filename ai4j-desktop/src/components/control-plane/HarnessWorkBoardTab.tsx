@@ -16,6 +16,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
+import type { ProjectBindingEntry } from "@/lib/centerIsolation"
+import { HubTaskDialog } from "./HubTaskDialog"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { DeliveryCertificate, HarnessBlockerExplanation, HarnessTask, HarnessTaskDocItem } from "@/types"
 import { CompactModal, CopyButton, EmptyState, FieldRow, PageShell, SearchField, SectionCard } from "./controlPlanePrimitives"
@@ -40,7 +42,13 @@ const LIST_FILTERS: Array<[ListStatusFilter, string]> = [["open", "harness.work.
 const STAGE_KEYS = ["stagePlan", "stageExec", "stageSubmit", "stageReview", "stageDone"] as const
 const INIT_DISPATCH = { runtimeId: "sdk-default", worktree: true, autoReview: true, verifyCmd: "", instructions: "" }
 
-export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTaskId = null }: { ctx: HarnessSubViewContext; initialSubMode?: WorkBoardSubMode; initialTaskId?: string | null }) {
+export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board", initialTaskId = null }: {
+  ctx: HarnessSubViewContext
+  hubBinding: ProjectBindingEntry | null
+  initialSubMode?: WorkBoardSubMode
+  initialTaskId?: string | null
+}) {
+  const [newTaskOpen, setNewTaskOpen] = useState(false)
   const { t } = useTranslation()
   const { overview, client, busyAction, runAction, onNavigate, onSwitchToHarnessChat } = ctx
   const [subMode, setSubMode] = useState<WorkBoardSubMode>(initialSubMode)
@@ -74,11 +82,11 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
   }, [initialTaskId])
 
   useEffect(() => {
-    if (subMode !== "board" || !selectedTaskId || docReaderOpen || dispatchOpen) return
+    if (subMode !== "board" || !selectedTaskId || docReaderOpen || dispatchOpen || newTaskOpen) return
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setSelectedTaskId(null) }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [subMode, selectedTaskId, docReaderOpen, dispatchOpen])
+  }, [subMode, selectedTaskId, docReaderOpen, dispatchOpen, newTaskOpen])
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -194,7 +202,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
     }, t("harness.work.dispatchStartedToast"))
   }
 
-  const docsDrawer = <TaskInspectDrawerPane client={client} overview={overview} selectedTaskId={selectedTask?.taskId ?? null} activeWorkspacePath={null} initialTab="docs" onSelectTaskId={setSelectedTaskId} onRefresh={() => runAction("refresh-task-docs", async () => {})} />
+  const docsDrawer = <TaskInspectDrawerPane client={client} overview={overview} selectedTaskId={selectedTask?.taskId ?? null} activeWorkspacePath={null} initialTab="docs" onSelectTaskId={setSelectedTaskId} onRefresh={() => runAction("refresh-task-docs", async () => {})} readOnlyRemoteActions={Boolean(hubBinding)} onOpenRemoteCenter={hubBinding ? (taskId) => onNavigate("center", { taskId }) : undefined} />
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -213,7 +221,19 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
             </button>
           )}
           {(subMode === "board" || subMode === "list" || subMode === "progress") && <SearchField value={search} onChange={setSearch} placeholder={t("harness.work.filterPlaceholder")} clearLabel={t("common.clearSearch")} className="w-56" inputClassName="border-transparent bg-[var(--ai4j-surface-1)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-elevated)]" />}
-          <Button size="sm" variant="secondary" onClick={() => onSwitchToHarnessChat(t(subMode === "works" ? "harness.prompts.newWork" : subMode === "todos" ? "harness.prompts.organizeTodos" : "harness.prompts.newTask"))}>
+          {hubBinding && newTaskOpen && (
+            <HubTaskDialog binding={hubBinding} onClose={() => setNewTaskOpen(false)} onCreated={(id) => {
+              setNewTaskOpen(false)
+              ctx.onToast(t("harness.work.hubTaskCreated", { id }))
+              void ctx.onRefreshOverview?.()
+            }} />
+          )}
+          <Button size="sm" variant="secondary" data-testid="harness-work-new" onClick={() => {
+            if (subMode === "works") onSwitchToHarnessChat(t("harness.prompts.newWork"))
+            else if (subMode === "todos") onSwitchToHarnessChat(t("harness.prompts.organizeTodos"))
+            else if (hubBinding) setNewTaskOpen(true)
+            else onSwitchToHarnessChat(t("harness.prompts.newTask"))
+          }}>
             <Plus className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t(subMode === "works" ? "harness.work.newWork" : subMode === "todos" ? "harness.work.organizeTodos" : "harness.work.newTask")}</span>
           </Button>
         </div>
@@ -221,7 +241,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
 
       <SurfaceOverlapAdvisoryStrip
         overlaps={overview?.surfaceOverlaps ?? []} truncated={overview?.surfaceOverlapsTruncated} onSelectTask={setSelectedTaskId} busyKey={busyAction}
-        onAddDependsOn={(fromId, toId) => runAction(`dep:${fromId}:${toId}`, async () => { await client.addHarnessRelation({ type: "DEPENDS_ON", fromId, toId }) }, t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))}
+        onAddDependsOn={hubBinding ? undefined : (fromId, toId) => runAction(`dep:${fromId}:${toId}`, async () => { await client.addHarnessRelation({ type: "DEPENDS_ON", fromId, toId }) }, t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))}
         testId="workboard-surface-overlap-strip" className="shrink-0"
       />
 
@@ -295,12 +315,16 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {docs.length > 0 && <Button size="sm" variant="outline" onClick={() => setDocReaderOpen(true)}><Maximize2 className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.work.openReader")}</span></Button>}
                   <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.followUpTask", { id: selectedTask.taskId, title: selectedTask.title }))}><MessageSquare className="h-3.5 w-3.5" /><span>{t("harness.work.followUpInChat")}</span></Button>
-                  {selectedTask.status !== "DONE" && selectedTask.status !== "CANCELLED" && (
+                  {selectedTask.status !== "DONE" && selectedTask.status !== "CANCELLED" && (hubBinding ? (
+                    <Button size="sm" variant="outline" data-testid="hub-task-dispatch" onClick={() => onNavigate("center", { taskId: selectedTask.taskId })}>
+                      <Play className="h-3.5 w-3.5" /><span>{t("centerDispatch.tabLabel")}</span>
+                    </Button>
+                  ) : (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" className="h-7 w-7 px-0 text-[var(--ai4j-text-muted)]" aria-label={t("harness.work.moreActions")} title={t("harness.work.moreActions")}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end"><DropdownMenuItem onSelect={() => openDirectDispatch(selectedTask)}><Play className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.work.dispatchWorker")}</span></DropdownMenuItem></DropdownMenuContent>
                     </DropdownMenu>
-                  )}
+                  ))}
                 </div>
               </div>
 
@@ -342,7 +366,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                             {latestAct.worktreeBranch && <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ai4j-surface-0)]/80 px-1.5 py-0.5 font-mono text-[var(--ai4j-text-secondary)]"><GitBranch className="h-2.5 w-2.5 text-emerald-500" />{latestAct.worktreeBranch}</span>}
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
-                            {latestAct.worktreeBranch && latestAct.status !== "running" && (
+                            {!hubBinding && latestAct.worktreeBranch && latestAct.status !== "running" && (
                               <Button size="sm" variant="outline" className="h-6 px-2" disabled={busyAction === `merge-${selectedTask.taskId}`} onClick={() => handleMergeWorktree(selectedTask.taskId, latestAct.worktreeBranch)}>
                                 {busyAction === `merge-${selectedTask.taskId}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3 text-emerald-500" />}<span>{t(busyAction === `merge-${selectedTask.taskId}` ? "harness.work.mergingWorktree" : "harness.work.mergeWorktreeBtn")}</span>
                               </Button>
@@ -409,7 +433,7 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                             <div className="flex items-center gap-2"><span className="text-[var(--ai4j-text-dim)]">{formatRelativeTime(ex.updatedAtEpochMs)}</span><Badge variant={ex.status === "SUCCEEDED" ? "emerald" : isLive ? "blue" : "default"}>{activityStatusLabel(ex.status)}</Badge></div>
                           </div>
                           {ex.inputSummary && <div className="rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[var(--ai4j-text-secondary)]">{ex.inputSummary}</div>}
-                          {isLive && (
+                          {isLive && !hubBinding && (
                             <div className="flex gap-1.5 pt-1">
                               <Input type="text" value={steerDrafts[ex.executionId] ?? ""} onChange={(e) => setSteerDrafts((prev) => ({ ...prev, [ex.executionId]: e.target.value }))} placeholder={t("harness.work.steerPlaceholder")} className="h-7 flex-1 text-[13px]" />
                               <Button size="sm" variant="outline" disabled={!steerDrafts[ex.executionId]?.trim()} onClick={() => handleSteer(ex.executionId)}><Send className="h-3 w-3" /></Button>
@@ -432,10 +456,14 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                       <div className="space-y-3 rounded-2xl border border-amber-200/85 bg-amber-500/10 p-4 dark:border-amber-900/60">
                         <div className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{taskSubmission.completionClaim}</div>
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" disabled={busyAction === "auto-review"} onClick={() => act("auto-review", () => client.dispatchReviewer({ submissionId: taskSubmission.submissionId, runtimeInstanceId: defaultRuntimeId }), t("harness.work.autoReviewDone"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.work.autoReview")}</span></Button>
-                          {!isStrict && <Button size="sm" variant="primary" onClick={() => handleCloseout(false)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("harness.work.approveCloseout")}</span></Button>}
+                          <Button size="sm" variant="outline" disabled={busyAction === "auto-review"} onClick={() => act("auto-review", () => client.dispatchReviewer({ taskId: selectedTask.taskId, submissionId: taskSubmission.submissionId, runtimeInstanceId: defaultRuntimeId }), t("harness.work.autoReviewDone"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.work.autoReview")}</span></Button>
+                          {hubBinding ? (
+                            <Button size="sm" variant="primary" data-testid="hub-open-closeout-center" onClick={() => onNavigate("center", { taskId: selectedTask.taskId })}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("centerDispatch.tabLabel")}</span></Button>
+                          ) : (
+                            !isStrict && <Button size="sm" variant="primary" onClick={() => handleCloseout(false)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("harness.work.approveCloseout")}</span></Button>
+                          )}
                         </div>
-                        {isStrict && (
+                        {!hubBinding && isStrict && (
                           <div className="space-y-2 border-t border-amber-200/70 pt-3">
                             <Input type="text" value={signoff.review} onChange={(e) => setSignoff((p) => ({ ...p, review: e.target.value }))} placeholder={t("harness.work.reviewNotePlaceholder")} className="text-[13px]" />
                             <Input type="text" value={signoff.consent} onChange={(e) => setSignoff((p) => ({ ...p, consent: e.target.value }))} placeholder={t("harness.work.consentNotePlaceholder")} className="text-[13px]" />
@@ -499,9 +527,9 @@ export function HarnessWorkBoardTab({ ctx, initialSubMode = "board", initialTask
                 <div className="min-w-0"><div className="font-medium text-[var(--ai4j-text-primary)]">{td.title}</div>{td.notes && <div className="mt-0.5 text-[13px] text-[var(--ai4j-text-dim)]">{td.notes}</div>}</div>
                 {td.promotedTaskId ? (
                   <button type="button" onClick={() => openTaskIn("board", td.promotedTaskId || null)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300">{t("harness.work.convertedBadge")} {formatShortId(td.promotedTaskId)}</button>
-                ) : (
+                ) : !hubBinding ? (
                   <Button size="sm" variant="outline" disabled={busyAction === `promote-${td.todoId}`} onClick={() => act(`promote-${td.todoId}`, () => client.promoteHarnessTodo(td.todoId), t("harness.overview.convertedToast"))}>{t("harness.overview.convertToTask")}</Button>
-                )}
+                ) : null}
               </div>
             ))}
           </SectionCard>

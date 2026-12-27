@@ -75,6 +75,8 @@ Default task closeout should cite `local-required` evidence. If a task needs a l
 
 ### Desktop remote Hub transport and project binding
 
+RG-033 covers task authority as well as connectivity. For a bound workspace, require a matching profile, tenant and project on creation, a stable idempotency key on retry and a Hub task ID in the expected scope. Verify that Desktop syncs signed-in Hub sessions to the daemon in-memory only (`/harness/center/session`, never persisted or echoed) and clears them on sign-out/trust revocation, that signed-in chat management/dispatch tools route directly to the bound remote Hub project without touching the local personal ledger, and that unsigned/offline chat tools fail closed without falling back to local task creation. Keep local task creation available for personal workspaces.
+
 These checks extend the existing RG-033 control plane gate. Include gateway prefixes for discovery and the public board. Verify the native transport rejects mismatched origins and paths outside the configured gateway.
 
 - Run `bun test tests/center-native-transport.test.tsx tests/center-control-plane.test.jsx tests/center-sse-connectivity.test.tsx tests/multi-center-isolation.test.tsx` from `ai4j-desktop` and `cargo test --lib --bins` from `src-tauri`. Build the frontend before testing the default Tauri feature set.
