@@ -3,8 +3,8 @@ import { expandLocalePairs } from "../pairs"
 export const { zh: wave3AppZh, en: wave3AppEn } = expandLocalePairs({
   defaultWorkspace: ["默认工作区", "Default Workspace"],
   notifEnabled: ["已开启桌面系统通知", "Desktop notifications enabled"],
-  notifDenied: ["系统通知权限被拒绝，请在浏览器或系统设置中允许", "Notification permission denied — allow in browser or OS settings"],
-  notifBlocked: ["系统通知权限被禁用，请在浏览器或系统设置中开启", "Notification permission blocked — enable in browser or OS settings"],
+  notifDenied: ["网页通知权限被拒绝，请在网站设置中允许", "Web notifications denied. Allow them in site settings."],
+  notifBlocked: ["网页通知已被阻止，请在网站设置中允许", "Web notifications blocked. Allow them in site settings."],
   notifErrorTitle: ["AI4J Studio 执行出错", "AI4J Studio Execution Error"],
   notifAskTitle: ["AI4J Studio 等待您的回答", "AI4J Studio Input Needed"],
   notifAskFallback: ["助手发起了澄清提问", "Assistant asked a clarification question"],

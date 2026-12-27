@@ -243,7 +243,9 @@ describe("Knowledge, Harness, and Settings GUI simplification & polish", () => {
         />
       </I18nextProvider>,
     )
-    expect(settingsGeneralHtml).toContain("通用与界面")
+    expect(settingsGeneralHtml).toContain("语言与通知")
+    expect(settingsGeneralHtml).toContain("对话与布局")
+    expect(settingsGeneralHtml).not.toContain("通用与界面")
     expect(settingsGeneralHtml).not.toContain("Agent 与上下文")
     expect(settingsGeneralHtml).not.toContain("外观、过程折叠密度与工作区布局")
     expect(settingsGeneralHtml).not.toContain("大输出自动截断、上下文压缩与自动重试重连")

@@ -879,7 +879,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
       </I18nextProvider>,
     )
     const remoteBadgeCount = (sidebarHtml.match(/data-testid="sidebar-remote-center-badge"/g) ?? []).length
-    expect(remoteBadgeCount).toBe(2) // ONLY Center A & Center B, NEVER Personal!
+    expect(remoteBadgeCount).toBe(1) // Only Center B is online.
     expect(sidebarHtml).toContain('data-workspace-remote="false"')
     const offlineCount = (sidebarHtml.match(/data-testid="sidebar-center-disconnected"/g) ?? []).length
     expect(offlineCount).toBe(1) // ONLY Center A!
@@ -1031,7 +1031,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
       async ({ doc }) => {
         await act(async () => { await Promise.resolve() })
         expect(bindingFetchCount).toBeGreaterThanOrEqual(1)
-        expect(doc.querySelectorAll('[data-testid="sidebar-remote-center-badge"]').length).toBe(2)
+        expect(doc.querySelectorAll('[data-testid="sidebar-remote-center-badge"]').length).toBe(1)
         expect(doc.querySelectorAll('[data-testid="sidebar-center-disconnected"]').length).toBe(1)
         expect(doc.querySelectorAll('[data-testid="sidebar-workspace-qualifier"]').length).toBe(3)
 
@@ -1042,6 +1042,7 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
           await Promise.resolve()
         })
         expect(bindingFetchCount).toBeGreaterThanOrEqual(2)
+        expect(doc.querySelectorAll('[data-testid="sidebar-remote-center-badge"]').length).toBe(2)
         expect(doc.querySelectorAll('[data-testid="sidebar-center-disconnected"]').length).toBe(0)
       },
     )

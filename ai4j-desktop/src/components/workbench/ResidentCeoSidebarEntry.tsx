@@ -1,4 +1,4 @@
-import { Bot, Loader2, RefreshCw, Settings2, ShieldCheck } from "lucide-react"
+import { Bot, ChevronRight, Loader2, RefreshCw, Settings2, ShieldCheck } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { HttpTransport } from "@/api/http"
@@ -107,13 +107,14 @@ export function ResidentCeoSidebarEntry({
 
   return (
     <>
-      <div
+      <details
         data-testid="sidebar-resident-ceo-entry"
         data-policy={profile.policy}
         data-status={profile.status}
-        className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1.5"
+        className="group/ceo rounded-lg px-2 open:bg-[var(--ai4j-surface-0)] open:pb-2"
       >
-        <div className="flex items-center gap-1.5">
+        <summary data-testid="resident-ceo-toggle" className="flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-md hover:bg-[var(--ai4j-alpha-soft)] focus-visible:outline-current">
+          <ChevronRight className="size-3 shrink-0 text-[var(--ai4j-text-muted)] group-open/ceo:rotate-90" />
           <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
           <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ai4j-text-primary)]">{t("residentCeo.title")}</span>
           {loading && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--ai4j-text-dim)]" />}
@@ -121,7 +122,10 @@ export function ResidentCeoSidebarEntry({
             <span className={cn("h-1.5 w-1.5 rounded-full", running ? "bg-[var(--ai4j-success)]" : "bg-[var(--ai4j-text-dim)]")} />
             {t(running ? "residentCeo.statusRunning" : "residentCeo.statusSleeping")}
           </span>
-        </div>
+          {profile.source === "local-fallback" && (
+            <span className="shrink-0 text-xs text-[var(--ai4j-warning)]" data-testid="resident-ceo-fallback-badge">{t("residentCeo.localFallback")}</span>
+          )}
+        </summary>
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <Badge variant="outline" data-testid="resident-ceo-sandbox-badge">
             <ShieldCheck className="h-3 w-3" />
@@ -130,9 +134,6 @@ export function ResidentCeoSidebarEntry({
           <Badge variant={profile.policy === "advisory-only" ? "amber" : "blue"} data-testid="resident-ceo-policy-badge">
             {t(policyLabelKey(profile.policy))}
           </Badge>
-          {profile.source === "local-fallback" && (
-            <Badge variant="outline" data-testid="resident-ceo-fallback-badge">{t("residentCeo.localFallback")}</Badge>
-          )}
         </div>
         <div data-testid="resident-ceo-last-wake" className="mt-1 truncate text-xs text-[var(--ai4j-text-dim)]" title={wakeText}>{wakeText}</div>
         <div className="mt-1.5 flex items-center gap-1">
@@ -161,7 +162,7 @@ export function ResidentCeoSidebarEntry({
             </Button>
           </Tip>
         </div>
-      </div>
+      </details>
       <ResidentCeoPolicyDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}

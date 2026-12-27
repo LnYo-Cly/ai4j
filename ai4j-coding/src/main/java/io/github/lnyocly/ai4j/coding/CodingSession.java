@@ -3,6 +3,8 @@ package io.github.lnyocly.ai4j.coding;
 import io.github.lnyocly.ai4j.agent.AgentRequest;
 import io.github.lnyocly.ai4j.agent.AgentResult;
 import io.github.lnyocly.ai4j.agent.AgentSession;
+import io.github.lnyocly.ai4j.agent.compact.CompactPolicy;
+import io.github.lnyocly.ai4j.agent.compact.CompactResult;
 import io.github.lnyocly.ai4j.agent.event.AgentListener;
 import io.github.lnyocly.ai4j.agent.memory.AgentMemory;
 import io.github.lnyocly.ai4j.agent.memory.InMemoryAgentMemory;
@@ -410,10 +412,9 @@ public class CodingSession implements AutoCloseable {
         pendingLoopDecisions.clear();
     }
 
-    private void maybeAutoCompactAfterTurn() {
-        lastAutoCompactResult = null;
-        lastAutoCompactError = null;
-        if (options == null || !options.isAutoCompactEnabled()) {
+    private void maybeAutoCompact() {
+        // One failed summary attempt per turn, even if more tool steps follow.
+        if (lastAutoCompactError != null || options == null || !options.isAutoCompactEnabled()) {
             return;
         }
         InMemoryAgentMemory inMemoryMemory;
@@ -451,12 +452,14 @@ public class CodingSession implements AutoCloseable {
                 resetAutoCompactFailureTracking();
                 return;
             }
-            lastAutoCompactResult = compactWithTimeout(inMemoryMemory, options.getAutoCompactTimeoutMs());
-            checkpoint = lastAutoCompactResult == null ? checkpoint : lastAutoCompactResult.getCheckpoint();
-            latestCompactResult = copyCompactResult(lastAutoCompactResult);
-            if (lastAutoCompactResult != null) {
-                pendingAutoCompactResults.add(copyCompactResult(lastAutoCompactResult));
+            CodingSessionCompactResult result = compactWithTimeout(inMemoryMemory, options.getAutoCompactTimeoutMs());
+            if (result == null) {
+                return;
             }
+            lastAutoCompactResult = result;
+            checkpoint = result.getCheckpoint();
+            latestCompactResult = copyCompactResult(result);
+            pendingAutoCompactResults.add(copyCompactResult(result));
             resetAutoCompactFailureTracking();
         } catch (Exception ex) {
             recordAutoCompactFailure(ex);
@@ -664,7 +667,7 @@ public class CodingSession implements AutoCloseable {
                         .build());
             }
         });
-        maybeAutoCompactAfterTurn();
+        maybeAutoCompact();
         return CodingAgentResult.from(sessionId, result);
     }
 
@@ -683,17 +686,43 @@ public class CodingSession implements AutoCloseable {
                         .build(), listener);
             }
         });
-        maybeAutoCompactAfterTurn();
+        maybeAutoCompact();
         return CodingAgentResult.from(sessionId, result);
     }
 
     private AgentSession resolveExecutionSession(String hiddenInstructions) {
-        if (delegate == null || delegate.getContext() == null || isBlank(hiddenInstructions)) {
+        lastAutoCompactResult = null;
+        lastAutoCompactError = null;
+        if (delegate == null || delegate.getContext() == null) {
+            return delegate;
+        }
+        CompactPolicy policy = delegate.getContext().getCompactPolicy();
+        if (policy == null && options != null && options.isAutoCompactEnabled() && resolveMemory() instanceof InMemoryAgentMemory) {
+            policy = new CompactPolicy() {
+                @Override
+                public boolean shouldCompact(MemorySnapshot snapshot) {
+                    return options != null && options.isAutoCompactEnabled() && lastAutoCompactError == null
+                            && !autoCompactCircuitBreakerOpen && snapshot.getItems().size() > 1
+                            && COMPACTOR.estimateContextTokens(snapshot.getItems(), snapshot.getSummary()) >= resolveAutoCompactTargetTokens();
+                }
+
+                @Override
+                public CompactResult compact(MemorySnapshot snapshot) {
+                    maybeAutoCompact();
+                    if (lastAutoCompactError != null || lastAutoCompactResult == null) {
+                        throw new IllegalStateException("No compaction result", lastAutoCompactError);
+                    }
+                    // The coding guard has already restored this session's shared memory.
+                    return CompactResult.builder().summary(lastAutoCompactResult.getSummary()).build();
+                }
+            };
+        } else if (isBlank(hiddenInstructions)) {
             return delegate;
         }
         return new AgentSession(
                 delegate.getRuntime(),
                 delegate.getContext().toBuilder()
+                        .compactPolicy(policy)
                         .instructions(mergeText(delegate.getContext().getInstructions(), hiddenInstructions))
                         .build(),
                 delegate.getMetadata(),

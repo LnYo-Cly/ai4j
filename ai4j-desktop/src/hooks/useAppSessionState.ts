@@ -95,7 +95,7 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
   const refs = useMemo(() => ({
     activeSessionIdRef, connectEpochRef: { current: 0 }, sessionDataEpochRef: { current: 0 }, liveStatusSeqRef: { current: 0 },
     pendingOptRef: { current: null as { userId: string, assistantId: string, clientRequestId?: string } | null }, explicitNewSessionRef: { current: false },
-    todoTrayUserToggledRef: { current: false }, promptHistoryStateRef: { current: createPromptHistoryState() },
+    promptHistoryStateRef: { current: createPromptHistoryState() },
     turnStartStatsRef: { current: null as TurnStartStats | null },
   }), [activeSessionIdRef])
   const set = useMemo(() => {
@@ -149,7 +149,7 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
   }, [client, patchState, slotRegistry])
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
     const nextSid = resolveSnapshotSessionId(snap, activeSessionIdRef.current)
-    if (nextSid !== activeSessionIdRef.current) refs.todoTrayUserToggledRef.current = false
+    const sessionChanged = nextSid !== activeSessionIdRef.current
     activeSessionIdRef.current = nextSid
     const rawEffort = normalizeEffort(snap.reasoningEffort)
     const patch: Record<string, unknown> = { activeWorkspaceAdditionalFolders: snap.additionalFolders ?? [], activeSessionId: nextSid, activeModelMeta: getActiveModelMeta(snap) }
@@ -181,13 +181,8 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
       patch.activeRuntimeModels = Array.isArray(snap.activeRuntimeModels) ? snap.activeRuntimeModels : []
     }
     if (snap.interruptedTurn !== undefined) patch.interruptedTurn = snap.interruptedTurn ?? null
-    if (Array.isArray(snap.todos)) {
-      patch.todos = snap.todos
-      if (!snap.todos.length) {
-        refs.todoTrayUserToggledRef.current = false
-        patch.taskTrayOpen = false
-      } else if (!refs.todoTrayUserToggledRef.current) patch.taskTrayOpen = true
-    }
+    if (Array.isArray(snap.todos)) patch.todos = snap.todos
+    if (sessionChanged || snap.todos?.length === 0) patch.taskTrayOpen = false
     if (!snap.stats && (snap.contextLimit > 0 || snap.contextTokens > 0)) {
       set.setStats((prev) => ({ ...prev, contextTokens: snap.contextTokens ?? prev.contextTokens, contextLimit: snap.contextLimit || prev.contextLimit }))
     }

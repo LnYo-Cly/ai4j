@@ -10,7 +10,7 @@ import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { useLiveElapsedSec } from "@/hooks/useLiveElapsedSec"
 import { isInternalHiddenContextSource } from "@/lib/studioGuards"
 import { isTodoToolVerb } from "@/lib/todoHelpers"
-import { classifyToolArchetype } from "@/lib/toolParsers"
+import { classifyToolArchetype, tryParseJsonObject } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
 import type { ChatTimelineItem, ChatToolCall, ContextInjectionItem } from "@/types"
@@ -153,7 +153,7 @@ export function deriveAgentLoopSummary(steps: AgentLoopStep[], running: boolean,
     if (runTool) {
       const cls = classifyToolArchetype(runTool.verb, runTool.rawName)
       const verb = cls.verbKey ? t(cls.verbKey) : runTool.verb
-      const tgt = (runTool.target || "").trim()
+      const tgt = /^harness_\w+$/i.test(runTool.target) ? "" : (runTool.target || "").trim()
       title = tgt ? t("tools.runningToolWithTarget", { verb, target: tgt.slice(0, 48) }) : t("tools.runningTool", { verb })
     } else if (runAct) title = runAct.detail ? `${runAct.label} ${runAct.detail.slice(0, 48)}` : runAct.label
     else if (isLive) {
@@ -165,26 +165,43 @@ export function deriveAgentLoopSummary(steps: AgentLoopStep[], running: boolean,
   return { title, stepCount: totalTools || (c.thinking > 0 ? c.thinking : steps.length), toolCount: totalTools, searchCount: c.searches, thinkingCount: c.thinking, totalDurationMs: totalDurationOverrideMs ?? c.dur, hasError: c.err, hasRunningTool }
 }
 
-function ExplorationCluster({ tools, renderTool }: { tools: ChatToolCall[]; renderTool: (t: ChatToolCall) => ReactNode }) {
+type ClusterKind = "explore" | "gitShow" | "wait"
+
+function clusterKind(tool: ChatToolCall): ClusterKind | null {
+  if (tool.status === "error" || tool.status === "awaiting_approval" || tool.diff?.patch || isWebToolVerb(tool.verb)) return null
+  const cls = classifyToolArchetype(tool.verb, tool.rawName)
+  if (cls.readOnlyExploration) return "explore"
+  if (cls.verbKey === "tools.verbs.harness_worker_wait") return "wait"
+  if (cls.verbKey !== "tools.verbs.bash") return null
+  const args = tryParseJsonObject(tool.arguments)
+  const command = args?.command ?? args?.cmd ?? tool.target
+  // Only plain git show invocations. Keep compound commands and output redirection visible.
+  return typeof command === "string" && /^git[ \t]+show(?:[ \t]+[\w./:@~^=-]+)*$/.test(command.trim())
+    && !command.includes("--output") ? "gitShow" : null
+}
+
+function ExplorationCluster({ kind, tools, renderTool }: { kind: ClusterKind; tools: ChatToolCall[]; renderTool: (t: ChatToolCall) => ReactNode }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const counts = { read: 0, grep: 0, glob: 0, kb: 0 }
+  const counts = { read: 0, grep: 0, glob: 0, kb: 0, mcp: 0 }
   let dur = 0
   let active = false
   for (const tool of tools) {
     const a = classifyToolArchetype(tool.verb, tool.rawName).archetype
     if (a === "read" || a === "image") counts.read++
-    else if (a === "grep" || a === "glob" || a === "kb") counts[a]++
+    else if (a === "grep" || a === "glob" || a === "kb" || a === "mcp") counts[a]++
     dur += tool.durationMs || 0
     if (tool.status === "running") active = true
   }
-  const parts = [counts.read > 0 && t("tools.exploredFiles", { count: counts.read }), counts.grep > 0 && t("tools.exploredSearches", { count: counts.grep }), counts.glob > 0 && t("tools.exploredGlobs", { count: counts.glob }), counts.kb > 0 && t("tools.exploredKb", { count: counts.kb })].filter(Boolean) as string[]
+  const parts = [counts.read > 0 && t("tools.exploredFiles", { count: counts.read }), counts.grep > 0 && t("tools.exploredSearches", { count: counts.grep }), counts.glob > 0 && t("tools.exploredGlobs", { count: counts.glob }), counts.kb > 0 && t("tools.exploredKb", { count: counts.kb }), counts.mcp > 0 && t("tools.mcpLists", { count: counts.mcp })].filter(Boolean) as string[]
+  const label = kind === "explore" ? t("tools.exploredGroup", { parts: parts.join(" / ") })
+    : t(kind === "gitShow" ? "tools.gitShowGroup" : "tools.workerWaitGroup", { count: tools.length })
   return (
     <div className="my-0.5">
-      <button type="button" data-testid="exploration-group-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-[3px] text-left text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
+      <button type="button" data-cluster={kind} data-testid="exploration-group-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="ai4j-interactive flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-[3px] text-left text-[12px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]">
         {active ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform duration-150", open && "rotate-90")} />}
         <Compass className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
-        <span className="min-w-0 flex-1 truncate">{t("tools.exploredGroup", { parts: parts.length > 0 ? parts.join(" / ") : t("tools.exploredFiles", { count: tools.length }) })}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
         {dur > 0 && !active && <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(dur)}</span>}
       </button>
       {open && <div className="ai4j-collapse-in mt-0.5 ml-3 space-y-0.5 border-l border-[var(--ai4j-border-subtle)] pl-2.5">{tools.map((tool) => <div key={tool.id}>{renderTool(tool)}</div>)}</div>}
@@ -266,19 +283,29 @@ const AgentLoopMetaLabel = React.memo(function AgentLoopMetaLabel({
   return <span className="shrink-0 font-mono text-xs font-normal tabular-nums text-[var(--ai4j-text-dim)]"> {metaParts.join(" / ")}</span>
 })
 
-export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedSec, totalDurationMs, defaultExpanded = false, expanded, onExpandedChange, processMode = "concise", renderPluginTool, onOpenFile, onOpenInLivePreview, className }: AgentLoopFoldBlockProps) {
+export function AgentLoopFoldBlock(props: AgentLoopFoldBlockProps) {
+  // Changing the preference resets nested defaults. Streaming updates preserve manual choices.
+  return <AgentLoopContent key={props.processMode ?? "concise"} {...props} />
+}
+
+function AgentLoopContent({ steps, running = false, liveTitle, elapsedSec, totalDurationMs, defaultExpanded, expanded, onExpandedChange, processMode = "concise", renderPluginTool, onOpenFile, onOpenInLivePreview, className }: AgentLoopFoldBlockProps) {
   const { t } = useTranslation()
   const summary = useMemo(() => deriveAgentLoopSummary(steps, running, t, liveTitle, totalDurationMs), [steps, running, t, liveTitle, totalDurationMs])
   const isLive = running || summary.hasRunningTool
-  const [internalOpen, setInternalOpen] = useState(defaultExpanded)
+  const dense = processMode === "concise" || processMode === "standard"
+  const needsAttention = summary.hasError || steps.some((s) =>
+    (s.kind === "tool" ? s.tool.status : s.kind === "action" ? s.status : null) === "awaiting_approval")
+  const [internalOpen, setInternalOpen] = useState(defaultExpanded ?? (processMode !== "concise" || needsAttention))
   const userToggledRef = useRef(false)
   const prevLiveRef = useRef(isLive)
 
   useEffect(() => {
     const wasLive = prevLiveRef.current
     prevLiveRef.current = isLive
-    if (expanded === undefined && !userToggledRef.current && wasLive && !isLive) setInternalOpen(false)
-  }, [isLive, expanded])
+    if (expanded !== undefined || userToggledRef.current) return
+    if (needsAttention && defaultExpanded === undefined) setInternalOpen(true)
+    else if (wasLive && !isLive && processMode === "concise") setInternalOpen(false)
+  }, [isLive, expanded, needsAttention, defaultExpanded, processMode])
 
   const open = expanded !== undefined ? expanded : internalOpen
   const toggleOpen = () => {
@@ -288,24 +315,29 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
   }
 
   const grouped = useMemo(() => {
-    type Entry = { kind: "step"; step: AgentLoopStep; isLast: boolean } | { kind: "exploration"; key: string; tools: ChatToolCall[] }
+    type Entry = { kind: "step"; step: AgentLoopStep; isLast: boolean } | { kind: "exploration"; cluster: ClusterKind; key: string; tools: ChatToolCall[] }
     const out: Entry[] = []
     let buf: ChatToolCall[] = []
+    let cluster: ClusterKind | null = null
     const flush = () => {
-      if (buf.length >= 2) out.push({ kind: "exploration", key: `exp:${buf[0].id}:${buf.length}`, tools: buf })
+      if (cluster && buf.length >= 2) out.push({ kind: "exploration", cluster, key: `exp:${buf[0].id}`, tools: buf })
       else if (buf.length === 1) out.push({ kind: "step", step: { id: buf[0].id, kind: "tool", tool: buf[0] }, isLast: false })
       buf = []
     }
     steps.forEach((step, idx) => {
-      if (step.kind === "tool" && !renderPluginTool?.(step.tool) && !isWebToolVerb(step.tool.verb) && classifyToolArchetype(step.tool.verb, step.tool.rawName).readOnlyExploration && step.tool.status !== "error") buf.push(step.tool)
-      else {
+      const next = dense && step.kind === "tool" && !renderPluginTool?.(step.tool) ? clusterKind(step.tool) : null
+      if (next && step.kind === "tool") {
+        if (next !== cluster) flush()
+        cluster = next
+        buf.push(step.tool)
+      } else {
         flush()
         out.push({ kind: "step", step, isLast: idx === steps.length - 1 })
       }
     })
     flush()
     return out
-  }, [steps, renderPluginTool])
+  }, [steps, dense, renderPluginTool])
 
   if (steps.length === 0 && !isLive && !liveTitle) return null
   const canExpand = steps.length > 0
@@ -321,10 +353,10 @@ export function AgentLoopFoldBlock({ steps, running = false, liveTitle, elapsedS
       {open && canExpand && (
         <div data-testid="agent-loop-fold-body" className="ai4j-collapse-in mt-1.5 ml-1.5 space-y-1.5 border-l border-[var(--ai4j-border-subtle)] pl-3.5">
           {grouped.map((entry) => {
-            if (entry.kind === "exploration") return <ExplorationCluster key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />} />
+            if (entry.kind === "exploration") return <ExplorationCluster kind={entry.cluster} key={entry.key} tools={entry.tools} renderTool={(tool) => <ToolCallCard tool={tool} processMode={processMode} onOpenFile={onOpenFile} onOpenInLivePreview={onOpenInLivePreview} />} />
             const { step, isLast } = entry
-            if (step.kind === "thinking") return <ThinkingStepItem key={step.id} text={step.text} streaming={Boolean(step.streaming || (isLive && isLast))} durationMs={step.durationMs} />
-            if (step.kind === "context") return <ContextInjectionBlock key={step.id} block={step.context} />
+            if (step.kind === "thinking") return <ThinkingStepItem defaultOpen={processMode === "expanded"} key={step.id} text={step.text} streaming={Boolean(step.streaming || (isLive && isLast))} durationMs={step.durationMs} />
+            if (step.kind === "context") return <ContextInjectionBlock defaultOpen={processMode === "expanded"} key={step.id} block={step.context} />
             if (step.kind === "note") return <div key={step.id} className="my-1 pl-1 text-[13px] leading-relaxed text-[var(--ai4j-text-muted)]"><MarkdownRenderer content={step.text} className="text-[13px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1" /></div>
             if (step.kind === "steer") return <div key={step.id} data-steer-anchor={step.id} className="my-1 flex items-start gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] px-2.5 py-1.5 text-[13px] text-[var(--ai4j-text-primary)]"><MessageSquarePlus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" /><span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{step.text}</span>{step.timestamp && <span className="shrink-0 font-mono text-xs text-[var(--ai4j-text-dim)]">{step.timestamp}</span>}</div>
             if (step.kind === "action") return <div key={step.id} className="flex items-center gap-1.5 rounded-md px-1.5 py-[3px] text-[12px] text-[var(--ai4j-text-secondary)]">{step.status === "running" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" /> : step.status === "error" ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" /> : <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />}<span className="shrink-0 font-medium">{step.label}</span>{step.detail && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--ai4j-text-muted)]"> {step.detail}</span>}{step.durationMs && step.durationMs > 0 ? <span className="shrink-0 font-mono text-[12px] tabular-nums text-[var(--ai4j-text-dim)]">{formatDuration(step.durationMs)}</span> : null}</div>
