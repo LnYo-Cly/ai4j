@@ -3,6 +3,8 @@ project: ai4j-desktop
 suite: desktop-workbench-e2e
 layer: e2e
 covers:
+  - "ai4j-desktop/src/components/workbench/AgentDispatchGroup.tsx"
+  - "ai4j-desktop/src/lib/toolParsers.ts"
   - "ai4j-desktop/src/components/LeftSidebar.tsx"
   - "ai4j-desktop/src/components/settings/DesktopNotificationRow.tsx"
   - "ai4j-desktop/src/components/settings/TranscriptWidthControl.tsx"
@@ -19,6 +21,23 @@ steps:
       headless: true
       width: 1600
       height: 1000
+  - browser.wait:
+      testid: agent-dispatch-toggle
+      timeout_ms: 10000
+  - browser.click:
+      testid: agent-dispatch-toggle
+  - browser.read:
+      testid: agent-dispatch-members
+    expect:
+      - path: $.text
+        contains: Resume
+  - browser.click:
+      role: button
+      name: Edge 已开始工作
+  - browser.wait:
+      testid: agent-dispatch-detail
+  - browser.click:
+      testid: agent-dispatch-toggle
   - browser.wait:
       testid: sidebar-center-disconnected
       timeout_ms: 15000
@@ -164,3 +183,41 @@ steps:
       testid: git-worktree-trigger
   - browser.wait:
       text: 活跃 Worktrees 2
+  - browser.click:
+      testid: show-clipped-dispatch
+  - browser.wait:
+      testid: clipped-dispatch
+  - browser.read:
+      within:
+        testid: clipped-dispatch
+      testid: agent-dispatch-toggle
+    expect:
+      - path: $.text
+        contains: 1 项失败
+  - browser.click:
+      within:
+        testid: clipped-dispatch
+      testid: agent-dispatch-toggle
+  - browser.read:
+      within:
+        testid: clipped-dispatch
+      testid: agent-dispatch-members
+    expect:
+      - path: $.text
+        contains: 已开始工作
+      - path: $.text
+        contains: 派发失败
+  - browser.click:
+      role: button
+      name: Coder 派发失败
+  - browser.wait:
+      within:
+        testid: clipped-dispatch
+      testid: agent-dispatch-detail
+  - browser.read:
+      within:
+        testid: clipped-dispatch
+      testid: agent-dispatch-detail
+    expect:
+      - path: $.text
+        contains: rework_required
