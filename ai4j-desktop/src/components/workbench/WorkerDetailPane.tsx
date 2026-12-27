@@ -1,10 +1,10 @@
-import { AlertCircle, ArrowUp, Bot, Copy, ChevronLeft, Columns2, Cpu, FileDiff, FolderGit2, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, Plus, RefreshCw, Search, Send, Users, X } from "lucide-react"
+import { AlertCircle, ArrowUp, Bot, Copy, ChevronLeft, Columns2, FileDiff, FolderGit2, GitBranch, Loader2, Lock, MessageSquare, MessageSquarePlus, Plus, RefreshCw, Search, Send, X } from "lucide-react"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { InlineTokenComposer, type InlineComposerSnapshot, type InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
-import { AgentCliIcon } from "@/components/control-plane/AgentCliIcon"
+import { WorkerActivityIcon } from "./WorkerActivityIcon"
 import { Badge } from "@/components/ui/badge"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { WorkerViewSelector } from "./WorkerViewSelector"
@@ -30,30 +30,6 @@ export interface WorkerDetailPaneProps {
   onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean }) => void; onToast?: (msg: string) => void
 }
 
-const catIcon = (act: Pick<AgentActivityItem, "category" | "runtimeType" | "runtimeInstanceId" | "label" | "role"> & {
-  agentId?: string
-  targetModel?: string
-  command?: string
-  clientKind?: string
-  identityPlan?: { acpCommand?: string }
-}) => {
-  if (act.category === "team") return <Users className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
-  if (act.category === "subagent") return <Bot className="h-3.5 w-3.5 shrink-0 text-violet-500" />
-  if (act.runtimeType || act.runtimeInstanceId || act.agentId || act.command || act.identityPlan?.acpCommand) {
-    return (
-      <AgentCliIcon
-        className="h-3.5 w-3.5 shrink-0"
-        runtimeType={act.runtimeType}
-        clientKind={act.clientKind}
-        command={act.command || act.identityPlan?.acpCommand}
-        id={act.runtimeInstanceId || act.agentId}
-        name={act.label || act.role}
-        providerId={act.targetModel}
-      />
-    )
-  }
-  return <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-}
 const clockHHMM = () => new Date().toTimeString().slice(0, 5)
 
 function StatusBadge({ status, spin, className }: { status: NormalizedWorkerStatus; spin?: boolean; className?: string }) {
@@ -248,7 +224,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
               const kind = resolveAgentEntityKind(act)
               return (
                 <button key={act.id} type="button" data-testid={`worker-list-item-${act.id}`} onClick={() => selectWorker(act.id)} className={cn("w-full cursor-pointer rounded-xl border p-2.5 text-left transition-colors", worker?.id === act.id ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]/40" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] hover:border-[var(--ai4j-border-strong)]")}>
-                  <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5">{catIcon(act)}<span className="truncate text-[13px] font-medium">{act.label || act.id}</span></span><StatusBadge status={normalizeWorkerStatus(act.status)} /></div>
+                  <div className="flex items-center justify-between gap-2"><span className="flex min-w-0 items-center gap-1.5"><WorkerActivityIcon activity={act} /><span className="truncate text-[13px] font-medium">{act.label || act.id}</span></span><StatusBadge status={normalizeWorkerStatus(act.status)} /></div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[var(--ai4j-text-dim)]"><span className="inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[var(--ai4j-text-secondary)]">{kind.isolatedWorktree && <GitBranch className="h-2.5 w-2.5 shrink-0" />}<span>{t(kind.labelKey)}</span></span><span className="truncate">{lm.label}</span>{act.taskId && <span>{act.taskId}</span>}{act.durationMs && act.durationMs > 0 ? <span>{formatDuration(act.durationMs)}</span> : null}</div>
                   {(act.outputPreview || act.summary) && <p className="mt-1 line-clamp-2 text-[var(--ai4j-text-muted)]">{act.outputPreview || act.summary}</p>}
                 </button>
@@ -263,7 +239,7 @@ export function WorkerDetailPane(p: WorkerDetailPaneProps) {
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-3 py-2">
             <div className="flex min-w-0 items-center gap-2">
               {activities.length > 1 && <button type="button" onClick={() => setViewMode("list")} title={t("overviewPanel.workerBackToList")} aria-label={t("overviewPanel.workerBackToList")} className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ChevronLeft className="h-3.5 w-3.5" /></button>}
-              {catIcon(worker)}
+              <WorkerActivityIcon activity={worker} />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span title={fullLabel} className="truncate text-[14px] font-semibold leading-tight text-[var(--ai4j-text-primary)]">{displayLabel}</span>
