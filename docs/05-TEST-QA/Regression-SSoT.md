@@ -140,7 +140,7 @@ RG-001 covers `MinimaxAudioServiceTest`: factory selection, native speech reques
 
 ## Desktop agent dispatch groups
 
-Adjacent Worker and SubAgent calls in one assistant turn share a disclosure. Verify the failed count, member details and boundaries around text, steering and ordinary tools with `tests/agent-dispatch.test.tsx` and the workbench fixture.
+Adjacent Worker and SubAgent calls in one assistant turn share a disclosure. Verify the failed count, member details and boundaries around text, steering and ordinary tools with `tests/agent-dispatch.test.tsx`, `tests/tool-parsers.test.ts` (dispatch results clipped at the daemon's 4000-character tool output limit) and the workbench fixture.
 
 ## AI4J Studio CI & Anti-Corruption Code Health Gate
 

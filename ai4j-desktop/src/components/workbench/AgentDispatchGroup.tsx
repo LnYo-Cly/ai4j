@@ -1,7 +1,7 @@
 import { Asterisk, Bot, ChevronDown, Orbit, Sparkle, TriangleAlert } from "lucide-react"
 import React, { useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { tryParseJsonObject } from "@/lib/toolParsers"
+import { readJsonObjectFields, tryParseJsonObject } from "@/lib/toolParsers"
 import { cn } from "@/lib/utils"
 import type { ChatToolCall } from "@/types"
 
@@ -17,9 +17,12 @@ function mark(index: number) {
   return <Icon key={index} aria-hidden className={cn("size-4 shrink-0", color)} />
 }
 
+// The daemon clips tool output to 4000 characters, so a long result stops being valid JSON.
+const RESULT_FIELDS = ["status", "ok", "verifyFailed", "needsRework", "async", "name", "workerName"]
+
 function describe(tool: ChatToolCall) {
   const args = tryParseJsonObject(tool.arguments)
-  const result = tryParseJsonObject(tool.rawOutput)
+  const result = tryParseJsonObject(tool.rawOutput) ?? readJsonObjectFields(tool.rawOutput, RESULT_FIELDS)
   const worker = ["worker", "harness_dispatch_worker"].includes((tool.rawName || tool.verb).trim().toLowerCase())
   const names = worker ? [args?.agentId, args?.workerId, args?.squadId, result?.workerName, result?.name]
     : [args?.name, result?.name, args?.role, args?.subagent_type]

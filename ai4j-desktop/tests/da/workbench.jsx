@@ -45,9 +45,27 @@ const assignments = segmentAssistantTimeline(["Edge", "Hub", "Resume"].map((name
   },
 })))
 
+// The daemon clips tool output at 4000 characters, so a long rework result arrives without its tail.
+const clipText = (text, maxLen = 4000) => (text.length <= maxLen ? text : text.slice(0, maxLen - 14) + "\n...(truncated)")
+const clippedTools = ["Patch", "Coder"].map(name => ({
+  id: name, verb: "Worker", status: "success", arguments: JSON.stringify({ agentId: name }), target: name, durationMs: 0, summary: name,
+  rawOutput: name === "Patch" ? '{"async":true,"status":"running"}' : clipText(JSON.stringify({
+    activityId: "act_7f3c", category: "worker", taskId: "task_2120", executionId: "exe_1", runtimeInstanceId: "rt_1", runtimeType: "acp",
+    status: "rework_required", submitted: false, verifyFailed: true, needsRework: true,
+    reworkGuidance: "Verification gate failed; auto-submit blocked. Fix and re-dispatch: [EXIT 1] npm run build (1200ms)",
+    evidenceId: "ev_1", evidenceIds: ["ev_1", "ev_2"], durationMs: 120000,
+    output: "Worker final report. ".repeat(60),
+    gitDiffStat: " 9 files changed, 120 insertions(+), 8 deletions(-)",
+    changedFiles: Array.from({ length: 9 }, (_, i) => `src/components/workbench/file-${i}.tsx`),
+    verifyResult: { command: "npm run build", exitCode: 1, passed: false, durationMs: 1200, outputTail: "error TS2345: Argument of type. ".repeat(80) },
+  })),
+}))
+const clippedAssignments = segmentAssistantTimeline(clippedTools.map(tool => ({ kind: "tool", id: tool.id, tool })))
+
 function Workbench() {
   const [width, setWidth] = useState(64)
   const [mode, setMode] = useState("concise")
+  const [showClipped, setShowClipped] = useState(false)
   const [target, setTarget] = useState("worker")
   const { modalOpen } = useAppUpdate()
   const session = useAppSessionState(client, {})
@@ -89,6 +107,11 @@ function Workbench() {
       </div>
       {assignments.map(group => group.kind === "dispatch" && <AgentDispatchGroup key={group.id}
         tools={group.tools} renderDetail={tool => <ToolCallCard tool={tool} processMode={mode} />} />)}
+      <button data-testid="show-clipped-dispatch" onClick={() => setShowClipped(true)}>显示截断派工</button>
+      {showClipped && <div data-testid="clipped-dispatch">
+        {clippedAssignments.map(group => group.kind === "dispatch" && <AgentDispatchGroup key={group.id}
+          tools={group.tools} renderDetail={tool => <ToolCallCard tool={tool} processMode={mode} />} />)}
+      </div>}
       <section data-testid="process">
         <AgentLoopFoldBlock steps={steps} processMode={mode} />
       </section>
