@@ -54,6 +54,35 @@ public class HeadlessCodingSessionRuntimeTest {
     public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     @Test
+    public void shouldPersistPreRequestCompactionEvenWhenProviderRejectsContinuation() throws Exception {
+        DefaultCodingSessionManager manager = new DefaultCodingSessionManager(
+                new InMemoryCodingSessionStore(Paths.get("(memory-sessions)")), new InMemorySessionEventStore());
+        CodeCommandOptions options = testOptions();
+        HeadlessCodingSessionRuntime runtime = new HeadlessCodingSessionRuntime(options, manager);
+        CollectingObserver observer = new CollectingObserver();
+        InspectableQueueModelClient client = new InspectableQueueModelClient();
+        client.enqueue(assistantResult("## Goal\nContinue the task."));
+        client.beforeRejection = () -> assertTrue(hasEvent(observer.sessionEvents, SessionEventType.COMPACT));
+        try (ManagedCodingSession session = managedSession(newAgent(client, okToolExecutor()), options)) {
+            session.getSession().updateCompactionOptions(true, 1048576, 524288);
+            session.getSession().getDelegate().getContext().getMemory()
+                    .addUserInput(String.join("", Collections.nCopies(220000, "old-history-")));
+            try {
+                runtime.runPrompt(session, "resume my task", null, observer);
+                fail("expected provider rejection");
+            } catch (IllegalStateException expected) {
+                assertEquals("provider rejected continuation", expected.getMessage());
+            }
+            assertEquals(2, client.prompts.size());
+            assertTrue(String.valueOf(client.prompts.get(1).getItems()).contains("resume my task"));
+            assertFalse(String.valueOf(client.prompts.get(1).getItems()).contains("old-history-"));
+            assertTrue(hasEvent(observer.sessionEvents, SessionEventType.COMPACT));
+            assertTrue(hasEvent(manager.listEvents(session.getSessionId(), null, null), SessionEventType.COMPACT));
+            assertTrue(session.getSession().drainAutoCompactResults().isEmpty());
+        }
+    }
+
+    @Test
     public void shouldMapApprovalBlockToBlockedStopReasonAndAppendBlockedEvent() throws Exception {
         DefaultCodingSessionManager sessionManager = new DefaultCodingSessionManager(
                 new InMemoryCodingSessionStore(Paths.get("(memory-sessions)")),
@@ -341,6 +370,7 @@ public class HeadlessCodingSessionRuntimeTest {
     private static final class InspectableQueueModelClient implements AgentModelClient {
 
         private final Deque<AgentModelResult> results = new ArrayDeque<AgentModelResult>();
+        private Runnable beforeRejection;
         private final List<AgentPrompt> prompts = new ArrayList<AgentPrompt>();
 
         private void enqueue(AgentModelResult result) {
@@ -350,6 +380,10 @@ public class HeadlessCodingSessionRuntimeTest {
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
             prompts.add(prompt == null ? null : prompt.toBuilder().build());
+            if (beforeRejection != null && results.isEmpty()) {
+                beforeRejection.run();
+                throw new IllegalStateException("provider rejected continuation");
+            }
             AgentModelResult result = results.removeFirst();
             return result == null ? AgentModelResult.builder().build() : result;
         }

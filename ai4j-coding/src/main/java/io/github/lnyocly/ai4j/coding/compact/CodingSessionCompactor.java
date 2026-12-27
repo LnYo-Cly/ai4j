@@ -185,9 +185,13 @@ public class CodingSessionCompactor {
                 && !preparation.getRawItems().isEmpty()
                 && !keptItems.isEmpty()) {
             aggressiveCompactionApplied = true;
+            List<Object> history = preparation.getRawItems();
+            int last = history.size() - 1;
+            int end = !force && isUserMessage(history.get(last)) ? last : history.size();
+            keptItems = copySlice(history, end, history.size());
+            history = history.subList(0, end);
             SummarizeOutcome aggressiveOutcome = summarize(
-                    context,
-                    preparation.getRawItems(),
+                    context, history,
                     options,
                     appendInstructions(customInstructions, "Aggressively compact the full conversation into a single checkpoint."),
                     existingCheckpoint,
@@ -196,10 +200,9 @@ public class CodingSessionCompactor {
             checkpoint = aggressiveOutcome.checkpoint;
             forkedPrefixUsed = aggressiveOutcome.forkedPrefixUsed;
             if (checkpoint == null) {
-                checkpoint = buildFallbackCheckpoint(preparation.getRawItems(), existingCheckpoint);
+                checkpoint = buildFallbackCheckpoint(history, existingCheckpoint);
                 forkedPrefixUsed = false;
             }
-            keptItems = Collections.emptyList();
             renderedSummary = CodingSessionCheckpointFormatter.render(checkpoint);
             afterTokens = estimateContextTokens(keptItems, renderedSummary);
         }
@@ -244,20 +247,16 @@ public class CodingSessionCompactor {
     }
 
     private boolean shouldCompact(int estimatedTokens, CodingAgentOptions options) {
-        if (options == null || !options.isAutoCompactEnabled()) {
-            return false;
-        }
-        return estimatedTokens > options.getCompactContextWindowTokens() - options.getCompactReserveTokens();
+        return options != null && options.isAutoCompactEnabled() && estimatedTokens > 0
+                && estimatedTokens >= options.getCompactContextWindowTokens() - options.getCompactReserveTokens();
     }
 
     private boolean needsAggressiveCompaction(int afterTokens,
                                               int beforeTokens,
                                               CodingAgentOptions options,
                                               boolean force) {
-        if (options != null && afterTokens > options.getCompactContextWindowTokens() - options.getCompactReserveTokens()) {
-            return true;
-        }
-        return !force && afterTokens >= beforeTokens;
+        return (!force && afterTokens >= beforeTokens)
+                || (options != null && afterTokens > options.getCompactContextWindowTokens() - options.getCompactReserveTokens());
     }
 
     private CutPoint findCutPoint(List<Object> rawItems, int keepRecentTokens) {
