@@ -68,6 +68,10 @@ When changing coding session budgets, tool-step compaction or headless event del
 
 `mvn -pl ai4j-cli -am -DskipTests=false -Dtest=CodingSessionTest,CodingAgentLoopControllerTest,HeadlessCodingSessionRuntimeTest -Dsurefire.failIfNoSpecifiedTests=false test`
 
+## Desktop agent dispatch groups
+
+For changes to dispatch grouping, run `bun test tests/agent-dispatch.test.tsx tests/tool-parsers.test.ts` plus the Desktop gates. Rebuild the workbench fixture and replay `tests/da/fixture-workbench.yaml` against it to verify expansion, member details, collapse and the failed count of a dispatch result clipped at the daemon's 4000-character tool output limit.
+
 ## Shared Regression Batch Log
 
 | Batch | Date | Scope | Trigger | Result | Notes | Next Checkpoint |

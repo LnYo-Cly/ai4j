@@ -55,7 +55,10 @@ export function mapWorkerStepsToLoopSteps(rawSteps: Array<{ kind: string; name?:
   })
 }
 
+const dispatchTools = new Set(["harness_dispatch_worker", "worker", "harness_subagent_run", "subagent", "subagent_fork"])
+
 export type AssistantTimelineSegment =
+  | { kind: "dispatch"; id: string; tools: ChatToolCall[] }
   | { kind: "segment"; id: string; loopSteps: AgentLoopStep[]; replyItems: ChatTimelineItem[] }
   | { kind: "steer"; id: string; text: string; timestamp?: string }
 
@@ -113,6 +116,13 @@ export function segmentAssistantTimeline(
       if (item.text.trim()) {
         segments.push({ kind: "steer", id: item.id, text: item.text.trim(), timestamp: item.timestamp })
       }
+      continue
+    }
+    if (item.kind === "tool" && dispatchTools.has((item.tool.rawName || item.tool.verb).trim().toLowerCase())) {
+      flush()
+      const previous = segments[segments.length - 1]
+      if (previous?.kind === "dispatch") previous.tools.push(item.tool)
+      else segments.push({ kind: "dispatch", id: item.id, tools: [item.tool] })
       continue
     }
     const step = toProcessStep(item)
