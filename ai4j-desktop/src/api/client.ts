@@ -338,7 +338,7 @@ export class DesktopDaemonClient {
   rewindSession(targetTurnId: string, mode: T.RewindMode = "both"): Promise<T.SessionRewindResponse> { return this.post("/session/rewind", { targetTurnId, mode }) }
   redoSession(): Promise<T.SessionRedoResponse> { return this.post("/session/redo") }
   forkSession(payload: T.SessionForkRequest = {}): Promise<T.SessionForkResponse> { return this.post("/session/fork", payload) }
-  dismissInterruptedTurn(): Promise<{ ok: boolean }> { return this.post<{ ok: boolean }>("/session/dismiss-interrupted").catch(() => ({ ok: false })) }
+  dismissInterruptedTurn(sessionId: string, turnId: string): Promise<{ dismissed: boolean }> { return this.post<{ dismissed: boolean }>("/session/dismiss-interrupted", { sessionId, turnId }).catch(() => ({ dismissed: false })) }
   exportSessionMarkdown(includeTools = false): Promise<T.SessionExportMarkdownResponse> { return this.get("/session/export", { includeTools }) }
 
   // ---- Providers, Plugins, MCP & Remote Access ----

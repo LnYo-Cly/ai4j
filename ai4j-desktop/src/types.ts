@@ -405,7 +405,7 @@ export interface SessionForkResponse {
   forked: boolean; sessionId: string; parentSessionId: string
   forkedFromTurnId?: string; worktreePath?: string; session?: SessionSnapshot
 }
-export interface InterruptedTurnInfo { turnId: string; userText: string; stepCount: number; interruptedAtMs: number }
+export interface InterruptedTurnInfo { sessionId: string; turnId: string; userText: string; stepCount: number; interruptedAtMs: number }
 export interface SessionExportMarkdownResponse { markdown: string; filename: string }
 
 // ---- Remote Access, Plugin Registries & Doctor ----

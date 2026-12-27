@@ -57,6 +57,87 @@ export function tryParseJsonObject(raw?: string | null): Record<string, unknown>
   return isRecord(parsed) ? parsed : null
 }
 
+function readJsonString(s: string, start: number): { value: string; end: number } | null {
+  let value = ""
+  for (let i = start + 1; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '"') return { value, end: i + 1 }
+    if (ch !== "\\") { value += ch; continue }
+    const escape = s[++i]
+    if (escape === undefined) return null
+    if (escape === "u") {
+      const hex = s.slice(i + 1, i + 5)
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null
+      value += String.fromCharCode(Number.parseInt(hex, 16))
+      i += 4
+      continue
+    }
+    value += escape === "n" ? "\n" : escape === "t" ? "\t" : escape === "r" ? "\r" : escape === "b" ? "\b" : escape === "f" ? "\f" : escape
+  }
+  return null
+}
+
+function skipJsonContainer(s: string, start: number): number {
+  let depth = 0
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '"') {
+      const text = readJsonString(s, i)
+      if (!text) return -1
+      i = text.end - 1
+      continue
+    }
+    if (ch === "{" || ch === "[") depth++
+    else if ((ch === "}" || ch === "]") && --depth === 0) return i + 1
+  }
+  return -1
+}
+
+/**
+ * Read top-level scalar members of a JSON object whose text may be cut short: the daemon clips
+ * tool output to 4000 characters and appends a plain-text marker, so `JSON.parse` rejects the
+ * members serialized before the cut. Nested members and text inside strings are never reported,
+ * and a member whose own value is truncated is dropped rather than guessed.
+ */
+export function readJsonObjectFields(raw: string | null | undefined, keys: readonly string[]): Record<string, unknown> {
+  const s = trimmedString(raw)
+  const fields: Record<string, unknown> = {}
+  if (s[0] !== "{") return fields
+  const wanted = new Set(keys)
+  let i = 1
+  const skipSpace = () => { while (i < s.length && " \t\r\n".includes(s[i])) i++ }
+  while (i < s.length) {
+    skipSpace()
+    if (s[i] === ",") { i++; continue }
+    if (s[i] !== '"') break
+    const key = readJsonString(s, i)
+    if (!key) break
+    i = key.end
+    skipSpace()
+    if (s[i] !== ":") break
+    i++
+    skipSpace()
+    if (s[i] === '"') {
+      const text = readJsonString(s, i)
+      if (!text) break
+      i = text.end
+      if (wanted.has(key.value)) fields[key.value] = text.value
+    } else if (s[i] === "{" || s[i] === "[") {
+      const end = skipJsonContainer(s, i)
+      if (end < 0) break
+      i = end
+    } else {
+      const token = /^(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(s.slice(i))
+      if (!token) break
+      i += token[0].length
+      if (wanted.has(key.value)) {
+        fields[key.value] = token[0] === "true" ? true : token[0] === "false" ? false : token[0] === "null" ? null : Number(token[0])
+      }
+    }
+  }
+  return fields
+}
+
 export const stripAnsi = (text: string): string => (text ? text.replace(ANSI_ESCAPE_RE, "") : "")
 
 export function extractExitCode(

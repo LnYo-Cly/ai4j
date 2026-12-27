@@ -91,6 +91,10 @@ These checks extend the existing RG-033 control plane gate. Include gateway pref
 - Exercise both account surfaces. Discovery alone cannot enable binding. Verify list failure and retry, 403 and stale responses, active membership in the selected tenant and project, and daemon confirmation before success. Inspect the isolated binding registry after DA replay.
 - For opt-in live discovery set `AI4J_TEST_HUB_ORIGIN` to a public origin and run `cargo test --lib center_transport::tests::live_discovery -- --ignored`. This checks only the public manifest. Record authenticated live acceptance separately.
 
+## Edge Git delivery
+
+Run `EdgeWorkspaceGitReworkDeliveryTest` alongside `FleetEdgeGitDeliveryTest` and `LocalLedgerMigrationAndReworkBranchTest`. Local bare remotes cover recovery of deleted checkouts and remote-only branches, clean worker commits reaching draft creation, no-op delivery, and pinned leases after rebase. Peer updates and non-task branches must survive rejected pushes. Only the GitHub CLI is simulated.
+
 ## Live And Credential Opt-in Gates
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |
@@ -155,6 +159,10 @@ RG-013 current verification supersedes the earlier 78-test snapshot: the 2026-09
 ## MiniMax speech synthesis regression
 
 RG-001 covers `MinimaxAudioServiceTest`: factory selection, native speech request mapping, decoded hexadecimal audio, URL output, per-call endpoint/key overrides, business errors, missing audio/status, malformed hexadecimal output, and unsupported transcription/translation. The shared request requires an explicit MiniMax speech model and voice ID. MiniMax keys are region-bound: global keys use `https://api.minimax.io/`, CN keys use `https://api.minimax.cn/`; a mismatch answers `1004 login fail`.
+
+## Desktop agent dispatch groups
+
+Adjacent Worker and SubAgent calls in one assistant turn share a disclosure. Verify the failed count, member details and boundaries around text, steering and ordinary tools with `tests/agent-dispatch.test.tsx`, `tests/tool-parsers.test.ts` (dispatch results clipped at the daemon's 4000-character tool output limit) and the workbench fixture.
 
 ## AI4J Studio CI & Anti-Corruption Code Health Gate
 
@@ -255,6 +263,10 @@ Studio first-launch coverage in `TuiBridgeModelMetaAndBreakdownTest` checks that
 - **Verification**: `mvn -o -pl ai4j-harness -Dtest=VerificationImpactResolverTest -DskipTests=false test` PASS (10/10); `mvn -o -pl ai4j-cli "-Dtest=DoAnythingScheduleRunnerTest,*DoAnything*Test" -DskipTests=false test` PASS (20/20: `DoAnythingRunOptionsTest` 5, `DoAnythingAcceptanceEvaluatorTest` 7, `DoAnythingWitnessRunnerTest` 4, `DoAnythingScheduleRunnerTest` 4); `mvn -o -pl ai4j-harness,ai4j-cli -DskipTests=false test` PASS (ai4j-harness 345 tests / 0 failures / 14 skipped, ai4j-cli 844 tests / 0 failures); `node scripts/check-code-health.mjs` PASS (0 violations). `da 0.3.15` exit codes `0/1/2/3/4` were probed on the host before writing the evaluator mapping (`5` treated as `ERROR`). Changes to `VerificationImpactResolver`/`VerificationMapSpec`/`VerificationImpactPlan`/`VerificationMapLoader`/`WitnessFrozenGateRerunSupport`, `DoAnythingRunner`/`DoAnythingRunOptions`/`DoAnythingScheduleRunner`/`DoAnythingWitnessRunner`/`DoAnythingAcceptanceEvaluator`, or `verification-map.yaml` trigger `RG-047`.
 - **2026-12-23 production wiring & real `da` selection (`task_528e9fc36bed09d04468c5cc58`)**: the impact plan is now consumed by the only production `da` entry. `DoAnythingScheduleRunner` resolves a plan through the new `DoAnythingImpactRouting` when the schedule metadata declares `daChangedPaths` (`daVerificationMap` optional), probes every planned selector with the real `da list` (`--project/--suite/--layer` plus `--changed-file` per changed path and `--allow-empty`), runs exactly the union of the selected case files, and records `coverageScope` / `coveredModules` / planned selectors / changed paths / selected cases plus a `DoAnythingAcceptanceEvaluator` verdict in the ledger fact. Fail-closed cases: routing combined with explicit selectors (also rejected at schedule creation), unreadable map, failing `da list` probe, empty selection, unaccounted cases, recorded failed case. Schedules without `daChangedPaths` keep their previous behaviour byte for byte. The 9 modules that declared the non-existent `ai4j-sdk/java-unit/unit` dimension now declare real `da` dimensions or none, and all 13 real cases declare `covers:` globs; the new `e2e/da/routing/verification-routing-contract.yaml` case re-checks that contract against the real `da` binary with zero server and zero browser.
 - **2026-12-23 measured `PARTIAL` coverage (`task_528e9fc36bed09d04468c5cc58` rework)**: `coveredModules` is now measured from executed evidence instead of copied from the plan. Each `da list` probe carries the impacted modules that declare its selector, so a module whose selector matched no case (or that declares no selector at all) is known before any case runs; such a `PARTIAL` plan refuses to start `da` at all. After the run, per-case results from the `da run` JSON `cases[]` and the recorded `meta.json` entries decide which modules actually executed and passed, and a required module without executed passing evidence fails closed. `FULL` plans and schedules without `daChangedPaths` are unchanged.
+
+## Recovery after context rejection or interruption
+
+RG-003 and RG-007 exercise a single reduced-history retry of the rejected model call. Preserve user input, never replay earlier tool calls, propagate a second rejection and skip auth failures, partial responses, disabled compaction and empty history. Session recovery reads only the matching session marker. Dismissing a marker must leave other sessions intact. A blank or unrelated Desktop session must never expose the prompt.
 
 ## Automatic compaction before model requests
 

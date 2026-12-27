@@ -1,3 +1,4 @@
+import { interruptionForSession } from "@/lib/interruptedTurn"
 import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -361,14 +362,17 @@ export function useSessionActions(p: UseSessionActionsParams) {
     showToast(res.worktreePath ? `已创建分叉会话并隔离 Worktree：${res.worktreePath}` : "已创建并切换至分叉会话")
   })
   const handleDismissInterruptedTurn = async () => {
+    const marker = interruptionForSession(refs.activeSessionIdRef.current, session.interruptedTurn)
+    if (!marker) return
     set.setInterruptedTurn(null)
-    if (connected) await client.dismissInterruptedTurn()
+    if (connected) await client.dismissInterruptedTurn(marker.sessionId, marker.turnId)
   }
   const handleContinueInterruptedTurn = async () => {
-    if (!session.interruptedTurn) return
-    const promptText = `请继续完成刚才中断的任务：${session.interruptedTurn.userText}`
+    const marker = interruptionForSession(refs.activeSessionIdRef.current, session.interruptedTurn)
+    if (!marker || !connected) return
+    const promptText = `请继续完成刚才中断的任务：${marker.userText}`
     set.setInterruptedTurn(null)
-    if (connected) void client.dismissInterruptedTurn()
+    void client.dismissInterruptedTurn(marker.sessionId, marker.turnId)
     await p.handleSendRef.current(promptText)
   }
   const handleRequestRewind = useCallback((target: TurnActionTarget) => {

@@ -13,6 +13,7 @@ import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/T
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { Badge } from "@/components/ui/badge"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { AgentDispatchGroup } from "./AgentDispatchGroup"
 import { AgentLoopFoldBlock, segmentAssistantTimeline } from "@/components/workbench/AgentLoopFoldBlock"
 import { resolveFoldSegmentDurationMs } from "@/lib/foldSegmentDuration"
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
@@ -196,7 +197,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
 
   const showEmptyLiveFold = Boolean(turn.streaming) && (segments.length === 0 || segments[segments.length - 1]?.kind === "steer")
   const lastSegmentIdx = (() => {
-    for (let i = segments.length - 1; i >= 0; i--) if (segments[i].kind === "segment") return i
+    for (let i = segments.length - 1; i >= 0; i--) if (segments[i].kind !== "steer") return i
     return -1
   })()
   const foldSegmentCount = segments.reduce(
@@ -227,6 +228,11 @@ export const ChatTurnItem = React.memo(function ChatTurnItem(p: ChatTurnItemProp
   return (
     <div className={cn(p.turnSpacingClass, !turn.streaming && "ai4j-turn-settled", "group min-w-0")}>
       {segments.map((seg, segIdx) => {
+        if (seg.kind === "dispatch") {
+          return <AgentDispatchGroup key={seg.id} tools={seg.tools} renderDetail={tool =>
+            renderPluginTool(tool) ?? <ToolCallCard tool={tool} processMode={p.chatProcessMode} onOpenFile={p.onOpenWorkspaceFile} onOpenInLivePreview={p.onOpenInLivePreview} />
+          } />
+        }
         if (seg.kind === "steer") {
           return (
             <div key={seg.id} data-testid="chat-steer-bubble" data-steer-anchor={seg.id} className="my-4 flex flex-col items-end">

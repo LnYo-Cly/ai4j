@@ -88,7 +88,7 @@ final class FleetEdgeExecutionSupport {
                         + ": " + worktree.errorMessage);
             }
             if (rework) {
-                EdgeWorkspaceGitSupport.CommandResult rebase = gitSupport.rebaseOntoOriginMain(worktree.path);
+                EdgeWorkspaceGitSupport.CommandResult rebase = gitSupport.rebaseOntoOriginMain(worktree);
                 if (rebase.exitCode != 0) {
                     throw new IllegalStateException(ERROR_GIT_REBASE_FAILED + ": " + clip(rebase.output, 240));
                 }
@@ -203,13 +203,15 @@ final class FleetEdgeExecutionSupport {
             }
 
             if (worktree != null) {
+                String subject = deliverySubject(taskId, plan.metadata);
                 EdgeWorkspaceGitSupport.DeliveryRequest request = new EdgeWorkspaceGitSupport.DeliveryRequest()
                         .branch(worktree.branch)
                         .baseRef("origin/main")
                         .baseSha(worktree.baseSha)
-                        .title("Edge delivery: " + taskId)
+                        .rebaseLease(worktree.rebaseLease)
+                        .title(subject)
                         .body(normalizeBody(output, exec, taskId))
-                        .commitMessage("feat(edge): deliver task " + taskId + " (" + plan.agentId + ")")
+                        .commitMessage(subject)
                         .createPr("true");
                 EdgeWorkspaceGitSupport.DeliveryResult delivery = gitSupport.deliverBranchAndDraftPr(effectiveDir, request);
                 Map<String, Object> deliveryMap = new LinkedHashMap<String, Object>(delivery.toMap());
@@ -385,6 +387,16 @@ final class FleetEdgeExecutionSupport {
             sb.append(clean.length() > 4000 ? clean.substring(0, 4000) + "..." : clean);
         }
         return sb.toString();
+    }
+
+    static String deliverySubject(String taskId, Map<String, Object> metadata) {
+        Object message = metadata.get("commitMessage");
+        if (message instanceof String && !((String) message).trim().isEmpty()) {
+            return ((String) message).trim().split("\r?\n", 2)[0];
+        }
+        Object title = metadata.get("taskTitle");
+        String summary = title instanceof String ? ((String) title).trim().split("\r?\n", 2)[0] : "";
+        return "feat(edge): " + (summary.isEmpty() ? "交付任务 " + taskId : summary);
     }
 
     private static String firstText(String... values) {

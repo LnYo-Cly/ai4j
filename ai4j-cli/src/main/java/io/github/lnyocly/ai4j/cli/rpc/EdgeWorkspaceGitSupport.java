@@ -75,6 +75,7 @@ final class EdgeWorkspaceGitSupport {
         final String branch;
         final String baseRef;
         final String baseSha;
+        String rebaseLease;
         final int portBase;
         final Map<String, String> env;
         WorktreeResult(boolean ok, String errorCode, String errorMessage, Path path, String branch,
@@ -133,10 +134,12 @@ final class EdgeWorkspaceGitSupport {
         String baseSha;
         String title;
         String body;
+        String rebaseLease;
         String commitMessage;
         int maxDiffLines = DEFAULT_MAX_DIFF_LINES;
         long maxDiffBytes = DEFAULT_MAX_DIFF_BYTES;
         String createPr = "true";
+        DeliveryRequest rebaseLease(String v) { this.rebaseLease = v; return this; }
         DeliveryRequest branch(String v) { this.branch = v; return this; }
         DeliveryRequest baseRef(String v) { this.baseRef = v; return this; }
         DeliveryRequest baseSha(String v) { this.baseSha = v; return this; }
@@ -148,6 +151,7 @@ final class EdgeWorkspaceGitSupport {
 
     static final class DeliveryResult {
         boolean hasChanges;
+        boolean hasBranchCommits;
         boolean committed;
         boolean pushed;
         boolean prCreated;
@@ -167,6 +171,7 @@ final class EdgeWorkspaceGitSupport {
         Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<String, Object>();
             m.put("ok", Boolean.valueOf(ok()));
+            m.put("hasBranchCommits", hasBranchCommits);
             m.put("hasChanges", Boolean.valueOf(hasChanges));
             m.put("committed", Boolean.valueOf(committed));
             m.put("pushed", Boolean.valueOf(pushed));
@@ -326,6 +331,9 @@ final class EdgeWorkspaceGitSupport {
         if (!target.startsWith(worktreesRoot)) {
             return new WorktreeResult(false, "GIT_WORKTREE_FAILED", "invalid worktree path", null, branch, null, null, 0, null);
         }
+        if ("main".equals(branch) || "master".equals(branch)) {
+            return new WorktreeResult(false, "GIT_WORKTREE_FAILED", "protected branch", null, branch, null, null, 0, null);
+        }
         CommandResult fetch = run(repoDir, Arrays.asList("git", "fetch", "origin", "--prune"));
         if (fetch.exitCode != 0) {
             return new WorktreeResult(false, "GIT_FETCH_FAILED", "git fetch origin failed: " + clip(fetch.output), null, branch, null, null, 0, null);
@@ -338,6 +346,10 @@ final class EdgeWorkspaceGitSupport {
         int portBase = resolvePortBase(baseEnv.get(ENV_EXEC_PORT_BASE), safe);
         Map<String, String> wtEnv = withPortEnv(baseEnv, portBase);
         if (Files.isDirectory(target) && Files.exists(target.resolve(".git"))) {
+            CommandResult current = run(target, Arrays.asList("git", "symbolic-ref", "--short", "HEAD"));
+            if (current.exitCode != 0 || !branch.equals(current.output.trim())) {
+                return new WorktreeResult(false, "GIT_WORKTREE_FAILED", "existing worktree branch mismatch", null, branch, null, baseSha, portBase, wtEnv);
+            }
             return new WorktreeResult(true, null, null, target, branch, "origin/main", baseSha, portBase, wtEnv);
         }
         try {
@@ -345,14 +357,40 @@ final class EdgeWorkspaceGitSupport {
         } catch (IOException ex) {
             return new WorktreeResult(false, "GIT_WORKTREE_FAILED", "cannot create .worktrees: " + ex.getMessage(), null, branch, null, baseSha, portBase, wtEnv);
         }
-        CommandResult add = run(repoDir, Arrays.asList("git", "worktree", "add", "-b", branch, target.toString(), "origin/main"));
+        boolean local = hasRef(repoDir, "refs/heads/" + branch);
+        String start = !local && hasRef(repoDir, "refs/remotes/origin/" + branch) ? "origin/" + branch : "origin/main";
+        List<String> command = local ? Arrays.asList("git", "worktree", "add", target.toString(), branch)
+                : Arrays.asList("git", "worktree", "add", "-b", branch, target.toString(), start);
+        CommandResult add = run(repoDir, command);
+        if (add.exitCode != 0 && local) {
+            // Only prune when a deleted checkout still holds the local branch.
+            run(repoDir, Arrays.asList("git", "worktree", "prune", "--expire", "now"));
+            add = run(repoDir, command);
+        }
         if (add.exitCode != 0) {
-            CommandResult reuse = run(repoDir, Arrays.asList("git", "worktree", "add", target.toString(), branch));
-            if (reuse.exitCode != 0) {
-                return new WorktreeResult(false, "GIT_WORKTREE_FAILED", "git worktree add failed: " + clip(add.output), null, branch, null, baseSha, portBase, wtEnv);
-            }
+            return new WorktreeResult(false, "GIT_WORKTREE_FAILED", "git worktree add failed: " + clip(add.output), null, branch, null, baseSha, portBase, wtEnv);
         }
         return new WorktreeResult(true, null, null, target, branch, "origin/main", baseSha, portBase, wtEnv);
+    }
+
+    private boolean hasRef(Path repo, String ref) {
+        return run(repo, Arrays.asList("git", "show-ref", "--verify", "--quiet", ref)).exitCode == 0;
+    }
+
+    CommandResult rebaseOntoOriginMain(WorktreeResult wt) {
+        wt.rebaseLease = null;
+        String remote = "refs/remotes/origin/" + wt.branch;
+        CommandResult tip = run(wt.path, Arrays.asList("git", "rev-parse", "--verify", remote));
+        String expected = tip.output.trim();
+        // Pin the observed remote OID before rewriting. Never overwrite unrelated remote commits.
+        boolean eligible = wt.branch.matches("harness/task_[A-Za-z0-9._-]+") && tip.exitCode == 0
+                && run(wt.path, Arrays.asList("git", "merge-base", "--is-ancestor", expected, "HEAD")).exitCode == 0;
+        CommandResult result = rebaseOntoOriginMain(wt.path);
+        if (eligible && result.exitCode == 0
+                && run(wt.path, Arrays.asList("git", "merge-base", "--is-ancestor", expected, "HEAD")).exitCode == 1) {
+            wt.rebaseLease = expected;
+        }
+        return result;
     }
 
     /**
@@ -489,12 +527,17 @@ final class EdgeWorkspaceGitSupport {
             if (mb.exitCode == 0) req.baseSha = mb.output.trim();
         }
         res.baseSha = req.baseSha;
+        if ("main".equals(res.branch) || "master".equals(res.branch)) {
+            res.errorCode = "GIT_PUSH_FAILED";
+            res.errorMessage = "protected branch";
+            return res;
+        }
         run(worktreeDir, Arrays.asList("git", "add", "-A"));
         CommandResult status = run(worktreeDir, Arrays.asList("git", "status", "--porcelain"));
         res.hasChanges = !status.output.trim().isEmpty();
         if (res.hasChanges) {
             String msg = req.commitMessage == null || req.commitMessage.trim().isEmpty()
-                    ? "chore(edge): deliver task changes" : req.commitMessage.trim();
+                    ? "chore(edge): 交付任务变更" : req.commitMessage.trim();
             CommandResult commit = run(worktreeDir, Arrays.asList(
                     "git", "-c", "user.name=ai4j-edge", "-c", "user.email=edge@ai4j.local",
                     "commit", "-m", msg));
@@ -508,6 +551,13 @@ final class EdgeWorkspaceGitSupport {
         CommandResult head = run(worktreeDir, Arrays.asList("git", "rev-parse", "HEAD"));
         res.headSha = head.exitCode == 0 ? head.output.trim() : null;
         if (req.baseSha != null && res.headSha != null) {
+            CommandResult commits = run(worktreeDir, Arrays.asList("git", "rev-list", "-1", req.baseSha + "..HEAD"));
+            if (commits.exitCode != 0) {
+                res.errorCode = "GIT_DELIVERY_FAILED";
+                res.errorMessage = clip(commits.output);
+                return res;
+            }
+            res.hasBranchCommits = !commits.output.trim().isEmpty();
             res.diff = captureRangeDiff(worktreeDir, req.baseSha, res.headSha, req.maxDiffLines, req.maxDiffBytes);
         } else {
             res.diff = new StructuredDiff();
@@ -515,7 +565,13 @@ final class EdgeWorkspaceGitSupport {
             res.diff.maxBytes = req.maxDiffBytes;
         }
         if (res.branch != null && !res.branch.trim().isEmpty()) {
-            CommandResult push = run(worktreeDir, Arrays.asList("git", "push", "-u", "origin", "HEAD:refs/heads/" + res.branch.trim()));
+            String ref = "refs/heads/" + res.branch;
+            CommandResult push = run(worktreeDir, Arrays.asList("git", "push", "--porcelain", "-u", "origin", "HEAD:" + ref));
+            if (push.exitCode != 0 && req.rebaseLease != null && res.branch.matches("harness/task_[A-Za-z0-9._-]+")
+                    && (push.output.contains("[rejected] (non-fast-forward)") || push.output.contains("[rejected] (fetch first)"))) {
+                push = run(worktreeDir, Arrays.asList("git", "push", "--force-with-lease=" + ref + ":" + req.rebaseLease,
+                        "-u", "origin", "HEAD:" + ref));
+            }
             res.pushOutput = clip(push.output);
             if (push.exitCode != 0) {
                 res.errorCode = "GIT_PUSH_FAILED";
@@ -524,7 +580,7 @@ final class EdgeWorkspaceGitSupport {
             }
             res.pushed = true;
         }
-        if ("true".equalsIgnoreCase(String.valueOf(req.createPr)) && res.hasChanges && res.branch != null) {
+        if ("true".equalsIgnoreCase(String.valueOf(req.createPr)) && (res.hasBranchCommits || res.committed) && res.branch != null) {
             DeliveryResult pr = createOrUpdateDraftPr(worktreeDir, res.branch, req, res);
             if (!pr.ok() && res.prUrl == null) {
                 res.errorCode = pr.errorCode;
@@ -544,7 +600,7 @@ final class EdgeWorkspaceGitSupport {
         if (existing.exitCode == 0 && applyPrJson(existing.output, res) && res.prUrl != null) {
             return res;
         }
-        String title = req.title == null || req.title.trim().isEmpty() ? "Edge delivery " + branch : req.title.trim();
+        String title = req.title == null || req.title.trim().isEmpty() ? "chore(edge): 交付 " + branch : req.title.trim();
         String body = normalizeLineEndings(req.body == null ? "" : req.body);
         CommandResult created = run(dir, Arrays.asList("gh", "pr", "create", "--draft", "--base", "main",
                 "--head", branch, "--title", title, "--body", body));

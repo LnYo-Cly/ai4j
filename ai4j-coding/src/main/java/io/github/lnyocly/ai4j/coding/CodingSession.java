@@ -412,7 +412,7 @@ public class CodingSession implements AutoCloseable {
         pendingLoopDecisions.clear();
     }
 
-    private void maybeAutoCompact() {
+    private void maybeAutoCompact(CodingAgentOptions options) {
         // One failed summary attempt per turn, even if more tool steps follow.
         if (lastAutoCompactError != null || options == null || !options.isAutoCompactEnabled()) {
             return;
@@ -438,10 +438,10 @@ public class CodingSession implements AutoCloseable {
             CodingToolResultMicroCompactResult microCompactResult = TOOL_RESULT_MICRO_COMPACTOR.compact(
                     snapshot,
                     options,
-                    resolveAutoCompactTargetTokens()
+                    targetTokens(options)
             );
             if (microCompactResult != null
-                    && microCompactResult.getAfterTokens() <= resolveAutoCompactTargetTokens()) {
+                    && microCompactResult.getAfterTokens() <= targetTokens(options)) {
                 inMemoryMemory.restore(MemorySnapshot.from(
                         microCompactResult.getItems(),
                         snapshot == null ? null : snapshot.getSummary()
@@ -452,7 +452,7 @@ public class CodingSession implements AutoCloseable {
                 resetAutoCompactFailureTracking();
                 return;
             }
-            CodingSessionCompactResult result = compactWithTimeout(inMemoryMemory, options.getAutoCompactTimeoutMs());
+            CodingSessionCompactResult result = compactWithTimeout(inMemoryMemory, options);
             if (result == null) {
                 return;
             }
@@ -466,17 +466,9 @@ public class CodingSession implements AutoCloseable {
         }
     }
 
-    private CodingSessionCompactResult compactWithTimeout(final InMemoryAgentMemory inMemoryMemory,
-                                                          final long timeoutMs) throws Exception {
-        return CodingSessionAutoCompactGuard.compact(
-                sessionId,
-                delegate == null ? null : delegate.getContext(),
-                inMemoryMemory,
-                options,
-                checkpoint,
-                exportProcessSnapshots(),
-                timeoutMs
-        );
+    private CodingSessionCompactResult compactWithTimeout(InMemoryAgentMemory memory, CodingAgentOptions budget) throws Exception {
+        return CodingSessionAutoCompactGuard.compact(sessionId, delegate == null ? null : delegate.getContext(),
+                memory, budget, checkpoint, exportProcessSnapshots(), budget.getAutoCompactTimeoutMs());
     }
 
     private InMemoryAgentMemory requireInMemoryMemory() {
@@ -593,10 +585,7 @@ public class CodingSession implements AutoCloseable {
         return result.isAutomatic() ? "auto" : "manual";
     }
 
-    private int resolveAutoCompactTargetTokens() {
-        if (options == null) {
-            return 0;
-        }
+    private static int targetTokens(CodingAgentOptions options) {
         return Math.max(0, options.getCompactContextWindowTokens() - options.getCompactReserveTokens());
     }
 
@@ -667,7 +656,7 @@ public class CodingSession implements AutoCloseable {
                         .build());
             }
         });
-        maybeAutoCompact();
+        maybeAutoCompact(options);
         return CodingAgentResult.from(sessionId, result);
     }
 
@@ -686,7 +675,7 @@ public class CodingSession implements AutoCloseable {
                         .build(), listener);
             }
         });
-        maybeAutoCompact();
+        maybeAutoCompact(options);
         return CodingAgentResult.from(sessionId, result);
     }
 
@@ -697,18 +686,29 @@ public class CodingSession implements AutoCloseable {
             return delegate;
         }
         CompactPolicy policy = delegate.getContext().getCompactPolicy();
+        io.github.lnyocly.ai4j.agent.model.AgentModelClient client = delegate.getContext().getModelClient();
         if (policy == null && options != null && options.isAutoCompactEnabled() && resolveMemory() instanceof InMemoryAgentMemory) {
+            client = new CodingOverflowRecovery(delegate.getContext(), () -> {
+                if (autoCompactCircuitBreakerOpen || lastAutoCompactError != null || !options.isAutoCompactEnabled()) return false;
+                MemorySnapshot snapshot = resolveMemory().snapshot();
+                if (snapshot.getItems().size() < 2) return false;
+                CodingSessionCompactResult prior = lastAutoCompactResult;
+                maybeAutoCompact(CodingOverflowRecovery.smallerBudget(options,
+                        COMPACTOR.estimateContextTokens(snapshot.getItems(), snapshot.getSummary())));
+                return lastAutoCompactResult != prior && lastAutoCompactResult.getEstimatedTokensAfter()
+                        < lastAutoCompactResult.getEstimatedTokensBefore();
+            });
             policy = new CompactPolicy() {
                 @Override
                 public boolean shouldCompact(MemorySnapshot snapshot) {
                     return options != null && options.isAutoCompactEnabled() && lastAutoCompactError == null
                             && !autoCompactCircuitBreakerOpen && snapshot.getItems().size() > 1
-                            && COMPACTOR.estimateContextTokens(snapshot.getItems(), snapshot.getSummary()) >= resolveAutoCompactTargetTokens();
+                            && COMPACTOR.estimateContextTokens(snapshot.getItems(), snapshot.getSummary()) >= targetTokens(options);
                 }
 
                 @Override
                 public CompactResult compact(MemorySnapshot snapshot) {
-                    maybeAutoCompact();
+                    maybeAutoCompact(options);
                     if (lastAutoCompactError != null || lastAutoCompactResult == null) {
                         throw new IllegalStateException("No compaction result", lastAutoCompactError);
                     }
@@ -722,7 +722,7 @@ public class CodingSession implements AutoCloseable {
         return new AgentSession(
                 delegate.getRuntime(),
                 delegate.getContext().toBuilder()
-                        .compactPolicy(policy)
+                        .modelClient(client).compactPolicy(policy)
                         .instructions(mergeText(delegate.getContext().getInstructions(), hiddenInstructions))
                         .build(),
                 delegate.getMetadata(),
