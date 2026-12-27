@@ -1,6 +1,16 @@
 name: Desktop workbench controlled states
 project: ai4j-desktop
+suite: desktop-workbench-e2e
 layer: e2e
+covers:
+  - "ai4j-desktop/src/components/LeftSidebar.tsx"
+  - "ai4j-desktop/src/components/settings/DesktopNotificationRow.tsx"
+  - "ai4j-desktop/src/components/settings/TranscriptWidthControl.tsx"
+  - "ai4j-desktop/src/components/workbench/SidePanelTabBar.tsx"
+  - "ai4j-desktop/src/components/ai/ComposerParts.tsx"
+  - "ai4j-desktop/src/components/workbench/AgentLoopFoldBlock.tsx"
+  - "ai4j-desktop/src/components/workbench/GitWorktreePopover.tsx"
+  - "ai4j-desktop/src/components/workbench/SessionTodoChecklist.tsx"
 vars:
   base: http://127.0.0.1:5173
 steps:
