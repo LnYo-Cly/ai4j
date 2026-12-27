@@ -1,4 +1,5 @@
-import { HarnessCenterClient } from "@/api/centerClient"
+import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
+import type { HttpTransport } from "@/api/http"
 import type {
   CenterAgendaItem, CenterExecutionRecord, CenterProfile, CenterSupervisoryAgenda, CenterTaskRecord, CenterWorkRecord,
 } from "@/api/centerTypes"
@@ -220,6 +221,7 @@ export function createHubClientForBinding(binding: ProjectBindingEntry, profiles
   }
   return {
     client: new HarnessCenterClient({
+      profileId: profile?.id,
       baseUrl: profile?.isSameOrigin ? "" : baseUrl,
       basePath: profile?.basePath,
       accessToken,
@@ -227,6 +229,49 @@ export function createHubClientForBinding(binding: ProjectBindingEntry, profiles
     }),
     profile,
   }
+}
+
+export async function createBoundHubTask(
+  binding: ProjectBindingEntry,
+  input: { title: string; goal: string; idempotencyKey: string },
+  profiles?: CenterProfile[],
+): Promise<CenterTaskRecord> {
+  const { client, profile, error } = createHubClientForBinding(binding, profiles)
+  if (error) throw new Error(error)
+  if (!profile) throw new Error("HUB_PROFILE_MISSING")
+  // A URL fallback is useful for legacy reads, but cannot authorize a write from a different profile.
+  const scopeKey = binding.projectId?.trim()
+  const boundUrl = binding.centerUrl?.trim().replace(/\/+$/, "")
+  if (binding.authority !== "REMOTE_CENTER_REQUIRED" || !scopeKey || !binding.tenantId
+    || binding.centerId !== profile.id || (profile.tenantId && profile.tenantId !== binding.tenantId)
+    || (boundUrl && boundUrl !== profile.baseUrl.trim().replace(/\/+$/, ""))) {
+    throw new Error("HUB_BINDING_MISMATCH")
+  }
+  const { task } = await client.createTask({ scopeKey, title: input.title.trim(), goal: input.goal.trim() }, input.idempotencyKey)
+  if (!task?.taskId?.trim() || task.scopeKey !== scopeKey) throw new Error("HUB_TASK_UNCONFIRMED")
+  return task
+}
+
+export function syncHubSessionToDaemon(
+  daemonClient: Pick<HttpTransport, "request"> | null | undefined,
+  profile: CenterProfile | null | undefined,
+  opts?: { discoveryOnly?: boolean; clear?: boolean },
+): void {
+  if (!daemonClient || typeof daemonClient.request !== "function" || !profile?.id) return
+  const token = opts?.clear || opts?.discoveryOnly ? undefined : profile.accessToken?.trim()
+  const baseUrl = (profile.baseUrl || "").trim()
+  if (!token || !/^https?:\/\//i.test(baseUrl)) {
+    void daemonClient.request("POST", "/harness/center/session", { centerId: profile.id }).catch(() => undefined)
+    return
+  }
+  void daemonClient.request("POST", "/harness/center/session", {
+    centerId: profile.id,
+    baseUrl,
+    basePath: profile.basePath || DEFAULT_CENTER_BASE_PATH,
+    tenantId: profile.tenantId || profile.principal?.tenantId || "default",
+    accessToken: token,
+    principalId: profile.principal?.principalId,
+  }).catch(() => undefined)
 }
 
 export async function fetchHubLedgerOverview(binding: ProjectBindingEntry, profiles?: CenterProfile[]): Promise<HarnessOverview> {

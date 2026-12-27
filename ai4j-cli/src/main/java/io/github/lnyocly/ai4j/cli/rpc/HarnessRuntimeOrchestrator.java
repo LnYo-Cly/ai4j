@@ -93,6 +93,8 @@ final class HarnessRuntimeOrchestrator {
     static final String TOOL_WORKER_WAIT = "harness_worker_wait";
     static final String TOOL_WORKTREE_MERGE = "harness_worktree_merge";
     static final String TOOL_DISPATCH_REVIEWER = "harness_dispatch_reviewer";
+    static final String TOOL_AGENT_PACKAGE_MANAGE = "harness_agent_package_manage";
+    static final String TOOL_RUNTIME_MANAGE = "harness_runtime_manage";
 
     static final int DEFAULT_CODING_MAX_STEPS = 40;
     static final int DEFAULT_REVIEW_MAX_STEPS = 12;
@@ -204,6 +206,7 @@ final class HarnessRuntimeOrchestrator {
         if (this.controlPlane != null) {
             this.controlPlane.setOnEscalationAnswered(this::onEscalationAnswered);
             this.controlPlane.setOnTaskCompleted(tid -> { this.worktreeBindingStore.cleanupTaskWorktree(tid); this.autoClaimScheduler.triggerNow(); });
+            this.controlPlane.setLocalAcpRuntimesSupplier(() -> listDetectedInstallations(false));
         }
         this.ceoTools = WorkerPromptContextBuilder.buildCeoTools();
     }
@@ -356,7 +359,9 @@ final class HarnessRuntimeOrchestrator {
                 || TOOL_DISPATCH_WORKER.equals(name)
                 || TOOL_WORKER_WAIT.equals(name)
                 || TOOL_WORKTREE_MERGE.equals(name)
-                || TOOL_DISPATCH_REVIEWER.equals(name);
+                || TOOL_DISPATCH_REVIEWER.equals(name)
+                || TOOL_AGENT_PACKAGE_MANAGE.equals(name)
+                || TOOL_RUNTIME_MANAGE.equals(name);
     }
 
     AgentToolRegistry createToolRegistry() {
@@ -399,6 +404,12 @@ final class HarnessRuntimeOrchestrator {
                 }
                 if (TOOL_DISPATCH_REVIEWER.equals(call.getName())) {
                     return CliJson.toJson(dispatchReviewer(args));
+                }
+                if (TOOL_AGENT_PACKAGE_MANAGE.equals(call.getName())) {
+                    return CliJson.toJson(controlPlane.executeRemoteDispatch("package", args));
+                }
+                if (TOOL_RUNTIME_MANAGE.equals(call.getName())) {
+                    return CliJson.toJson(HarnessRuntimePoolRoutes.handleRuntimeManageTool(args, HarnessRuntimeOrchestrator.this));
                 }
                 return null;
             }
@@ -546,6 +557,7 @@ final class HarnessRuntimeOrchestrator {
         String objective = requiredStr(params, "objective");
         String leaderId = firstNonBlank(optStr(params, "leaderId"), "ceo-commander");
         String taskId = optStr(params, "taskId");
+        if (taskId != null) controlPlane.requireLocalTasks();
         List<String> members = HarnessTeamExecutor.deduplicateMembers(stringList(params, "memberIds"));
         if (members.isEmpty()) {
             members = Arrays.asList("analyst-agent", "critic-agent");
@@ -636,6 +648,7 @@ final class HarnessRuntimeOrchestrator {
     // ---- 3. Dispatched Worker (Task-Bound Independent Execution on SDK / ACP / A2A) ----
 
     Map<String, Object> dispatchWorker(ObjectNode params) {
+        if (controlPlane.requiresRemoteCenter()) return controlPlane.executeRemoteDispatch("worker", params);
         controlPlane.markProgressiveHarnessEngaged();
         String taskId = optStr(params, "taskId");
         final String workerName = firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId"), "general-governed-agent");
@@ -1054,6 +1067,7 @@ final class HarnessRuntimeOrchestrator {
      * Wait for one or more async Dispatched Workers to complete and collect their results/worktree diffs.
      */
     Map<String, Object> waitWorkers(ObjectNode params) {
+        if (controlPlane.requiresRemoteCenter()) return controlPlane.executeRemoteDispatch("wait", params);
         List<String> targetIds = stringList(params, "activityIds");
         String singleId = optStr(params, "activityId");
         if (singleId != null && !targetIds.contains(singleId)) {
@@ -1142,6 +1156,7 @@ final class HarnessRuntimeOrchestrator {
      * the worktree &amp; temporary branch, and recording durable {@code git-merge} Evidence).
      */
     Map<String, Object> mergeTaskWorktree(ObjectNode params) {
+        controlPlane.requireLocalTasks();
         String taskId = requiredStr(params, "taskId");
         String strategy = firstNonBlank(optStr(params, "strategy"), "merge");
         boolean squash = "squash".equalsIgnoreCase(strategy);
@@ -1331,6 +1346,7 @@ final class HarnessRuntimeOrchestrator {
     // ---- 4. Independent Closeout Reviewer (Task-Bound Worker with Hard Verification Gate) ----
 
     Map<String, Object> dispatchReviewer(ObjectNode params) {
+        if (controlPlane.requiresRemoteCenter()) return controlPlane.executeRemoteDispatch("reviewer", params);
         String taskId = optStr(params, "taskId");
         String submissionId = optStr(params, "submissionId");
         String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), defaultWorkerRuntimeId());
@@ -1606,11 +1622,11 @@ final class HarnessRuntimeOrchestrator {
         final String taskId = activity != null && activity.get("taskId") != null ? String.valueOf(activity.get("taskId")) : null;
         final String ledgerKey = activity != null && activity.get("ledgerKey") != null ? String.valueOf(activity.get("ledgerKey"))
                 : ("local:" + (controlPlane == null ? workspacePath.toString() : controlPlane.getScopeKey()));
-        return poolRouter.executeWithFailover(reqId, poolGroup, null, targetModel, 0, taskId, ledgerKey, true, listRuntimeInstances(),
+        return poolRouter.executeWithFailover(reqId, poolGroup, readOnly ? RUNTIME_SDK : null, targetModel, 0, taskId, ledgerKey, true, listRuntimeInstances(),
                 projectPolicy, profileResolver.resolveWorkspaceActiveProfile(),
-                entry -> { Map<String, Object> h = profileResolver.hydrateWithProfile(entry, secretVault, runtimeInstances); if (targetModel != null && HarnessRuntimePoolRoutes.matchesModel(entry, targetModel)) { h.put("model", targetModel); } else if (runtime != null && reqId.equals(entry.get("id")) && runtime.get("model") != null) { h.put("model", runtime.get("model")); } return h; },
+                entry -> { Map<String, Object> h = profileResolver.hydrateWithProfile(entry, secretVault, runtimeInstances); if (targetModel != null && HarnessRuntimePoolRoutes.matchesModel(entry, targetModel)) { h.put("model", targetModel); } else if (runtime != null && reqId.equals(entry.get("id")) && runtime.get("model") != null) { h.put("model", runtime.get("model")); } AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(h, runtime, enableTools, readOnly); return h; },
                 hydrated -> invokeSingleRuntimeAttempt(hydrated, systemPrompt, userPrompt, activity, enableTools, readOnly, effectiveDir, maxSteps, handle),
-                selected -> { if (activity != null && selected.get("id") != null) { activity.put("runtimeInstanceId", selected.get("id")); activity.put("runtimeType", selected.get("runtimeType")); notifyUpdated(); } },
+                selected -> { if (activity != null && selected.get("id") != null) { activity.put("runtimeInstanceId", selected.get("id")); activity.put("runtimeType", selected.get("runtimeType")); if (selected.get("command") != null) activity.put("command", selected.get("command")); if (selected.get("clientKind") != null) activity.put("clientKind", selected.get("clientKind")); notifyUpdated(); } },
                 () -> { if (activity != null) { activity.put("status", "queued"); activity.put("queuedAtMs", Long.valueOf(System.currentTimeMillis())); notifyUpdated(); } },
                 () -> { if (activity != null) { activity.put("status", "running"); notifyUpdated(); } });
     }
@@ -1653,6 +1669,7 @@ final class HarnessRuntimeOrchestrator {
 
         WorkspaceContext wsCtx = WorkspaceContext.builder()
                 .rootPath((effectiveDir == null ? workspacePath : effectiveDir).toString())
+                .skillDirectories(WorkerPromptContextBuilder.defaultUserSkillDirectories())
                 .build();
         CodingAgentOptions codingOpts = CodingAgentOptions.builder()
                 .includeBuiltInTools(true)
@@ -1879,6 +1896,7 @@ final class HarnessRuntimeOrchestrator {
         AcpProcessIsolationSupport.AcpIsolationPlan isolationPlan = AcpProcessIsolationSupport.applyToProcessBuilder(
                 pb, profileResolver.hydrateWithProfile(runtime, secretVault, runtimeInstances), configDir);
         Process proc = pb.start();
+        final StringBuilder stderrTail = AcpProcessIoSupport.startProcessStderrDrain(proc.getErrorStream(), "ai4j-acp-worker-stderr");
         if (handle != null) {
             handle.registerProcess(proc);
         }
@@ -1907,11 +1925,13 @@ final class HarnessRuntimeOrchestrator {
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
             nextRpcId = RuntimeConnectivityProbeSupport.applySessionModelSelection(stdin, stdout, sessionId, sessResp.path("result"), runtime.get("model") == null ? null : String.valueOf(runtime.get("model")), nextRpcId);
             nextRpcId = RuntimeConnectivityProbeSupport.applySessionModeSelection(stdin, stdout, sessionId, sessResp.path("result"), isolationPlan.getPermissionMode(), nextRpcId);
-            // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached; append KV-safe Wiki delta if changed)
+            // 3. ACP session/prompt (send asynchronously so large prompts never deadlock against stdout/stderr OS pipes)
             String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
-            sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
+            java.util.concurrent.atomic.AtomicReference<IOException> promptWriteErr = new java.util.concurrent.atomic.AtomicReference<IOException>();
+            AcpProcessIoSupport.sendJsonRpcAsync(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))), promptWriteErr);
             StringBuilder collected = new StringBuilder();
             ObjectNode promptResp = readJsonRpcResponse(stdout, stdin, nextRpcId, collected, activity, isolationPlan.getPermissionMode());
+            if (promptWriteErr.get() != null) throw promptWriteErr.get();
             String finalText = collected.toString().trim();
             if (finalText.isEmpty()) {
                 String fallback = promptResp.path("result").path("output").asText("");
@@ -1921,6 +1941,9 @@ final class HarnessRuntimeOrchestrator {
                 finalText = fallback;
             }
             return finalText;
+        } catch (IOException ex) {
+            String errTail = AcpProcessIoSupport.readStderrTail(stderrTail);
+            throw errTail.isEmpty() ? ex : new IOException(ex.getMessage() + " (stderr: " + errTail + ")", ex);
         } finally {
             if (handle != null) {
                 handle.clearProcess(proc);
@@ -1943,9 +1966,11 @@ final class HarnessRuntimeOrchestrator {
         frame.put("id", id);
         frame.put("method", method);
         frame.put("params", params);
-        stdin.write(CliJson.toJson(frame));
-        stdin.write("\n");
-        stdin.flush();
+        synchronized (stdin) {
+            stdin.write(CliJson.toJson(frame));
+            stdin.write("\n");
+            stdin.flush();
+        }
     }
 
     private ObjectNode readJsonRpcResponse(BufferedReader stdout, int expectedId, StringBuilder collectedChunks) throws IOException {
@@ -1972,8 +1997,9 @@ final class HarnessRuntimeOrchestrator {
             String rpcMethod = msg.path("method").asText("");
             if (("session/request_permission".equals(rpcMethod) || "request_permission".equals(rpcMethod)) && msg.has("id")) {
                 boolean bypass = "bypass".equalsIgnoreCase(permissionMode);
+                boolean readOnlyPerm = "read-only".equalsIgnoreCase(permissionMode);
                 FleetEdgeRuntimeHooks.RuntimeState edgeState = FleetEdgeRuntimeHooks.currentState();
-                if (!bypass && edgeState != null) {
+                if (!bypass && !readOnlyPerm && edgeState != null) {
                     String title = msg.path("params").path("toolCall").path("title").asText(rpcMethod);
                     edgeState.bridgeEscalation("ACP unattended permission request: " + title,
                             Arrays.asList("approve", "reject"), "reject",
@@ -1985,33 +2011,22 @@ final class HarnessRuntimeOrchestrator {
                     reply.put("jsonrpc", "2.0");
                     reply.put("id", msg.get("id"));
                     reply.put("result", mapOf("outcome", outcome));
-                    stdin.write(CliJson.toJson(reply));
-                    stdin.write("\n");
-                    stdin.flush();
+                    synchronized (stdin) {
+                        stdin.write(CliJson.toJson(reply));
+                        stdin.write("\n");
+                        stdin.flush();
+                    }
                 }
                 continue;
             }
             if (collectedChunks != null && "session/update".equals(rpcMethod)) {
                 JsonNode update = msg.path("params").path("update");
-                String delta = update.path("content").path("text").asText("");
-                if (!delta.isEmpty()) {
-                    collectedChunks.append(delta);
-                    if (activity != null) {
-                        activity.put("liveOutput", clip(collectedChunks.toString(), 4000));
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmitAt >= 400L) {
-                            lastEmitAt = now;
-                            notifyUpdated();
-                        }
+                if (WorkerPromptContextBuilder.applyAcpSessionUpdate(activity, update, collectedChunks) && activity != null) {
+                    long now = System.currentTimeMillis();
+                    if (update.path("sessionUpdate").asText("").contains("tool") || now - lastEmitAt >= 400L) {
+                        lastEmitAt = now;
+                        notifyUpdated();
                     }
-                }
-                String toolTitle = update.path("title").asText("");
-                String sessionUpdateType = update.path("sessionUpdate").asText("");
-                if (activity != null && !toolTitle.isEmpty() && sessionUpdateType.contains("tool")) {
-                    appendActivityStep(activity, "tool", toolTitle,
-                            "completed".equalsIgnoreCase(update.path("status").asText("")) ? "completed" : "running",
-                            clip(update.path("kind").asText(""), 80));
-                    notifyUpdated();
                 }
             }
             if (msg.has("id") && msg.get("id").asInt(-1) == expectedId) {

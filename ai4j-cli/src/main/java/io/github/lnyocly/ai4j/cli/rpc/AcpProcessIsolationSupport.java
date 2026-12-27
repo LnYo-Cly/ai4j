@@ -347,6 +347,40 @@ public final class AcpProcessIsolationSupport {
         return "safe";
     }
 
+    /**
+     * Resolves the effective ACP {@code permissionMode} for an unattended runtime attempt:
+     * read-only executions always stay {@code "read-only"}; explicit runtime instance settings
+     * are preserved (unless narrowed to read-only by the caller); legacy ACP coding workers
+     * ({@code enableTools && !readOnly}) without an explicit {@code permissionMode} default to
+     * {@code "bypass"} so isolated-worktree file edits and test commands are not auto-cancelled.
+     */
+    public static void applyEffectiveWorkerPermissionMode(Map<String, Object> hydratedRuntime,
+                                                          Map<String, Object> requestedRuntime,
+                                                          boolean enableTools,
+                                                          boolean readOnly) {
+        if (hydratedRuntime == null || !"acp".equalsIgnoreCase(safeTrim(hydratedRuntime.get("runtimeType")))) {
+            return;
+        }
+        if (readOnly) {
+            hydratedRuntime.put("permissionMode", "read-only");
+            return;
+        }
+        String requested = requestedRuntime == null ? null : safeTrim(requestedRuntime.get("permissionMode"));
+        if (requested != null && "read-only".equals(normalizePermissionMode(requested))) {
+            hydratedRuntime.put("permissionMode", "read-only");
+            return;
+        }
+        String existing = safeTrim(hydratedRuntime.get("permissionMode"));
+        if (existing != null) {
+            return;
+        }
+        if (requested != null) {
+            hydratedRuntime.put("permissionMode", normalizePermissionMode(requested));
+        } else if (enableTools) {
+            hydratedRuntime.put("permissionMode", "bypass");
+        }
+    }
+
     private static String normalizeMcpPolicy(String raw) {
         if ("none".equalsIgnoreCase(raw)) {
             return "none";

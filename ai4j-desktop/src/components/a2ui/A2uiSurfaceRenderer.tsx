@@ -9,6 +9,7 @@ import {
   subscribeA2uiSurfaceConflicts,
 } from "@/api/a2uiClient"
 import { A2uiUnknownFallbackCard } from "@/components/a2ui/A2uiUnknownFallbackCard"
+import { AskUserWizardCard, extractAskUserWizardFields } from "@/components/a2ui/AskUserWizardCard"
 import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/basicCatalog"
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
 import { serializeA2uiSurfaceToMarkdown } from "@/lib/a2uiMarkdown"
@@ -237,6 +238,21 @@ export function A2uiSurfaceRenderer({
     void navigator.clipboard?.writeText(md).catch(() => {})
     setCopiedMd(true)
     window.setTimeout(() => setCopiedMd(false), 1500)
+  }
+
+  const wizardFields = extractAskUserWizardFields(surface)
+  if (wizardFields && !compact) {
+    return (
+      <A2uiErrorBoundary surfaceId={surface.surfaceId}>
+        <AskUserWizardCard
+          surface={surface}
+          fields={wizardFields}
+          busyAction={busyAction}
+          onUpdatePath={onUpdatePath}
+          onAction={onAction}
+        />
+      </A2uiErrorBoundary>
+    )
   }
 
   if (surface.state === "streaming") {

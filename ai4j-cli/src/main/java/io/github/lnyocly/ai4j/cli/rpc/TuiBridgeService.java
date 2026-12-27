@@ -644,7 +644,9 @@ public class TuiBridgeService implements Closeable {
         ov.put("ambient", harnessAmbientDaemon.statusSnapshot());
         ov.put("a2aServer", harnessOrchestrator.getInboundA2aStatus());
         ov.put("runtimePool", harnessOrchestrator.getRuntimePoolStatus());
-        ov.put("ledgerBackend", "builtin");
+        if (!CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED.equals(ov.get("authority"))) {
+            ov.put("ledgerBackend", "builtin");
+        }
         return ov;
     }
 
@@ -3871,7 +3873,7 @@ public class TuiBridgeService implements Closeable {
         } catch (Exception ignored) {
         }
         String harnessWarmup = null;
-        if ("harness".equalsIgnoreCase(modeForTurn)) {
+        if ("harness".equalsIgnoreCase(modeForTurn) || harnessControlPlane.requiresRemoteCenter()) {
             try {
                 harnessWarmup = harnessControlPlane.buildCompactContextWarmup(harnessOrchestrator.listRuntimeInstances());
             } catch (Exception ignored) {

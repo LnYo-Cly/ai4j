@@ -121,6 +121,62 @@ public class AcpSessionModeAndPermissionTest {
         Assert.assertEquals("cancelled", RuntimeConnectivityProbeSupport.buildPermissionOutcome(rejectOnly, "bypass").get("outcome"));
     }
 
+    @Test
+    public void appliesEffectiveWorkerPermissionModeForAutoRoutedLegacyAcpRuntimes() throws Exception {
+        // Legacy ACP runtime (like kimi-acp without explicit permissionMode) running as coding worker -> bypass
+        Map<String, Object> legacyAcp = new LinkedHashMap<String, Object>();
+        legacyAcp.put("id", "kimi-acp");
+        legacyAcp.put("runtimeType", "acp");
+        legacyAcp.put("command", "kimi");
+        AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(legacyAcp, null, true, false);
+        Assert.assertEquals("bypass", legacyAcp.get("permissionMode"));
+        Assert.assertEquals("bypass", AcpProcessIsolationSupport.buildPlan(legacyAcp, tempFolder.getRoot().toPath()).getPermissionMode());
+
+        // Verify kimi acp wire schema is approved under resolved bypass mode
+        ObjectNode kimiPerm = (ObjectNode) MAPPER.readTree(
+                "{\"options\":[{\"optionId\":\"approve_once\",\"kind\":\"allow_once\"},"
+                        + "{\"optionId\":\"approve_always\",\"kind\":\"allow_always\"},"
+                        + "{\"optionId\":\"reject\",\"kind\":\"reject_once\"}]}");
+        Map<String, Object> kimiOut = RuntimeConnectivityProbeSupport.buildPermissionOutcome(
+                kimiPerm, String.valueOf(legacyAcp.get("permissionMode")));
+        Assert.assertEquals("selected", kimiOut.get("outcome"));
+        Assert.assertEquals("approve_once", kimiOut.get("optionId"));
+
+        // Explicit safe mode on hydrated runtime must not be widened
+        Map<String, Object> explicitSafe = new LinkedHashMap<String, Object>();
+        explicitSafe.put("id", "kimi-safe");
+        explicitSafe.put("runtimeType", "acp");
+        explicitSafe.put("permissionMode", "safe");
+        AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(explicitSafe, null, true, false);
+        Assert.assertEquals("safe", explicitSafe.get("permissionMode"));
+
+        // Read-only reviewer always pins to read-only even if runtime says bypass
+        Map<String, Object> bypassAcp = new LinkedHashMap<String, Object>();
+        bypassAcp.put("id", "kimi-bypass");
+        bypassAcp.put("runtimeType", "acp");
+        bypassAcp.put("permissionMode", "bypass");
+        AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(bypassAcp, null, true, true);
+        Assert.assertEquals("read-only", bypassAcp.get("permissionMode"));
+
+        // Caller requesting read-only narrows bypass runtime
+        Map<String, Object> bypassAcp2 = new LinkedHashMap<String, Object>();
+        bypassAcp2.put("id", "kimi-bypass-2");
+        bypassAcp2.put("runtimeType", "acp");
+        bypassAcp2.put("permissionMode", "bypass");
+        Map<String, Object> reqReadOnly = new LinkedHashMap<String, Object>();
+        reqReadOnly.put("permissionMode", "read-only");
+        AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(bypassAcp2, reqReadOnly, true, false);
+        Assert.assertEquals("read-only", bypassAcp2.get("permissionMode"));
+
+        // Non-tool ACP call stays fail-closed (unset -> safe)
+        Map<String, Object> nonToolAcp = new LinkedHashMap<String, Object>();
+        nonToolAcp.put("id", "kimi-chat");
+        nonToolAcp.put("runtimeType", "acp");
+        AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(nonToolAcp, null, false, false);
+        Assert.assertNull(nonToolAcp.get("permissionMode"));
+        Assert.assertEquals("safe", AcpProcessIsolationSupport.buildPlan(nonToolAcp, tempFolder.getRoot().toPath()).getPermissionMode());
+    }
+
     private AcpProcessIsolationSupport.AcpIsolationPlan planFor(String permissionMode) {
         Map<String, Object> rt = new LinkedHashMap<String, Object>();
         rt.put("id", "rt-perm-test");

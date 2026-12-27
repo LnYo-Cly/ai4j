@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { CenterFleetNodeRecord, CenterNodeApproveResponse, CenterNodeEnrollPayload, CenterNodeInviteResponse } from "@/api/centerTypes"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
+import { LocalEdgeConnectCard, type LocalEdgeTargetCenter } from "@/components/control-plane/LocalEdgeConnectCard"
 import { CollaborationTopologyView, type CollaborationTopologyInput } from "@/components/center/CollaborationTopologyView"
 import { AlertBanner, badgeFromMap, CopyActionButton, DashedEmpty, useClipboardCopy } from "@/components/control-plane/centerPrimitives"
 import { CompactModal, CP_CARD_CLASS } from "@/components/control-plane/controlPlanePrimitives"
@@ -13,7 +14,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import type { MeshHttpTransport } from "@/services/meshClient"
 
 export interface CenterFleetTabProps {
-  nodes: CenterFleetNodeRecord[], busyAction: string | null, meshTransport?: MeshHttpTransport, hideLocalMesh?: boolean, hideInnerRefresh?: boolean
+  nodes: CenterFleetNodeRecord[], busyAction: string | null, meshTransport?: MeshHttpTransport, activeCenter?: LocalEdgeTargetCenter, hideLocalMesh?: boolean, hideInnerRefresh?: boolean
   onRefreshNodes: () => Promise<void> | void
   onIssueInvite: (opts: { preboundNodeId?: string, ttlMillis?: number }) => Promise<CenterNodeInviteResponse | null>
   onEnrollNode?: (payload: CenterNodeEnrollPayload) => Promise<CenterFleetNodeRecord | null>
@@ -56,7 +57,7 @@ const FILTERS: ReadonlyArray<[NodeStatusFilter, string]> = [
 ]
 
 export function CenterFleetTab({
-  nodes, busyAction, meshTransport, hideLocalMesh = false, hideInnerRefresh = false,
+  nodes, busyAction, meshTransport, activeCenter, hideLocalMesh = false, hideInnerRefresh = false,
   onRefreshNodes, onIssueInvite, onEnrollNode, onApproveNode, onDrainNode, onRevokeNode, onOpenNodeWorkbench,
   topologyData, onSteerTask, onCancelTask, onTakeoverTask, onToast,
 }: CenterFleetTabProps) {
@@ -123,6 +124,13 @@ export function CenterFleetTab({
         <Cpu className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" aria-hidden="true" />
         <span>{t("centerW08.fleet.separationNotice")}</span>
       </div>
+      {!hideLocalMesh && meshTransport && activeCenter && (
+        <LocalEdgeConnectCard
+          transport={meshTransport} center={activeCenter} existingNodes={nodes}
+          onIssueInvite={onIssueInvite} onEnrollNode={onEnrollNode} onApproveNode={onApproveNode}
+          onRefreshNodes={onRefreshNodes} onToast={onToast}
+        />
+      )}
       {!hideLocalMesh && <CenterMeshCard transport={meshTransport} onToast={onToast} />}
 
       <div className="rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/85 p-5">

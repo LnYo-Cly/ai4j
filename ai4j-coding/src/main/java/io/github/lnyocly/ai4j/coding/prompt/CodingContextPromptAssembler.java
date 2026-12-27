@@ -126,7 +126,7 @@ public final class CodingContextPromptAssembler {
 
     private static String buildToolSelectionGuidance(Collection<String> activeToolNames, boolean canEditFiles) {
         if (activeToolNames == null) {
-            return "Tool selection: glob to find files by path; grep (ripgrep) to search file contents; read before editing; write for new/whole files; edit for targeted replacements; apply_patch for multi-file diffs; bash for self-terminating commands (git, build, test); bash_process for interactive or long-running processes; update_agents_md to persist project conventions.";
+            return "Tool selection (prefer structured dedicated tools over shell pipelines for token efficiency and reliability): glob to find files by path; grep (ripgrep) to search file contents; read (with line ranges) to inspect files before editing; write for new/whole files; edit for targeted replacements; apply_patch for multi-file diffs; bash only for commands without a dedicated tool (git, build, test, da) — avoid bash cat/sed/head/tail/grep/find for file inspection; bash_process for interactive or long-running processes; update_agents_md to persist project conventions. Batch independent read-only tool calls in parallel in the same turn, and converge promptly from discovery to verification or edits once the root cause is clear.";
         }
         Set<String> set = new HashSet<String>();
         for (String name : activeToolNames) {
@@ -141,13 +141,13 @@ public final class CodingContextPromptAssembler {
         if (set.contains("write")) parts.add("write for new/whole files");
         if (set.contains("edit")) parts.add("edit for targeted replacements");
         if (set.contains("apply_patch")) parts.add("apply_patch for multi-file diffs");
-        if (set.contains("bash")) parts.add("bash for commands (git, build, test)");
+        if (set.contains("bash")) parts.add("bash for commands without a dedicated tool (git, build, test, da) — avoid bash cat/sed/head/tail/grep/find for file inspection");
         if (set.contains("bash_process")) parts.add("bash_process for interactive/long-running processes");
         if (set.contains("update_agents_md")) parts.add("update_agents_md to persist project conventions");
         if (parts.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("Tool selection: ");
+        StringBuilder sb = new StringBuilder("Tool selection (prefer dedicated tools over shell pipelines; batch independent read-only calls in parallel): ");
         for (int i = 0; i < parts.size(); i++) {
             if (i > 0) sb.append("; ");
             sb.append(parts.get(i));

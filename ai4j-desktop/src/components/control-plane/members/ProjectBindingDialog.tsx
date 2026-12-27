@@ -1,7 +1,8 @@
 import { AlertTriangle, Check, FolderGit2, Loader2, RefreshCw, ShieldCheck } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { ProjectBindingSpec } from "@/api/centerTypes"
+import { CenterApiError, type ProjectBindingSpec } from "@/api/centerTypes"
+import type { HttpTransport } from "@/api/http"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -49,7 +50,8 @@ export interface ProjectBindingDialogProps {
   initialConflict?: LocalLedgerChoiceRequiredPayload | null
   onListAuthorizedProjects?: () => Promise<ProjectBindingSpec[]>
   onFetchBindingSpec: (projectId: string) => Promise<ProjectBindingSpec>
-  onBindProject: (req: BindProjectRequest) => Promise<BindProjectResult>
+  daemonClient?: HttpTransport
+  onBindProject?: (req: BindProjectRequest) => Promise<BindProjectResult>
   onBound?: (entry: ProjectBindingEntry | null, result: BindProjectResult) => void
   onToast?: (msg: string) => void
 }
@@ -60,7 +62,13 @@ const CHOICE_LABEL_KEYS: Record<LocalLedgerResolution, string> = {
   MIGRATE_PLANNED: "centerW08.binding.choiceMigratePlanned",
 }
 
-export function ProjectBindingDialog({
+export function ProjectBindingDialog(props: ProjectBindingDialogProps) {
+  if (!props.open) return null
+  const scope = JSON.stringify([props.centerId, props.centerUrl, props.tenantId])
+  return <ProjectBindingForm key={scope} {...props} />
+}
+
+function ProjectBindingForm({
   open,
   onOpenChange,
   centerId,
@@ -73,6 +81,7 @@ export function ProjectBindingDialog({
   initialConflict = null,
   onListAuthorizedProjects,
   onFetchBindingSpec,
+  daemonClient,
   onBindProject,
   onBound,
   onToast,
@@ -91,54 +100,87 @@ export function ProjectBindingDialog({
   const [alternateDir, setAlternateDir] = useState("")
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  const loadAuthorizedProjects = useCallback(async () => {
-    if (!onListAuthorizedProjects) return
-    setLoadingProjects(true)
-    try {
-      const list = await onListAuthorizedProjects()
-      setAuthorizedProjects(Array.isArray(list) ? list : [])
-      setProjectsLoaded(true)
-    } catch {
-      setAuthorizedProjects([])
-      setProjectsLoaded(false)
-    } finally {
-      setLoadingProjects(false)
-    }
-  }, [onListAuthorizedProjects])
+  const [listError, setListError] = useState<string | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  const current = useRef(false)
+  const listProjects = useRef(onListAuthorizedProjects)
+  useLayoutEffect(() => { listProjects.current = onListAuthorizedProjects }, [onListAuthorizedProjects])
+  useLayoutEffect(() => {
+    current.current = true
+    return () => { current.current = false }
+  }, [])
 
   useEffect(() => {
-    if (!open) return
-    setProjectId(defaultProjectId)
-    setWorkspacePath(defaultWorkspacePath)
-    setSpec(initialSpec)
-    setConflict(initialConflict)
-    setResolution("KEEP_PERSONAL")
-    setAlternateDir("")
+    if (!listProjects.current) return
+    let cancelled = false
+    setLoadingProjects(true)
+    setListError(null)
+    listProjects.current().then((list) => {
+      if (cancelled) return
+      if (!Array.isArray(list)) throw new Error()
+      setAuthorizedProjects(list.filter((item) => item.tenantId === tenantId && item.memberStatus === "ACTIVE"))
+      setProjectsLoaded(true)
+    }).catch((err) => {
+      if (cancelled) return
+      setAuthorizedProjects([])
+      setProjectsLoaded(false)
+      setListError(err instanceof CenterApiError && err.status === 401 ? "signInRequired" : "listFailed")
+    }).finally(() => { if (!cancelled) setLoadingProjects(false) })
+    return () => { cancelled = true }
+  }, [refresh, tenantId])
+
+  const selectProject = (id: string, preview: ProjectBindingSpec | null = null) => {
+    setProjectId(id)
+    setSpec(preview)
+    setConflict(null)
     setErrorMsg(null)
-    if (onListAuthorizedProjects) {
-      void loadAuthorizedProjects()
+  }
+
+  const verifyProject = async (pid: string) => {
+    const loaded = await onFetchBindingSpec(pid)
+    if (loaded?.projectId !== pid || loaded.tenantId !== tenantId || loaded.memberStatus !== "ACTIVE") {
+      throw new Error(t("centerW08.binding.accessDenied"))
     }
-  }, [open, defaultProjectId, defaultWorkspacePath, initialSpec, initialConflict, onListAuthorizedProjects, loadAuthorizedProjects])
+    return loaded
+  }
+
+  const describeError = (err: unknown) => {
+    if (err instanceof CenterApiError && err.status === 401) return t("centerW08.binding.signInRequired")
+    if (err instanceof CenterApiError && err.status === 403) return t("centerW08.binding.accessDenied")
+    return err instanceof Error ? err.message : String(err)
+  }
 
   const handleFetchSpec = async () => {
     const pid = projectId.trim()
-    if (!pid || fetchingSpec) return
+    if (!pid || fetchingSpec || submitting) return
     setFetchingSpec(true)
     setErrorMsg(null)
+    setSpec(null)
     try {
-      const loaded = await onFetchBindingSpec(pid)
-      setSpec(loaded)
+      setSpec(await verifyProject(pid))
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
+      setErrorMsg(describeError(err))
     } finally {
       setFetchingSpec(false)
     }
   }
 
+  const bindLocally = async (req: BindProjectRequest): Promise<BindProjectResult> => {
+    if (!daemonClient?.request) throw new Error(t("centerW08.binding.localFailed"))
+    const { spec: verified, ...target } = req
+    const raw = await daemonClient.request<BindProjectResult>("POST", "/harness/center/bindings/bind", {
+      ...target, allowedRepoRemotes: verified?.allowedRepoRemotes, repoFingerprint: verified?.repoFingerprint,
+    })
+    return {
+      bound: raw?.bound === true, localLedgerPreserved: raw?.localLedgerPreserved,
+      migrationPlanned: raw?.migrationPlanned, resolution: raw?.resolution ?? req.localLedgerResolution,
+    }
+  }
+
   const handleSubmit = async () => {
-    const pid = (spec?.projectId || projectId).trim()
+    const pid = projectId.trim()
     const ws = workspacePath.trim()
-    if (!pid || !ws || submitting) return
+    if (!pid || !ws || submitting || fetchingSpec) return
     if (conflict && resolution === "PICK_ANOTHER_DIR" && !alternateDir.trim()) {
       setErrorMsg(t("centerW08.binding.alternateDirPlaceholder"))
       return
@@ -146,42 +188,33 @@ export function ProjectBindingDialog({
     setSubmitting(true)
     setErrorMsg(null)
     try {
-      const effectiveCenter = spec?.centerId || centerId
-      const effectiveTenant = spec?.tenantId || tenantId
-      const res = await onBindProject({
-        centerId: effectiveCenter,
-        centerName,
-        centerUrl,
-        tenantId: effectiveTenant,
-        projectId: pid,
-        workspacePath: ws,
+      // A Hub may advertise the same server ID as another profile. Local routing uses the selected profile ID.
+      const verified = await verifyProject(pid)
+      if (!current.current) return
+      setSpec(verified)
+      const request: BindProjectRequest = {
+        centerId, centerName, centerUrl, tenantId, projectId: pid, workspacePath: ws,
         localLedgerResolution: conflict ? resolution : undefined,
         alternateWorkspacePath: conflict && resolution === "PICK_ANOTHER_DIR" ? alternateDir.trim() : undefined,
-        spec,
-      })
-      const entry =
-        res.binding ??
-        (res.bound
-          ? createProjectBindingEntry({
-              centerId: effectiveCenter,
-              centerName,
-              centerUrl,
-              tenantId: effectiveTenant,
-              projectId: pid,
-              workspacePath: conflict && resolution === "PICK_ANOTHER_DIR" ? alternateDir.trim() : ws,
-              localLedgerResolution: res.resolution,
-              migrationStatus: res.migrationPlanned ? "PLANNED" : undefined,
-              spec,
-            })
-          : null)
+        spec: verified,
+      }
+      const res = await (onBindProject ?? bindLocally)(request)
+      if (!current.current) return
+      if (!res.bound && !(res.resolution === "KEEP_PERSONAL" && res.localLedgerPreserved)) {
+        throw new Error(t("centerW08.binding.localFailed"))
+      }
+      const entry = res.binding ?? (res.bound ? createProjectBindingEntry({
+        ...request, workspacePath: request.alternateWorkspacePath ?? ws,
+        localLedgerResolution: res.resolution, migrationStatus: res.migrationPlanned ? "PLANNED" : undefined,
+      }) : null)
       if (res.resolution === "KEEP_PERSONAL") {
         onToast?.(t("centerW08.binding.keptPersonalToast"))
       } else if (res.migrationPlanned) {
         onToast?.(t("centerW08.binding.migratingToast"))
       } else if (res.bound) {
-        onToast?.(t("centerW08.binding.boundToast", { center: effectiveCenter, project: pid }))
+        onToast?.(t("centerW08.binding.boundToast", { center: centerName || centerId, project: pid }))
       }
-      onBound?.(entry, res)
+      onBound?.(entry, { ...res, binding: entry })
       onOpenChange(false)
     } catch (err) {
       const parsed = parseLocalLedgerChoiceError(err)
@@ -190,7 +223,8 @@ export function ProjectBindingDialog({
         setResolution("KEEP_PERSONAL")
         setErrorMsg(null)
       } else {
-        setErrorMsg(err instanceof Error ? err.message : String(err))
+        setSpec(null)
+        setErrorMsg(describeError(err))
       }
     } finally {
       setSubmitting(false)
@@ -221,15 +255,19 @@ export function ProjectBindingDialog({
                   size="sm"
                   variant="ghost"
                   data-testid="project-binding-refresh-projects"
-                  disabled={loadingProjects}
-                  onClick={() => void loadAuthorizedProjects()}
+                  disabled={loadingProjects || fetchingSpec || submitting}
+                  onClick={() => { setSpec(null); setRefresh((value) => value + 1) }}
                   className="h-6 px-2 text-xs"
                 >
                   <RefreshCw className={cn("h-3 w-3", loadingProjects && "animate-spin")} aria-hidden="true" />
                   <span>{t("centerW08.binding.refreshProjectsBtn")}</span>
                 </Button>
               </div>
-              {loadingProjects && !projectsLoaded ? (
+              {listError ? (
+                <div role="alert" data-testid="project-binding-list-error" className="text-xs text-[var(--ai4j-danger)]">
+                  {t(`centerW08.binding.${listError}`)}
+                </div>
+              ) : loadingProjects ? (
                 <div className="flex items-center gap-1.5 rounded-[var(--ai4j-radius-sm)] border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 text-xs text-[var(--ai4j-text-muted)]">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                   <span>{t("centerW08.binding.loadingProjects")}</span>
@@ -243,11 +281,8 @@ export function ProjectBindingDialog({
                         key={item.projectId}
                         type="button"
                         data-testid={`project-binding-authorized-item-${item.projectId}`}
-                        onClick={() => {
-                          setProjectId(item.projectId)
-                          setSpec(item)
-                          setErrorMsg(null)
-                        }}
+                        disabled={submitting || fetchingSpec}
+                        onClick={() => selectProject(item.projectId, item)}
                         className={cn(
                           "flex items-center justify-between gap-2 rounded-[var(--ai4j-radius-sm)] border px-2.5 py-1.5 text-left text-xs transition-colors",
                           selected
@@ -291,7 +326,8 @@ export function ProjectBindingDialog({
                 id="w08-bind-project-id"
                 data-testid="project-binding-project-id"
                 value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
+                disabled={submitting || fetchingSpec}
+                onChange={(e) => selectProject(e.target.value)}
                 placeholder={t("centerW08.binding.projectIdPlaceholder")}
                 className="h-8 flex-1 font-mono text-[12px]"
               />
@@ -299,7 +335,7 @@ export function ProjectBindingDialog({
                 size="sm"
                 variant="outline"
                 data-testid="project-binding-fetch-spec"
-                disabled={!projectId.trim() || fetchingSpec}
+                disabled={!projectId.trim() || fetchingSpec || submitting}
                 onClick={() => void handleFetchSpec()}
               >
                 {fetchingSpec && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
@@ -315,6 +351,7 @@ export function ProjectBindingDialog({
             <Input
               id="w08-bind-workspace-path"
               data-testid="project-binding-workspace-path"
+              disabled={submitting}
               value={workspacePath}
               onChange={(e) => {
                 setWorkspacePath(e.target.value)
@@ -369,6 +406,7 @@ export function ProjectBindingDialog({
 
           {conflict && (
             <fieldset
+              disabled={submitting}
               data-testid="project-binding-local-ledger-conflict"
               className="flex flex-col gap-2 rounded-[var(--ai4j-radius-md)] border border-[var(--ai4j-warning-border)] bg-[var(--ai4j-warning-soft)] p-3"
             >
@@ -437,7 +475,7 @@ export function ProjectBindingDialog({
             size="sm"
             variant="primary"
             data-testid="project-binding-submit"
-            disabled={!projectId.trim() || !workspacePath.trim() || submitting}
+            disabled={!projectId.trim() || !workspacePath.trim() || submitting || fetchingSpec}
             onClick={() => void handleSubmit()}
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}

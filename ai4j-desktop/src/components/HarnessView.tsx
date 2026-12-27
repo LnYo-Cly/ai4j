@@ -15,12 +15,13 @@ import { HarnessWorkBoardTab, type WorkBoardSubMode } from "@/components/control
 import { type HarnessNavId, type HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { Button } from "@/components/ui/button"
 import { CENTER_BINDINGS_UPDATED_EVENT, emitCenterBindingsUpdated, useCenterBindings } from "@/hooks/useCenterBindings"
+import { rehydrateSavedHttpTrusts } from "@/hooks/useCenterHttpTrust"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
-import { fetchHubLedgerOverview, resolveTransparentHubRoute } from "@/lib/transparentHubLedger"
+import { fetchHubLedgerOverview, resolveHubProfileForBinding, resolveTransparentHubRoute, syncHubSessionToDaemon } from "@/lib/transparentHubLedger"
 import type { CenterConnectivityStatus, ProjectBindingEntry } from "@/lib/centerIsolation"
 import { loadCenterProfiles } from "@/lib/centerProfiles"
 
@@ -98,7 +99,9 @@ export function HarnessView(props: HarnessViewProps) {
     hubAuthKeyRef.current = currentHubAuthKey()
     setHubState((prev) => ({ ...prev, loading: true, error: null }))
     try {
+      await rehydrateSavedHttpTrusts()
       const mapped = await fetchHubLedgerOverview(hubBinding)
+      syncHubSessionToDaemon(client, resolveHubProfileForBinding(hubBinding))
       hubLoadingRef.current = false
       hubStateRef.current = { overview: mapped, loading: false, error: null }
       setHubState(hubStateRef.current)
@@ -132,7 +135,8 @@ export function HarnessView(props: HarnessViewProps) {
     window.addEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
     return () => window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
   }, [hubRoute.mode, hubReload])
-  const overview = hubRoute.mode === "local" ? localOverview : hubRoute.mode === "center" ? hubState.overview : null
+  const effectiveLocalOverview = (localOverview as ({ authority?: string } & HarnessOverview) | null)?.authority === "REMOTE_CENTER_REQUIRED" ? null : localOverview
+  const overview = hubRoute.mode === "local" ? effectiveLocalOverview : hubRoute.mode === "center" ? hubState.overview : null
   const hubDisconnected = hubRoute.mode === "center_disconnected" || (hubRoute.mode === "center" && Boolean(hubState.error))
   const refreshOverview = hubRoute.mode === "local" ? props.onRefresh : hubReload
 
@@ -140,7 +144,7 @@ export function HarnessView(props: HarnessViewProps) {
     nav: props.initialNav ?? "overview", workSubMode: "board", taskId: null, agentId: null,
   })
   const { nav, workSubMode, taskId: focusedTaskId, agentId: focusedAgentId } = navState
-  const setNav = (next: HarnessNavId, extra?: Partial<typeof navState>) => setNavState((prev) => ({ ...prev, ...extra, nav: next }))
+  const setNav = (next: HarnessNavId, extra?: Partial<typeof navState>) => setNavState((prev) => ({ ...prev, ...(next === "center" ? { taskId: null } : {}), ...extra, nav: next }))
   useEffect(() => {
     if (props.initialNav) setNavState((prev) => ({ ...prev, nav: props.initialNav! }))
   }, [props.initialNav, props.initialNavNonce])
@@ -475,8 +479,12 @@ export function HarnessView(props: HarnessViewProps) {
             </div>
           </div>
         ) : nav === "overview" ? <HarnessOverviewTab ctx={subCtx} />
-          : nav === "center" ? <CenterOpsPanel daemonClient={client} projectKey={centerProjectKey} workspacePath={props.workspacePath} adminOnly={hubRoute.mode !== "local"} onProjectBound={() => emitCenterBindingsUpdated()} onToast={props.onToast} />
-          : nav === "work" ? <HarnessWorkBoardTab ctx={subCtx} initialSubMode={workSubMode} initialTaskId={focusedTaskId} />
+          : nav === "center" ? <CenterOpsPanel
+            key={hubScopeKey} daemonClient={client} projectKey={centerProjectKey} workspacePath={props.workspacePath}
+            boundCenterId={hubBinding?.centerId} initialDispatchTaskId={hubBinding ? focusedTaskId ?? undefined : undefined}
+            adminOnly={hubRoute.mode !== "local"} onProjectBound={() => emitCenterBindingsUpdated()} onToast={props.onToast}
+          />
+          : nav === "work" ? <HarnessWorkBoardTab key={hubScopeKey} ctx={subCtx} hubBinding={hubBinding} initialSubMode={workSubMode} initialTaskId={focusedTaskId} />
           : nav === "live" ? <HarnessLiveFloorTab ctx={subCtx} topBarLeft={runtimeSubSwitcher} />
           : nav === "approvals" ? <HarnessApprovalsTab ctx={subCtx} />
           : nav === "ledger" ? <HarnessLedgerTab ctx={subCtx} />

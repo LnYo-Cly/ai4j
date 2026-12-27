@@ -1,8 +1,13 @@
 import { ArrowLeft, ChevronDown, ChevronRight, Radio, RefreshCw } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
 import { HarnessCenterM2Client } from "@/api/centerDispatchClient"
+import { useCenterHttpTrust } from "@/hooks/useCenterHttpTrust"
+import { withHttpSession } from "@/lib/centerProfiles"
+import { isDiscoveryOnlyHub } from "@/api/centerTransport"
+import { ensureLocalEdgeConnected } from "@/lib/autoConnectLocalEdge"
+import { syncHubSessionToDaemon } from "@/lib/transparentHubLedger"
 import {
   CenterApiError,
   type AuthCapabilityManifest, type AuthMethodsDiscoveryResponse, type CenterAgendaItem,
@@ -21,9 +26,7 @@ import { CenterDispatchTab } from "@/components/control-plane/CenterDispatchTab"
 import { CenterSubTabsBar } from "@/components/control-plane/CenterSubTabsBar"
 import { CenterFleetTab } from "@/components/control-plane/CenterFleetTab"
 import { CenterConflictBanners, CenterLedgerPane } from "@/components/control-plane/CenterLedgerPane"
-import {
-  ProjectBindingDialog, type BindProjectRequest, type BindProjectResult,
-} from "@/components/control-plane/members/ProjectBindingDialog"
+import { ProjectBindingDialog, type BindProjectRequest, type BindProjectResult } from "@/components/control-plane/members/ProjectBindingDialog"
 import { ProjectMemberPanel } from "@/components/control-plane/members/ProjectMemberPanel"
 import { CenterPeerInboxTab } from "@/components/control-plane/CenterPeerInboxTab"
 import { filterAgendaByScope, scopeMatches } from "@/components/control-plane/centerPrimitives"
@@ -32,10 +35,7 @@ import { LocalHubCard } from "@/components/control-plane/LocalHubCard"
 import { PublicHarnessBoardView } from "@/components/control-plane/PublicHarnessBoardView"
 import { Button } from "@/components/ui/button"
 import { emitCenterBindingsUpdated } from "@/hooks/useCenterBindings"
-import {
-  buildProjectScopeKey, CenterScopedBodyCache, createProjectBindingEntry, isPrivateWorkRecord,
-  purgeScopeOnAuthFailure, type CenterConnectivityStatus, type ProjectBindingEntry, type ProjectScopeTuple,
-} from "@/lib/centerIsolation"
+import { buildProjectScopeKey, CenterScopedBodyCache, isPrivateWorkRecord, purgeScopeOnAuthFailure, type CenterConnectivityStatus, type ProjectBindingEntry, type ProjectScopeTuple } from "@/lib/centerIsolation"
 import {
   applyCenterSseEvent, buildWorkBlockerTree, createEmptyPage, createInitialCenterState,
   dismissCenterConflict, loadCenterProfiles, mergeCursorPage, recordCenterConflict,
@@ -47,6 +47,8 @@ export interface CenterOpsPanelProps {
   daemonClient?: MeshHttpTransport, projectKey?: string | null, workspacePath?: string | null
   onToast: (msg: string) => void
   adminOnly?: boolean
+  boundCenterId?: string
+  initialDispatchTaskId?: string
   initialProfiles?: CenterProfile[], webHostedMode?: boolean
   initialAuthDiscovery?: AuthMethodsDiscoveryResponse | null, initialPublicBoard?: PublicHarnessBoardResponse | null
   initialConnectivityByCenter?: Record<string, CenterConnectivityStatus>
@@ -57,17 +59,27 @@ export interface CenterOpsPanelProps {
 
 export function CenterOpsPanel({
   daemonClient, projectKey = null, workspacePath = null, onToast, initialProfiles,
-  adminOnly = false,
+  adminOnly = false, boundCenterId, initialDispatchTaskId,
   webHostedMode = false, initialAuthDiscovery = null, initialPublicBoard = null,
   initialConnectivityByCenter, onOpenNodeWorkbench, onBindProject, onProjectBound,
 }: CenterOpsPanelProps) {
   const { t } = useTranslation()
   const boundScope = (projectKey || "").trim()
-  const [profState, setProfState] = useState(() => (initialProfiles?.length ? { profiles: initialProfiles, activeProfileId: initialProfiles[0].id } : loadCenterProfiles()))
-  const activeProfile = profState.profiles.find((p) => p.id === profState.activeProfileId) ?? profState.profiles[0]
-  const [state, setState] = useState(() => ({ ...createInitialCenterState(activeProfile?.tenantId), authDiscovery: initialAuthDiscovery }))
+  const [profState, setProfState] = useState(() => {
+    const saved = initialProfiles?.length ? { profiles: initialProfiles, activeProfileId: initialProfiles[0].id } : loadCenterProfiles()
+    return boundCenterId && saved.profiles.some(p => p.id === boundCenterId) ? { ...saved, activeProfileId: boundCenterId } : saved
+  })
+  const activeProfile = withHttpSession(profState.profiles.find((p) => p.id === profState.activeProfileId) ?? profState.profiles[0])
+  const httpTrust = useCenterHttpTrust()(activeProfile)
+  const discoveryOnly = isDiscoveryOnlyHub(activeProfile.baseUrl) && !httpTrust.httpTrusted
+  const accessToken = discoveryOnly ? undefined : activeProfile.accessToken
+  const session = useMemo(() => ({ active: true }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, discoveryOnly])
+  const [stateSession, setStateSession] = useState(session)
+  const [snapshot, setState] = useState(() => ({ ...createInitialCenterState(activeProfile?.tenantId), authDiscovery: initialAuthDiscovery }))
+  // Do not start the next center's subscriptions or binding dialog with the previous principal.
+  const state = stateSession === session ? snapshot : createInitialCenterState(activeProfile.tenantId)
   const [ui, setUi] = useState({
-    subTab: (adminOnly && !webHostedMode ? "members" : "ledger") as "ledger" | "members" | "fleet" | "dispatch" | "peers", scopeFilter: boundScope, statusFilter: "", selectedTaskId: null as string | null,
+    subTab: (initialDispatchTaskId && activeProfile.id === boundCenterId ? "dispatch" : adminOnly && !webHostedMode ? "members" : "ledger") as "ledger" | "members" | "fleet" | "dispatch" | "peers", scopeFilter: boundScope, statusFilter: "", selectedTaskId: null as string | null,
     discovering: false, signingIn: false, loadingPage: false, busyAction: null as string | null, publicBoard: initialPublicBoard, loadingPublicBoard: false, showAuthShell: false,
   })
   const [connectivityByCenter, setConnectivityByCenter] = useState<Record<string, CenterConnectivityStatus>>(() => ({ ...(initialConnectivityByCenter ?? {}) }))
@@ -83,11 +95,10 @@ export function CenterOpsPanel({
   const [localHubOpen, setLocalHubOpen] = useState(false)
   const bodyCacheRef = useRef(new CenterScopedBodyCache())
   const connectivityRef = useRef<Record<string, CenterConnectivityStatus>>({ ...(initialConnectivityByCenter ?? {}) })
-  const boundCenterIdByProfileRef = useRef<Record<string, string>>({})
   const probeConsumedRef = useRef(false)
   const prevBoundRef = useRef(boundScope)
   const patchUi = useCallback((patch: Partial<typeof ui>) => setUi((u) => ({ ...u, ...patch })), [])
-  const client = useMemo(() => new HarnessCenterClient({ baseUrl: activeProfile.baseUrl, basePath: activeProfile.basePath, accessToken: activeProfile.accessToken, tenantId: activeProfile.tenantId }), [activeProfile.baseUrl, activeProfile.basePath, activeProfile.accessToken, activeProfile.tenantId])
+  const client = useMemo(() => new HarnessCenterClient({ profileId: activeProfile.id, baseUrl: activeProfile.baseUrl, basePath: activeProfile.basePath, accessToken, tenantId: activeProfile.tenantId }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, accessToken, activeProfile.tenantId, discoveryOnly])
   const m2Client = useMemo(() => HarnessCenterM2Client.fromCenterClient(client), [client])
   const currentScopeFilter = scopeByProfile[activeProfile.id] ?? boundScope
   const currentSelectedTaskId = selectedTaskByProfile[activeProfile.id] ?? null
@@ -118,19 +129,11 @@ export function CenterOpsPanel({
     connectivityRef.current = { ...connectivityRef.current, [centerId]: status }
     setConnectivityByCenter((prev) => (prev[centerId] === status ? prev : { ...prev, [centerId]: status }))
     if (status !== "connected" && status !== "disconnected") return
-    const idsToSync = Array.from(new Set([centerId, boundCenterIdByProfileRef.current[centerId]].filter((x): x is string => Boolean(x && x.trim()))))
     if (daemonClient && typeof daemonClient.request === "function") {
-      void Promise.all(
-        idsToSync.map((id) =>
-          daemonClient.request("POST", "/harness/center/connectivity", {
-            centerId: id,
-            reachable: status === "connected",
-            error: status === "disconnected" ? errorMsg : undefined,
-          }).catch(() => undefined),
-        ),
-      ).finally(() => {
-        emitCenterBindingsUpdated()
-      })
+      void daemonClient.request("POST", "/harness/center/connectivity", {
+        centerId, reachable: status === "connected",
+        error: status === "disconnected" ? errorMsg : undefined,
+      }).catch(() => undefined).finally(() => emitCenterBindingsUpdated())
     } else {
       emitCenterBindingsUpdated()
     }
@@ -153,18 +156,10 @@ export function CenterOpsPanel({
       agenda: null,
     }))
     if (daemonClient && typeof daemonClient.request === "function") {
-      const centerIds = Array.from(new Set([activeProfile.id, boundCenterIdByProfileRef.current[activeProfile.id]].filter((x): x is string => Boolean(x && x.trim()))))
-      for (const cid of centerIds) {
-        void daemonClient.request("POST", "/harness/center/bindings/purge-cache", {
-          scopeKey: cid === activeProfile.id ? targetScopeKey : undefined,
-          centerId: cid,
-          tenantId: activeScopeTuple.tenantId,
-          projectId: targetPid,
-          httpStatus: info.status ?? 403,
-          errorCode: info.code,
-          reason: info.message,
-        }).catch(() => undefined)
-      }
+      void daemonClient.request("POST", "/harness/center/bindings/purge-cache", {
+        scopeKey: targetScopeKey, centerId: activeProfile.id, tenantId: activeScopeTuple.tenantId,
+        projectId: targetPid, httpStatus: info.status ?? 403, errorCode: info.code, reason: info.message,
+      }).catch(() => undefined)
     }
   }, [activeProfile.id, activeScopeKey, activeScopeTuple, daemonClient])
   const handleCenterError = useCallback((err: unknown, entityId?: string | null) => {
@@ -187,18 +182,21 @@ export function CenterOpsPanel({
 
   const withFlag = useCallback(async (flag: "discovering" | "signingIn" | "loadingPage", fn: () => Promise<void>) => {
     patchUi({ [flag]: true })
-    try { await fn() } catch (err) { handleCenterError(err) } finally { patchUi({ [flag]: false }) }
-  }, [handleCenterError, patchUi])
+    try { await fn() } catch (err) { if (session.active) handleCenterError(err) } finally { if (session.active) patchUi({ [flag]: false }) }
+  }, [handleCenterError, patchUi, session])
   const discoverAuth = useCallback(() => withFlag("discovering", () => client.discoverAuthMethods().then((authDiscovery) => {
+    if (!session.active) return
     const hasMethods = Array.isArray(authDiscovery?.methods) && authDiscovery.methods.length > 0
     markConnectivity(activeProfile.id, hasMethods ? "connected" : "disconnected", hasMethods ? undefined : "No auth methods returned")
     setState((p) => ({ ...p, authDiscovery }))
-    if (webHostedMode && hasMethods) void client.getBootstrapStatus().then(setBootstrapStatus).catch(() => undefined)
-  })), [activeProfile.id, client, markConnectivity, webHostedMode, withFlag])
+    if (webHostedMode && hasMethods && !discoveryOnly) void client.getBootstrapStatus().then((value) => { if (session.active) setBootstrapStatus(value) }).catch(() => undefined)
+  })), [activeProfile.id, client, discoveryOnly, markConnectivity, session, webHostedMode, withFlag])
   const refreshPublicBoard = useCallback(async () => {
+    if (discoveryOnly) return
     patchUi({ loadingPublicBoard: true })
-    patchUi({ publicBoard: await client.fetchPublicBoard().catch(() => null), loadingPublicBoard: false })
-  }, [client, patchUi])
+    const publicBoard = await client.fetchPublicBoard().catch(() => null)
+    if (session.active) patchUi({ publicBoard, loadingPublicBoard: false })
+  }, [client, discoveryOnly, patchUi, session])
 
   const loadInitialPages = useCallback((opts?: { scope?: string, status?: string }) => {
     if (!client.getAccessToken()) return Promise.resolve()
@@ -209,6 +207,7 @@ export function CenterOpsPanel({
         client.listWorks({ scope, limit: 100 }), client.listTasks({ scope, status, limit: 100 }),
         client.listExecutions({ scope, limit: 100 }), client.getAgenda({ scope }), client.listNodes().catch(() => []),
       ])
+      if (!session.active) return
       markConnectivity(activeProfile.id, "connected")
       setAccessRevokedByScope((prev) => {
         if (!prev[activeScopeKey]) return prev
@@ -231,18 +230,20 @@ export function CenterOpsPanel({
         executions: mergeCursorPage(p.executions, { ...execs, items: teamExecs }, (e) => e.executionId, false),
       }))
     })
-  }, [activeProfile.id, activeScopeKey, activeScopeTuple, boundScope, client, currentScopeFilter, markConnectivity, ui.statusFilter, withFlag])
+  }, [activeProfile.id, activeScopeKey, activeScopeTuple, boundScope, client, currentScopeFilter, markConnectivity, session, ui.statusFilter, withFlag])
 
   const hydratePrincipal = useCallback(async (principal: CenterAuthPrincipal) => {
+    if (!session.active || !client.getAccessToken()) return
     const [depts, projList] = await Promise.all([
       client.listDepartments(principal.tenantId).catch(() => null),
       webHostedMode ? client.listAuthorizedProjects({ tenantId: principal.tenantId }).catch(() => null) : Promise.resolve(null),
     ])
+    if (!session.active || !client.getAccessToken()) return
     if (projList?.projects) setAuthorizedProjects(projList.projects)
-    if (webHostedMode) void client.getBootstrapStatus(principal.tenantId).then(setBootstrapStatus).catch(() => undefined)
+    if (webHostedMode) void client.getBootstrapStatus(principal.tenantId).then((value) => { if (session.active) setBootstrapStatus(value) }).catch(() => undefined)
     setState((p) => ({ ...p, principal, activeTenantId: principal.tenantId, departments: depts?.departments ?? [] }))
     await loadInitialPages()
-  }, [client, loadInitialPages, webHostedMode])
+  }, [client, loadInitialPages, session, webHostedMode])
 
   useEffect(() => {
     if (prevBoundRef.current === boundScope) return
@@ -250,20 +251,31 @@ export function CenterOpsPanel({
     setCurrentScopeFilter(boundScope)
     if (state.principal && client.getAccessToken()) void loadInitialPages({ scope: boundScope })
   }, [boundScope, client, loadInitialPages, setCurrentScopeFilter, state.principal])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    session.active = true
+    setStateSession(session)
     const reuse = !probeConsumedRef.current
     probeConsumedRef.current = true
     const nextScope = scopeByProfile[activeProfile.id] ?? boundScope
     const nextTask = selectedTaskByProfile[activeProfile.id] ?? null
-    patchUi({ scopeFilter: nextScope, selectedTaskId: nextTask })
+    setBindDialogOpen(false)
+    setAuthorizedProjects([])
+    setBootstrapStatus(null)
+    patchUi({ scopeFilter: nextScope, selectedTaskId: nextTask, loadingPage: false, signingIn: false,
+      loadingPublicBoard: false, publicBoard: reuse && !discoveryOnly ? initialPublicBoard : null })
     setState({ ...createInitialCenterState(activeProfile.tenantId), authDiscovery: reuse ? initialAuthDiscovery : null })
     if (!(reuse && initialAuthDiscovery)) void discoverAuth()
-    if (activeProfile.accessToken) void client.me().then(hydratePrincipal).catch((err) => handleCenterError(err))
-    else if (!(reuse && initialPublicBoard)) void refreshPublicBoard()
+    if (accessToken) void client.me().then(hydratePrincipal).catch((err) => { if (session.active) handleCenterError(err) })
+    else if (!discoveryOnly && !(reuse && initialPublicBoard)) {
+      if (httpTrust.httpTrusted) patchUi({ showAuthShell: true })
+      void refreshPublicBoard()
+    }
+    return () => { session.active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeProfile.id])
+  }, [session])
   const activeSseProjectId = (currentScopeFilter || boundScope || "").trim() || undefined
   const isCenterDisconnected = activeConnectivity === "disconnected"
+  useEffect(() => { if (!webHostedMode) syncHubSessionToDaemon(daemonClient, activeProfile, { discoveryOnly }) }, [webHostedMode, daemonClient, activeProfile, discoveryOnly])
   useEffect(() => {
     if (!state.principal || !client.getAccessToken() || isCenterDisconnected) return
     const handle = client.subscribeEvents({
@@ -298,35 +310,30 @@ export function CenterOpsPanel({
     runAction(key, entityId, () => fn().then(() => true), toastMsg ? () => toastMsg : undefined, reload).then(() => undefined)
 
   const completeSignedInSession = useCallback(async (s: CenterAuthSession, providerId?: string) => {
-    saveProfile({
-      ...activeProfile,
-      providerId: providerId || activeProfile.providerId,
-      tenantId: s.principal.tenantId,
-      accessToken: s.accessToken,
-      principal: s.principal,
-      lastConnectedAt: Date.now(),
-    })
+    if (!session.active || discoveryOnly) return
+    const nextProfile: CenterProfile = {
+      ...activeProfile, providerId: providerId || activeProfile.providerId, tenantId: s.principal.tenantId,
+      httpTrusted: isDiscoveryOnlyHub(activeProfile.baseUrl) ? true : activeProfile.httpTrusted,
+      accessToken: s.accessToken, principal: s.principal, lastConnectedAt: Date.now(),
+    }
+    saveProfile(nextProfile)
     onToast(t("center.auth.signedInToast", { tenant: s.principal.tenantId, name: s.principal.displayName || s.principal.principalId }))
     await hydratePrincipal(s.principal)
-  }, [activeProfile, hydratePrincipal, onToast, saveProfile, t])
-
-  const handleLogin = (payload: CenterLoginPayload) => withFlag("signingIn", async () => {
-    const s = await client.login(payload)
-    await completeSignedInSession(s, payload.providerId)
-  })
-  const handleExchangeSsoCode = useCallback((code: string) => withFlag("signingIn", async () => {
-    const s = await client.exchangeSsoCode(code)
-    await completeSignedInSession(s, "auth-hub-oidc")
-  }), [client, completeSignedInSession, withFlag])
-  const handleBrowserSso = useCallback((method: AuthCapabilityManifest, tenantId?: string) => withFlag("signingIn", async () => {
-    const res = await runBrowserSsoFlow({
-      client, method, tenantId, webHostedMode, daemonClient,
-    })
-    if (res.session) {
-      await completeSignedInSession(res.session, method.providerId)
-    } else if (res.awaitingManualCode) {
-      onToast(t("center.auth.ssoManualCodeHint"))
+    if (!webHostedMode && daemonClient) {
+      void ensureLocalEdgeConnected({ daemonClient, profile: nextProfile, centerClient: client }).then((res) => {
+        if (res.status === "connected" && res.nodeId) {
+          onToast(t("center.fleet.localEdgeAttachedToast", { nodeId: res.nodeId }))
+          void client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))).catch(() => undefined)
+        }
+      })
     }
+  }, [activeProfile, client, daemonClient, discoveryOnly, hydratePrincipal, onToast, saveProfile, session, t, webHostedMode])
+  const handleLogin = (payload: CenterLoginPayload) => withFlag("signingIn", async () => { await completeSignedInSession(await client.login(payload), payload.providerId) })
+  const handleExchangeSsoCode = useCallback((code: string) => withFlag("signingIn", async () => { await completeSignedInSession(await client.exchangeSsoCode(code), "auth-hub-oidc") }), [client, completeSignedInSession, withFlag])
+  const handleBrowserSso = useCallback((method: AuthCapabilityManifest, tenantId?: string) => withFlag("signingIn", async () => {
+    const res = await runBrowserSsoFlow({ client, method, tenantId, webHostedMode, daemonClient })
+    if (res.session) await completeSignedInSession(res.session, method.providerId)
+    else if (res.awaitingManualCode) onToast(t("center.auth.ssoManualCodeHint"))
   }), [client, completeSignedInSession, daemonClient, onToast, t, webHostedMode, withFlag])
 
   const ssoUrlConsumedRef = useRef(false)
@@ -334,13 +341,16 @@ export function CenterOpsPanel({
     if (ssoUrlConsumedRef.current) return
     ssoUrlConsumedRef.current = true
     const urlSso = consumeSsoCodeFromUrl()
-    if (urlSso?.code) {
+    if (urlSso?.code && !discoveryOnly) {
       patchUi({ showAuthShell: true })
       void handleExchangeSsoCode(urlSso.code)
     }
-  }, [handleExchangeSsoCode, patchUi])
+  }, [discoveryOnly, handleExchangeSsoCode, patchUi])
   const handleLogout = async () => {
     await client.logout().catch(() => undefined)
+    if (!session.active) return
+    setBindDialogOpen(false)
+    setAuthorizedProjects([])
     saveProfile({ ...activeProfile, accessToken: undefined, principal: null })
     setState((p) => ({ ...createInitialCenterState(activeProfile.tenantId), authDiscovery: p.authDiscovery }))
     onToast(t("center.auth.signedOutToast"))
@@ -357,23 +367,7 @@ export function CenterOpsPanel({
       await client.completeTask(item.taskId!, { submissionId: item.submissionId! })
     }, t("center.ledger.approvedToast", { id: item.taskId }))
 
-  const handleDefaultBindProject = useCallback(async (req: BindProjectRequest): Promise<BindProjectResult> => {
-    if (onBindProject) return onBindProject(req)
-    const targetPath = req.localLedgerResolution === "PICK_ANOTHER_DIR" && req.alternateWorkspacePath ? req.alternateWorkspacePath : req.workspacePath
-    if (daemonClient && typeof daemonClient.request === "function") {
-      const raw = await daemonClient.request<Record<string, unknown>>("POST", "/harness/center/bindings/bind", {
-        centerId: req.centerId, centerName: req.centerName, centerUrl: req.centerUrl, tenantId: req.tenantId,
-        projectId: req.projectId, workspacePath: req.workspacePath, localLedgerResolution: req.localLedgerResolution,
-        alternateWorkspacePath: req.alternateWorkspacePath, allowedRepoRemotes: req.spec?.allowedRepoRemotes, repoFingerprint: req.spec?.repoFingerprint,
-      })
-      const binding = raw?.bound ? createProjectBindingEntry({ centerId: req.centerId, centerName: req.centerName, centerUrl: req.centerUrl, tenantId: req.tenantId, projectId: req.projectId, workspacePath: targetPath, localLedgerResolution: req.localLedgerResolution, migrationStatus: raw?.migrationPlanned ? "PLANNED" : undefined, spec: req.spec }) : null
-      return { bound: Boolean(raw?.bound), localLedgerPreserved: Boolean(raw?.localLedgerPreserved), migrationPlanned: Boolean(raw?.migrationPlanned), resolution: req.localLedgerResolution, binding }
-    }
-    if (req.localLedgerResolution === "KEEP_PERSONAL") return { bound: false, localLedgerPreserved: true, resolution: "KEEP_PERSONAL", binding: null }
-    const isMig = req.localLedgerResolution === "MIGRATE_PLANNED"
-    const entry = createProjectBindingEntry({ centerId: req.centerId, centerName: req.centerName, centerUrl: req.centerUrl, tenantId: req.tenantId, projectId: req.projectId, workspacePath: targetPath, localLedgerResolution: req.localLedgerResolution, migrationStatus: isMig ? "PLANNED" : undefined, spec: req.spec })
-    return { bound: true, localLedgerPreserved: isMig, migrationPlanned: isMig, resolution: req.localLedgerResolution, binding: entry }
-  }, [daemonClient, onBindProject])
+  const canBind = Boolean(state.principal && accessToken?.trim())
 
   const scoped = useMemo(() => ({
     works: state.works.items.filter((w) => !isPrivateWorkRecord(w) && scopeMatches(activeScope, w.scopeKey)),
@@ -397,7 +391,7 @@ export function CenterOpsPanel({
   }, [client, setCurrentScopeFilter, t])
 
   const isTenantAdmin = Boolean(state.principal?.roles?.includes("TENANT_ADMIN"))
-  const effectiveSubTab = adminOnly && !webHostedMode && ui.subTab !== "members" && ui.subTab !== "fleet" ? "members" : ui.subTab
+  const effectiveSubTab = adminOnly && !webHostedMode && (ui.subTab === "ledger" || ui.subTab === "peers") ? "members" : ui.subTab
   const showingPublicBoard = Boolean(!state.principal && ui.publicBoard?.enabled && !ui.showAuthShell)
   const activeAccessRevoked = accessRevokedByScope[activeScopeKey] ?? null
   const activeClusterSection: HubClusterSection | null =
@@ -414,10 +408,11 @@ export function CenterOpsPanel({
           {!state.principal && ui.publicBoard?.enabled && <div className="flex justify-end"><Button size="sm" variant="ghost" data-testid="center-back-to-public-board" onClick={() => patchUi({ showAuthShell: false })}><ArrowLeft className="h-3.5 w-3.5" /><span>{t("publicBoard.backToBoard")}</span></Button></div>}
           <CenterAuthShell
             profiles={profState.profiles} activeProfile={activeProfile} discovery={state.authDiscovery} discovering={ui.discovering} signingIn={ui.signingIn} principal={state.principal} departments={state.departments}
-            connectivityByCenter={connectivityByCenter} webHostedMode={false} bootstrapStatus={bootstrapStatus}
-            onOpenBindDialog={() => setBindDialogOpen(true)}
+            {...httpTrust} connectivityByCenter={connectivityByCenter} webHostedMode={false} bootstrapStatus={bootstrapStatus}
+            onOpenBindDialog={canBind ? () => setBindDialogOpen(true) : undefined}
             onSelectProfile={(id) => persistProfiles(profState.profiles, id)} onSaveProfile={saveProfile}
             onRemoveProfile={(id) => {
+              syncHubSessionToDaemon(daemonClient, { ...activeProfile, id }, { clear: true })
               const rem = profState.profiles.filter((p) => p.id !== id)
               if (rem.length > 0) persistProfiles(rem, rem[0].id)
             }}
@@ -538,7 +533,7 @@ export function CenterOpsPanel({
         />
       ) : effectiveSubTab === "fleet" ? (
         <CenterFleetTab
-          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} hideLocalMesh={webHostedMode} hideInnerRefresh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
+          nodes={state.nodes} busyAction={ui.busyAction} meshTransport={webHostedMode ? undefined : daemonClient} activeCenter={webHostedMode ? undefined : { id: activeProfile.id, baseUrl: activeProfile.baseUrl, basePath: activeProfile.basePath, tenantId: state.principal.tenantId || activeProfile.tenantId }} hideLocalMesh={webHostedMode} hideInnerRefresh={webHostedMode} onOpenNodeWorkbench={onOpenNodeWorkbench} onToast={onToast}
           onRefreshNodes={() => runVoid("refresh-nodes", null, () => client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))), undefined, false)}
           onIssueInvite={(opts) => runAction("issue-invite", opts.preboundNodeId ?? null, () => client.issueNodeInvite(opts), (r) => t("center.fleet.inviteIssuedToast", { nodeId: r.nodeId }), true)}
           onEnrollNode={(payload) => runAction("enroll-node", payload.nodeId ?? null, () => client.enrollNode(payload), (node) => t("centerW08.fleet.enrolledToast", { nodeId: node.nodeId, status: node.status }), true)}
@@ -547,7 +542,7 @@ export function CenterOpsPanel({
           onRevokeNode={(nodeId, reason) => runVoid(`revoke:${nodeId}`, nodeId, () => client.revokeNode(nodeId, reason), t("center.fleet.revokedToast", { nodeId }))}
         />
       ) : effectiveSubTab === "dispatch" ? (
-        <CenterDispatchTab m2Client={m2Client} tasks={scoped.tasks} executions={scoped.execs} recentEvents={state.recentEvents} hideInnerRefresh={webHostedMode} onRefreshCenter={loadInitialPages} onError={handleCenterError} onToast={onToast} />
+        <CenterDispatchTab key={`${activeScopeKey}:${state.principal?.principalId ?? ""}`} initialTaskId={activeProfile.id === boundCenterId && activeScope === boundScope ? initialDispatchTaskId : undefined} m2Client={m2Client} tasks={scoped.tasks} executions={scoped.execs} recentEvents={state.recentEvents} hideInnerRefresh={webHostedMode} onRefreshCenter={loadInitialPages} onError={handleCenterError} onToast={onToast} />
       ) : effectiveSubTab === "peers" ? (
         <CenterPeerInboxTab m2Client={m2Client} defaultActorId={state.principal.principalId} recentEvents={state.recentEvents} onError={handleCenterError} onToast={onToast} />
       ) : (
@@ -579,14 +574,13 @@ export function CenterOpsPanel({
         </div>
       )}
       <ProjectBindingDialog
-        open={bindDialogOpen} onOpenChange={setBindDialogOpen} centerId={activeProfile.id} centerName={activeProfile.name}
+        open={bindDialogOpen && canBind} onOpenChange={setBindDialogOpen} centerId={activeProfile.id} centerName={activeProfile.name}
         centerUrl={activeProfile.baseUrl} tenantId={state.activeTenantId || activeProfile.tenantId || "default"}
         defaultProjectId={activeScope} defaultWorkspacePath={workspacePath || ""}
         onListAuthorizedProjects={() => client.listAuthorizedProjects().then((res) => res.projects)}
         onFetchBindingSpec={(pid) => client.getProjectBindingSpec(pid)}
-        onBindProject={handleDefaultBindProject}
+        daemonClient={daemonClient} onBindProject={onBindProject}
         onBound={(entry, res) => {
-          if (entry?.centerId) boundCenterIdByProfileRef.current[activeProfile.id] = entry.centerId
           emitCenterBindingsUpdated()
           onProjectBound?.(entry, res)
         }}

@@ -39,6 +39,8 @@ export interface TaskInspectDrawerPaneProps {
   onOpenInLivePreview?: (target: string) => void
   onQuoteToComposer?: (text: string) => void
   onToast?: (msg: string) => void
+  readOnlyRemoteActions?: boolean
+  onOpenRemoteCenter?: (taskId: string) => void
 }
 const ACTIVE_EXEC = new Set(["RUNNING", "LEASED", "CLAIMED", "ACTIVE", "READY"])
 const CARD = "rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3"
@@ -82,6 +84,7 @@ const ActionDialog = ({ open, onClose, title, desc, cancelLabel, confirmLabel, v
 export function TaskInspectDrawerPane({
   client, overview, selectedTaskId, activeWorkspacePath, activeSessionId = null, sessions = [],
   initialTab = "summary", onSelectTaskId, onRefresh, onResumeTaskInSession, onSelectDeliverable, onOpenInLivePreview, onQuoteToComposer, onToast,
+  readOnlyRemoteActions = false, onOpenRemoteCenter,
 }: TaskInspectDrawerPaneProps) {
   const { t } = useTranslation()
   const [innerTab, setInnerTab] = useState<DrawerTab>(initialTab)
@@ -174,8 +177,10 @@ export function TaskInspectDrawerPane({
     )
   }
 
-  const canSignOff = (activeTask.status || "").toUpperCase() === "IN_REVIEW" && !ctx.hasApprovedConsent && Boolean(ctx.latestSubmission?.submissionId)
-  const hasRunningWorker = Boolean(ctx.runningExec || ctx.runningActivity)
+  const isRemoteHub = Boolean(readOnlyRemoteActions || overview?.ledgerBackend === "center-hub")
+  const hasPendingSubmission = (activeTask.status || "").toUpperCase() === "IN_REVIEW" && !ctx.hasApprovedConsent && Boolean(ctx.latestSubmission?.submissionId)
+  const canSignOff = !isRemoteHub && hasPendingSubmission
+  const hasRunningWorker = !isRemoteHub && Boolean(ctx.runningExec || ctx.runningActivity)
   const isCrossSessionOrigin = Boolean(
     ctx.recovery.originSessionArchived
     || (activeSessionId && ctx.recovery.originSessionId && ctx.recovery.originSessionId !== activeSessionId),
@@ -218,8 +223,13 @@ export function TaskInspectDrawerPane({
             {ctx.blockingFindingsCount > 0 && <Badge variant="rose">{t("iceberg.blockingFindings", { count: ctx.blockingFindingsCount })}</Badge>}
           </div>
         </div>
-        {(canSignOff || hasRunningWorker) && (
+        {(canSignOff || hasRunningWorker || (isRemoteHub && hasPendingSubmission && onOpenRemoteCenter)) && (
           <div className="space-y-2">
+            {isRemoteHub && hasPendingSubmission && onOpenRemoteCenter && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant="primary" data-testid="drawer-open-closeout-center" onClick={() => onOpenRemoteCenter(activeTask.taskId)}><ShieldCheck className="h-3.5 w-3.5" />{t("centerDispatch.tabLabel")}</Button>
+              </div>
+            )}
             {canSignOff && (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -263,8 +273,8 @@ export function TaskInspectDrawerPane({
             )}
             <SurfaceOverlapAdvisoryStrip
               compact focusTaskId={activeTask.taskId} overlaps={overview?.surfaceOverlaps ?? []} busyKey={busy} testId="drawer-surface-overlap-strip"
-              onAddDependsOn={(from, to) => runControl(`dep:${from}:${to}`, () => executeOverlapDependsOn(client, from, to).then(() => t("overlap.dependsOnAddedToast", { from, to })))}
-              onSteerOverlap={(ov: SurfaceOverlapAdvisory) => runControl(`steer:${ov.taskId}:${ov.targetTaskId}`, () => executeOverlapSteer(client, overview, ov, t("overlap.steerInstruction", { peerId: ov.taskId, paths: (ov.paths ?? []).slice(0, 3).join(", ") || ov.title || ov.taskId })).then((exec) => t("overlap.steerSentToast", { targetTaskId: ov.targetTaskId, executionId: exec.executionId })))}
+              onAddDependsOn={isRemoteHub ? undefined : (from, to) => runControl(`dep:${from}:${to}`, () => executeOverlapDependsOn(client, from, to).then(() => t("overlap.dependsOnAddedToast", { from, to })))}
+              onSteerOverlap={isRemoteHub ? undefined : (ov: SurfaceOverlapAdvisory) => runControl(`steer:${ov.taskId}:${ov.targetTaskId}`, () => executeOverlapSteer(client, overview, ov, t("overlap.steerInstruction", { peerId: ov.taskId, paths: (ov.paths ?? []).slice(0, 3).join(", ") || ov.title || ov.taskId })).then((exec) => t("overlap.steerSentToast", { targetTaskId: ov.targetTaskId, executionId: exec.executionId })))}
             />
             {activeTask.blockedReason && <div className="rounded-xl border border-[var(--ai4j-danger-border)] bg-[var(--ai4j-danger-soft)]/55 p-3 text-[var(--ai4j-danger)]"><div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" />{t("iceberg.taskBlockedLabel")}</div><p className="mt-1 leading-relaxed">{activeTask.blockedReason}</p></div>}
             {([[t("iceberg.taskGoalLabel"), activeTask.goal], [t("iceberg.taskPlanLabel"), activeTask.plan]] as const).map(([label, text]) => text && <div key={label} className={CARD}><div className={LABEL}>{label}</div><p className="mt-1 whitespace-pre-wrap text-[var(--ai4j-text-secondary)]">{text}</p></div>)}

@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown, ChevronUp, Edit3, HelpCircle, Loader2, Redo2, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react"
+import { ArrowRight, Check, ChevronDown, ChevronUp, CornerDownLeft, Edit3, HelpCircle, Loader2, Redo2, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react"
 import type React from "react"
 import { useEffect } from "react"
 import { useTranslation } from "react-i18next"
@@ -155,12 +155,56 @@ export function ComposerInteractionCards(p: ComposerInteractionCardsProps) {
         </div>
       ))}
       {activeQuestion && (
-        <div data-testid="session-question-card" className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-4 py-3">
-          <div className="flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ai4j-text-primary)]"><HelpCircle className="h-4 w-4 text-[var(--ai4j-accent)]" /><span>{activeQuestion.question}</span></div>
-          {activeQuestion.options && activeQuestion.options.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{activeQuestion.options.map((opt, idx) => <Button key={opt} variant="outline" size="sm" onClick={() => submitAnswer(opt)}>{idx < 9 && <span className="mr-1 font-mono text-[12px] text-[var(--ai4j-text-dim)]">{idx + 1}</span>}<span>{opt}</span></Button>)}</div>}
-          <div className="mt-2 flex items-center gap-2">
-            <input type="text" value={p.questionDraft} onChange={(e) => onChangeQuestionDraft(e.target.value)} {...questionIme.compositionProps} onKeyDown={(e) => !questionIme.shouldIgnoreKeyDown(e) && e.key === "Enter" && p.questionDraft.trim() && submitAnswer(p.questionDraft.trim())} placeholder="或直接输入自定义回复..." className="h-8 flex-1 rounded-lg border border-blue-200 bg-white px-3 text-[12px] focus:border-blue-400 focus:outline-none dark:border-blue-800 dark:bg-zinc-900" />
-            <Button variant="primary" size="sm" disabled={!p.questionDraft.trim()} onClick={() => submitAnswer(p.questionDraft.trim())}>提交</Button>
+        <div data-testid="session-question-card" className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-4 py-3.5 shadow-[var(--ai4j-shadow-sm)]">
+          <div className="mb-2.5 flex items-start gap-2 text-[14px] font-medium leading-snug text-[var(--ai4j-text-primary)]">
+            <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
+            <span>{activeQuestion.question}</span>
+          </div>
+          {activeQuestion.options && activeQuestion.options.length > 0 && (
+            <div className="space-y-1">
+              {activeQuestion.options.map((opt, idx) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => submitAnswer(opt)}
+                  className="flex w-full items-center gap-2.5 rounded-xl border border-transparent px-3 py-2 text-left text-[13px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] font-mono text-xs text-[var(--ai4j-text-muted)]">
+                    {idx + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words leading-snug">
+                    {idx === 0 && !/\(recommended\)|（推荐）|\[推荐\]/i.test(opt) && (
+                      <span className="mr-1.5 rounded bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--ai4j-accent-text)]">推荐</span>
+                    )}
+                    {opt}
+                  </span>
+                  {idx === 0 && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)] opacity-70" />}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mt-1.5 flex items-center gap-2.5 rounded-xl px-3 py-1.5 hover:bg-[var(--ai4j-alpha-soft)]">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] font-mono text-xs text-[var(--ai4j-text-muted)]">
+              {(activeQuestion.options?.length ?? 0) + 1}
+            </span>
+            <input
+              type="text"
+              value={p.questionDraft}
+              onChange={(e) => onChangeQuestionDraft(e.target.value)}
+              {...questionIme.compositionProps}
+              onKeyDown={(e) => !questionIme.shouldIgnoreKeyDown(e) && e.key === "Enter" && p.questionDraft.trim() && submitAnswer(p.questionDraft.trim())}
+              placeholder="其他（输入自定义回答）…"
+              className="h-7 flex-1 bg-transparent text-[13px] text-[var(--ai4j-text-primary)] outline-none placeholder:text-[var(--ai4j-text-dim)]"
+            />
+            <button
+              type="button"
+              disabled={!p.questionDraft.trim()}
+              onClick={() => submitAnswer(p.questionDraft.trim())}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent)] px-3.5 py-1 text-xs font-medium text-[var(--ai4j-accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-35 cursor-pointer"
+            >
+              <span>继续</span>
+              <CornerDownLeft className="h-3 w-3" />
+            </button>
           </div>
         </div>
       )}

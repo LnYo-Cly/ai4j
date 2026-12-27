@@ -116,6 +116,7 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
     }
 
     private final CenterBindingRegistryStore bindingStore;
+    private final FleetEdgeLinkStore linkStore;
     private final WorkspaceHandlerResolver handlerResolver;
     private final EdgeWorkspaceGitSupport gitSupport;
     private final LongSupplier clock;
@@ -132,6 +133,9 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
                                 EdgeWorkspaceGitSupport gitSupport,
                                 LongSupplier clock) {
         this.bindingStore = bindingStore;
+        Path stateDir = bindingStore == null || bindingStore.getRegistryFile() == null
+                ? null : bindingStore.getRegistryFile().getParent();
+        this.linkStore = stateDir == null ? null : new FleetEdgeLinkStore(stateDir);
         this.handlerResolver = handlerResolver;
         this.gitSupport = gitSupport == null ? new EdgeWorkspaceGitSupport() : gitSupport;
         this.clock = clock == null ? System::currentTimeMillis : clock;
@@ -308,6 +312,72 @@ final class FleetEdgeMultiCenterManager implements AutoCloseable {
             return legacy == null ? null : legacy.runner;
         }
         return null;
+    }
+
+    Map<String, Object> attachFromHttpPayload(com.fasterxml.jackson.databind.node.ObjectNode body) {
+        if (body == null) throw new IllegalArgumentException("edge attach payload is required");
+        String centerUrl = trimToNull(body.path("centerUrl").asText(null));
+        String credentialToken = trimToNull(body.path("credentialToken").asText(null));
+        if (centerUrl == null || credentialToken == null) {
+            throw new IllegalArgumentException("centerUrl and credentialToken are required");
+        }
+        List<String> tags = new ArrayList<String>();
+        com.fasterxml.jackson.databind.JsonNode tagsNode = body.get("tags");
+        if (tagsNode != null && tagsNode.isArray()) {
+            for (com.fasterxml.jackson.databind.JsonNode t : tagsNode) {
+                String v = t == null ? null : trimToNull(t.asText(null));
+                if (v != null) tags.add(v);
+            }
+        }
+        AttachOptions options = new AttachOptions()
+                .centerId(trimToNull(body.path("centerId").asText(null)))
+                .centerUrl(centerUrl)
+                .basePath(trimToNull(body.path("basePath").asText(null)))
+                .tenantId(trimToNull(body.path("tenantId").asText(null)))
+                .centerToken(credentialToken)
+                .nodeId(trimToNull(body.path("nodeId").asText(null)))
+                .displayName(trimToNull(body.path("displayName").asText(null)))
+                .tags(tags)
+                .pollIntervalMs(body.path("pollIntervalMs").asLong(3000L))
+                .useWorktree(!body.has("useWorktree") || body.path("useWorktree").asBoolean(true))
+                .autoAccept(!body.has("autoAccept") || body.path("autoAccept").asBoolean(true));
+        attach(options);
+        if (linkStore != null) {
+            linkStore.save(options);
+        }
+        return statusSnapshot();
+    }
+
+    int restorePersistedLinks() {
+        if (linkStore == null) {
+            return 0;
+        }
+        int restored = 0;
+        for (AttachOptions opt : linkStore.loadAll()) {
+            try {
+                String cid = normalizeCenterId(opt.centerId, opt.centerUrl);
+                if (getRunner(cid) != null) {
+                    continue;
+                }
+                attach(opt);
+                restored++;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return restored;
+    }
+
+    boolean detach(String centerId) {
+        String resolved = normalizeCenterId(centerId, null);
+        if (linkStore != null) {
+            linkStore.remove(resolved);
+        }
+        CenterEntry removed = centers.remove("center:" + resolved.toLowerCase(Locale.ROOT));
+        if (removed != null && removed.runner != null) {
+            removed.runner.close();
+            return true;
+        }
+        return false;
     }
 
     boolean isHalted(String centerId) {

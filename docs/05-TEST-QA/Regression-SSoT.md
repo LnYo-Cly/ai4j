@@ -73,6 +73,18 @@ Default task closeout should cite `local-required` evidence. If a task needs a l
 
 `RG-001`, `RG-003`, `RG-007`, and `RG-008` also cover recursive deterministic discovery of nested `SKILL.md` / `skill.md` directories, no-follow symlink behavior, host-visible `disable-model-invocation`, and exclusion of manual-only Skills from the automatic catalog. Focused evidence is `SkillsIChatServiceTest` (core) and `CodingSkillSupportTest` (coding); this does not grant Skills additional Tool, MCP, or permission scope.
 
+### Desktop remote Hub transport and project binding
+
+RG-033 covers task authority as well as connectivity. For a bound workspace, require a matching profile, tenant and project on creation, a stable idempotency key on retry and a Hub task ID in the expected scope. Verify that Desktop syncs signed-in Hub sessions to the daemon in-memory only (`/harness/center/session`, never persisted or echoed) and clears them on sign-out/trust revocation, that signed-in chat management/dispatch tools route directly to the bound remote Hub project without touching the local personal ledger, and that unsigned/offline chat tools fail closed without falling back to local task creation. Keep local task creation available for personal workspaces.
+
+These checks extend the existing RG-033 control plane gate. Include gateway prefixes for discovery and the public board. Verify the native transport rejects mismatched origins and paths outside the configured gateway.
+
+- Run `bun test tests/center-native-transport.test.tsx tests/center-control-plane.test.jsx tests/center-sse-connectivity.test.tsx tests/multi-center-isolation.test.tsx` from `ai4j-desktop` and `cargo test --lib --bins` from `src-tauri`. Build the frontend before testing the default Tauri feature set.
+- Remote Desktop REST, dispatch, invite, review, artifact and SSE calls use native IPC. Make browser fetch fail in the native tests. Preserve Web same-origin behavior, custom Hub base paths, status codes, binary artifact bytes, tenant/project scope, cursor and cancellation. The loopback fixture must see EOF after cancellation and must never receive a redirected request.
+- By default remote HTTP permits only credential-free authentication discovery and its 404 fallback. In Desktop, test explicit opt-in for a saved profile on a trusted network. Check that both layers scope permission to the profile, origin, gateway and API path, including for dispatch and SSE. Revoking access, removing the profile or replacing its address must invalidate the session. Neither the grant nor HTTP credentials may be restored from disk. Verify Web has no override. Keep CSP unchanged.
+- Exercise both account surfaces. Discovery alone cannot enable binding. Verify list failure and retry, 403 and stale responses, active membership in the selected tenant and project, and daemon confirmation before success. Inspect the isolated binding registry after DA replay.
+- For opt-in live discovery set `AI4J_TEST_HUB_ORIGIN` to a public origin and run `cargo test --lib center_transport::tests::live_discovery -- --ignored`. This checks only the public manifest. Record authenticated live acceptance separately.
+
 ## Live And Credential Opt-in Gates
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |

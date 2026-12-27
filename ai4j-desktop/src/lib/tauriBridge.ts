@@ -1,5 +1,7 @@
-import { invoke as tauriInvoke, isTauri as tauriIsTauri } from "@tauri-apps/api/core"
+import { Channel, invoke as tauriInvoke, isTauri as tauriIsTauri } from "@tauri-apps/api/core"
 import { listen as tauriListen } from "@tauri-apps/api/event"
+
+export { Channel }
 
 export type TauriInvokeFn = <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 export type TauriUnlistenFn = () => void
