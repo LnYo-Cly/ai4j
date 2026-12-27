@@ -1102,7 +1102,92 @@ public class CodingSessionTest {
         assertNotNull(compactor.prepare(memory, options, false));
     }
 
+    @Test
+    public void retriesOnlyRejectedRequestWithSmallerHistory() throws Exception {
+        for (boolean stream : new boolean[]{true, false}) {
+            QueueModelClient client = new QueueModelClient();
+            client.refusals = 1;
+            client.enqueue(assistantResult("## Goal\nPreserve recent work."));
+            client.enqueue(assistantResult("done"));
+            CodingAgent agent = CodingAgents.builder().modelClient(client).model("test")
+                    .workspaceContext(WorkspaceContext.builder().rootPath(temporaryFolder.newFolder().getPath()).build())
+                    .codingOptions(CodingAgentOptions.builder().autoCompactEnabled(true).compactKeepRecentTokens(128).build())
+                    .build();
+            try (CodingSession session = agent.newSession()) {
+                session.getDelegate().getContext().getMemory().addUserInput(repeat("oversized-history-", 2500));
+                session.getDelegate().getContext().getOptions().setStream(stream);
+                if (stream) session.runSingleTurnStream(CodingAgentRequest.builder().input("continue now").build(), e -> {}, null);
+                else session.run("continue now");
+                assertEquals(2, client.calls);
+                assertEquals(1, client.summaryPromptCount);
+                assertTrue(client.lastPrompt.contains("continue now"));
+                assertFalse(client.lastPrompt.contains("oversized-history-"));
+                assertEquals(client.lastPrompt.indexOf("continue now"), client.lastPrompt.lastIndexOf("continue now"));
+            }
+        }
+    }
+
+    @Test
+    public void shrinksRejectedToolOutputWithoutRepeatingTool() throws Exception {
+        QueueModelClient client = new QueueModelClient();
+        client.rejectAt = 2;
+        client.enqueue(toolCallResult(STUB_TOOL, "one"));
+        client.enqueue(assistantResult("finished"));
+        int[] toolCalls = {0};
+        CodingAgent agent = CodingAgents.builder().modelClient(client).model("test")
+                .workspaceContext(WorkspaceContext.builder().rootPath(temporaryFolder.newFolder().getPath()).build())
+                .toolRegistry(singleToolRegistry(STUB_TOOL))
+                .toolExecutor(call -> { toolCalls[0]++; return repeat("large-tool-output-", 500); })
+                .codingOptions(CodingAgentOptions.builder().autoCompactEnabled(true).toolResultMicroCompactMaxTokens(120).build())
+                .build();
+        try (CodingSession session = agent.newSession()) {
+            session.run("please run once");
+            assertEquals(1, toolCalls[0]);
+            assertEquals(3, client.calls);
+            assertEquals(0, client.summaryPromptCount);
+            assertTrue(client.lastPrompt.contains("tool result compacted to save context"));
+        }
+    }
+
+    @Test
+    public void rejectsUnrelatedOrIneligibleErrors() {
+        assertTrue(CodingOverflowRecovery.overflow(new IllegalStateException("HTTP 413")));
+        assertFalse(CodingOverflowRecovery.overflow(new IllegalStateException("401 context_length_exceeded")));
+        assertFalse(CodingOverflowRecovery.overflow(new IllegalStateException("403 prompt is too long")));
+        assertFalse(CodingOverflowRecovery.overflow(new IllegalStateException("upstream rejected this request")));
+    }
+
+    @Test
+    public void stopsAfterOneRetryAndDoesNotRetryPartialStreamsOrEmptyHistory() throws Exception {
+        for (String scenario : new String[]{"again", "partial", "empty", "disabled"}) {
+            QueueModelClient client = new QueueModelClient();
+            client.refusals = 2;
+            client.partial = "partial".equals(scenario);
+            client.enqueue(assistantResult("## Goal\nPreserve recent work."));
+            CodingAgent agent = CodingAgents.builder().modelClient(client).model("test")
+                    .workspaceContext(WorkspaceContext.builder().rootPath(temporaryFolder.newFolder().getPath()).build())
+                    .codingOptions(CodingAgentOptions.builder().autoCompactEnabled(!"disabled".equals(scenario)).compactKeepRecentTokens(128).build())
+                    .build();
+            try (CodingSession session = agent.newSession()) {
+                if (!"empty".equals(scenario)) session.getDelegate().getContext().getMemory().addUserInput(repeat("history-", 2800));
+                try {
+                    session.getDelegate().getContext().getOptions().setStream(true);
+                    session.runSingleTurnStream(CodingAgentRequest.builder().input("continue here").build(), e -> {}, null);
+                    org.junit.Assert.fail("rejection must propagate");
+                } catch (IllegalStateException expected) {
+                    assertEquals("context_length_exceeded", expected.getMessage());
+                }
+                assertEquals(scenario, "again".equals(scenario) ? 2 : 1, client.calls);
+                assertEquals(scenario, "again".equals(scenario) ? 1 : 0, client.summaryPromptCount);
+            }
+        }
+    }
+
     private static final class QueueModelClient implements AgentModelClient {
+        private boolean partial;
+        private int refusals;
+        private int rejectAt;
+        private int calls;
 
         private final Deque<AgentModelResult> results = new ArrayDeque<AgentModelResult>();
         private int summaryPromptCount;
@@ -1121,6 +1206,8 @@ public class CodingSessionTest {
             if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
             } else {
+                calls++;
+                if (calls <= refusals || calls == rejectAt) throw new IllegalStateException("context_length_exceeded");
                 lastPrompt = String.valueOf(prompt.getItems());
             }
             AgentModelResult result = results.removeFirst();
@@ -1129,6 +1216,7 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+            if (partial && listener != null) listener.onDeltaText("partial output");
             AgentModelResult result = create(prompt);
             if (listener != null && result != null && result.getOutputText() != null) {
                 listener.onDeltaText(result.getOutputText());

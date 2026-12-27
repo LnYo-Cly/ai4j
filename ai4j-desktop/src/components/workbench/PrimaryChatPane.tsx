@@ -1,3 +1,4 @@
+import { interruptionForSession } from "@/lib/interruptedTurn"
 import { AlertTriangle } from "lucide-react"
 import React, { Suspense, useEffect, type ComponentType } from "react"
 import { useTranslation } from "react-i18next"
@@ -87,7 +88,7 @@ export const PrimaryChatPane = React.memo(function PrimaryChatPane(p: PrimaryCha
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {session.interruptedTurn && (
+        {session.interruptedTurn && interruptionForSession(session.activeSessionId, session.interruptedTurn) && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-3 py-2 text-[13px] sm:px-6 dark:border-amber-900/50 dark:bg-amber-500/12">
             <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />

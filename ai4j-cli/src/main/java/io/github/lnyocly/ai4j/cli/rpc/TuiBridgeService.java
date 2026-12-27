@@ -5027,27 +5027,10 @@ public class TuiBridgeService implements Closeable {
         return live == null ? null : new LinkedHashMap<String, Object>(live);
     }
 
-    private Map<String, Object> scanInterruptedTurnMarker(String preferredSessionId) {
-        Path sessionsDir = workspacePath.resolve(".ai4j").resolve("sessions");
-        if (!Files.isDirectory(sessionsDir)) { return null; }
-        Set<String> runningTurns = collectRunningTurnIds();
-        if (!isBlank(preferredSessionId)) {
-            Map<String, Object> parsed = readInterruptedMarkerFile(activeTurnMarkerFile(preferredSessionId), runningTurns);
-            if (parsed != null) { return parsed; }
-        }
-        Map<String, Object> newest = null;
-        long newestMs = -1L;
-        try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(sessionsDir, "*.active-turn.json")) {
-            for (Path candidate : stream) {
-                if (!Files.isRegularFile(candidate)) { continue; }
-                Map<String, Object> parsed = readInterruptedMarkerFile(candidate, runningTurns);
-                if (parsed == null) { continue; }
-                long ts = parsed.get("interruptedAtMs") instanceof Number ? ((Number) parsed.get("interruptedAtMs")).longValue() : 0L;
-                if (newest == null || ts >= newestMs) { newest = parsed; newestMs = ts; }
-            }
-        } catch (IOException ignored) {
-        }
-        return newest;
+    private Map<String, Object> scanInterruptedTurnMarker(String sessionId) {
+        if (isBlank(sessionId)) { return null; }
+        Map<String, Object> marker = readInterruptedMarkerFile(activeTurnMarkerFile(sessionId), collectRunningTurnIds());
+        return marker != null && sessionId.equals(marker.get("sessionId")) ? marker : null;
     }
 
     private static Map<String, Object> readInterruptedMarkerFile(Path file, Set<String> runningTurnIds) {
@@ -5076,20 +5059,10 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> handleDismissInterrupted(ObjectNode params) {
         String targetSid = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
         boolean dismissed = false;
-        if (!isBlank(targetSid)) {
+        Map<String, Object> marker = scanInterruptedTurnMarker(targetSid);
+        String turnId = params == null ? null : trimToNull(CliJson.getString(params, "turnId"));
+        if (marker != null && (turnId == null || turnId.equals(marker.get("turnId")))) {
             try { dismissed = Files.deleteIfExists(activeTurnMarkerFile(targetSid)); } catch (IOException ignored) { }
-        } else {
-            Path sessionsDir = workspacePath.resolve(".ai4j").resolve("sessions");
-            if (Files.isDirectory(sessionsDir)) {
-                Set<String> runningTurns = collectRunningTurnIds();
-                try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(sessionsDir, "*.active-turn.json")) {
-                    for (Path candidate : stream) {
-                        if (!Files.isRegularFile(candidate)) { continue; }
-                        Map<String, Object> parsed = readInterruptedMarkerFile(candidate, runningTurns);
-                        if (parsed != null && Files.deleteIfExists(candidate)) { dismissed = true; }
-                    }
-                } catch (IOException ignored) { }
-            }
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
         emitEvent("session.status", snapshot);

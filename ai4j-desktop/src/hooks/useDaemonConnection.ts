@@ -1,3 +1,4 @@
+import { interruptionForSession } from "@/lib/interruptedTurn"
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -197,7 +198,8 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       setAuthMismatch(null)
       setConnected(true)
       setDaemonReconnect(null)
-      const hasLiveRun = Boolean(init.session?.busy || init.interruptedTurn)
+      const marker = interruptionForSession(init.session?.sessionId, init.session?.interruptedTurn ?? init.interruptedTurn)
+      const hasLiveRun = Boolean(init.session?.busy || (marker && !opts?.freshSession && !refs.explicitNewSessionRef.current))
       const reloadMarker = isColdBoot ? readReloadSessionMarker() : null
       const resolvedWsKey = normalizeTreeWorkspaceKey(init.session?.workspace ?? client.getWorkspace())
       const isSameWindowReload = Boolean(
@@ -207,8 +209,8 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       const startCleanWorkspace = !opts?.skipAutoHydrate && !hasLiveRun && Boolean(
         (isColdBoot && !isSameWindowReload) || opts?.freshSession || refs.explicitNewSessionRef.current,
       )
-      const initialSnap = startCleanWorkspace || opts?.skipAutoHydrate ? { ...init.session, sessionId: null } : init.session
-      patchState({ config: init.config, sessions: sessList, sessionsLoading: false, ...(init.interruptedTurn !== undefined ? { interruptedTurn: init.interruptedTurn ?? null } : {}) })
+      const initialSnap = startCleanWorkspace || opts?.skipAutoHydrate ? { ...init.session, sessionId: null, interruptedTurn: null } : { ...init.session, interruptedTurn: marker }
+      patchState({ config: init.config, sessions: sessList, sessionsLoading: false })
       applySnapshot(initialSnap)
       if (init.config?.baseUrl?.trim()) {
         void fetchAndSyncModelCatalog(client, init.config.provider, init.config.baseUrl.trim(), init.session?.model || init.config?.model, stableSession, isStale, init.config.activeProfile)

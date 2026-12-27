@@ -82,20 +82,19 @@ public class SessionExportAndRecoveryTest {
                 ApprovalMode.SAFE, false, false)) {
 
             Map<String, Object> init = service.handleRequest("initialize", null);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> interruptedInit = (Map<String, Object>) init.get("interruptedTurn");
-            assertNotNull("Expected interruptedTurn on /initialize", interruptedInit);
-            assertEquals("turn-crash-99", interruptedInit.get("turnId"));
-            assertEquals("Refactor the HTTP server", interruptedInit.get("userText"));
-            assertEquals(Integer.valueOf(4), interruptedInit.get("stepCount"));
-            assertEquals(Long.valueOf(1735000000000L), interruptedInit.get("interruptedAtMs"));
-
-            Map<String, Object> current = service.handleRequest("session.get", null);
-            assertNotNull("Expected interruptedTurn on /session/current", current.get("interruptedTurn"));
-
-            // Dismiss interrupted marker
-            Map<String, Object> dismissed = service.handleRequest("session.dismissInterrupted", CliJson.newObject());
-            assertEquals(Boolean.TRUE, dismissed.get("dismissed"));
+            assertNull(init.get("interruptedTurn"));
+            assertNull(service.handleRequest("session.get", null).get("interruptedTurn"));
+            assertEquals(Boolean.FALSE, service.handleRequest("session.dismissInterrupted", CliJson.newObject()).get("dismissed"));
+            assertTrue(Files.exists(markerFile));
+            ObjectNode request = CliJson.newObject();
+            request.put("sessionId", "sess-crashed-1");
+            Path other = sessionsDir.resolve("other.active-turn.json");
+            Files.write(other, CliJson.toPrettyJsonBytes(marker));
+            request.put("turnId", "not-the-original");
+            assertEquals(Boolean.FALSE, service.handleRequest("session.dismissInterrupted", request).get("dismissed"));
+            request.put("turnId", "turn-crash-99");
+            assertEquals(Boolean.TRUE, service.handleRequest("session.dismissInterrupted", request).get("dismissed"));
+            assertTrue(Files.exists(other));
             assertFalse(Files.exists(markerFile));
 
             Map<String, Object> afterInit = service.handleRequest("initialize", null);
