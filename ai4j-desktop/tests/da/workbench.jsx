@@ -4,7 +4,8 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { TranscriptWidthControl } from "@/components/settings/TranscriptWidthControl"
 import { PermissionDropdownButton } from "@/components/ai/ComposerParts"
 import { LeftSidebar } from "@/components/LeftSidebar"
-import { AgentLoopFoldBlock } from "@/components/workbench/AgentLoopFoldBlock"
+import { AgentDispatchGroup } from "@/components/workbench/AgentDispatchGroup"
+import { AgentLoopFoldBlock, segmentAssistantTimeline } from "@/components/workbench/AgentLoopFoldBlock"
 import { setAppUpdateStateForTests, useAppUpdate } from "@/hooks/useAppUpdate"
 import { ToolCallCard } from "@/components/ai/AgentBlocks"
 import { DesktopNotificationRow } from "@/components/settings/DesktopNotificationRow"
@@ -34,6 +35,15 @@ const snapshot = { sessionId: "chat", workspace, workspaceName: "Demo", todos: [
   { id: "1", label: "准备工作区", status: "done" }, { id: "2", label: "检查变更", status: "active" },
 ] }
 const noop = () => {}
+
+const assignments = segmentAssistantTimeline(["Edge", "Hub", "Resume"].map((name, i) => ({
+  kind: "tool", id: name, tool: {
+    id: name, verb: i === 1 ? "SubAgent" : "Worker", status: i === 1 ? "running" : "success",
+    arguments: JSON.stringify(i === 1 ? { name } : { agentId: name }),
+    rawOutput: i === 1 ? "" : '{"async":true,"status":"running"}',
+    target: name, durationMs: 0, summary: name,
+  },
+})))
 
 function Workbench() {
   const [width, setWidth] = useState(64)
@@ -77,6 +87,8 @@ function Workbench() {
         {["concise", "standard", "detailed", "expanded"].map(value =>
           <button key={value} data-testid={value} onClick={() => setMode(value)}>{value}</button>)}
       </div>
+      {assignments.map(group => group.kind === "dispatch" && <AgentDispatchGroup key={group.id}
+        tools={group.tools} renderDetail={tool => <ToolCallCard tool={tool} processMode={mode} />} />)}
       <section data-testid="process">
         <AgentLoopFoldBlock steps={steps} processMode={mode} />
       </section>

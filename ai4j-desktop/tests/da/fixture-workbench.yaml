@@ -3,6 +3,7 @@ project: ai4j-desktop
 suite: desktop-workbench-e2e
 layer: e2e
 covers:
+  - "ai4j-desktop/src/components/workbench/AgentDispatchGroup.tsx"
   - "ai4j-desktop/src/components/LeftSidebar.tsx"
   - "ai4j-desktop/src/components/settings/DesktopNotificationRow.tsx"
   - "ai4j-desktop/src/components/settings/TranscriptWidthControl.tsx"
@@ -19,6 +20,23 @@ steps:
       headless: true
       width: 1600
       height: 1000
+  - browser.wait:
+      testid: agent-dispatch-toggle
+      timeout_ms: 10000
+  - browser.click:
+      testid: agent-dispatch-toggle
+  - browser.read:
+      testid: agent-dispatch-members
+    expect:
+      - path: $.text
+        contains: Resume
+  - browser.click:
+      role: button
+      name: Edge 已开始工作
+  - browser.wait:
+      testid: agent-dispatch-detail
+  - browser.click:
+      testid: agent-dispatch-toggle
   - browser.wait:
       testid: sidebar-center-disconnected
       timeout_ms: 15000
