@@ -1,3 +1,4 @@
+import { interruptionForSession } from "@/lib/interruptedTurn"
 import { useCallback, useEffect, useMemo, useReducer, useRef, type Dispatch, type SetStateAction } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { SlashCmdItem } from "@/components/ai/ComposerParts"
@@ -180,7 +181,7 @@ export function useAppSessionState(client: DesktopDaemonClient, slotRegistry: Ui
       patch.activeRuntimeModel = snap.activeRuntimeModel ?? null
       patch.activeRuntimeModels = Array.isArray(snap.activeRuntimeModels) ? snap.activeRuntimeModels : []
     }
-    if (snap.interruptedTurn !== undefined) patch.interruptedTurn = snap.interruptedTurn ?? null
+    if (sessionChanged || snap.interruptedTurn !== undefined) patch.interruptedTurn = interruptionForSession(nextSid, snap.interruptedTurn)
     if (Array.isArray(snap.todos)) patch.todos = snap.todos
     if (sessionChanged || snap.todos?.length === 0) patch.taskTrayOpen = false
     if (!snap.stats && (snap.contextLimit > 0 || snap.contextTokens > 0)) {
