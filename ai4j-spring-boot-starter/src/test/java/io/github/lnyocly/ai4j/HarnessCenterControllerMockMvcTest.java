@@ -899,6 +899,27 @@ public class HarnessCenterControllerMockMvcTest {
                         .content(HarnessJson.toJson(task)))
                 .andExpect(MockMvcResultMatchers.status().isOk());
 
+        MvcResult updated = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/task-gov-1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-gov-update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"goal\":\"rework\",\"plan\":\"verify\",\"metadata\":{\"stage\":\"review\"}}"))
+                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+        Map<String, Object> changedTask = (Map<String, Object>) readJsonMap(updated).get("task");
+        Assert.assertEquals("Governed task", changedTask.get("title"));
+        Assert.assertEquals("rework", changedTask.get("goal"));
+        Assert.assertEquals("verify", changedTask.get("plan"));
+        Assert.assertEquals("review", ((Map<?, ?>) changedTask.get("metadata")).get("stage"));
+
+        MvcResult replay = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/task-gov-1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-gov-update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"goal\":\"rework\",\"plan\":\"verify\",\"metadata\":{\"stage\":\"review\"}}"))
+                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+        Assert.assertEquals(Boolean.TRUE, readJsonMap(replay).get("idempotentReplay"));
+        Assert.assertEquals(changedTask.get("version"), ((Map<?, ?>) readJsonMap(replay).get("task")).get("version"));
+
         mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/task-gov-1/transition")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
                         .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-gov-tr1")

@@ -13,6 +13,12 @@
 
 Default task closeout should cite `local-required` evidence. If a task needs a live or credential gate, the task must record the reason, required env var names, command, sanitized evidence, and any skipped condition in its `progress.md` and walkthrough.
 
+## Remote Hub task updates and execution waits
+
+RemoteCenterWaitAndReviewTest covers a slow Hub, long review verdicts, remote execution follow-up and legacy Hub update guidance. HarnessCenterControllerMockMvcTest and HarnessCenterProjectPermissionMockMvcTest verify persisted task fields and denial outside project membership.
+
+mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest -Dsurefire.failIfNoSpecifiedTests=false test
+
 ## Local Required Baseline
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |

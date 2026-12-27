@@ -13,6 +13,12 @@
 | merge-batch | refresh the full local baseline for integration to `dev` or `main` | SRB row plus command/workflow evidence |
 | opt-in-live | run only when the task or release explicitly needs real provider, hosted demo, signing, or publishing behavior | sanitized L3-L5 evidence plus env var names, never secret values |
 
+## Remote Hub task updates and execution waits
+
+Run the CLI and starter tests below when changing remote wait deadlines, result previews, task update routes or project membership checks.
+
+mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest -Dsurefire.failIfNoSpecifiedTests=false test
+
 ## Trigger Rules
 
 | Change Scope | Required Local Gates | Live / Credential Gates | Cadence | Minimum Evidence Depth | Why |
