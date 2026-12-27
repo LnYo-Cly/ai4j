@@ -120,20 +120,27 @@ test("unbound work board keeps the chat prompt", async () => {
   expect(create).not.toHaveBeenCalled()
 })
 
-test("bound work board passes taskId on auto-review and hides broken local-only closeout/merge/steer controls", async () => {
+test("bound work board passes taskId on auto-review and hides broken local-only closeout/merge/steer/overlap controls", async () => {
   const { container, root } = installTestDom(cleanups)
+  const panel = spyOn(center, "CenterOpsPanel").mockImplementation(() => <div />)
+  cleanups.push(() => { panel.mockRestore() })
   const subTask = { ...created, title: "Review test", status: "IN_REVIEW", submissionId: "sub_1" }
   const baseOverview = ledger.mapHubLedgerToOverview({
     binding, works: [], tasks: [subTask],
     executions: [{ executionId: "exe_live_1", taskId: created.taskId, status: "RUNNING", inputSummary: "work", updatedAtEpochMs: Date.now() }],
-    agenda: null,
+    agenda: {
+      surfaceOverlaps: [{
+        taskId: created.taskId, targetTaskId: "task_peer_2", title: "Review test", targetTitle: "Peer task",
+        status: "IN_REVIEW", targetStatus: "ACTIVE", confidence: "high", source: "branch_diff", paths: ["src/a.ts"],
+      }],
+    } as never,
   })
   const overview = {
     ...baseOverview,
     submissions: [{ submissionId: "sub_1", taskId: created.taskId, completionClaim: "Ready for review", submissionDigest: "sha256:abc" }],
   }
   const dispatchReviewer = mock(async () => ({}))
-  const client = { request: async () => ({}), getHarnessTaskDocs: async () => ({}), explainEntity: async () => ({}), dispatchReviewer }
+  const client = { request: async () => ({}), getHarnessTaskDocs: async () => ({ docs: [] }), explainEntity: async () => ({}), dispatchReviewer }
   const refresh = spyOn(ledger, "fetchHubLedgerOverview").mockResolvedValue(overview)
   cleanups.push(() => { refresh.mockRestore() })
   await act(async () => {
@@ -144,12 +151,27 @@ test("bound work board passes taskId on auto-review and hides broken local-only 
         onToast={() => {}} onSwitchNode={() => {}} />
     </TooltipProvider></I18nextProvider>)
   })
+  const expandOverlap = container.querySelector('[data-testid="surface-overlap-expand"]')
+  expect(expandOverlap).not.toBeNull()
+  await act(async () => { props(expandOverlap).onClick() })
+  expect(container.querySelector(`[data-testid="overlap-depends-on-${created.taskId}-task_peer_2"]`)).toBeNull()
   const card = container.querySelectorAll("button").find((b) => b.textContent.includes("Review test"))
   await act(async () => { props(card ?? null).onClick() })
   const execTab = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.tabExecutions")))
   await act(async () => { props(execTab ?? null).onClick() })
   expect(container.querySelector(`input[placeholder="${i18n.t("harness.work.steerPlaceholder")}"]`)).toBeNull()
-  const closeoutTab = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.tabCloseout")))
+  const docsTab = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.tabDocs")))
+  await act(async () => { props(docsTab ?? null).onClick() })
+  expect(container.querySelector('[data-testid="drawer-open-closeout-center"]')).not.toBeNull()
+  expect(container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("iceberg.approveAndSign")))).toBeUndefined()
+  expect(container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("iceberg.rejectRework")))).toBeUndefined()
+  expect(container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("iceberg.cancelWorker")))).toBeUndefined()
+  const drawerSummaryTab = container.querySelector('[data-testid="task-drawer-tab-summary"]')
+  await act(async () => { props(drawerSummaryTab).onClick() })
+  expect(container.querySelector('[data-testid="drawer-surface-overlap-strip"]')).not.toBeNull()
+  expect(container.querySelector(`[data-testid="drawer-depends-on-${created.taskId}-task_peer_2"]`)).toBeNull()
+  expect(container.querySelector(`[data-testid="drawer-steer-${created.taskId}-task_peer_2"]`)).toBeNull()
+  const closeoutTab = container.querySelectorAll("button").find((b) => b.textContent.trim().startsWith(i18n.t("harness.work.tabCloseout")))
   await act(async () => { props(closeoutTab ?? null).onClick() })
   expect(container.querySelector('[data-testid="hub-open-closeout-center"]')).not.toBeNull()
   expect(container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.approveCloseout")))).toBeUndefined()

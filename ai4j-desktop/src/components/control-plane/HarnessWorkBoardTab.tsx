@@ -202,7 +202,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
     }, t("harness.work.dispatchStartedToast"))
   }
 
-  const docsDrawer = <TaskInspectDrawerPane client={client} overview={overview} selectedTaskId={selectedTask?.taskId ?? null} activeWorkspacePath={null} initialTab="docs" onSelectTaskId={setSelectedTaskId} onRefresh={() => runAction("refresh-task-docs", async () => {})} />
+  const docsDrawer = <TaskInspectDrawerPane client={client} overview={overview} selectedTaskId={selectedTask?.taskId ?? null} activeWorkspacePath={null} initialTab="docs" onSelectTaskId={setSelectedTaskId} onRefresh={() => runAction("refresh-task-docs", async () => {})} readOnlyRemoteActions={Boolean(hubBinding)} onOpenRemoteCenter={hubBinding ? (taskId) => onNavigate("center", { taskId }) : undefined} />
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -241,7 +241,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
 
       <SurfaceOverlapAdvisoryStrip
         overlaps={overview?.surfaceOverlaps ?? []} truncated={overview?.surfaceOverlapsTruncated} onSelectTask={setSelectedTaskId} busyKey={busyAction}
-        onAddDependsOn={(fromId, toId) => runAction(`dep:${fromId}:${toId}`, async () => { await client.addHarnessRelation({ type: "DEPENDS_ON", fromId, toId }) }, t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))}
+        onAddDependsOn={hubBinding ? undefined : (fromId, toId) => runAction(`dep:${fromId}:${toId}`, async () => { await client.addHarnessRelation({ type: "DEPENDS_ON", fromId, toId }) }, t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))}
         testId="workboard-surface-overlap-strip" className="shrink-0"
       />
 
