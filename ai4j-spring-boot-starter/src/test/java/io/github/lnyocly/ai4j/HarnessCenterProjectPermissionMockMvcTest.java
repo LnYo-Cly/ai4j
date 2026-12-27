@@ -306,6 +306,13 @@ public class HarnessCenterProjectPermissionMockMvcTest {
         Assert.assertEquals(ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE, readJsonMap(bobCreateBetaDenied).get("errorCode"));
 
         // Bob mutating existing task / execution in proj-beta by ID -> 403 MEMBER_NOT_ACTIVE
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/" + betaTaskId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-update-beta")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"goal\":\"ACTIVE\"}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden());
+
         mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks/" + betaTaskId + "/transition")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
                         .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-trans-beta")

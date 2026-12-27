@@ -169,10 +169,22 @@ final class RemoteCenterToolRouter {
 
         List<Map<String, Object>> completed = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> running = new ArrayList<Map<String, Object>>();
-        while (true) {
+        boolean done = false;
+        String path = "/executions?scope=" + urlEncode(binding.projectId) + "&limit=100";
+        while (System.currentTimeMillis() < deadline && !Thread.currentThread().isInterrupted()) {
+            JsonNode page;
+            try {
+                long budget = Math.min(timeoutSec * 500L, deadline - System.currentTimeMillis());
+                if (budget <= 0) break;
+                page = getJson(session, path, Math.min(10000L, budget));
+            } catch (java.io.InterruptedIOException ex) {
+                // OkHttp reports a whole-call timeout as InterruptedIOException.
+                if (!(ex instanceof java.net.SocketTimeoutException) && !"timeout".equals(ex.getMessage())) throw ex;
+                if (!pauseUntil(deadline, 250L)) break;
+                continue;
+            }
             completed.clear();
             running.clear();
-            JsonNode page = getJson(session, "/executions?scope=" + urlEncode(binding.projectId) + "&limit=100");
             JsonNode items = page.path("items");
             Map<String, JsonNode> byId = new LinkedHashMap<String, JsonNode>();
             if (items.isArray()) {
@@ -195,35 +207,50 @@ final class RemoteCenterToolRouter {
                 Map<String, Object> m = toPlainMap(rec);
                 if ("SUCCEEDED".equals(st) || "COMPLETED".equals(st) || "FAILED".equals(st)
                         || "CANCELLED".equals(st) || "TIMED_OUT".equals(st) || "FENCED".equals(st) || "ABORTED".equals(st)) {
-                    completed.add(m);
+                    completed.add(withReviewPreview(m));
                 } else {
                     running.add(m);
                 }
             }
-            boolean done = inspectIds.isEmpty() || running.isEmpty() || (waitAny && !completed.isEmpty());
-            if (done || System.currentTimeMillis() >= deadline) {
-                Map<String, Object> out = new LinkedHashMap<String, Object>();
-                out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
-                out.put("completed", completed);
-                out.put("running", running);
-                out.put("allDone", Boolean.valueOf(running.isEmpty()));
-                out.put("timedOut", Boolean.valueOf(!done));
-                return out;
-            }
-            try {
-                Thread.sleep(1000L);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                Map<String, Object> out = new LinkedHashMap<String, Object>();
-                out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
-                out.put("completed", completed);
-                out.put("running", running);
-                out.put("allDone", Boolean.valueOf(running.isEmpty()));
-                out.put("timedOut", Boolean.TRUE);
-                return out;
-            }
+            done = inspectIds.isEmpty() || running.isEmpty() || (waitAny && !completed.isEmpty());
+            if (done || !pauseUntil(deadline, 1000L)) break;
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("authority", CenterBindingRegistryStore.AUTHORITY_REMOTE_REQUIRED);
+        out.put("allDone", done && running.isEmpty());
+        out.put("timedOut", !done);
+        out.put("completed", completed);
+        out.put("running", running);
+        return out;
+    }
+
+    private static boolean pauseUntil(long deadline, long delay) {
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0) return false;
+        try {
+            Thread.sleep(Math.min(remaining, delay));
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
+
+    private static Map<String, Object> withReviewPreview(Map<String, Object> record) {
+        Object text = record.get("outputText");
+        if (!(text instanceof String)) return record;
+        String output = ((String) text).trim();
+        String tail = output.substring(Math.max(0, output.length() - 1200));
+        java.util.regex.Matcher matcher = VERDICT.matcher(tail);
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        while (matcher.find()) result.put("verdict", matcher.group(1).toUpperCase(Locale.ROOT));
+        if (output.length() > tail.length()) result.put("outputPreview", "…" + tail);
+        result.putAll(record);
+        return result;
+    }
+
+    private static final java.util.regex.Pattern VERDICT = java.util.regex.Pattern.compile(
+            "(?im)^\\s*[*#_\\s]*(?:(?:verdict|裁决|结论)[：:]\\s*[* ]*)?(APPROVED|CHANGES_REQUESTED)\\b");
 
     Map<String, Object> manageAgentPackage(ObjectNode params,
                                            RemoteCenterSessionStore.Session session) throws IOException {
@@ -353,6 +380,26 @@ final class RemoteCenterToolRouter {
         if ("complete".equals(normalized)) {
             throw new IllegalStateException("REMOTE_OWNER_GATE_REQUIRED: Agents cannot complete remote Hub tasks via chat tools; human owner approval and closeout must be performed through the Hub owner workflow.");
         }
+        if ("update".equals(normalized)) {
+            String taskId = optStr(args, "taskId");
+            if (taskId == null) throw new IllegalArgumentException("taskId is required for update");
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            for (String key : new String[]{"title", "goal", "plan", "metadata"}) {
+                if (args.hasNonNull(key)) body.put(key, args.get(key));
+            }
+            try {
+                JsonNode response = postJson(session, "/tasks/" + urlEncode(taskId), body,
+                        derivedKey(call, "task.update." + taskId));
+                return CliJson.toJson(response.has("task") ? response.get("task") : response);
+            } catch (IllegalStateException ex) {
+                if (ex.getMessage().startsWith("HUB_REQUEST_FAILED (HTTP 404)")
+                        || ex.getMessage().startsWith("HUB_REQUEST_FAILED (HTTP 405)")) {
+                    throw new IllegalStateException("Remote Hub task update unavailable. Check taskId or upgrade Hub; "
+                            + "pass revised instructions in harness_dispatch_worker. " + ex.getMessage(), ex);
+                }
+                throw ex;
+            }
+        }
         if ("transition".equals(normalized)) {
             String taskId = optStr(args, "taskId");
             String status = firstNonBlank(optStr(args, "targetStatus"), optStr(args, "status"));
@@ -427,7 +474,7 @@ final class RemoteCenterToolRouter {
             return CliJson.toJson(resp);
         }
         throw new IllegalStateException("Remote Hub does not support harness_task_manage operation `" + op
-                + "` (supported: create, split, list, runnable, get, transition, add_dependency, recover_execution, recover_stale; pass updated task instructions in harness_dispatch_worker).");
+                + "` (supported: create, split, update, list, runnable, get, transition, add_dependency, recover_execution, recover_stale; pass updated task instructions in harness_dispatch_worker).");
     }
 
     private JsonNode createSingleTask(ObjectNode args,
@@ -559,6 +606,10 @@ final class RemoteCenterToolRouter {
     }
 
     private JsonNode getJson(RemoteCenterSessionStore.Session session, String relativePath) throws IOException {
+        return getJson(session, relativePath, 0);
+    }
+
+    private JsonNode getJson(RemoteCenterSessionStore.Session session, String relativePath, long budgetMs) throws IOException {
         Request request = new Request.Builder()
                 .url(session.getBaseUrl() + session.getBasePath() + relativePath)
                 .header("Authorization", "Bearer " + session.getAccessToken())
@@ -566,7 +617,7 @@ final class RemoteCenterToolRouter {
                 .header("Accept", "application/json")
                 .get()
                 .build();
-        return executeJson(request);
+        return executeJson(request, budgetMs);
     }
 
     private JsonNode postJson(RemoteCenterSessionStore.Session session,
@@ -583,11 +634,13 @@ final class RemoteCenterToolRouter {
         if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
             builder.header("Idempotency-Key", idempotencyKey.trim());
         }
-        return executeJson(builder.build());
+        return executeJson(builder.build(), 0);
     }
 
-    private JsonNode executeJson(Request request) throws IOException {
-        try (Response response = httpClient.newCall(request).execute()) {
+    private JsonNode executeJson(Request request, long budgetMs) throws IOException {
+        okhttp3.Call call = httpClient.newCall(request);
+        if (budgetMs > 0) call.timeout().timeout(budgetMs, TimeUnit.MILLISECONDS);
+        try (Response response = call.execute()) {
             ResponseBody body = response.body();
             String raw = body == null ? "" : body.string();
             int code = response.code();

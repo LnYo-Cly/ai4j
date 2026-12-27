@@ -333,6 +333,16 @@ public class HarnessCenterController {
         return governanceHandler.createExecution(authorization, idemHeader, tenantHeader, body);
     }
 
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}")
+    public ResponseEntity<Map<String, Object>> updateTask(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @PathVariable("taskId") final String taskId,
+            @RequestBody Map<String, Object> body) {
+        return governanceHandler.updateTask(authorization, idemHeader, tenantHeader, taskId, body);
+    }
+
     @PostMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/transition")
     public ResponseEntity<Map<String, Object>> transitionTask(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,

@@ -380,6 +380,48 @@ final class HarnessCenterGovernanceHandler {
                 });
     }
 
+    ResponseEntity<Map<String, Object>> updateTask(String authorization,
+                                                       String idemHeader,
+                                                       String tenantHeader,
+                                                       final String taskId,
+                                                       Map<String, Object> body) {
+        if (body == null) {
+            throw new HarnessValidationException("task update payload is required");
+        }
+        ZeroCredentialGuard.validatePayload(body);
+        final String idempotencyKey = support.requireIdempotencyKey(
+                idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
+        if (body.get("metadata") != null && !(body.get("metadata") instanceof Map)) {
+            throw new HarnessValidationException("metadata must be an object");
+        }
+        if (body.get("title") == null && body.get("goal") == null && body.get("plan") == null && body.get("metadata") == null) {
+            throw new HarnessValidationException("task update requires title, goal, plan or metadata");
+        }
+        return support.executeIdempotentWrite(authorization,
+                HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader),
+                AuthAction.UPDATE_TASK, "task", taskId, null, null,
+                new HarnessCenterSupport.ProjectIdResolver() {
+                    @Override
+                    public String resolve(AuthPrincipal principal) {
+                        return HarnessProjectScopeGuard.resolveTaskProjectId(support.gateway, taskId);
+                    }
+                },
+                "tasks:update:" + taskId, idempotencyKey, new HarnessCenterSupport.IdempotentAction() {
+                    @Override
+                    public HarnessCenterSupport.MutationResult run(AuthPrincipal principal) {
+                        TaskRecord task = support.gateway.updateTask(
+                                taskId, HarnessCenterSupport.asString(body.get("title")),
+                                HarnessCenterSupport.asString(body.get("goal")),
+                                HarnessCenterSupport.asString(body.get("plan")),
+                                body.get("metadata") == null ? null : HarnessCenterSupport.asObjectMap(body.get("metadata")),
+                                principal.toHarnessActor());
+                        Map<String, Object> out = new LinkedHashMap<String, Object>();
+                        out.put("task", task);
+                        return new HarnessCenterSupport.MutationResult(task.getTaskId(), out);
+                    }
+                });
+    }
+
     ResponseEntity<Map<String, Object>> transitionTask(String authorization,
                                                        String idemHeader,
                                                        String tenantHeader,

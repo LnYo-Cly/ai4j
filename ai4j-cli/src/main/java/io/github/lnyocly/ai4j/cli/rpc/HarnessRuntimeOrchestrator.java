@@ -482,6 +482,10 @@ final class HarnessRuntimeOrchestrator {
         String message = requiredStr(params, "message");
         Map<String, Object> target = findActivityById(agentId);
         if (target == null) {
+            if (agentId != null && agentId.startsWith("exe_")) {
+                throw new IllegalArgumentException("send_message cannot address remote execution " + agentId
+                        + ". Use harness_worker_wait or harness_context_get to inspect it, or dispatch a new review.");
+            }
             throw new IllegalArgumentException("Unknown agent/activity id: " + agentId);
         }
         String runtimeId = firstNonBlank(
