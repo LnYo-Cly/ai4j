@@ -120,6 +120,44 @@ test("unbound work board keeps the chat prompt", async () => {
   expect(create).not.toHaveBeenCalled()
 })
 
+test("bound work board passes taskId on auto-review and hides broken local-only closeout/merge/steer controls", async () => {
+  const { container, root } = installTestDom(cleanups)
+  const subTask = { ...created, title: "Review test", status: "IN_REVIEW", submissionId: "sub_1" }
+  const baseOverview = ledger.mapHubLedgerToOverview({
+    binding, works: [], tasks: [subTask],
+    executions: [{ executionId: "exe_live_1", taskId: created.taskId, status: "RUNNING", inputSummary: "work", updatedAtEpochMs: Date.now() }],
+    agenda: null,
+  })
+  const overview = {
+    ...baseOverview,
+    submissions: [{ submissionId: "sub_1", taskId: created.taskId, completionClaim: "Ready for review", submissionDigest: "sha256:abc" }],
+  }
+  const dispatchReviewer = mock(async () => ({}))
+  const client = { request: async () => ({}), getHarnessTaskDocs: async () => ({}), explainEntity: async () => ({}), dispatchReviewer }
+  const refresh = spyOn(ledger, "fetchHubLedgerOverview").mockResolvedValue(overview)
+  cleanups.push(() => { refresh.mockRestore() })
+  await act(async () => {
+    root.render(<I18nextProvider i18n={i18n}><TooltipProvider>
+      <HarnessView client={client as never} activeNodeId="local" overview={overview}
+        initialNav="work" workspacePath="/ws/repo" projectBindingsOverride={[binding]}
+        centerConnectivityOverride={{ hub: "connected" }} onSwitchToHarnessChat={() => {}} onRefresh={() => {}}
+        onToast={() => {}} onSwitchNode={() => {}} />
+    </TooltipProvider></I18nextProvider>)
+  })
+  const card = container.querySelectorAll("button").find((b) => b.textContent.includes("Review test"))
+  await act(async () => { props(card ?? null).onClick() })
+  const execTab = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.tabExecutions")))
+  await act(async () => { props(execTab ?? null).onClick() })
+  expect(container.querySelector(`input[placeholder="${i18n.t("harness.work.steerPlaceholder")}"]`)).toBeNull()
+  const closeoutTab = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.tabCloseout")))
+  await act(async () => { props(closeoutTab ?? null).onClick() })
+  expect(container.querySelector('[data-testid="hub-open-closeout-center"]')).not.toBeNull()
+  expect(container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.approveCloseout")))).toBeUndefined()
+  const reviewBtn = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.autoReview")))
+  await act(async () => { props(reviewBtn ?? null).onClick() })
+  expect(dispatchReviewer).toHaveBeenCalledWith({ taskId: created.taskId, submissionId: "sub_1", runtimeInstanceId: "sdk-default" })
+})
+
 test("HarnessView overview renders cleanly when daemon returns REMOTE_CENTER_REQUIRED stub before bindings resolve", async () => {
   const { container, root } = installTestDom(cleanups)
   const stubOverview = { authority: "REMOTE_CENTER_REQUIRED", degradedToLocal: false, message: "remote", tasks: [] }

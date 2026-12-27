@@ -351,14 +351,7 @@ final class RemoteCenterToolRouter {
             throw new IllegalStateException("Remote Hub task not found in bound project `" + binding.projectId + "`: " + taskId);
         }
         if ("complete".equals(normalized)) {
-            String taskId = optStr(args, "taskId");
-            if (taskId == null) throw new IllegalArgumentException("taskId is required for complete");
-            Map<String, Object> body = new LinkedHashMap<String, Object>();
-            putIfPresent(body, "summary", firstNonBlank(optStr(args, "summary"), optStr(args, "reason")));
-            putIfPresent(body, "submissionId", optStr(args, "submissionId"));
-            JsonNode resp = postJson(session, "/tasks/" + urlEncode(taskId) + "/complete",
-                    body, derivedKey(call, "task.complete." + taskId));
-            return CliJson.toJson(resp.has("task") ? resp.get("task") : resp);
+            throw new IllegalStateException("REMOTE_OWNER_GATE_REQUIRED: Agents cannot complete remote Hub tasks via chat tools; human owner approval and closeout must be performed through the Hub owner workflow.");
         }
         if ("transition".equals(normalized)) {
             String taskId = optStr(args, "taskId");
@@ -434,7 +427,7 @@ final class RemoteCenterToolRouter {
             return CliJson.toJson(resp);
         }
         throw new IllegalStateException("Remote Hub does not support harness_task_manage operation `" + op
-                + "` (supported: create, split, list, runnable, get, transition, complete, add_dependency, recover_execution, recover_stale; pass updated task instructions in harness_dispatch_worker).");
+                + "` (supported: create, split, list, runnable, get, transition, add_dependency, recover_execution, recover_stale; pass updated task instructions in harness_dispatch_worker).");
     }
 
     private JsonNode createSingleTask(ObjectNode args,
@@ -552,25 +545,8 @@ final class RemoteCenterToolRouter {
                                            BindingContext binding,
                                            RemoteCenterSessionStore.Session session) throws IOException {
         String op = firstNonBlank(optStr(args, "operation"), "submit").toLowerCase(Locale.ROOT);
-        if ("consent".equals(op) || "grant_consent".equals(op)) {
-            String submissionId = optStr(args, "submissionId");
-            if (submissionId == null) throw new IllegalArgumentException("submissionId is required for consent");
-            Map<String, Object> body = new LinkedHashMap<String, Object>();
-            putIfPresent(body, "decision", firstNonBlank(optStr(args, "decision"), "APPROVED"));
-            putIfPresent(body, "notes", firstNonBlank(optStr(args, "notes"), optStr(args, "summary"), optStr(args, "reason")));
-            JsonNode resp = postJson(session, "/submissions/" + urlEncode(submissionId) + "/consents",
-                    body, derivedKey(call, "submission.consent." + submissionId));
-            return CliJson.toJson(resp);
-        }
-        if ("review".equals(op)) {
-            String submissionId = optStr(args, "submissionId");
-            if (submissionId == null) throw new IllegalArgumentException("submissionId is required for review");
-            Map<String, Object> body = new LinkedHashMap<String, Object>();
-            putIfPresent(body, "verdict", firstNonBlank(optStr(args, "verdict"), "APPROVED"));
-            putIfPresent(body, "summary", firstNonBlank(optStr(args, "summary"), optStr(args, "notes")));
-            JsonNode resp = postJson(session, "/submissions/" + urlEncode(submissionId) + "/reviews",
-                    body, derivedKey(call, "submission.review." + submissionId));
-            return CliJson.toJson(resp);
+        if ("consent".equals(op) || "grant_consent".equals(op) || "review".equals(op)) {
+            throw new IllegalStateException("REMOTE_OWNER_GATE_REQUIRED: Agents cannot self-review or sign owner consent via harness_submission_request; use harness_dispatch_reviewer for independent review and the Hub owner workflow for consent.");
         }
         String taskId = optStr(args, "taskId");
         if (taskId == null) throw new IllegalArgumentException("taskId is required for submission");

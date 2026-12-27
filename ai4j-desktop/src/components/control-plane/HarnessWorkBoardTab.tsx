@@ -366,7 +366,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                             {latestAct.worktreeBranch && <span className="inline-flex items-center gap-1 rounded-md bg-[var(--ai4j-surface-0)]/80 px-1.5 py-0.5 font-mono text-[var(--ai4j-text-secondary)]"><GitBranch className="h-2.5 w-2.5 text-emerald-500" />{latestAct.worktreeBranch}</span>}
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
-                            {latestAct.worktreeBranch && latestAct.status !== "running" && (
+                            {!hubBinding && latestAct.worktreeBranch && latestAct.status !== "running" && (
                               <Button size="sm" variant="outline" className="h-6 px-2" disabled={busyAction === `merge-${selectedTask.taskId}`} onClick={() => handleMergeWorktree(selectedTask.taskId, latestAct.worktreeBranch)}>
                                 {busyAction === `merge-${selectedTask.taskId}` ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3 text-emerald-500" />}<span>{t(busyAction === `merge-${selectedTask.taskId}` ? "harness.work.mergingWorktree" : "harness.work.mergeWorktreeBtn")}</span>
                               </Button>
@@ -433,7 +433,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                             <div className="flex items-center gap-2"><span className="text-[var(--ai4j-text-dim)]">{formatRelativeTime(ex.updatedAtEpochMs)}</span><Badge variant={ex.status === "SUCCEEDED" ? "emerald" : isLive ? "blue" : "default"}>{activityStatusLabel(ex.status)}</Badge></div>
                           </div>
                           {ex.inputSummary && <div className="rounded-lg bg-[var(--ai4j-surface-0)] p-2 font-mono text-[var(--ai4j-text-secondary)]">{ex.inputSummary}</div>}
-                          {isLive && (
+                          {isLive && !hubBinding && (
                             <div className="flex gap-1.5 pt-1">
                               <Input type="text" value={steerDrafts[ex.executionId] ?? ""} onChange={(e) => setSteerDrafts((prev) => ({ ...prev, [ex.executionId]: e.target.value }))} placeholder={t("harness.work.steerPlaceholder")} className="h-7 flex-1 text-[13px]" />
                               <Button size="sm" variant="outline" disabled={!steerDrafts[ex.executionId]?.trim()} onClick={() => handleSteer(ex.executionId)}><Send className="h-3 w-3" /></Button>
@@ -456,10 +456,14 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                       <div className="space-y-3 rounded-2xl border border-amber-200/85 bg-amber-500/10 p-4 dark:border-amber-900/60">
                         <div className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{taskSubmission.completionClaim}</div>
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" disabled={busyAction === "auto-review"} onClick={() => act("auto-review", () => client.dispatchReviewer({ submissionId: taskSubmission.submissionId, runtimeInstanceId: defaultRuntimeId }), t("harness.work.autoReviewDone"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.work.autoReview")}</span></Button>
-                          {!isStrict && <Button size="sm" variant="primary" onClick={() => handleCloseout(false)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("harness.work.approveCloseout")}</span></Button>}
+                          <Button size="sm" variant="outline" disabled={busyAction === "auto-review"} onClick={() => act("auto-review", () => client.dispatchReviewer({ taskId: selectedTask.taskId, submissionId: taskSubmission.submissionId, runtimeInstanceId: defaultRuntimeId }), t("harness.work.autoReviewDone"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.work.autoReview")}</span></Button>
+                          {hubBinding ? (
+                            <Button size="sm" variant="primary" data-testid="hub-open-closeout-center" onClick={() => onNavigate("center", { taskId: selectedTask.taskId })}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("centerDispatch.tabLabel")}</span></Button>
+                          ) : (
+                            !isStrict && <Button size="sm" variant="primary" onClick={() => handleCloseout(false)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("harness.work.approveCloseout")}</span></Button>
+                          )}
                         </div>
-                        {isStrict && (
+                        {!hubBinding && isStrict && (
                           <div className="space-y-2 border-t border-amber-200/70 pt-3">
                             <Input type="text" value={signoff.review} onChange={(e) => setSignoff((p) => ({ ...p, review: e.target.value }))} placeholder={t("harness.work.reviewNotePlaceholder")} className="text-[13px]" />
                             <Input type="text" value={signoff.consent} onChange={(e) => setSignoff((p) => ({ ...p, consent: e.target.value }))} placeholder={t("harness.work.consentNotePlaceholder")} className="text-[13px]" />
@@ -523,9 +527,9 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                 <div className="min-w-0"><div className="font-medium text-[var(--ai4j-text-primary)]">{td.title}</div>{td.notes && <div className="mt-0.5 text-[13px] text-[var(--ai4j-text-dim)]">{td.notes}</div>}</div>
                 {td.promotedTaskId ? (
                   <button type="button" onClick={() => openTaskIn("board", td.promotedTaskId || null)} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300">{t("harness.work.convertedBadge")} {formatShortId(td.promotedTaskId)}</button>
-                ) : (
+                ) : !hubBinding ? (
                   <Button size="sm" variant="outline" disabled={busyAction === `promote-${td.todoId}`} onClick={() => act(`promote-${td.todoId}`, () => client.promoteHarnessTodo(td.todoId), t("harness.overview.convertedToast"))}>{t("harness.overview.convertToTask")}</Button>
-                )}
+                ) : null}
               </div>
             ))}
           </SectionCard>

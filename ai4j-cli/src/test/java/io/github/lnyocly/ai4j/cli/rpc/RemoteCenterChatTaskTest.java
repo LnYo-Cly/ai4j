@@ -232,16 +232,20 @@ public class RemoteCenterChatTaskTest {
             assertEquals("task_hub_1", CliJson.parseObject(getOut).path("taskId").asText());
             assertTrue("task get must include matching executions", getOut.contains("exe_hub_1"));
 
-            // Chat complete & submission consent/review route to remote Hub
-            String completeOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,
-                    "{\"operation\":\"complete\",\"taskId\":\"task_hub_1\",\"summary\":\"done\"}"));
-            assertEquals("DONE", CliJson.parseObject(completeOut).path("status").asText());
-            String consentOut = cp.getToolExecutor().execute(call(HarnessToolNames.SUBMISSION_REQUEST,
-                    "{\"operation\":\"consent\",\"submissionId\":\"sub_1\",\"decision\":\"APPROVED\"}"));
-            assertTrue(consentOut.contains("APPROVED"));
-            String reviewOut = cp.getToolExecutor().execute(call(HarnessToolNames.SUBMISSION_REQUEST,
-                    "{\"operation\":\"review\",\"submissionId\":\"sub_1\",\"verdict\":\"APPROVED\"}"));
-            assertTrue(reviewOut.contains("APPROVED"));
+            // Chat tools must never bypass human/owner review, consent, or completion gates
+            for (AgentToolCall blocked : new AgentToolCall[] {
+                    call(HarnessToolNames.TASK_MANAGE, "{\"operation\":\"complete\",\"taskId\":\"task_hub_1\",\"summary\":\"done\"}"),
+                    call(HarnessToolNames.SUBMISSION_REQUEST, "{\"operation\":\"consent\",\"submissionId\":\"sub_1\",\"decision\":\"APPROVED\"}"),
+                    call(HarnessToolNames.SUBMISSION_REQUEST, "{\"operation\":\"review\",\"submissionId\":\"sub_1\",\"verdict\":\"APPROVED\"}")
+            }) {
+                try {
+                    cp.getToolExecutor().execute(blocked);
+                    fail("Expected REMOTE_OWNER_GATE_REQUIRED for " + blocked.getName() + " " + blocked.getArguments());
+                } catch (IllegalStateException ex) {
+                    assertTrue("Expected REMOTE_OWNER_GATE_REQUIRED, got: " + ex.getMessage(),
+                            ex.getMessage() != null && ex.getMessage().contains("REMOTE_OWNER_GATE_REQUIRED"));
+                }
+            }
 
             // Chat split creates child tasks under parentTaskId in remote Hub
             String splitOut = cp.getToolExecutor().execute(call(HarnessToolNames.TASK_MANAGE,

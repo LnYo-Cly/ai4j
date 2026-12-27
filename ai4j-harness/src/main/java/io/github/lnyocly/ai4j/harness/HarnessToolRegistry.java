@@ -70,7 +70,7 @@ public final class HarnessToolRegistry implements AgentToolRegistry {
         tools.add(tool(HarnessToolNames.TASK_MANAGE,
                 "Create, split, update, transition, list, or connect durable Tasks across any domain vertical and optional fleet target node. Tasks are created at runtime; do not assume all work was declared in advance.",
                 properties(
-                        property("operation", "string", "create, split, update, transition, complete, add_dependency, get, list, runnable, recover_execution, or recover_stale."),
+                        property("operation", "string", "create, split, update, transition, add_dependency, get, list, runnable, recover_execution, or recover_stale."),
                         property("taskId", "string", "Task id; defaults to the current task where applicable."),
                         property("executionId", "string", "Execution id for recover_execution (requeue/cancel a stale remote execution)."),
                         property("mode", "string", "Recovery mode for recover_execution / recover_stale: REQUEUE, CANCEL, or FAIL."),
