@@ -55,7 +55,6 @@ export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = 
   const dirtyCount = state.isGitRepo ? (state.dirtyCount ?? 0) : fallbackDirtyCount
   const worktrees = Array.isArray(state.worktrees) ? state.worktrees : []
   const branches = Array.isArray(state.branches) ? state.branches : []
-  const secondaryCount = useMemo(() => worktrees.filter((w) => !w.isMain).length, [worktrees])
   const trimmedQuery = branchQuery.trim()
   const filteredBranches = useMemo(() => (trimmedQuery ? branches.filter((b) => b.toLowerCase().includes(trimmedQuery.toLowerCase())) : branches), [branches, trimmedQuery])
   if (!displayBranch && !state.isGitRepo) return null
@@ -102,8 +101,7 @@ export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = 
         <button type="button" data-testid="git-worktree-trigger" title={t("worktree.triggerTip")} className={popoverTriggerCls(compact, bordered, open, "text-[var(--ai4j-text-secondary)] hover:text-[var(--ai4j-text-primary)]", cn("font-mono", dense ? "text-[12px] sm:text-[12px]" : "text-[12px]", state.isSecondaryWorktree && "text-[var(--ai4j-accent)]"), dense)}>
           <GitBranch className={cn("shrink-0 opacity-80", dense ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} />
           <span className={cn("truncate font-medium", dense ? "max-w-[84px] sm:max-w-[130px]" : "max-w-[100px] sm:max-w-[130px]")}>{displayBranch}</span>
-          {secondaryCount > 0 && <span className="rounded bg-[var(--ai4j-surface-2)] px-1 text-[12px] sm:text-[12px] tabular-nums text-[var(--ai4j-text-muted)]">{secondaryCount + 1}</span>}
-          {dirtyCount > 0 && <span className="rounded bg-amber-500/15 px-1 text-[12px] sm:text-[12px] font-medium tabular-nums text-amber-700 dark:text-amber-300">{dirtyCount}</span>}
+          {dirtyCount > 0 && <span title={t("worktree.dirtyCount", { count: dirtyCount })} aria-label={t("worktree.dirtyCount", { count: dirtyCount })} className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1 text-[12px] sm:text-[12px] font-medium tabular-nums text-amber-700 dark:text-amber-300"><span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{dirtyCount}</span>}
           <ChevronDown className={cn("shrink-0 text-[var(--ai4j-text-dim)] transition-transform", dense ? "h-2.5 w-2.5 sm:h-3 sm:w-3" : "h-3 w-3", open && "rotate-180")} />
         </button>
       </PopoverTrigger>
@@ -112,7 +110,7 @@ export function GitWorktreePopover({ gitClient, workspacePath, fallbackBranch = 
         <div className="max-h-[340px] space-y-2.5 overflow-y-auto p-1.5">
           <div>
             <div className="flex items-center justify-between px-2 pb-1">
-              <span className="text-xs font-semibold text-[var(--ai4j-text-dim)]">{t("worktree.activeWorktrees")}</span>
+              <span className="text-xs font-semibold text-[var(--ai4j-text-dim)]">{t("worktree.activeWorktrees")} {worktrees.length}</span>
               <button type="button" data-testid="worktree-create-toggle" onClick={() => setNewBranch((v) => (v === null ? "" : null))} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"><Plus className="h-3 w-3" /><span>{t("worktree.createNew")}</span></button>
             </div>
             {newBranch !== null && (

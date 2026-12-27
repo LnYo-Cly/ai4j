@@ -135,7 +135,7 @@ describe("Transparent Hub ledger routing and fail-closed mode badge", () => {
     }
   })
 
-  test("LeftSidebar shows explicit 本地 / 已连中心 badges and keeps fail-closed disconnected signal", async () => {
+  test("LeftSidebar shows 本地 and replaces 已连中心 when disconnected", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("zh-CN")
     try {
@@ -160,8 +160,8 @@ describe("Transparent Hub ledger routing and fail-closed mode badge", () => {
           </TooltipProvider>
         </I18nextProvider>,
       )
-      expect(html).toContain('data-testid="sidebar-remote-center-badge"')
-      expect(html).toContain("已连中心")
+      expect(html).not.toContain('data-testid="sidebar-remote-center-badge"')
+      expect(html).not.toContain("已连中心")
       expect(html).toContain('data-testid="sidebar-local-ledger-badge"')
       expect(html).toContain("本地")
       expect(html).toContain('data-testid="sidebar-center-disconnected"')

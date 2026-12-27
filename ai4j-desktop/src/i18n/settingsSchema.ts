@@ -3,7 +3,7 @@ import type { AppLocale } from "@/i18n"
 type LabelPair = readonly [label: string, description?: string]
 
 const EN_SECTIONS: Record<string, LabelPair> = {
-  general: ["General & Interface", "Appearance, reasoning collapse density, and workspace layout"],
+  general: ["Conversation & Layout", "Appearance, reasoning collapse density, and workspace layout"],
   appearance: ["Appearance & Themes", "Independent Desktop GUI and Terminal TUI skins, parametric palettes, and theme import/export"],
   agent: ["Agent & Context", "Default preset, output pruning, context compaction, and automatic retries"],
   harness: ["Harness Governance & Closeout", "Standard/strict closeout policy and independent reviewer settings"],
@@ -20,7 +20,7 @@ const EN_SECTIONS: Record<string, LabelPair> = {
 const EN_FIELDS: Record<string, LabelPair> = {
   "general.theme": ["Theme", "Choose light, dark, or follow system interface style"],
   "general.chatProcessMode": ["Process Collapse Density", "Control how tool calls and thinking blocks display in chat"],
-  "general.transcriptWidthPercent": ["Transcript Width (%)", "Centered reading column width percentage (50–90)"],
+  "general.transcriptWidthPercent": ["Transcript Width", ""],
   "general.autoOpenRightbar": ["Auto-Open Workspace Dock", "Automatically expand the right files/preview/tasks dock on session open"],
   "agent.defaultPreset": ["Default Preset", "Default agent preset for new sessions"],
   "agent.retryEnabled": ["Auto-Retry & Reconnect", "Automatically retry with exponential backoff on 429, 5xx, or network hiccups"],
@@ -38,7 +38,7 @@ const EN_FIELDS: Record<string, LabelPair> = {
   "agent.autoCompactPercent": ["Auto-Compact Threshold (%)", "Context utilization percentage that triggers compaction"],
   "harness.profile": ["Closeout Policy", "standard (default, no mandatory sign-off) or strict (requires explicit consent)"],
   "harness.autoReviewer": ["Auto-Dispatch Independent Reviewer", "Automatically invoke closeout-reviewer after worker submission"],
-  "shell.profile": ["Shell Profile", "auto picks the best available shell, or choose git-bash / pwsh / cmd / wsl"],
+  "shell.profile": ["Shell Profile", ""],
   "webSearch.searchEnabled": ["Enable Web Search", "Master switch for web_search tools"],
   "webSearch.searchMode": ["Search Priority Mode", "auto (prefer native model search, fall back to client) / native / client / off"],
   "webSearch.searchProvider": ["Client Search Provider", "Backend used when native search is unavailable (auto: Tavily -> SearXNG -> Brave -> DuckDuckGo)"],
@@ -58,7 +58,7 @@ const EN_FIELDS: Record<string, LabelPair> = {
   "docParser.mineruEndpoint": ["Self-Hosted / Custom Endpoint (Optional)", "Leave blank for cloud MinerU; enter http://127.0.0.1:8000/file_parse for self-hosted or a custom JSON endpoint"],
   "docParser.mineruApiKey": ["MinerU API Key (Optional)", "Falls back to MINERU_API_KEY / MINERU_TOKEN; when omitted in cloud mode, automatically uses the token-free v1 lite path"],
   "security.secretMaskEnabled": ["Secret Redaction", "Mask API keys, tokens, private keys, and passwords (keeping last 4 chars)"],
-  "security.piiMaskEnabled": ["PII Redaction", "Also mask phone numbers, IDs, emails, and bank card numbers (off by default)"],
+  "security.piiMaskEnabled": ["PII Redaction", "Also mask phone numbers, IDs, emails, and bank card numbers"],
   "models.modelsDevSyncEnabled": ["Enable models.dev Background Sync", "Refresh model context limits, reasoning flags, and pricing via ETag every 24h"],
   "models.modelsDevMirrorUrl": ["models.dev Mirror URL", "Defaults to https://models.dev/api.json; set a custom mirror if needed"],
 }
@@ -117,6 +117,8 @@ export function localizeSettingsSection(
   fallbackTitle: string,
   fallbackDescription?: string,
 ): { title: string; description?: string } {
+  if (locale !== "en" && sectionId === "general") return { title: "对话与布局" }
+  if (locale !== "en" && sectionId === "security") return { title: "安全与脱敏" }
   const hit = locale === "en" ? EN_SECTIONS[sectionId] : undefined
   return hit ? { title: hit[0], description: hit[1] ?? fallbackDescription } : { title: fallbackTitle, description: fallbackDescription }
 }
@@ -128,6 +130,11 @@ export function localizeSettingsField(
   fallbackLabel: string,
   fallbackDescription?: string,
 ): { label: string; description?: string } {
+  if (locale !== "en") {
+    if (sectionId === "general" && fieldKey === "transcriptWidthPercent") return { label: "对话栏宽度" }
+    if (sectionId === "shell" && fieldKey === "profile") return { label: "Shell 配置档" }
+    if (sectionId === "security" && fieldKey === "piiMaskEnabled") return { label: "个人隐私 (PII) 脱敏", description: "额外屏蔽手机号、身份证号、邮箱与银行卡号" }
+  }
   const hit = locale === "en" ? EN_FIELDS[`${sectionId}.${fieldKey}`] : undefined
   return hit ? { label: hit[0], description: hit[1] ?? fallbackDescription } : { label: fallbackLabel, description: fallbackDescription }
 }

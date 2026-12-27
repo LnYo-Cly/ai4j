@@ -283,6 +283,7 @@ public class CodingSessionTest {
 
         try (CodingSession session = agent.newSession()) {
             session.run("Run the stub tool and continue.");
+            assertTrue(modelClient.lastPrompt.contains("[tool result compacted to save context]"));
 
             CodingSessionCompactResult autoResult = session.drainLastAutoCompactResult();
             MemorySnapshot memorySnapshot = session.exportState().getMemorySnapshot();
@@ -1068,10 +1069,44 @@ public class CodingSessionTest {
         return last == null ? "" : String.valueOf(last);
     }
 
+    @Test
+    public void shouldCompactRejectedHistoryBeforeStreamingContinuation() throws Exception {
+        QueueModelClient client = new QueueModelClient();
+        client.enqueue(assistantResult("## Goal\nContinue the prior task."));
+        client.enqueue(assistantResult("done"));
+        CodingAgent agent = CodingAgents.builder().modelClient(client).model("test")
+                .workspaceContext(WorkspaceContext.builder().rootPath(temporaryFolder.newFolder().getPath()).build())
+                .codingOptions(CodingAgentOptions.builder().autoCompactEnabled(false).compactKeepRecentTokens(128).build())
+                .build();
+        try (CodingSession session = agent.newSession()) {
+            session.getDelegate().getContext().getMemory().addUserInput(repeat("old-history-", 2500));
+            session.updateCompactionOptions(true, 8192, 4096);
+            session.runSingleTurnStream(CodingAgentRequest.builder().input("resume my task").build(), null, null);
+            assertTrue(client.lastPrompt.contains("resume my task"));
+            assertFalse(client.lastPrompt.contains("old-history-"));
+            assertEquals(1, client.summaryPromptCount);
+            assertEquals(1, session.drainAutoCompactResults().size());
+        }
+    }
+
+    @Test
+    public void shouldTriggerAtExactBudgetOnlyWhenEnabled() {
+        CodingSessionCompactor compactor = new CodingSessionCompactor();
+        MemorySnapshot memory = MemorySnapshot.from(Collections.<Object>singletonList(
+                AgentInputItem.userMessage(repeat("old-history-", 300))), null);
+        int tokens = compactor.estimateContextTokens(memory.getItems(), null);
+        CodingAgentOptions options = CodingAgentOptions.builder().compactContextWindowTokens(tokens * 2)
+                .compactReserveTokens(tokens).autoCompactEnabled(true).build();
+        assertNull(compactor.prepare(memory, options.toBuilder().autoCompactEnabled(false).build(), false));
+        assertNull(compactor.prepare(memory, options.toBuilder().compactReserveTokens(tokens - 1).build(), false));
+        assertNotNull(compactor.prepare(memory, options, false));
+    }
+
     private static final class QueueModelClient implements AgentModelClient {
 
         private final Deque<AgentModelResult> results = new ArrayDeque<AgentModelResult>();
         private int summaryPromptCount;
+        private String lastPrompt;
 
         private void enqueue(AgentModelResult result) {
             results.addLast(result);
@@ -1085,6 +1120,8 @@ public class CodingSessionTest {
         public AgentModelResult create(AgentPrompt prompt) {
             if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
+            } else {
+                lastPrompt = String.valueOf(prompt.getItems());
             }
             AgentModelResult result = results.removeFirst();
             return result == null ? AgentModelResult.builder().build() : result;

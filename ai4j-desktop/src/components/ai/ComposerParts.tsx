@@ -74,7 +74,7 @@ export function PermissionDropdownButton({ approvalMode, compact = false, switch
           >
             {switching
               ? <Loader2 className={cn("animate-spin text-[var(--ai4j-text-muted)]", compact ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} />
-              : <TriggerIcon className={cn("text-[var(--ai4j-text-muted)]", compact ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} />}
+              : <TriggerIcon className={cn(approvalMode === "auto" ? "text-[var(--ai4j-warning)]" : "text-[var(--ai4j-text-muted)]", compact ? "h-3 w-3 sm:h-3.5 sm:w-3.5" : "h-3.5 w-3.5")} />}
             <span>{switching ? t("permissions.switching") : t(`permissions.${approvalMode}.label`)}</span>
             <ChevronDown className={cn("text-[var(--ai4j-text-muted)]", compact ? "h-3 w-3" : "h-3.5 w-3.5")} />
           </button>

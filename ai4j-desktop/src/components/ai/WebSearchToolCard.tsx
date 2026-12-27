@@ -32,7 +32,7 @@ export function WebSearchToolCard({ tool, nested = false, processMode = "concise
   const parsed = useMemo(() => parseWebToolPayload(tool), [tool])
   const isRunning = tool.status === "running" || tool.status === "awaiting_approval"
   const isError = tool.status === "error"
-  const [open, setOpen] = useState(nested || isError || processMode === "expanded" || processMode === "detailed" || parsed.results.length > 0)
+  const [open, setOpen] = useState(isError || processMode === "expanded" || (!nested && parsed.results.length > 0))
   const [showAll, setShowAll] = useState(false)
   const headerTitle = parsed.kind === "fetch"
     ? t(isRunning ? "webSearchTool.fetchingLive" : isError ? "webSearchTool.fetchFailed" : "webSearchTool.fetchedDone")

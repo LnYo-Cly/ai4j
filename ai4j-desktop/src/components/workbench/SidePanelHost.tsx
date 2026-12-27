@@ -18,11 +18,11 @@ import { TaskInspectDrawerPane } from "@/components/iceberg/TaskInspectDrawerPan
 import { KnowledgeCitationDockPane } from "@/components/knowledge/KnowledgeCitationDockPane"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { ResizeHandle } from "@/components/ui/resize-handle"
-import { SegmentedControl } from "@/components/ui/segmented-control"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { AsyncDecisionList, type AsyncDecisionListProps } from "@/components/workbench/AsyncDecisionList"
 import type { SessionOverviewCardProps } from "@/components/workbench/SessionOverviewCard"
 import { useMobileViewport } from "@/components/workbench/useMobileViewport"
+import { WorkerViewSelector } from "./WorkerViewSelector"
 import { WorkerDetailPane, type WorkerDetailPaneProps, type WorkerPaneViewMode } from "@/components/workbench/WorkerDetailPane"
 
 const LivePreviewPane = lazy(() => import("@/components/workbench/LivePreviewPane").then((m) => ({ default: m.LivePreviewPane })))
@@ -462,7 +462,6 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const activePluginTab = pluginTabs.find((pt) => pt.key === target)
   const isWorkerPanel = !activeFileTab && (target === "worker" || target === "agents") && !(target === "worker" && p.renderWorkerDetail)
   const workerList = p.agents?.activities ?? []
-  const workerCount = workerList.length
   const activeWorker = (p.selectedWorkerId ? workerList.find((a) => a.id === p.selectedWorkerId) : undefined) ?? workerList.find((a) => (a.status || "").toLowerCase() === "running") ?? workerList[0] ?? null
   const meta = TARGET_META[target]
   const TargetIcon = meta?.[1] ?? Puzzle
@@ -470,6 +469,13 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const toolTabItems = toolTabs.flatMap((key) => (TARGET_META[key] ? [{ target: key, label: t(TARGET_META[key][0]), icon: TARGET_META[key][1] }] : []))
   const tabStripVisible = !isMobileSheet && toolTabItems.length + openFileTabs.length >= 2
   const showBackButton = !activeFileTab && canGoBackSidePanel(history)
+  const workerModes = <WorkerViewSelector value={workerViewMode} onChange={setWorkerViewMode} count={workerList.length} />
+  const workerActions = isWorkerPanel && (
+    <>
+      {p.onOpenWorkerPane && activeWorker && <button type="button" data-testid="side-panel-open-worker-pane-btn" onClick={() => p.onOpenWorkerPane?.(activeWorker)} title={t("panes.openWorkerInPane")} aria-label={t("panes.openWorkerInPane")} className={HDR_BTN}><Columns2 className="h-3.5 w-3.5" /></button>}
+      {p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className={HDR_BTN}><RefreshCw className="h-3.5 w-3.5" /></button>}
+    </>
+  )
   const handleBackdropDismiss = () => {
     if (isWide && !isNarrowOverlay) toggleWide()
     else p.onClose()
@@ -514,10 +520,15 @@ export function SidePanelHost(p: SidePanelHostProps) {
         {!isMobileSheet && !isWide && <ResizeHandle overlay="left" edge="grow-left" currentSize={p.width} minSize={minWidth} maxSize={maxWidth} onResize={p.onResizeWidth} onReset={p.onResetWidth} title={t("dock.dragResize")} />}
         <div data-side-panel-header="true" data-right-dock-header="true" data-tauri-drag-region onMouseDown={handleTitlebarMouseDown} className={cn("flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3", showWindowControlsInset && "pr-[144px]")}>
           {isMobileSheet && !activeFileTab && <button type="button" data-testid="side-panel-mobile-back" onClick={p.onClose} aria-label={t("header.backToChat")} className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-lg pr-2 pl-1 text-[13px] font-medium text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"><ChevronLeft className="h-4 w-4" /><span>{t("header.backToChat")}</span></button>}
-          {activeFileTab ? (
+          {tabStripVisible ? (
+            <>
+              {(activeFileTab || showBackButton) && <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t(activeFileTab ? "dock.backToList" : "overviewPanel.backToOrigin")} className={HDR_BTN}><ChevronLeft className="size-4" /></button>}
+              <SidePanelTabBar toolTabs={toolTabItems} fileTabs={openFileTabs} activeKey={target} onSelect={(key) => p.onSelectTarget(key)} onCloseTool={closeToolTab} onCloseFile={p.onCloseFileTab ? handleCloseFileTabWithHistory : undefined} />
+            </>
+          ) : activeFileTab ? (
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
               <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("dock.backToList")} title={t("dock.backToList")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>
-              {!tabStripVisible && openFileTabs.map((ft) => {
+              {openFileTabs.map((ft) => {
                 const tabKey = toFileTabKey(ft.path)
                 return (
                   <div key={tabKey} className={cn("flex shrink-0 items-center gap-1 rounded-lg py-1 pr-1 pl-2 text-[13px] whitespace-nowrap", target === tabKey ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]" : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)]")}>
@@ -530,36 +541,30 @@ export function SidePanelHost(p: SidePanelHostProps) {
           ) : isWorkerPanel ? (
             <div className={cn("flex min-w-0 flex-1 items-center gap-1", isMobileSheet ? "justify-end" : "justify-start")}>
               {showBackButton && <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("overviewPanel.backToOrigin")} title={t("overviewPanel.backToOrigin")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>}
-              <SegmentedControl<WorkerPaneViewMode>
-                size="xs"
-                value={workerViewMode}
-                onValueChange={setWorkerViewMode}
-                options={[
-                  { value: "detail", label: t("overviewPanel.workerViewDetail") },
-                  { value: "list", label: t("overviewPanel.workerViewList"), count: workerCount },
-                  { value: "canvas", label: t("overviewPanel.workerViewCanvas") },
-                  { value: "channel", label: t("overviewPanel.workerViewChannel") },
-                ]}
-              />
+              {workerModes}
             </div>
           ) : (
             <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
               {showBackButton && <button type="button" data-testid="side-panel-back-btn" onClick={handleGoBack} aria-label={t("overviewPanel.backToOrigin")} title={t("overviewPanel.backToOrigin")} className={cn(HDR_BTN, "shrink-0")}><ChevronLeft className="h-4 w-4" /></button>}
-              {!tabStripVisible && <TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
-              {!tabStripVisible && <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{panelTitle}</span>}
+              <TargetIcon className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+              <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">{panelTitle}</span>
             </div>
           )}
           <div className="flex shrink-0 items-center gap-1">
             {activeFileTab && p.onOpenDiffPane && <button type="button" data-testid="side-panel-open-diff-pane-btn" onClick={() => p.onOpenDiffPane?.(activeFileTab.path)} title={t("panes.openDiffInPane")} aria-label={t("panes.openDiffInPane")} className={HDR_BTN}><Columns2 className="h-3.5 w-3.5" /></button>}
-            {isWorkerPanel && p.onOpenWorkerPane && activeWorker && <button type="button" data-testid="side-panel-open-worker-pane-btn" onClick={() => p.onOpenWorkerPane?.(activeWorker)} title={t("panes.openWorkerInPane")} aria-label={t("panes.openWorkerInPane")} className={HDR_BTN}><Columns2 className="h-3.5 w-3.5" /></button>}
-            {isWorkerPanel && p.onRefreshAgents && <button type="button" onClick={p.onRefreshAgents} title={t("common.refresh")} aria-label={t("common.refresh")} className={HDR_BTN}><RefreshCw className="h-3.5 w-3.5" /></button>}
+            {!tabStripVisible && workerActions}
             {p.kbClient && p.knowledgeCitationTarget?.citation && target !== "knowledge" && <button type="button" data-testid="side-panel-knowledge-btn" onClick={() => selectTargetWithHistory("knowledge")} title={t("knowledge.chat.citationDockTitle")} aria-label={t("knowledge.chat.citationDockTitle")} className={HDR_BTN}><BookOpen className="h-3.5 w-3.5" /></button>}
             {canExpandWide && <button type="button" data-testid="side-panel-wide-toggle" aria-pressed={isWide} aria-label={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} title={t(isWide ? "overviewPanel.wideRestore" : "overviewPanel.wideExpand")} onClick={toggleWide} className={HDR_BTN}>{isWide ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>}
             {!isMobileSheet && <button type="button" data-testid="side-panel-new-tab-btn" aria-pressed={launcherOpen} aria-label={t("overviewPanel.launcherNewTab")} title={t("overviewPanel.launcherNewTab")} onClick={() => setLauncherOpen((v) => !v)} className={cn(HDR_BTN, launcherOpen && "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]")}><Plus className="h-3.5 w-3.5" /></button>}
             {(!isMobileSheet || Boolean(activeFileTab)) && <button type="button" data-testid="side-panel-close-btn" aria-label={t("overviewPanel.closePanel")} title={t("overviewPanel.closePanel")} onClick={p.onClose} className={HDR_BTN}><X className="h-3.5 w-3.5" /></button>}
           </div>
         </div>
-        {tabStripVisible && <SidePanelTabBar toolTabs={toolTabItems} fileTabs={openFileTabs} activeKey={target} onSelect={(key) => p.onSelectTarget(key)} onCloseTool={closeToolTab} onCloseFile={p.onCloseFileTab ? handleCloseFileTabWithHistory : undefined} />}
+        {tabStripVisible && isWorkerPanel && (
+          <div data-testid="worker-view-toolbar" className="flex shrink-0 items-center gap-1 border-b border-[var(--ai4j-border-subtle)] px-2 py-1">
+            <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">{workerModes}</div>
+            {workerActions}
+          </div>
+        )}
         <div ref={scrollBodyRef} className={cn("min-h-0 flex-1", launcherOpen || activeFileTab || FLEX_TARGETS.has(target) ? "flex flex-col overflow-hidden" : "overflow-y-auto")}>
           {launcherOpen ? (
             <SidePanelNewTabLauncher tools={launcherTools} onSelectTarget={(tgt) => { setLauncherOpen(false); selectTargetWithHistory(tgt) }} onOpenFile={(fp) => { setLauncherOpen(false); openFileWithHistory(fp) }} onOpenInLivePreview={(raw) => { setLauncherOpen(false); openInLivePreview(raw) }} runningSubagents={runningSubagents} runningJobs={runningJobs} modifiedFiles={modifiedFiles} />

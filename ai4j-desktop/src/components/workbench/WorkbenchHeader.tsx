@@ -5,7 +5,6 @@ import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { MobileOverviewSheet } from "@/components/workbench/MobileWorkbenchOverlays"
-import { UpdateCapsule } from "@/components/workbench/UpdateCapsule"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import type { PaneDescriptor } from "@/panes/paneTypes"
@@ -109,7 +108,6 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
               {!isMobileViewport && <button type="button" onClick={p.onReconnectDaemon} className="ml-0.5 shrink-0 cursor-pointer rounded px-1 py-0.5 font-semibold underline-offset-2 hover:underline">{t("header.reconnectNow")}</button>}
             </div>
           )}
-          {!isMobileViewport && <UpdateCapsule />}
         </div>
       </header>
     )
@@ -204,7 +202,6 @@ export const WorkbenchHeader = React.memo(function WorkbenchHeader(p: WorkbenchH
               <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" /><span className="tabular-nums">{runningCount}</span>
             </button>
           )}
-          {!isMobileViewport && <UpdateCapsule />}
           {navPage === "workbench" && (
             <Popover open={actionsMenuOpen} onOpenChange={setActionsMenuOpen}>
               <PopoverTrigger asChild><button type="button" data-testid="header-session-actions" aria-label={t("header.sessionActions")} title={t("header.sessionActions")} className={iconBtn(actionsMenuOpen)}><MoreVertical className="h-4 w-4" /></button></PopoverTrigger>

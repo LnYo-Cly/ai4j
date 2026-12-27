@@ -7,6 +7,7 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     save: ["保存", "Save"],
     close: ["关闭", "Close"],
     copy: ["复制", "Copy"],
+    copyFailed: ["复制失败", "Copy failed"],
     copied: ["已复制", "Copied"],
     delete: ["删除", "Delete"],
     remove: ["移除", "Remove"],
@@ -222,7 +223,9 @@ export const { zh: coreCommonZh, en: coreCommonEn } = expandDotNamespaces({
     displayLanguageDesc: ["即时切换全站中英文界面，设置自动保存在本地浏览器。", "Switch between Chinese and English instantly. Saved in your browser."],
     desktopNotifications: ["桌面系统通知", "Desktop Notifications"],
     desktopNotificationsDesc: ["当窗口处于后台时，在回复完成、执行出错或等待审批/提问时推送系统通知。", "Send OS notifications when the window is in the background on turn completion, errors, or approval/question prompts."],
-    desktopNotificationsDenied: ["浏览器或系统已禁用通知权限，请在系统设置中重新允许。", "Notification permission is blocked in browser/OS settings."],
+    browserFallbackDenied: ["网页通知备用通道已被阻止，应用偏好仍可调整。", "Web notifications are blocked. You can still change the app preference."],
+    notificationBlocked: ["已阻止", "Blocked"],
+    desktopNotificationsDenied: ["浏览器已阻止通知，请在网站权限中允许通知。", "Notifications are blocked. Allow them in your browser’s site settings."],
   },
   plugins: {
     title: ["插件与技能中心", "Plugins & Skills"],
