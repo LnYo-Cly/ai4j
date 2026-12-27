@@ -62,6 +62,12 @@
 | `AGENTS.md`, `docs/11-REFERENCE/`, Regression SSoT, Cadence Ledger, task standards, or workflow governance changes | affected gates by manual review; no executable gate unless command behavior changes | none by default | touched-surface governance review | L0/L1 doc verification | governance docs alone do not imply code regression, but they must not drift from executable commands |
 | any merge to `dev` or `main` | full local baseline RG-001 to RG-018 | only opt-in gates explicitly required by the merged task/release | merge-batch | L1/L2; L3-L5 only when approved | branch integration should refresh the full deterministic control surface |
 
+## Automatic compaction cadence
+
+When changing coding session budgets, tool-step compaction or headless event delivery, include this offline check in RG-003 and RG-007.
+
+`mvn -pl ai4j-cli -am -DskipTests=false -Dtest=CodingSessionTest,CodingAgentLoopControllerTest,HeadlessCodingSessionRuntimeTest -Dsurefire.failIfNoSpecifiedTests=false test`
+
 ## Shared Regression Batch Log
 
 | Batch | Date | Scope | Trigger | Result | Notes | Next Checkpoint |

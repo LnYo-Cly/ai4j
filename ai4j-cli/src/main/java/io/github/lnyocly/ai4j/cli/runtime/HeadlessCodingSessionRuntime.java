@@ -85,6 +85,8 @@ public class HeadlessCodingSessionRuntime {
             effectiveObserver.onTurnCompleted(session, turnId, finalOutput, false);
             return PromptResult.completedWithResult(turnId, finalOutput, result);
         } catch (Exception ex) {
+            // A pre-request compaction can succeed even when the next model call fails.
+            appendAutoCompactEvent(session, turnId, effectiveObserver);
             if (activeControl.isCancelled() || Thread.currentThread().isInterrupted()) {
                 appendCancelledEvent(session, turnId);
                 persistSession(session);
@@ -482,6 +484,10 @@ public class HeadlessCodingSessionRuntime {
                 return;
             }
             AgentEventType type = event.getType();
+            if (type == AgentEventType.MEMORY_COMPRESS) {
+                appendAutoCompactEvent(session, turnId, observer);
+                return;
+            }
             if (type == AgentEventType.MODEL_REASONING) {
                 handleReasoning(event);
                 return;
