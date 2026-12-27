@@ -25,7 +25,8 @@ function describe(tool: ChatToolCall) {
     : [args?.name, result?.name, args?.role, args?.subagent_type]
   const name = names.find((n): n is string => typeof n === "string" && Boolean(n.trim()))?.trim()
   const state = String(result?.status || "").toLowerCase()
-  const status = tool.status === "error" || result?.ok === false || ["failed", "error", "rejected", "cancelled", "canceled"].includes(state)
+  const status = tool.status === "error" || result?.ok === false || result?.verifyFailed === true || result?.needsRework === true
+    || ["failed", "error", "rejected", "cancelled", "canceled", "rework_required", "blocked", "timed_out", "timeout"].includes(state)
     ? "dispatchFailed" : tool.status === "awaiting_approval" ? "dispatchPending"
     : tool.status === "running" ? "dispatchStarting"
     : ["ready", "pending", "queued"].includes(state) ? "dispatchQueued"

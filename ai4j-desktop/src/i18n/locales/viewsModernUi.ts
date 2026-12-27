@@ -97,7 +97,7 @@ export const { zh: modernUiZh, en: modernUiEn } = expandDotNamespaces({
     dispatchPending: ["等待审批", "Awaiting approval"],
     dispatchMixed: ["共 {{count}} 项派工", "{{count}} assignments"],
     dispatchErrors: ["{{count}} 项失败", "{{count}} failed"],
-    dispatchMore: ["等 {{count}} 位", "and others ({{count}} total)"],
+    dispatchMore: ["等共 {{count}} 位", "and others ({{count}} total)"],
     dispatchSubagent: ["子代理", "Subagent"],
     workerWaitGroup: ["等待 Worker · {{count}} 次", "Worker waits · {{count}}"],
     exploredGroup: ["探索了 {{parts}}", "Explored {{parts}}"],

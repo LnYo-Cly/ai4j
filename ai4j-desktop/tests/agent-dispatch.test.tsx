@@ -30,3 +30,17 @@ test("collapsed group surfaces failed assignments and keeps prompts private", ()
   expect(html).toContain('aria-expanded="false"')
   expect(html).not.toContain("hidden instructions")
 })
+
+test("synchronous worker rework_required/verifyFailed counts as failure instead of started", () => {
+  const running = assignment("harness_dispatch_worker", "Edge").tool
+  const rework = {
+    ...assignment("harness_dispatch_worker", "Coder").tool,
+    status: "success" as const,
+    rawOutput: JSON.stringify({ status: "rework_required", verifyFailed: true, needsRework: true, taskId: "task_x" }),
+  }
+  const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><AgentDispatchGroup tools={[running, rework]} renderDetail={() => "detail"} /></I18nextProvider>)
+  expect(html).toContain("Edge")
+  expect(html).toContain("Coder")
+  expect(html).toMatch(/1 项失败|1 failed/)
+  expect(html).toContain("text-destructive")
+})
