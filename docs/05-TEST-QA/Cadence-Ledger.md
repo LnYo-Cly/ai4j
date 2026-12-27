@@ -72,6 +72,10 @@ When changing coding session budgets, tool-step compaction or headless event del
 
 `mvn -pl ai4j-cli -am -DskipTests=false -Dtest=CodingSessionTest,CodingAgentLoopControllerTest,HeadlessCodingSessionRuntimeTest -Dsurefire.failIfNoSpecifiedTests=false test`
 
+## Desktop agent dispatch groups
+
+For changes to dispatch grouping, run `bun test tests/agent-dispatch.test.tsx tests/tool-parsers.test.ts` plus the Desktop gates. Rebuild the workbench fixture and replay `tests/da/fixture-workbench.yaml` against it to verify expansion, member details, collapse and the failed count of a dispatch result clipped at the daemon's 4000-character tool output limit.
+
 ## Shared Regression Batch Log
 
 | Batch | Date | Scope | Trigger | Result | Notes | Next Checkpoint |
@@ -204,6 +208,10 @@ HarnessBench bridge budget changes require `bash benchmarks/harnessbench-ai4j/te
 2026-09-25 Vector store expansion (issue #337): `ElasticsearchVectorStore` (ES 8.x `_bulk`/`knn`/`_delete_by_query`, flattened metadata, `dataset` keyword scoping, lazy `dense_vector` index creation) and `ChromaVectorStore` (v2 `get_or_create` collection, `where` dataset scoping, cosine distance-to-similarity) were added behind `Configuration` fields and symmetric `AiService` getters alongside `getInMemoryVectorStore()`. `SemanticTextChunker` cuts documents at percentile-ranked adjacent-sentence cosine-distance breakpoints using batch `IEmbeddingService` calls. `InMemoryVectorStore` gained `persistToFile`/`loadFromFile` JSON round-trips. The starter binds `ai.vector.elasticsearch.*` and `ai.vector.chroma.*` properties and gates both new beans plus the previously unguarded `pineconeService`/`pineconeVectorStore` behind `ai.vector.<backend>.enabled` (behavior change: Pinecone is now opt-in like every other backend). RG-001 `mvn -pl ai4j -am -DskipTests=false test` passed 412 tests with 1 existing optional skip (HttpServer request-shape coverage for both new stores, fake-embedding semantic boundary coverage, persistence round-trip); RG-005 `mvn -pl ai4j-spring-boot-starter -am -DskipTests=false test` passed 24 starter tests including `VectorStoreAutoConfigurationTest` opt-in assertions. No external service or provider credential was used.
 
 2026-09-25 VectorStore primary resolution: starter now provides a `@Primary` `vectorStore` bean so unqualified `VectorStore` injection always resolves. One enabled store auto-selects; multiple enabled stores require `ai.vector.primary` (backend name or custom bean name) and fail fast with the candidate list otherwise; user-defined `VectorStore` beans join the candidate set. `VectorStoreProperties` binds `ai.vector.primary`. RG-005 `mvn -pl ai4j-spring-boot-starter -DskipTests=false test` passed 28 starter tests (`VectorStoreAutoConfigurationTest` 8 tests: opt-in, single auto-select, primary selection, missing-primary fail-fast, unmatched-primary fail-fast). No external service or provider credential was used.
+
+## Edge Git delivery cadence
+
+On changes to Edge checkout, rebase or draft delivery, run `mvn -pl ai4j-cli -am -DskipTests=false -Dtest=EdgeWorkspaceGitReworkDeliveryTest,FleetEdgeGitDeliveryTest,LocalLedgerMigrationAndReworkBranchTest -Dsurefire.failIfNoSpecifiedTests=false test`. Use real Git with local bare remotes and no network credentials.
 
 ## MiniMax speech synthesis verification
 

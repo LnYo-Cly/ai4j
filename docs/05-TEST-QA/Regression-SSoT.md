@@ -85,6 +85,10 @@ These checks extend the existing RG-033 control plane gate. Include gateway pref
 - Exercise both account surfaces. Discovery alone cannot enable binding. Verify list failure and retry, 403 and stale responses, active membership in the selected tenant and project, and daemon confirmation before success. Inspect the isolated binding registry after DA replay.
 - For opt-in live discovery set `AI4J_TEST_HUB_ORIGIN` to a public origin and run `cargo test --lib center_transport::tests::live_discovery -- --ignored`. This checks only the public manifest. Record authenticated live acceptance separately.
 
+## Edge Git delivery
+
+Run `EdgeWorkspaceGitReworkDeliveryTest` alongside `FleetEdgeGitDeliveryTest` and `LocalLedgerMigrationAndReworkBranchTest`. Local bare remotes cover recovery of deleted checkouts and remote-only branches, clean worker commits reaching draft creation, no-op delivery, and pinned leases after rebase. Peer updates and non-task branches must survive rejected pushes. Only the GitHub CLI is simulated.
+
 ## Live And Credential Opt-in Gates
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |
@@ -149,6 +153,10 @@ RG-013 current verification supersedes the earlier 78-test snapshot: the 2026-09
 ## MiniMax speech synthesis regression
 
 RG-001 covers `MinimaxAudioServiceTest`: factory selection, native speech request mapping, decoded hexadecimal audio, URL output, per-call endpoint/key overrides, business errors, missing audio/status, malformed hexadecimal output, and unsupported transcription/translation. The shared request requires an explicit MiniMax speech model and voice ID. MiniMax keys are region-bound: global keys use `https://api.minimax.io/`, CN keys use `https://api.minimax.cn/`; a mismatch answers `1004 login fail`.
+
+## Desktop agent dispatch groups
+
+Adjacent Worker and SubAgent calls in one assistant turn share a disclosure. Verify the failed count, member details and boundaries around text, steering and ordinary tools with `tests/agent-dispatch.test.tsx`, `tests/tool-parsers.test.ts` (dispatch results clipped at the daemon's 4000-character tool output limit) and the workbench fixture.
 
 ## AI4J Studio CI & Anti-Corruption Code Health Gate
 
