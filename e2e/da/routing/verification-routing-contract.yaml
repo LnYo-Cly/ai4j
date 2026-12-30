@@ -128,3 +128,28 @@ steps:
       - path: $.json.cases
         any_matches:
           file: ai4j-desktop/tests/da/studio-session-recovery.yaml
+
+  # Full ai4j-cli replacement selector (project/suite/layer) reaches session recovery by covers.
+  - cli.run:
+      command: da
+      args:
+        - list
+        - ai4j-desktop/tests
+        - --project
+        - ai4j-desktop
+        - --suite
+        - desktop-workbench-e2e
+        - --layer
+        - e2e
+        - --changed-file
+        - ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/TuiBridgeService.java
+        - --output
+        - json
+    expect:
+      - path: $.exit_code
+        equals: 0
+      - path: $.json.selected_count
+        equals: 1
+      - path: $.json.cases
+        any_matches:
+          file: ai4j-desktop/tests/da/studio-session-recovery.yaml

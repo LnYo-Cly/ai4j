@@ -123,6 +123,8 @@ modules:
       - "mvn -pl ai4j-cli -DskipTests=false test"
     selectors:
       # Filter by covers within each suite. Workbench cases use distinct launchers.
+      # desktop-workbench-e2e is the real selector reaching studio-session-recovery.yaml
+      # (replaces the removed phantom ai4j-cli/daemon-session/api selector).
       - project: ai4j-desktop
         suite: desktop-workbench-e2e
         layer: e2e
