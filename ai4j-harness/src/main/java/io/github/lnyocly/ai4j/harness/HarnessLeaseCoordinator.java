@@ -385,7 +385,7 @@ public final class HarnessLeaseCoordinator {
                             HarnessSupport.mapOf("executionId", execution.getExecutionId(), "workerId", worker),
                             updatedTask.getPayloadJson(), null);
                 }
-                return execution.copy();
+                return EdgeCheckpointClaim.from(ctx, execution, effectiveNode);
             }
         });
     }

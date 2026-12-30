@@ -5,6 +5,8 @@ import io.github.lnyocly.ai4j.harness.CheckpointRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.ExecutionStatus;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
@@ -135,6 +137,7 @@ public class FleetEdgeCheckpointResumeTest {
             ExecutionRecord middle = gw.claimNextExecution(request);
             assertTrue(middle.getFencingToken() > token);
             assertTrue(middle.getInputSummary().contains("first summary"));
+            assertEquals("finish", gw.getExecution(executionId).getInputSummary());
             Map<String, Object> state = new HashMap<>();
             state.put("private", "never-forward-this");
             CheckpointRecord saved = gw.recordCheckpoint(executionId, "saved model progress", state);
@@ -159,6 +162,40 @@ public class FleetEdgeCheckpointResumeTest {
             assertFalse(resumed.contains("never-forward-this"));
             assertTrue(resumed.contains("?? untracked.txt"));
             assertTrue(resumed.contains("tracked.txt |"));
+        }
+    }
+
+    @Test public void readyOutcomeProjectsOnlyTheBoundSummaryOntoTheNextEdgeClaim() throws Exception {
+        try (HarnessControlPlaneService cp = new HarnessControlPlaneService(
+                temp.newFolder("ready-hub").toPath(), () -> "hub", () -> "agent", null)) {
+            HarnessCommandGateway gw = cp.getGateway();
+            String taskId = gw.createTask(HarnessTaskSpec.builder().scopeKey(cp.getScopeKey())
+                    .title("Slice").goal("Complete the next slice").build()).getTaskId();
+            String id = gw.createExecution(HarnessExecutionSpec.builder().scopeKey(cp.getScopeKey()).taskId(taskId)
+                    .targetNodeId("edge").inputSummary("continue").build()).getExecutionId();
+            LeaseClaimRequest request = LeaseClaimRequest.builder().scopeKey(cp.getScopeKey())
+                    .workerId("edge-worker:edge").nodeId("edge").build();
+            ExecutionRecord first = gw.claimNextExecution(request);
+            assertEquals("continue", first.getInputSummary());
+            Map<String, Object> state = new HashMap<>();
+            state.put("internal", "private state");
+            ExecutionRecord ready = gw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(id).leaseId(first.getLeaseId()).fencingToken(first.getFencingToken())
+                    .status(ExecutionStatus.READY).checkpointSummary("slice completed").checkpointState(state).build());
+            assertNotNull(ready.getCheckpointId());
+            ExecutionRecord fresh = gw.claimNextExecution(request);
+            assertEquals(ready.getCheckpointId(), fresh.getCheckpointId());
+            assertEquals("continue", gw.getExecution(id).getInputSummary());
+            assertFalse(fresh.getInputSummary().contains("private state"));
+            FleetEdgeWorkerRunner.ExecutionContext next = new FleetEdgeWorkerRunner.ExecutionContext(fresh);
+            next.recordLeaseHeartbeat(System.currentTimeMillis(), System.currentTimeMillis() + 60000);
+            next.attachLeaseVerifier(c -> gw.heartbeatLease(id, fresh.getLeaseId(), fresh.getFencingToken(),
+                    fresh.getWorkerId(), 60000L).getExpiresAtEpochMs());
+            String input = next.checkpoints.run(fresh.getInputSummary(), fresh, next, tree, () -> false,
+                    () -> binding, prompt -> { calls++; return prompt; });
+            assertEquals(1, calls);
+            assertTrue(input.contains("slice completed"));
+            assertTrue(input.contains("?? untracked.txt"));
         }
     }
 
