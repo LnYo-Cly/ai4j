@@ -79,6 +79,9 @@ final class RemoteCenterToolRouter {
         ObjectNode args = CliJson.parseObjectOrNull(call.getArguments());
         if (args == null) args = CliJson.newObject();
 
+        if (RemoteKnowledgeTools.supports(name)) {
+            return handleKnowledge(call, args, binding, session);
+        }
         if (HarnessToolNames.TASK_MANAGE.equals(name)) {
             return handleTaskManage(call, args, binding, session);
         }
@@ -297,6 +300,46 @@ final class RemoteCenterToolRouter {
                 ? firstNonBlank(optStr(params, "idempotencyKey"), "chat-pkg:" + name + ":" + UUID.randomUUID())
                 : null;
         return toPlainMap(postJson(session, "/packages/agents/" + op, manifest, idemKey));
+    }
+
+    private String handleKnowledge(AgentToolCall call, ObjectNode args, BindingContext binding,
+                                   RemoteCenterSessionStore.Session session) throws IOException {
+        String name = call.getName();
+        boolean decision = RemoteKnowledgeTools.isDecision(name);
+        boolean evidence = HarnessToolNames.EVIDENCE_RECORD.equals(name);
+        String kind = decision ? "decision" : evidence ? "evidence" : "fact";
+        String route = evidence ? "/evidence" : "/" + kind + "s";
+        String write = decision ? "propose" : "record";
+        String op = firstNonBlank(optStr(args, "operation"), write).toLowerCase(Locale.ROOT);
+        String project = binding.projectId;
+        if (project == null || !session.getTenantId().equals(firstNonBlank(binding.tenantId, "default"))) {
+            throw new IllegalStateException("REMOTE_CENTER_REQUIRED: Hub binding does not match session");
+        }
+        String scope = "?scope=" + urlEncode(project);
+        if ("list".equals(op)) {
+            String task = optStr(args, "taskId");
+            return CliJson.toJson(getJson(session, route + scope + (task == null ? "" : "&taskId=" + urlEncode(task))));
+        }
+        if ("get".equals(op) && !evidence) {
+            String id = optStr(args, kind + "Id");
+            if (id == null) throw new IllegalArgumentException(kind + "Id is required");
+            JsonNode record = getJson(session, route + "/" + urlEncode(id) + scope);
+            if (!project.equals(record.path(kind).path("scopeKey").asText())) {
+                throw new IllegalStateException("REMOTE_CENTER_REQUIRED: record is outside the bound Hub project");
+            }
+            return CliJson.toJson(record);
+        }
+        if (!write.equals(op)) {
+            if (decision) throw new IllegalStateException("REMOTE_OWNER_GATE_REQUIRED: 决策裁决须由项目业主完成");
+            throw new IllegalArgumentException("Unsupported remote " + kind + " operation: " + op);
+        }
+        Map<String, Object> payload = toPlainMap(args);
+        payload.remove("operation");
+        payload.remove("tenantId");
+        payload.remove("projectId");
+        payload.remove("idempotencyKey");
+        payload.put("scopeKey", project);
+        return CliJson.toJson(postJson(session, route, payload, derivedKey(call, project + "." + kind + "." + op)));
     }
 
     private String handleTaskManage(AgentToolCall call,
@@ -647,6 +690,9 @@ final class RemoteCenterToolRouter {
             if (code == 401) session.invalidate();
             if (code == 401 || code == 403) {
                 throw new IllegalStateException("HUB_AUTH_REQUIRED: 远端中心拒绝访问（HTTP " + code + "），请在 Studio 中重新登录远端中心后重试。");
+            }
+            if ((code == 404 || code == 405) && request.url().encodedPath().endsWith("/evidence")) {
+                throw new IllegalStateException("HUB_EVIDENCE_UNAVAILABLE (HTTP " + code + "): 请升级远端 Hub 后重试");
             }
             if (code < 200 || code >= 300) {
                 String snippet = raw.length() > 240 ? raw.substring(0, 240) : raw;

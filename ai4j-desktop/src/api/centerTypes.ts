@@ -60,6 +60,24 @@ export interface CenterBudgetUsage {
 
 export interface CenterActorRef { kind?: string; id?: string; displayName?: string }
 
+export interface CenterLedgerList<T> { items: T[]; count: number }
+
+export interface CenterFactRecord {
+  factId: string; scopeKey?: string; taskId?: string | null; statement: string
+  source?: string; confidence?: string; valid: boolean; evidenceIds?: string[]; createdAtEpochMs?: number
+}
+
+export interface CenterDecisionRecord {
+  decisionId: string; scopeKey?: string; taskId?: string | null; question: string; status: string
+  chosenOption?: string; rationale?: string; reckonStatus?: string; reckonSummary?: string | null
+  factIds?: string[]; evidenceIds?: string[]; createdAtEpochMs?: number
+}
+
+export interface CenterEvidenceRecord {
+  evidenceId: string; scopeKey?: string; taskId?: string | null; executionId?: string | null
+  kind?: string; location?: string; summary?: string; contentRef?: string | null; createdAtEpochMs?: number
+}
+
 export interface CenterWorkRecord {
   workId: string; scopeKey?: string | null; title: string; goal?: string | null; status: string
   budgetPolicy?: CenterBudgetPolicy | null; budgetUsage?: CenterBudgetUsage | null

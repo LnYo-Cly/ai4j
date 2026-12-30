@@ -196,6 +196,19 @@ export class HarnessCenterClient {
   me = (): Promise<CT.CenterAuthPrincipal> => this.request("GET", "/auth/me")
   listDepartments = (tenantId?: string): Promise<CT.CenterDepartmentsResponse> =>
     this.request("GET", `/auth/directory/departments${buildQuery({ tenantId: tenantId || this.tenantId || undefined })}`)
+  listFacts = (scope: string): Promise<CT.CenterLedgerList<CT.CenterFactRecord>> =>
+    this.request("GET", "/facts" + buildQuery({ scope }))
+  listDecisions = (scope: string): Promise<CT.CenterLedgerList<CT.CenterDecisionRecord>> =>
+    this.request("GET", "/decisions" + buildQuery({ scope }))
+  async listEvidence(scope: string): Promise<CT.CenterLedgerList<CT.CenterEvidenceRecord>> {
+    try {
+      return await this.request<CT.CenterLedgerList<CT.CenterEvidenceRecord>>("GET", "/evidence" + buildQuery({ scope }))
+    } catch (err) {
+      if (err instanceof CenterApiError && (err.status === 404 || err.status === 405)) return { items: [], count: 0 }
+      throw err
+    }
+  }
+
   listWorks = (query: CenterCursorQuery = {}): Promise<CT.CursorPage<CT.CenterWorkRecord>> => this.request("GET", `/works${this.cursorQs(query)}`)
   listTasks = (query: CenterCursorQuery = {}): Promise<CT.CursorPage<CT.CenterTaskRecord>> => this.request("GET", `/tasks${this.cursorQs(query)}`)
   listExecutions = (query: CenterCursorQuery = {}): Promise<CT.CursorPage<CT.CenterExecutionRecord>> => this.request("GET", `/executions${this.cursorQs(query)}`)

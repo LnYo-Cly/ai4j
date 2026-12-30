@@ -7452,7 +7452,7 @@ public class TuiBridgeService implements Closeable {
             public String execute(AgentToolCall call) throws Exception {
                 if (call != null && io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.KNOWLEDGE_TOOL_NAMES.contains(call.getName()) && knowledgeExecutor != null) return knowledgeExecutor.execute(call);
                 if (call != null && HarnessRuntimeOrchestrator.isOrchestratorTool(call.getName()) && orchestratorExecutor != null) return orchestratorExecutor.execute(call);
-                if (call != null && HarnessToolNames.isManagementTool(call.getName()) && harnessExecutor != null) return harnessExecutor.execute(call);
+                if (call != null && RemoteKnowledgeTools.isManagementTool(call.getName()) && harnessExecutor != null) return harnessExecutor.execute(call);
                 return hostExecutor == null ? null : hostExecutor.execute(call);
             }
         };

@@ -241,6 +241,8 @@ When changing the desktop startup snapshot or active model metadata, run `mvn -p
 
 ## Harness Center PG & Studio GUI/OpenTUI Control Plane verification (RG-033)
 
+Run the bound Hub knowledge ledger regression whenever the shared ledger endpoints, project membership checks, chat tool schemas, local mutation guards or transparent Hub overview change. Use the six Java classes named in Regression-SSoT with `mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dsurefire.failIfNoSpecifiedTests=false -Dtest=RemoteKnowledgeClosureTest,RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterSharedLedgerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest test animal-sniffer:check` and run the Desktop suite. Include 401, 403, 404, 405 and 500 responses and confirm denied writes leave the personal ledger unchanged.
+
 **Desktop remote Hub transport and binding**
 
 For changes to task creation, vault-backed Hub session restoration, or chat-to-Hub routing, run `bun test tests/bound-hub-task.test.ts tests/hub-task-dialog.test.tsx tests/transparent-hub-ledger.test.tsx` and `mvn -pl ai4j-cli -am -DskipTests=false -Dtest=RemoteCenterChatTaskTest,MultiCenterBindingIsolationTest,HarnessControlPlanePluggableStoreAndEdgeOutboxTest,HarnessControlPlaneSurfaceOverlapTest,HarnessRuntimeLoopContractTest test`. On Desktop, verify both the bound work board creation flow and real chat-driven remote Hub task creation/splitting, confirm `/harness/center/session` returns only redacted session metadata after a daemon restart, check dispatch availability, and repeat with a signed-out/disconnected profile to verify the personal task directory remains unchanged.
