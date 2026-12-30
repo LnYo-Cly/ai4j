@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
-import { getEnabledInstanceModels, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
+import { getEnabledInstanceModels, resolveInstanceIsolationMode, suggestInstanceName, type AgentPlatformGroup } from "@/lib/acpCatalogModel"
 import type { RuntimeInstanceItem } from "@/runtimeTypes"
 
 export interface AcpInstanceFormValues {
@@ -18,6 +18,7 @@ export interface AcpInstanceFormValues {
   apiKey: string
   baseUrl: string
   envVars: Record<string, string>
+  clearRelayCredentials?: boolean
   models: string[]
   permissionMode: "safe" | "auto" | "read-only"
   maxConcurrent: number
@@ -27,22 +28,23 @@ export interface AcpInstanceFormValues {
 interface AcpInstanceEditorFormProps {
   platform: AgentPlatformGroup | null
   editing?: RuntimeInstanceItem | null
+  initialIsolationMode?: "shared" | "isolated"
   busy?: boolean
   onCancel: () => void
   onSubmit: (values: AcpInstanceFormValues) => Promise<void>
 }
 
-export function AcpInstanceEditorForm({ platform, editing, busy = false, onCancel, onSubmit }: AcpInstanceEditorFormProps) {
+export function AcpInstanceEditorForm({ platform, editing, initialIsolationMode, busy = false, onCancel, onSubmit }: AcpInstanceEditorFormProps) {
   const { t } = useTranslation()
   const isCustom = !platform || platform.isCustom
   const defaultIsolation: "shared" | "isolated" = editing
-    ? (editing.isolationMode === "shared" ? "shared" : "isolated")
-    : (platform && platform.instances.length > 0 ? "isolated" : "shared")
+    ? resolveInstanceIsolationMode(editing)
+    : (initialIsolationMode ?? "shared")
 
   const [name, setName] = useState(() => {
     if (editing?.name) return editing.name
     if (!platform) return ""
-    return platform.instances.length === 0 ? platform.name : `${platform.name} #${platform.instances.length + 1}`
+    return suggestInstanceName(platform)
   })
   const [command, setCommand] = useState(() => editing?.command || platform?.defaultCommand || "")
   const [args, setArgs] = useState(() => (editing?.args ?? platform?.defaultArgs ?? []).join(" "))
@@ -83,7 +85,8 @@ export function AcpInstanceEditorForm({ platform, editing, busy = false, onCance
     setEnvValueDraft("")
   }
 
-  const canSave = Boolean(name.trim() && command.trim())
+  const relayNeedsEndpoint = !isCustom && !editing && isolationMode === "isolated" && !apiKey.trim() && !baseUrl.trim()
+  const canSave = Boolean(name.trim() && command.trim()) && !relayNeedsEndpoint
 
   const handleSave = async () => {
     if (!canSave) return
@@ -108,10 +111,11 @@ export function AcpInstanceEditorForm({ platform, editing, busy = false, onCance
       command: command.trim(),
       args: args.trim(),
       isolationMode,
-      authMode: apiKey.trim() || Object.keys(finalEnv).length > 0 ? "api-key" : "subscription",
-      apiKey: apiKey.trim(),
-      baseUrl: baseUrl.trim(),
-      envVars: finalEnv,
+      authMode: isolationMode === "isolated" && (!isCustom || Object.keys(finalEnv).length > 0) ? "api-key" : "subscription",
+      apiKey: isolationMode === "isolated" ? apiKey.trim() : "",
+      baseUrl: isolationMode === "isolated" ? baseUrl.trim() : "",
+      envVars: isolationMode === "isolated" ? finalEnv : {},
+      clearRelayCredentials: Boolean(editing && defaultIsolation === "isolated" && isolationMode === "shared"),
       models: finalModels,
       permissionMode,
       maxConcurrent: parsedConc,
@@ -172,8 +176,8 @@ export function AcpInstanceEditorForm({ platform, editing, busy = false, onCance
             value={isolationMode}
             onValueChange={setIsolationMode}
             options={[
-              { value: "shared", label: t(isCustom ? "agentsView.envInherit" : "agentsView.accountLocal") },
-              { value: "isolated", label: t(isCustom ? "agentsView.envIsolated" : "agentsView.accountIsolated") },
+              { value: "shared", label: t(isCustom ? "agentsView.envInherit" : "agentsView.authModeLocal") },
+              { value: "isolated", label: t(isCustom ? "agentsView.envIsolated" : "agentsView.authModeRelay") },
             ]}
           />
           <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ai4j-text-secondary)]">
@@ -342,7 +346,7 @@ export function AcpInstanceEditorForm({ platform, editing, busy = false, onCance
 
       <div className="flex items-center justify-between gap-3 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/60 px-5 py-3">
         <span className="text-xs text-[var(--ai4j-text-dim)]">
-          {!canSave ? t("agentsView.requiredFieldsHint") : ""}
+          {!canSave ? t(relayNeedsEndpoint ? "agentsView.relayRequiredHint" : "agentsView.requiredFieldsHint") : ""}
         </span>
         <div className="flex items-center gap-2">
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>{t("agentsView.cancel")}</Button>

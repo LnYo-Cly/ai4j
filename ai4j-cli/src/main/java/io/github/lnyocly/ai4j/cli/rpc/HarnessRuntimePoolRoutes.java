@@ -118,9 +118,6 @@ final class HarnessRuntimePoolRoutes {
                     optStr(copy, "command") != null ? HarnessRuntimeOrchestrator.RUNTIME_ACP : HarnessRuntimeOrchestrator.RUNTIME_SDK);
             copy.put("runtimeType", rtType);
             if (HarnessRuntimeOrchestrator.RUNTIME_ACP.equalsIgnoreCase(rtType)) {
-                if (optStr(copy, "isolationMode") == null) {
-                    copy.put("isolationMode", AcpProcessIsolationSupport.MODE_SHARED);
-                }
                 if (optStr(copy, "permissionMode") == null) {
                     copy.put("permissionMode", "bypass");
                 }
@@ -173,6 +170,16 @@ final class HarnessRuntimePoolRoutes {
     }
 
     static Map<String, Object> buildCreatedRuntimeEntry(ObjectNode params, RuntimeSecretVault secretVault) {
+        Map<String, Object> entry = buildRuntimeEntryDraft(params);
+        storeCreatedRuntimeSecrets(entry, params, secretVault);
+        return entry;
+    }
+
+    /**
+     * Builds the runtime entry without touching the secret vault, so an idempotency check can
+     * derive the registration key before any credential is persisted.
+     */
+    static Map<String, Object> buildRuntimeEntryDraft(ObjectNode params) {
         String name = optStr(params, "name");
         if (name == null) {
             throw new IllegalArgumentException("Missing required parameter: name");
@@ -237,7 +244,7 @@ final class HarnessRuntimePoolRoutes {
         if (isolationMode != null) {
             entry.put("isolationMode", isolationMode.toLowerCase(Locale.ROOT));
         } else if (HarnessRuntimeOrchestrator.RUNTIME_ACP.equals(runtimeType)) {
-            entry.put("isolationMode", AcpProcessIsolationSupport.MODE_ISOLATED);
+            entry.put("isolationMode", defaultAcpIsolationMode(params));
         }
         String permissionMode = optStr(params, "permissionMode");
         if (permissionMode != null) {
@@ -252,14 +259,33 @@ final class HarnessRuntimePoolRoutes {
         if (!envMap.isEmpty()) {
             entry.put("env", envMap);
         }
+        entry.put("health", "partial");
+        entry.put("lastProbeAt", Long.valueOf(0L));
+        return entry;
+    }
+
+    static void storeCreatedRuntimeSecrets(Map<String, Object> entry,
+                                           ObjectNode params,
+                                           RuntimeSecretVault secretVault) {
+        String id = String.valueOf(entry.get("id"));
         secretVault.storeRuntimeEntrySecrets(id, entry, optStr(params, "token"), optStr(params, "apiKey"));
         Map<String, String> secretEnvMap = stringMap(params, "secretEnv");
         if (!secretEnvMap.isEmpty()) {
             secretVault.storeRuntimeSecretEnv(id, entry, secretEnvMap);
         }
-        entry.put("health", "partial");
-        entry.put("lastProbeAt", Long.valueOf(0L));
-        return entry;
+    }
+
+    /**
+     * Local OAuth / subscription reuse stays {@code shared} (host {@code HOME} keeps the CLI login);
+     * a custom Base URL or own credentials default to {@code isolated}.
+     */
+    private static String defaultAcpIsolationMode(ObjectNode params) {
+        Map<String, Object> relayConfig = new LinkedHashMap<String, Object>();
+        relayConfig.put("apiKey", optStr(params, "apiKey"));
+        relayConfig.put("token", optStr(params, "token"));
+        relayConfig.put("baseUrl", optStr(params, "baseUrl"));
+        relayConfig.put("secretEnv", stringMap(params, "secretEnv"));
+        return AcpProcessIsolationSupport.defaultIsolationMode(relayConfig);
     }
 
     /**
@@ -366,6 +392,18 @@ final class HarnessRuntimePoolRoutes {
             entry.put("env", stringMap(params, "env"));
         }
 
+        // Only an explicit switch to host login discards stored relay credentials.
+        if (params != null && params.path("clearRelayCredentials").asBoolean(false)
+                && HarnessRuntimeOrchestrator.RUNTIME_ACP.equals(entry.get("runtimeType"))
+                && "shared".equalsIgnoreCase(optStr(params, "isolationMode"))
+                && "subscription".equalsIgnoreCase(optStr(params, "authMode"))) {
+            secretVault.removeRuntimeSecrets(id);
+            entry.remove("apiKeyRef");
+            entry.remove("tokenRef");
+            entry.remove("secretEnvRefs");
+            entry.remove("baseUrl");
+            return true;
+        }
         String newToken = optStr(params, "token");
         String newApiKey = optStr(params, "apiKey");
         if (newToken != null || newApiKey != null) {

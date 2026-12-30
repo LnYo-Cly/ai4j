@@ -2107,15 +2107,14 @@ final class HarnessRuntimeOrchestrator {
     }
 
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
-        Map<String, Object> entry = HarnessRuntimePoolRoutes.buildCreatedRuntimeEntry(params, secretVault);
-        String id = String.valueOf(entry.get("id"));
-        sdkClientFactory.invalidate(id);
-        removeRuntimeById(id);
-        runtimeInstances.add(entry);
-        probeRuntimeEntry(entry);
-        saveRuntimeInstances();
-        notifyUpdated();
-        return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(entry));
+        RuntimeInstanceRegistration.Result reg = RuntimeInstanceRegistration.findOrBuild(params, runtimeInstances, secretVault, listAcpPresets());
+        if (!reg.existed) {
+            sdkClientFactory.invalidate(String.valueOf(reg.entry.get("id")));
+            probeRuntimeEntry(reg.entry);
+            saveRuntimeInstances();
+            notifyUpdated();
+        }
+        return RuntimeInstanceRegistration.result(sanitizeRuntimeEntryForClient(reg.entry), reg.existed);
     }
 
     Map<String, Object> updateRuntimeInstance(ObjectNode params) {

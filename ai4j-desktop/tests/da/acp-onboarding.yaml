@@ -1,0 +1,299 @@
+name: ACP onboarding wizard, relay isolation, and idempotent runtime registration
+project: ai4j-desktop
+suite: desktop-workbench-e2e
+layer: e2e
+tags:
+  - acp
+  - onboarding
+  - runtime-pool
+covers:
+  - "ai4j-desktop/src/components/agents/AcpAgentCatalogView.tsx"
+  - "ai4j-desktop/src/components/agents/AcpInstanceEditorForm.tsx"
+  - "ai4j-desktop/src/components/agents/AcpAgentDetailDrawer.tsx"
+  - "ai4j-desktop/src/lib/acpCatalogModel.ts"
+  - "ai4j-desktop/src/api/computePoolClient.ts"
+  - "ai4j-desktop/tests/da/acp-onboarding.yaml"
+  - "ai4j-desktop/tests/da/fake-acp-agent.mjs"
+  - "ai4j-desktop/tests/da/run-acp-onboarding.mjs"
+vars:
+  base: http://127.0.0.1:5173
+steps:
+  # 1. Settings -> Agent: the locally detected CLI is ready without any command entry.
+  - browser.open:
+      url: ${base}
+      width: 1600
+      height: 1000
+      locale: en-US
+  - browser.wait:
+      testid: nav-utility-settings
+      timeout_ms: 30000
+  - browser.click:
+      testid: nav-utility-settings
+  - browser.wait:
+      testid: settings-nav-__agents__
+      timeout_ms: 15000
+  - browser.click:
+      testid: settings-nav-__agents__
+  - browser.wait:
+      testid: acp-agent-catalog
+      timeout_ms: 15000
+  - browser.wait:
+      testid: agent-quick-enable-kimi-acp
+      timeout_ms: 15000
+
+  # 2. One click enables host-login reuse; nothing is typed and the new instance is verified.
+  - browser.click:
+      testid: agent-quick-enable-kimi-acp
+  - browser.wait:
+      text: "9.9.9 · Host login"
+      timeout_ms: 30000
+  - browser.wait:
+      testid: agent-platform-row-kimi-acp
+      timeout_ms: 15000
+
+  # 3. Repeating the same registration over HTTP resolves to the existing instance.
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/create
+      json:
+        name: "Kimi CLI"
+        runtimeType: "acp"
+        command: "kimi"
+        args: ["acp"]
+        clientKind: "kimi"
+        isolationMode: "shared"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.existed
+        equals: true
+      - path: $.body.runtime.isolationMode
+        equals: "shared"
+  - http.request:
+      method: GET
+      url: ${base}/api/harness/runtimes
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.runtimes
+        length: 2
+      - path: $.body.runtimes
+        any_matches:
+          name: "Kimi CLI"
+          isolationMode: "shared"
+
+  # 4. An ACP instance without relay configuration defaults to shared and keeps the host HOME.
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/create
+      json:
+        id: "rt-e2e-shared"
+        name: "E2E Shared"
+        runtimeType: "acp"
+        command: "kimi"
+        args: ["acp"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.existed
+        equals: false
+      - path: $.body.runtime.isolationMode
+        equals: "shared"
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/probe
+      json:
+        id: "rt-e2e-shared"
+        mode: "test"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.ok
+        equals: true
+      - path: $.body.reply
+        contains: "home=host"
+      - path: $.body.reply
+        contains: "key=none"
+
+  # 5. A relay Base URL + API key isolates the profile and reaches the CLI as preset env vars.
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/create
+      json:
+        id: "rt-e2e-relay"
+        name: "E2E Relay"
+        runtimeType: "acp"
+        command: "kimi"
+        args: ["acp"]
+        baseUrl: "https://relay.example.test/v1"
+        apiKey: ${env:AI4J_DA_RELAY_KEY}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.existed
+        equals: false
+      - path: $.body.runtime.isolationMode
+        equals: "isolated"
+      - path: $.body.runtime.apiKeyConfigured
+        equals: true
+      - path: $.body.runtime.apiKey
+        exists: false
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/probe
+      json:
+        id: "rt-e2e-relay"
+        mode: "test"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.ok
+        equals: true
+      - path: $.body.reply
+        contains: "home=isolated"
+      - path: $.body.reply
+        contains: "key=1111"
+      - path: $.body.reply
+        contains: "base=relay.example.test"
+
+  # 6. A retry with a rotated key returns the existing instance and keeps the stored key.
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/create
+      json:
+        name: "e2e relay"
+        runtimeType: "acp"
+        command: "kimi"
+        args: ["acp"]
+        baseUrl: "https://relay.example.test/v1/"
+        apiKey: ${env:AI4J_DA_RELAY_KEY_ROTATED}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.existed
+        equals: true
+      - path: $.body.runtime.id
+        equals: "rt-e2e-relay"
+      - path: $.body.runtime.apiKey
+        exists: false
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/probe
+      json:
+        id: "rt-e2e-relay"
+        mode: "test"
+    expect:
+      - path: $.body.ok
+        equals: true
+      - path: $.body.reply
+        contains: "key=1111"
+  - http.request:
+      method: GET
+      url: ${base}/api/harness/runtimes
+    expect:
+      - path: $.body.runtimes
+        length: 4
+      - path: $.body.runtimes
+        any_matches:
+          name: "E2E Relay"
+          isolationMode: "isolated"
+          apiKeyConfigured: true
+
+  # 7. Name the relay explicitly so concurrent catalog refreshes cannot affect the assertion.
+  - browser.click:
+      testid: agent-platform-row-kimi-acp
+  - browser.wait:
+      testid: acp-agent-detail-dialog
+      timeout_ms: 15000
+  - browser.wait:
+      testid: acp-add-instance-btn
+      timeout_ms: 15000
+  - browser.click:
+      testid: acp-add-instance-btn
+  - browser.wait:
+      testid: acp-instance-editor-form
+      timeout_ms: 15000
+  - browser.click:
+      testid: acp-instance-name-input
+  - browser.press:
+      key: Control+a
+  - browser.press:
+      key: Backspace
+  - browser.type:
+      testid: acp-instance-name-input
+      text: "Wizard relay"
+  - browser.click:
+      role: tab
+      name: "Relay BaseURL + API Key"
+  - browser.wait:
+      testid: acp-instance-baseurl-input
+      timeout_ms: 15000
+  - browser.type:
+      testid: acp-instance-baseurl-input
+      text: "https://relay.example.test/v1"
+  - browser.type:
+      testid: acp-instance-apikey-input
+      text: ${env:AI4J_DA_RELAY_KEY}
+  - browser.click:
+      testid: acp-instance-save-btn
+  - browser.wait:
+      text: "Wizard relay"
+      timeout_ms: 15000
+  - browser.wait:
+      xpath: '//*[@data-testid and starts-with(@data-testid,"acp-instance-card-") and .//*[normalize-space(text())="Wizard relay"]]//*[normalize-space(text())="Isolated account"]'
+      timeout_ms: 15000
+
+  # 8. Submitting the name of an existing profile again never creates a duplicate.
+  - browser.wait:
+      testid: acp-add-instance-btn
+      timeout_ms: 15000
+  - browser.click:
+      testid: acp-add-instance-btn
+  - browser.wait:
+      testid: acp-instance-name-input
+      timeout_ms: 15000
+  - browser.click:
+      role: tab
+      name: "Relay BaseURL + API Key"
+  - browser.wait:
+      testid: acp-instance-baseurl-input
+      timeout_ms: 15000
+  - browser.type:
+      testid: acp-instance-baseurl-input
+      text: "https://relay.example.test/v1"
+  - browser.type:
+      testid: acp-instance-apikey-input
+      text: ${env:AI4J_DA_RELAY_KEY}
+  - browser.click:
+      role: tab
+      name: "Reuse host login"
+  - browser.click:
+      testid: acp-instance-name-input
+  - browser.press:
+      key: Control+a
+  - browser.press:
+      key: Backspace
+  - browser.type:
+      testid: acp-instance-name-input
+      text: "Kimi CLI"
+  - browser.click:
+      testid: acp-instance-save-btn
+  - browser.wait:
+      text: '"Kimi CLI" already exists; no duplicate was created'
+      timeout_ms: 15000
+  - http.request:
+      method: GET
+      url: ${base}/api/harness/runtimes
+    expect:
+      - path: $.body.runtimes
+        length: 5
+      - path: $.body.runtimes
+        any_matches:
+          name: "Wizard relay"
+          isolationMode: "isolated"
+          apiKeyConfigured: true
+      - path: $.body.runtimes
+        any_matches:
+          name: "Kimi CLI"
+          isolationMode: "shared"
+          health: "ready"

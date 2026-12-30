@@ -99,6 +99,34 @@ export function isIsolatedAccount(rt: Pick<RuntimeInstanceItem, "isolationMode">
   return (rt.isolationMode || "").trim().toLowerCase() === "isolated"
 }
 
+/**
+ * Effective isolation mode of an instance: the stored mode, or the daemon default for legacy
+ * entries without one (relay endpoint / own credentials isolate, everything else reuses the
+ * host CLI login).
+ */
+export function resolveInstanceIsolationMode(
+  rt: Pick<RuntimeInstanceItem, "isolationMode" | "baseUrl" | "apiKeyConfigured" | "secretEnvKeys">,
+): "shared" | "isolated" {
+  const mode = norm(rt.isolationMode)
+  if (mode === "isolated" || mode === "shared") return mode
+  return rt.baseUrl || rt.apiKeyConfigured || (rt.secretEnvKeys?.length ?? 0) > 0 ? "isolated" : "shared"
+}
+
+/**
+ * Default profile name for a new instance that no existing instance already uses, so an
+ * idempotent registration never collapses a deliberate "add account" into an existing profile.
+ */
+export function suggestInstanceName(platform: Pick<AgentPlatformGroup, "name" | "instances">): string {
+  const count = platform.instances.length
+  if (count === 0) return platform.name
+  const taken = new Set(platform.instances.map((inst) => norm(inst.name)))
+  for (let n = count + 1; n <= count + 50; n += 1) {
+    const candidate = `${platform.name} #${n}`
+    if (!taken.has(norm(candidate))) return candidate
+  }
+  return `${platform.name} #${count + 1}`
+}
+
 export function formatInstanceDisplayName(rt: Pick<RuntimeInstanceItem, "name">, platformName?: string | null): string {
   const raw = (rt.name || "").trim()
   if (!raw) return (platformName || "Agent").trim()

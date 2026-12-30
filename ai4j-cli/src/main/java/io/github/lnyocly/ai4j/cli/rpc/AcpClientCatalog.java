@@ -384,7 +384,7 @@ final class AcpClientCatalog {
         return s.toLowerCase(Locale.ROOT).startsWith("ha:") ? s.substring(3) : s;
     }
 
-    private static String extractCommandBaseName(String command) {
+    static String extractCommandBaseName(String command) {
         String s = safeTrim(command);
         if (s == null) return null;
         int sep = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
