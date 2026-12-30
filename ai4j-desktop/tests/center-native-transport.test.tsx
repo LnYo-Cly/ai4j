@@ -9,6 +9,7 @@ import { probeCenterInvite } from "../src/lib/centerInviteClient"
 import { sanitizeCenterProfileForStorage } from "../src/lib/centerProfiles"
 import { HarnessCenterM2Client } from "../src/api/centerDispatchClient"
 import { isDiscoveryOnlyHub } from "../src/api/centerTransport"
+import { setCenterHttpTrust } from "../src/hooks/useCenterHttpTrust"
 import { CenterAuthShell } from "../src/components/control-plane/CenterAuthShell"
 import i18n from "../src/i18n"
 import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
@@ -61,6 +62,19 @@ test("removing the destination invalidates an outstanding native grant", async (
   await receipt
   expect(httpGrant(endpoint)).toBeUndefined()
   expect(calls.map(c => c.args.trusted)).toEqual([true, false])
+})
+
+test("trust revocation clears local grant and profile even when daemon deletion fails", async () => {
+  const p = { id: "offline-revoke", name: "Offline", baseUrl: "http://hub.example", basePath: "/api/harness", accessToken: "secret" }
+  const endpoint = profileEndpoint(p)
+  saveCenterProfiles([{ ...p, httpTrusted: true }], p.id)
+  await changeHttpTrust(endpoint, true)
+  const daemon = { request: async () => { throw new Error("daemon offline") } }
+  await expect(setCenterHttpTrust(daemon, p, false)).rejects.toThrow("daemon offline")
+  expect(httpGrant(endpoint)).toBeUndefined()
+  const stored = loadCenterProfiles().profiles.find((item) => item.id === p.id)
+  expect(stored?.httpTrusted).toBeUndefined()
+  expect(stored?.accessToken).toBeUndefined()
 })
 
 test("Desktop grants are explicit, isolated, and remember trust+session only when explicitly trusted", async () => {

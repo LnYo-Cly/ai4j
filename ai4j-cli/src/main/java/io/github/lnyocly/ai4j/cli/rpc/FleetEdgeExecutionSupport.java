@@ -141,6 +141,9 @@ final class FleetEdgeExecutionSupport {
         activity.put("identityPlan", plan.toMap());
 
         final HarnessCommandGateway gateway = owner.controlPlane == null ? null : owner.controlPlane.getGateway();
+        if (context != null) {
+            context.checkpoints.attachGateway(gateway);
+        }
         final String activityId = String.valueOf(activity.get("id"));
         final LocalWorkerRuntimeSupport.ActiveWorkerHandle handle = owner.workerRuntimeSupport.registerActiveWorker(
                 activityId, taskId, exec, runtimeId,

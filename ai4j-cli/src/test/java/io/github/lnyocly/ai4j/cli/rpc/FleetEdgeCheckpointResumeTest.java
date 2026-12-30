@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.lnyocly.ai4j.harness.CheckpointRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import org.junit.Before;
 import org.junit.Rule;
@@ -94,6 +95,23 @@ public class FleetEdgeCheckpointResumeTest {
         assertTrue(resumed.contains("?? untracked.txt"));
         assertTrue(resumed.contains("git diff --stat HEAD"));
         assertTrue(resumed.contains("tracked.txt |"));
+    }
+
+    @Test public void resumesFromDurableCheckpointSummaryAfterClaimRecreation() throws Exception {
+        ctx.checkpoints.attachCheckpoint(CheckpointRecord.builder().executionId("exec").taskId("task")
+                .checkpointId("checkpoint_saved").summary("Model summary survives the interrupted claim")
+                .createdAtEpochMs(System.currentTimeMillis()).build());
+        String resumed = attempt(reset, false);
+        assertEquals(2, calls);
+        assertTrue(resumed.contains("checkpoint_saved"));
+        assertTrue(resumed.contains("Model summary survives the interrupted claim"));
+    }
+
+    @Test public void recognizesAcpStdoutClosureAsTransportInterruption() throws Exception {
+        tool("exec", "completed");
+        String resumed = attempt(new IOException("ACP process closed stdout before responding to request #7"), false);
+        assertEquals(2, calls);
+        assertTrue(resumed.contains("Checkpoint"));
     }
 
     @Test public void secondFailureEscapesWithoutAnotherHeartbeat() {

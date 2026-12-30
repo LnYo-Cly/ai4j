@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.cli.rpc;
 
 import io.github.lnyocly.ai4j.harness.CheckpointRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
@@ -15,7 +16,7 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-/** A checkpoint lives for one claim. The Hub outcome checkpoint is written only after the claim ends. */
+/** Resumes once from the durable execution checkpoint while fencing the active claim. */
 final class FleetEdgeCheckpointResume {
     interface Attempt {
         String run(String input) throws Exception;
@@ -23,10 +24,29 @@ final class FleetEdgeCheckpointResume {
 
     private final ExecutionRecord claim;
     private volatile CheckpointRecord latest;
+    private volatile HarnessCommandGateway gateway;
     private boolean resumed;
 
     FleetEdgeCheckpointResume(ExecutionRecord exec) {
         claim = exec == null ? null : exec.toBuilder().build();
+    }
+
+    void attachGateway(HarnessCommandGateway gateway) {
+        this.gateway = gateway;
+        loadDurableCheckpoint(claim);
+    }
+
+    void attachCheckpoint(CheckpointRecord checkpoint) {
+        if (checkpoint == null || claim == null || !Objects.equals(claim.getExecutionId(), checkpoint.getExecutionId())) return;
+        latest = checkpoint.copy();
+    }
+
+    private void loadDurableCheckpoint(ExecutionRecord exec) {
+        HarnessCommandGateway current = gateway;
+        String checkpointId = exec == null ? null : exec.getCheckpointId();
+        if (current == null || checkpointId == null || checkpointId.trim().isEmpty()) return;
+        CheckpointRecord checkpoint = current.getCheckpoint(checkpointId);
+        if (checkpoint != null) attachCheckpoint(checkpoint);
     }
 
     // Capture only completed tool steps. Exclude model thoughts, command arguments and output.
@@ -51,7 +71,7 @@ final class FleetEdgeCheckpointResume {
             if (summary.length() > 0) summary.append(", ");
             summary.append(name);
         }
-        if (summary.length() == 0) return;
+        if (summary.length() == 0 || owner.latest != null) return;
         owner.latest = CheckpointRecord.builder().executionId(exec.getExecutionId()).taskId(exec.getTaskId())
                 .checkpointId("edge:" + exec.getExecutionId() + ":" + exec.getFencingToken())
                 .createdAtEpochMs(System.currentTimeMillis()).summary("Completed tools: " + summary).build();
@@ -61,6 +81,7 @@ final class FleetEdgeCheckpointResume {
                EdgeWorkspaceGitSupport.WorktreeResult tree, BooleanSupplier stopped,
                Supplier<Map<String, String>> binding, Attempt invoke) throws Exception {
         try {
+            loadDurableCheckpoint(exec);
             return invoke.run(prompt);
         } catch (Exception failure) {
             CheckpointRecord checkpoint = latest;
@@ -110,7 +131,9 @@ final class FleetEdgeCheckpointResume {
             if (!(e instanceof IOException) || e.getMessage() == null) continue;
             String message = e.getMessage().toLowerCase(Locale.ROOT);
             if (message.contains("stream was reset: cancel") || message.contains("connection reset")
-                    || message.contains("unexpected end of stream") || message.contains("broken pipe")) return true;
+                    || message.contains("unexpected end of stream") || message.contains("broken pipe")
+                    || message.contains("closed stdout") || message.contains("process closed")
+                    || message.contains("end of file") || message.contains("eof")) return true;
         }
         return false;
     }

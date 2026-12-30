@@ -3,6 +3,8 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.HarnessToolNames;
+import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -80,6 +82,21 @@ public class RemoteCenterSessionPersistenceTest {
             daemon.handleHttp("POST", SESSION, null, login, dir);
             assertEquals(401, daemon.handleHttp("POST", SESSION + "/request", null, query.put("path", "/auth/me"), dir).payload.get("status"));
             assertTrue(restart(dir).remoteSessionStore().listRedactedStatus().isEmpty());
+
+            // A restarted bound workspace must fail closed at the tool boundary after session deletion.
+            Path workspace = temp.newFolder("bound-workspace").toPath();
+            CenterBindingRegistryStore registry = new CenterBindingRegistryStore(temp.newFolder("bindings").toPath());
+            registry.bindProject("office", null, "team", "project", workspace.toString(), null,
+                    CenterBindingRegistryStore.RESOLUTION_MIGRATE_PLANNED, null, null, null);
+            try (HarnessControlPlaneService cp = new HarnessControlPlaneService(workspace, () -> "chat", () -> "agent", null)) {
+                cp.setCenterBindings(registry);
+                cp.setRemoteCenterSessions(restart(dir).remoteSessionStore());
+                IllegalStateException failedClosed = assertThrows(IllegalStateException.class,
+                        () -> cp.getToolExecutor().execute(AgentToolCall.builder().callId("negative-control")
+                                .type("function").name(HarnessToolNames.TASK_MANAGE)
+                                .arguments("{\"operation\":\"list\"}").build()));
+                assertTrue(failedClosed.getMessage().contains("REMOTE_CENTER_REQUIRED"));
+            }
         } finally {
             hub.stop(0);
         }
