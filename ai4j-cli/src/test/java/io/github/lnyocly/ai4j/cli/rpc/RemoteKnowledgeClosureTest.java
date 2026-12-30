@@ -1,6 +1,5 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -19,6 +18,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.Assert.*;
@@ -33,6 +33,20 @@ public class RemoteKnowledgeClosureTest {
     private static void bind(Path ws, String url) {
         new ProjectIsolationPolicyStore(ws).setRemoteCenterBinding(
                 new ProjectIsolationPolicyStore.RemoteCenterBindingRef("hub", "team", "project", url, "REMOTE_CENTER_REQUIRED"));
+    }
+
+    private HarnessCenterBindingRoutes attachSessions(HarnessControlPlaneService cp) throws IOException {
+        CenterBindingRegistryStore registry = new CenterBindingRegistryStore(folders.newFolder().toPath());
+        HarnessCenterBindingRoutes routes = new HarnessCenterBindingRoutes(registry);
+        cp.setRemoteCenterSessions(routes.remoteSessionStore());
+        return routes;
+    }
+
+    private static void signIn(HarnessCenterBindingRoutes routes, Path ws, String url) {
+        ObjectNode session = CliJson.newObject().put("centerId", "hub").put("baseUrl", url)
+                .put("basePath", "/api/harness").put("tenantId", "team")
+                .put("accessToken", UUID.randomUUID().toString()).put("principalId", "member");
+        assertEquals(200, routes.handleHttp("POST", "/harness/center/session", null, session, ws).status);
     }
 
     @Test public void allLocalMutationEntrypointsRejectBoundProjectsBeforeValidationOrMutation() throws Exception {
@@ -90,9 +104,7 @@ public class RemoteKnowledgeClosureTest {
         String url = "http://127.0.0.1:" + hub.getAddress().getPort();
         try (HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "chat", () -> "agent", null)) {
             bind(ws, url);
-            RemoteCenterSessionStore store = new RemoteCenterSessionStore();
-            store.put("hub", url, "/api/harness", "team", java.util.UUID.randomUUID().toString(), "member");
-            cp.setRemoteCenterSessions(store);
+            signIn(attachSessions(cp), ws, url);
             assertTrue(CliJson.toJson(cp.getToolRegistry().getTools()).contains("harness_decision_manage"));
             String before = CliJson.toJson(cp.getGateway().getState());
             String[] names = {HarnessToolNames.FACT_RECORD, "harness_decision_manage", HarnessToolNames.EVIDENCE_RECORD};
@@ -140,11 +152,10 @@ public class RemoteKnowledgeClosureTest {
         String url = "http://127.0.0.1:" + hub.getAddress().getPort();
         try (HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "chat", () -> "agent", null)) {
             bind(ws, url);
-            RemoteCenterSessionStore store = new RemoteCenterSessionStore();
-            cp.setRemoteCenterSessions(store);
+            HarnessCenterBindingRoutes routes = attachSessions(cp);
             for (int status : new int[]{404, 405, 401, 403, 500}) {
                 code.set(status);
-                store.put("hub", url, "/api/harness", "team", java.util.UUID.randomUUID().toString(), "member");
+                signIn(routes, ws, url);
                 IllegalStateException ex = assertThrows(IllegalStateException.class, () ->
                         cp.getToolExecutor().execute(call(HarnessToolNames.EVIDENCE_RECORD, "{\"kind\":\"test\"}")));
                 assertTrue(ex.getMessage().contains("HTTP " + status));
