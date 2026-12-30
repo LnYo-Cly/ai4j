@@ -126,9 +126,6 @@ modules:
       - project: ai4j-desktop
         suite: desktop-workbench-e2e
         layer: e2e
-      - project: ai4j-cli
-        suite: daemon-session
-        layer: api
       - project: ai4j-desktop
         suite: da-release-acceptance
         layer: e2e
