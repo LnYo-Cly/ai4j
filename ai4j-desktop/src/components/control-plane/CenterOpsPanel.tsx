@@ -7,7 +7,9 @@ import { useCenterHttpTrust } from "@/hooks/useCenterHttpTrust"
 import { withHttpSession } from "@/lib/centerProfiles"
 import { isDiscoveryOnlyHub } from "@/api/centerTransport"
 import { ensureLocalEdgeConnected } from "@/lib/autoConnectLocalEdge"
-import { syncHubSessionToDaemon } from "@/lib/transparentHubLedger"
+import { clearCenterSession, persistCenterSession } from "@/api/centerSessions"
+import { profileEndpoint } from "@/api/centerClient"
+import { hasCenterAuth } from "@/lib/centerProfiles"
 import {
   CenterApiError,
   type AuthCapabilityManifest, type AuthMethodsDiscoveryResponse, type CenterAgendaItem,
@@ -70,10 +72,12 @@ export function CenterOpsPanel({
     return boundCenterId && saved.profiles.some(p => p.id === boundCenterId) ? { ...saved, activeProfileId: boundCenterId } : saved
   })
   const activeProfile = withHttpSession(profState.profiles.find((p) => p.id === profState.activeProfileId) ?? profState.profiles[0])
-  const httpTrust = useCenterHttpTrust()(activeProfile)
+  const httpTrust = useCenterHttpTrust(daemonClient)(activeProfile)
   const discoveryOnly = isDiscoveryOnlyHub(activeProfile.baseUrl) && !httpTrust.httpTrusted
   const accessToken = discoveryOnly ? undefined : activeProfile.accessToken
-  const session = useMemo(() => ({ active: true }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, discoveryOnly])
+  const signedIn = !discoveryOnly && hasCenterAuth(activeProfile)
+  const clientSession = signedIn && !accessToken
+  const session = useMemo(() => ({ active: true }), [activeProfile.id, activeProfile.baseUrl, activeProfile.basePath, discoveryOnly, !webHostedMode && clientSession])
   const [stateSession, setStateSession] = useState(session)
   const [snapshot, setState] = useState(() => ({ ...createInitialCenterState(activeProfile?.tenantId), authDiscovery: initialAuthDiscovery }))
   // Do not start the next center's subscriptions or binding dialog with the previous principal.
@@ -199,7 +203,7 @@ export function CenterOpsPanel({
   }, [client, discoveryOnly, patchUi, session])
 
   const loadInitialPages = useCallback((opts?: { scope?: string, status?: string }) => {
-    if (!client.getAccessToken()) return Promise.resolve()
+    if (!(client.getAccessToken() || client.hasDaemonSession())) return Promise.resolve()
     const scope = (opts?.scope ?? currentScopeFilter).trim() || boundScope || undefined
     const status = (opts?.status ?? ui.statusFilter).trim() || undefined
     return withFlag("loadingPage", async () => {
@@ -233,12 +237,12 @@ export function CenterOpsPanel({
   }, [activeProfile.id, activeScopeKey, activeScopeTuple, boundScope, client, currentScopeFilter, markConnectivity, session, ui.statusFilter, withFlag])
 
   const hydratePrincipal = useCallback(async (principal: CenterAuthPrincipal) => {
-    if (!session.active || !client.getAccessToken()) return
+    if (!session.active || !(client.getAccessToken() || client.hasDaemonSession())) return
     const [depts, projList] = await Promise.all([
       client.listDepartments(principal.tenantId).catch(() => null),
       webHostedMode ? client.listAuthorizedProjects({ tenantId: principal.tenantId }).catch(() => null) : Promise.resolve(null),
     ])
-    if (!session.active || !client.getAccessToken()) return
+    if (!session.active || !(client.getAccessToken() || client.hasDaemonSession())) return
     if (projList?.projects) setAuthorizedProjects(projList.projects)
     if (webHostedMode) void client.getBootstrapStatus(principal.tenantId).then((value) => { if (session.active) setBootstrapStatus(value) }).catch(() => undefined)
     setState((p) => ({ ...p, principal, activeTenantId: principal.tenantId, departments: depts?.departments ?? [] }))
@@ -249,7 +253,7 @@ export function CenterOpsPanel({
     if (prevBoundRef.current === boundScope) return
     prevBoundRef.current = boundScope
     setCurrentScopeFilter(boundScope)
-    if (state.principal && client.getAccessToken()) void loadInitialPages({ scope: boundScope })
+    if (state.principal && (client.getAccessToken() || client.hasDaemonSession())) void loadInitialPages({ scope: boundScope })
   }, [boundScope, client, loadInitialPages, setCurrentScopeFilter, state.principal])
   useLayoutEffect(() => {
     session.active = true
@@ -265,7 +269,7 @@ export function CenterOpsPanel({
       loadingPublicBoard: false, publicBoard: reuse && !discoveryOnly ? initialPublicBoard : null })
     setState({ ...createInitialCenterState(activeProfile.tenantId), authDiscovery: reuse ? initialAuthDiscovery : null })
     if (!(reuse && initialAuthDiscovery)) void discoverAuth()
-    if (accessToken) void client.me().then(hydratePrincipal).catch((err) => { if (session.active) handleCenterError(err) })
+    if (signedIn) void client.me().then(hydratePrincipal).catch((err) => { if (session.active) handleCenterError(err) })
     else if (!discoveryOnly && !(reuse && initialPublicBoard)) {
       if (httpTrust.httpTrusted) patchUi({ showAuthShell: true })
       void refreshPublicBoard()
@@ -275,9 +279,8 @@ export function CenterOpsPanel({
   }, [session])
   const activeSseProjectId = (currentScopeFilter || boundScope || "").trim() || undefined
   const isCenterDisconnected = activeConnectivity === "disconnected"
-  useEffect(() => { if (!webHostedMode) syncHubSessionToDaemon(daemonClient, activeProfile, { discoveryOnly }) }, [webHostedMode, daemonClient, activeProfile, discoveryOnly])
   useEffect(() => {
-    if (!state.principal || !client.getAccessToken() || isCenterDisconnected) return
+    if (!state.principal || !(client.getAccessToken() || client.hasDaemonSession()) || isCenterDisconnected) return
     const handle = client.subscribeEvents({
       projectId: activeSseProjectId,
       tenantId: state.principal.tenantId,
@@ -316,11 +319,13 @@ export function CenterOpsPanel({
       httpTrusted: isDiscoveryOnlyHub(activeProfile.baseUrl) ? true : activeProfile.httpTrusted,
       accessToken: s.accessToken, principal: s.principal, lastConnectedAt: Date.now(),
     }
-    saveProfile(nextProfile)
+    const saved = webHostedMode ? nextProfile : await persistCenterSession(daemonClient, nextProfile, profileEndpoint(nextProfile), s.expiresAtEpochMs)
+    if (!saved.accessToken) client.configure({ accessToken: "" })
+    saveProfile(saved)
     onToast(t("center.auth.signedInToast", { tenant: s.principal.tenantId, name: s.principal.displayName || s.principal.principalId }))
-    await hydratePrincipal(s.principal)
+    if (saved.accessToken) await hydratePrincipal(s.principal)
     if (!webHostedMode && daemonClient) {
-      void ensureLocalEdgeConnected({ daemonClient, profile: nextProfile, centerClient: client }).then((res) => {
+      void ensureLocalEdgeConnected({ daemonClient, profile: saved, centerClient: client }).then((res) => {
         if (res.status === "connected" && res.nodeId) {
           onToast(t("center.fleet.localEdgeAttachedToast", { nodeId: res.nodeId }))
           void client.listNodes().then((nodes) => setState((p) => ({ ...p, nodes }))).catch(() => undefined)
@@ -349,6 +354,7 @@ export function CenterOpsPanel({
   const handleLogout = async () => {
     await client.logout().catch(() => undefined)
     if (!session.active) return
+    try { await clearCenterSession(daemonClient, activeProfile.id) } catch (err) { onToast(String(err)); return }
     setBindDialogOpen(false)
     setAuthorizedProjects([])
     saveProfile({ ...activeProfile, accessToken: undefined, principal: null })
@@ -367,7 +373,7 @@ export function CenterOpsPanel({
       await client.completeTask(item.taskId!, { submissionId: item.submissionId! })
     }, t("center.ledger.approvedToast", { id: item.taskId }))
 
-  const canBind = Boolean(state.principal && accessToken?.trim())
+  const canBind = Boolean(state.principal && signedIn)
 
   const scoped = useMemo(() => ({
     works: state.works.items.filter((w) => !isPrivateWorkRecord(w) && scopeMatches(activeScope, w.scopeKey)),
@@ -411,8 +417,8 @@ export function CenterOpsPanel({
             {...httpTrust} connectivityByCenter={connectivityByCenter} webHostedMode={false} bootstrapStatus={bootstrapStatus}
             onOpenBindDialog={canBind ? () => setBindDialogOpen(true) : undefined}
             onSelectProfile={(id) => persistProfiles(profState.profiles, id)} onSaveProfile={saveProfile}
-            onRemoveProfile={(id) => {
-              syncHubSessionToDaemon(daemonClient, { ...activeProfile, id }, { clear: true })
+            onRemoveProfile={async (id) => {
+              try { await clearCenterSession(daemonClient, id) } catch (err) { onToast(String(err)); return }
               const rem = profState.profiles.filter((p) => p.id !== id)
               if (rem.length > 0) persistProfiles(rem, rem[0].id)
             }}

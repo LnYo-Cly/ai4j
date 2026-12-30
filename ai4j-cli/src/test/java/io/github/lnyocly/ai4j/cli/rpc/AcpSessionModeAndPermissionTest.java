@@ -11,6 +11,7 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -175,6 +176,38 @@ public class AcpSessionModeAndPermissionTest {
         AcpProcessIsolationSupport.applyEffectiveWorkerPermissionMode(nonToolAcp, null, false, false);
         Assert.assertNull(nonToolAcp.get("permissionMode"));
         Assert.assertEquals("safe", AcpProcessIsolationSupport.buildPlan(nonToolAcp, tempFolder.getRoot().toPath()).getPermissionMode());
+    }
+
+    @Test
+    public void defaultsHostLoginReuseToSharedAndIsolatesRelayConfiguration() {
+        Path configDir = tempFolder.getRoot().toPath();
+
+        Map<String, Object> local = new LinkedHashMap<String, Object>();
+        local.put("id", "kimi-oauth");
+        local.put("runtimeType", "acp");
+        local.put("command", "kimi");
+        AcpProcessIsolationSupport.AcpIsolationPlan localPlan = AcpProcessIsolationSupport.buildPlan(local, configDir);
+        Assert.assertEquals(AcpProcessIsolationSupport.MODE_SHARED, localPlan.getIsolationMode());
+        Assert.assertNull(localPlan.getProfileRoot());
+        Assert.assertFalse(localPlan.getInjectedEnv().containsKey("HOME"));
+        Assert.assertFalse(localPlan.getInjectedEnv().containsKey("USERPROFILE"));
+
+        // A stored relay credential is enough to isolate, even before hydration.
+        Map<String, Object> relay = new LinkedHashMap<String, Object>(local);
+        relay.put("id", "kimi-relay");
+        relay.put("apiKeyRef", RuntimeSecretVault.referenceFor("kimi-relay", "apiKey"));
+        AcpProcessIsolationSupport.AcpIsolationPlan relayPlan = AcpProcessIsolationSupport.buildPlan(relay, configDir);
+        Assert.assertEquals(AcpProcessIsolationSupport.MODE_ISOLATED, relayPlan.getIsolationMode());
+        Assert.assertEquals(configDir.resolve("acp-profiles").resolve("kimi-relay").resolve("home").toString(),
+                relayPlan.getInjectedEnv().get("HOME"));
+
+        // Explicit modes always win over the default.
+        local.put("isolationMode", "isolated");
+        Assert.assertEquals(AcpProcessIsolationSupport.MODE_ISOLATED,
+                AcpProcessIsolationSupport.buildPlan(local, configDir).getIsolationMode());
+        relay.put("isolationMode", "shared");
+        Assert.assertEquals(AcpProcessIsolationSupport.MODE_SHARED,
+                AcpProcessIsolationSupport.buildPlan(relay, configDir).getIsolationMode());
     }
 
     private AcpProcessIsolationSupport.AcpIsolationPlan planFor(String permissionMode) {

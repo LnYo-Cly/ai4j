@@ -284,9 +284,15 @@ public class RemoteCenterChatTaskTest {
             assertFalse(writer.isAlive());
             assertNull(wErr.get());
             assertTrue(sw.toString().contains("\"method\":\"session/prompt\""));
-            StringBuilder errTail = AcpProcessIoSupport.startProcessStderrDrain(
-                    new java.io.ByteArrayInputStream("line1\nline2\n".getBytes(StandardCharsets.UTF_8)), "test-stderr");
-            Thread.sleep(50L);
+            java.util.concurrent.CountDownLatch drained = new java.util.concurrent.CountDownLatch(1);
+            InputStream stderr = new java.io.ByteArrayInputStream("line1\nline2\n".getBytes(StandardCharsets.UTF_8)) {
+                @Override public void close() throws IOException {
+                    super.close();
+                    drained.countDown();
+                }
+            };
+            StringBuilder errTail = AcpProcessIoSupport.startProcessStderrDrain(stderr, "test-stderr");
+            assertTrue("stderr drain did not finish", drained.await(5, java.util.concurrent.TimeUnit.SECONDS));
             assertTrue(AcpProcessIoSupport.readStderrTail(errTail).contains("line2"));
 
             // Chat agent package install routes to Hub /packages/agents/install

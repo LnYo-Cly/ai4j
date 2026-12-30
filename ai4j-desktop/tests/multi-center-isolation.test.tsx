@@ -1,3 +1,8 @@
+import { clearCenterSession, restoreCenterSessions } from "../src/api/centerSessions"
+import type { HttpTransport } from "../src/api/http"
+import { profileEndpoint } from "../src/api/centerClient"
+import { changeHttpTrust, httpGrant } from "../src/api/centerHttpTrust"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 import { describe, expect, mock, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -649,14 +654,27 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
 
   test("Settings ignores insecure saved sessions and does not report a bind when the local service is unavailable", async () => {
     const stored = JSON.stringify(["https", "http"].map((scheme) => ({ id: scheme, name: scheme, baseUrl: `${scheme}://hub.test`,
-      basePath: "/api/harness", tenantId: "t", accessToken: "test", principal: { tenantId: "t", principalId: "reader" } })))
+      basePath: "/api/harness", tenantId: "t", principal: { tenantId: "t", principalId: "reader" } })))
     const spec = { centerId: "hub", tenantId: "t", projectId: "proj", memberStatus: "ACTIVE", allowedRepoRemotes: [], boundDeviceIds: [] }
-    const original = globalThis.fetch
     const requests: string[] = []
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      requests.push(String(input))
-      return jsonResp(String(input).includes("binding-spec") ? spec : { projects: [spec] })
-    }) as typeof fetch
+    const daemon: HttpTransport = {
+      async request<T>(method: string, path: string, body?: unknown) {
+        if (method === "GET" && path === "/harness/center/session") {
+          return { sessions: Object.fromEntries(["http", "https"].map(centerId => [centerId, {
+            centerId, baseUrl: centerId + "://hub.test", basePath: "/api/harness", principalId: "reader",
+            tenantId: "t", updatedAtEpochMs: 1, authenticated: true,
+          }])) } as T
+        }
+        if (path === "/harness/center/session/request") {
+          const input = body as { path: string; baseUrl: string; basePath: string }
+          requests.push(input.baseUrl + input.basePath + input.path)
+          return { status: 200, body: JSON.stringify(input.path.includes("binding-spec") ? spec : { projects: [spec] }) } as T
+        }
+        if (method !== "DELETE") throw new Error("unexpected request")
+        return {} as T
+      },
+    }
+    await restoreCenterSessions(daemon)
     function Settings() {
       window.localStorage.getItem = (key) => key === CENTER_PROFILES_STORAGE_KEY ? stored : null
       return <SettingsCenterSyncPanel meshCard={<span />} workspacePath="/workspace" />
@@ -671,7 +689,46 @@ describe("W08 Multi-Center Access, Project Binding Isolation & Team Work Records
         expect(requests).toEqual(["https://hub.test/api/harness/projects?tenantId=t", "https://hub.test/api/harness/projects/proj/binding-spec?tenantId=t"])
         expect(doc.querySelector('[data-testid="project-binding-error"]')?.textContent).toContain(i18n.t("centerW08.binding.localFailed"))
       })
-    } finally { globalThis.fetch = original }
+    } finally {
+      await clearCenterSession(daemon, "http")
+      await clearCenterSession(daemon, "https")
+    }
+  })
+
+  test("Settings alone purges the daemon on HTTP revocation, sign-out and profile removal", async () => {
+    setTauriBridgeForTests({ isTauri: () => true, invoke: async <T,>() => undefined as T })
+    try {
+      for (const action of ["revoke-http", "center-logout", "center-remove"]) {
+        const revoke = action === "revoke-http"
+        const id = "settings-only"
+        const profile = { id, name: "Office", baseUrl: revoke ? "http://hub.test" : "https://hub.test",
+          basePath: "/api/harness", tenantId: "t", httpTrusted: revoke, principal: { tenantId: "t", principalId: "reader" } }
+        const endpoint = profileEndpoint(profile)
+        if (revoke) await changeHttpTrust(endpoint, true)
+        const deleted: string[] = []
+        const daemon: HttpTransport = {
+          async request<T>(method: string, path: string, body?: unknown) {
+            if (method === "GET") return { sessions: { [id]: {
+              ...profile, centerId: id, principalId: "reader", authenticated: true, updatedAtEpochMs: 1,
+            } } } as T
+            if (method === "DELETE" && path === "/harness/center/session") deleted.push((body as { centerId: string }).centerId)
+            return { status: 200, body: "{}" } as T
+          },
+        }
+        if (action !== "center-remove") await restoreCenterSessions(daemon)
+        function Settings() {
+          window.localStorage.getItem = key => key === CENTER_PROFILES_STORAGE_KEY ? JSON.stringify([profile]) : null
+          return <SettingsCenterSyncPanel client={daemon} meshCard={<span />} workspacePath="/workspace" />
+        }
+        await mountInteractive(<I18nextProvider i18n={i18n}><Settings /></I18nextProvider>, async ({ doc }) => {
+          await clickNode(doc.querySelector('[data-testid="settings-' + action + '-' + id + '"]'))
+          expect(deleted).toEqual([id])
+          expect(httpGrant(endpoint)).toBeUndefined()
+          expect(doc.querySelector('[data-testid="settings-center-bind-settings-only"]')).toBeNull()
+          if (action !== "center-remove") expect(doc.querySelector('[data-testid="settings-center-signin-settings-only"]')).not.toBeNull()
+        })
+      }
+    } finally { resetTauriBridgeForTests() }
   })
 
   test("Binding keeps drafts after failed list refresh and rejects stale projects, tenants and memberships", async () => {

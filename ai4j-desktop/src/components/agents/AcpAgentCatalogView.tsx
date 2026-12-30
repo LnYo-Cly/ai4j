@@ -91,6 +91,22 @@ export function AcpAgentCatalogView({
     }
   }, [connected, externalPresets, loadRuntimes])
 
+  // A newly registered instance is verified with a real minimal prompt in the background, so a
+  // missing host login or a rejected relay key surfaces right after onboarding instead of at the
+  // first dispatched task.
+  const verifyCreatedInstance = (id: string, name: string) => {
+    void testPoolRuntimeConnectivity(client, id)
+      .then(async (res) => {
+        if (res.ok === false || res.error) {
+          onToast?.(t("agentsView.testFailedToast", { name, msg: res.error || res.runtime?.probeMessage || t("modelsView.stateFailed") }))
+        } else {
+          onToast?.(t("agentsView.testPassedToast", { name, model: res.testedModel || t("agentsView.defaultModelChip"), ms: res.latencyMs ?? 0 }))
+        }
+        await loadRuntimes(false)
+      })
+      .catch((err) => onToast?.(err instanceof Error ? err.message : String(err)))
+  }
+
   const catalog = useMemo(
     () => buildAgentCatalog({ presets: localPresets, detectedInstallations: localDetected, runtimes: localRuntimes, activeRuntimeId }),
     [localPresets, localDetected, localRuntimes, activeRuntimeId],
@@ -132,6 +148,7 @@ export function AcpAgentCatalogView({
         args: values.args ? values.args.split(/\s+/).filter(Boolean) : [],
         isolationMode: values.isolationMode,
         authMode: values.authMode,
+        ...(values.clearRelayCredentials ? { clearRelayCredentials: true } : {}),
         ...(values.apiKey ? { apiKey: values.apiKey } : {}),
         ...(values.baseUrl ? { baseUrl: values.baseUrl } : {}),
         ...(secretEnv ? { secretEnv } : {}),
@@ -144,10 +161,12 @@ export function AcpAgentCatalogView({
       }
       if (values.id) {
         await updatePoolRuntime(client, { id: values.id, ...payload })
+        onToast?.(t("agentsView.savedToast", { name: values.name }))
       } else {
-        await createPoolRuntime(client, payload)
+        const res = await createPoolRuntime(client, payload)
+        onToast?.(t(res.existed ? "agentsView.existedToast" : "agentsView.savedToast", { name: values.name }))
+        if (!res.existed && res.runtime?.id) verifyCreatedInstance(res.runtime.id, values.name)
       }
-      onToast?.(t("agentsView.savedToast", { name: values.name }))
     })
 
   const handleQuickCreate = (platform: AgentPlatformGroup, opts: { activateChat?: boolean; enableWorker?: boolean }) =>
@@ -163,6 +182,10 @@ export function AcpAgentCatalogView({
         maxConcurrent: 2,
         enabled: opts.enableWorker !== false,
       })
+      if (res.existed) {
+        onToast?.(t("agentsView.existedToast", { name: platform.name }))
+        return
+      }
       if (opts.activateChat && res.runtime?.id) {
         const snap = await client.setSessionRuntime(res.runtime.id)
         onSessionSnapshot?.(snap)
@@ -170,6 +193,7 @@ export function AcpAgentCatalogView({
       } else {
         onToast?.(t("agentsView.enabledToast", { name: platform.name }))
       }
+      if (res.runtime?.id) verifyCreatedInstance(res.runtime.id, platform.name)
     })
 
   const formatConnectedSecondary = (p: AgentPlatformGroup): string => {

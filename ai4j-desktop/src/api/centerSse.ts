@@ -109,6 +109,7 @@ export interface CenterSseRuntimeDeps {
   eventSourceFactory?: (url: string) => EventSourceLike
   setTimeoutFn: (cb: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimeoutFn: (id: ReturnType<typeof setTimeout>) => void
+  hasDaemonSession?: () => boolean
   getAccessToken: () => string
   getTenantId: () => string
   buildStreamUrl: (opts: { afterSeq?: number; limit?: number; ticket?: string; projectId?: string }) => string
@@ -387,7 +388,7 @@ export function openCenterSseSubscription(
   const connectViaEventSource = async (): Promise<boolean> => {
     if (!deps.eventSourceFactory) return false
     let ticket: string | undefined
-    if (deps.getAccessToken() && deps.requestSseTicket) {
+    if ((deps.getAccessToken() || deps.hasDaemonSession?.()) && deps.requestSseTicket) {
       try {
         const issued = await deps.requestSseTicket()
         if (closed) return true
@@ -443,7 +444,16 @@ export function openCenterSseSubscription(
     const controller = new AbortController()
     activeAbort = controller
     activeConnections = 1
+    let ticket: string | undefined
+    if (!deps.getAccessToken() && deps.hasDaemonSession?.()) {
+      try {
+        ticket = (await deps.requestSseTicket?.()) || undefined
+        if (!ticket) throw new Error("HUB_AUTH_REQUIRED")
+        if (closed) return
+      } catch (err) { scheduleReconnect(err instanceof Error ? err : new Error(String(err))); return }
+    }
     const url = deps.buildStreamUrl({
+      ...(ticket ? { ticket } : {}),
       afterSeq: lastSeq > 0 ? lastSeq : options.afterSeq,
       limit: options.limit,
       ...(expectedProjectId ? { projectId: expectedProjectId } : {}),

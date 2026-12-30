@@ -1,12 +1,12 @@
-import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
-import type { HttpTransport } from "@/api/http"
+import { HarnessCenterClient } from "@/api/centerClient"
 import type {
+  CenterDecisionRecord, CenterEvidenceRecord, CenterFactRecord,
   CenterAgendaItem, CenterExecutionRecord, CenterProfile, CenterSupervisoryAgenda, CenterTaskRecord, CenterWorkRecord,
 } from "@/api/centerTypes"
 import {
   resolveWorkspaceBinding, type CenterConnectivityStatus, type ProjectBindingEntry,
 } from "@/lib/centerIsolation"
-import { loadCenterProfiles } from "@/lib/centerProfiles"
+import { hasCenterAuth, loadCenterProfiles } from "@/lib/centerProfiles"
 import type {
   HarnessEscalation, HarnessExecution, HarnessOverview, HarnessSubmission, HarnessTask, HarnessWork,
 } from "@/types"
@@ -56,13 +56,17 @@ export interface HubLedgerSnapshotInput {
   works: CenterWorkRecord[]
   tasks: CenterTaskRecord[]
   executions: CenterExecutionRecord[]
+  facts?: CenterFactRecord[]
+  decisions?: CenterDecisionRecord[]
+  evidence?: CenterEvidenceRecord[]
   agenda: CenterSupervisoryAgenda | null
 }
 
 const asExecutionStatus = (status?: string | null): string => (status || "UNKNOWN").toUpperCase()
 
 export function mapHubLedgerToOverview(input: HubLedgerSnapshotInput): HarnessOverview {
-  const { binding } = input
+  const { binding, decisions = [], evidence = [] } = input
+  const facts = (input.facts ?? []).map(fact => ({ ...fact, status: fact.valid ? "VALID" : "INVALIDATED" }))
   const scope = binding.scopeKey || binding.projectId || ""
   const tasks: HarnessTask[] = input.tasks.map((task) => ({
     taskId: task.taskId,
@@ -150,13 +154,13 @@ export function mapHubLedgerToOverview(input: HubLedgerSnapshotInput): HarnessOv
     stats: {
       totalTasks: tasks.length, activeTasks: counts.active, inReviewTasks: counts.inReview, doneTasks: counts.done,
       awaitingRuling: agenda.awaitingRuling.length, openEscalations: escalations.filter((e) => e.status === "OPEN").length,
-      facts: 0, decisions: 0, evidence: 0, fleetNodes: 0, remoteConnections: 0,
+      facts: facts.length, decisions: decisions.length, evidence: evidence.length, fleetNodes: 0, remoteConnections: 0,
       blueprints: 0, squadRuns: 0, stateVersion: 0, writerEpoch: 0,
     },
     agenda,
     tasks, executions, submissions,
     executionReviews: [], consents: [], escalations,
-    facts: [], decisions: [], evidence: [], relations: [], works,
+    facts, decisions, evidence, relations: [], works,
     todos: [], agentBlueprints: [], squadRuns: [],
     fleetNodes: [], remoteNodes: [], events: [],
     surfaceOverlaps: input.agenda?.surfaceOverlaps ?? [],
@@ -213,10 +217,14 @@ export function createHubClientForBinding(binding: ProjectBindingEntry, profiles
   const profile = resolveHubProfileForBinding(binding, profiles)
   const baseUrl = (profile?.baseUrl || binding.centerUrl || "").trim()
   const accessToken = (profile?.accessToken || "").trim()
+  if (!accessToken && profile && !profile.isSameOrigin && binding.centerUrl
+    && binding.centerUrl.trim().replace(/\/+$/, "") !== baseUrl.replace(/\/+$/, "")) {
+    return { client: new HarnessCenterClient(), profile, error: "HUB_BINDING_MISMATCH" }
+  }
   if (!baseUrl && !profile?.isSameOrigin) {
     return { client: new HarnessCenterClient(), profile, error: "HUB_PROFILE_MISSING" }
   }
-  if (!accessToken && !profile?.isSameOrigin) {
+  if (!profile?.isSameOrigin && (!profile || !hasCenterAuth(profile) || (binding.tenantId && profile.tenantId && binding.tenantId !== profile.tenantId && !accessToken))) {
     return { client: new HarnessCenterClient({ baseUrl, basePath: profile?.basePath, tenantId: binding.tenantId || profile?.tenantId }), profile, error: "HUB_AUTH_REQUIRED" }
   }
   return {
@@ -252,43 +260,28 @@ export async function createBoundHubTask(
   return task
 }
 
-export function syncHubSessionToDaemon(
-  daemonClient: Pick<HttpTransport, "request"> | null | undefined,
-  profile: CenterProfile | null | undefined,
-  opts?: { discoveryOnly?: boolean; clear?: boolean },
-): void {
-  if (!daemonClient || typeof daemonClient.request !== "function" || !profile?.id) return
-  const token = opts?.clear || opts?.discoveryOnly ? undefined : profile.accessToken?.trim()
-  const baseUrl = (profile.baseUrl || "").trim()
-  if (!token || !/^https?:\/\//i.test(baseUrl)) {
-    void daemonClient.request("POST", "/harness/center/session", { centerId: profile.id }).catch(() => undefined)
-    return
-  }
-  void daemonClient.request("POST", "/harness/center/session", {
-    centerId: profile.id,
-    baseUrl,
-    basePath: profile.basePath || DEFAULT_CENTER_BASE_PATH,
-    tenantId: profile.tenantId || profile.principal?.tenantId || "default",
-    accessToken: token,
-    principalId: profile.principal?.principalId,
-  }).catch(() => undefined)
-}
-
 export async function fetchHubLedgerOverview(binding: ProjectBindingEntry, profiles?: CenterProfile[]): Promise<HarnessOverview> {
   const resolved = createHubClientForBinding(binding, profiles)
   if (resolved.error) throw new Error(resolved.error)
-  const scope = (binding.projectId || "").trim() || undefined
-  const [works, tasks, executions, agenda] = await Promise.all([
+  const scope = (binding.projectId || "").trim()
+  if (!scope) throw new Error("HUB_PROJECT_REQUIRED")
+  const [works, tasks, executions, agenda, facts, decisions, evidence] = await Promise.all([
     resolved.client.listWorks({ scope, limit: 100 }),
     resolved.client.listTasks({ scope, limit: 100 }),
     resolved.client.listExecutions({ scope, limit: 100 }),
     resolved.client.getAgenda({ scope }),
+    resolved.client.listFacts(scope),
+    resolved.client.listDecisions(scope),
+    resolved.client.listEvidence(scope),
   ])
   return mapHubLedgerToOverview({
     binding,
     works: works?.items ?? [],
     tasks: tasks?.items ?? [],
     executions: executions?.items ?? [],
+    facts: facts.items,
+    decisions: decisions.items,
+    evidence: evidence.items,
     agenda: agenda ?? null,
   })
 }

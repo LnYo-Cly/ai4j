@@ -8,6 +8,7 @@ import type * as CT from "./centerTypes"
 import { centerFetch } from "./centerTransport"
 import { buildQuery, enc, requestJson } from "./http"
 
+import { centerSession } from "./centerSessions"
 import { httpGrant } from "./centerHttpTrust"
 
 export { drainSseBuffer, type CenterSseSubscriptionHandle, type CenterSseSubscriptionOptions, type EventSourceLike, type ParsedSseMessage }
@@ -104,6 +105,7 @@ export class HarnessCenterClient {
   }
 
   getEndpoint = (): ResolvedCenterEndpoint => this.endpoint
+  hasDaemonSession = () => !!centerSession(this.endpoint, this.tenantId)
   getAccessToken = (): string => this.accessToken
   getTenantId = (): string => this.tenantId
 
@@ -194,6 +196,19 @@ export class HarnessCenterClient {
   me = (): Promise<CT.CenterAuthPrincipal> => this.request("GET", "/auth/me")
   listDepartments = (tenantId?: string): Promise<CT.CenterDepartmentsResponse> =>
     this.request("GET", `/auth/directory/departments${buildQuery({ tenantId: tenantId || this.tenantId || undefined })}`)
+  listFacts = (scope: string): Promise<CT.CenterLedgerList<CT.CenterFactRecord>> =>
+    this.request("GET", "/facts" + buildQuery({ scope }))
+  listDecisions = (scope: string): Promise<CT.CenterLedgerList<CT.CenterDecisionRecord>> =>
+    this.request("GET", "/decisions" + buildQuery({ scope }))
+  async listEvidence(scope: string): Promise<CT.CenterLedgerList<CT.CenterEvidenceRecord>> {
+    try {
+      return await this.request<CT.CenterLedgerList<CT.CenterEvidenceRecord>>("GET", "/evidence" + buildQuery({ scope }))
+    } catch (err) {
+      if (err instanceof CenterApiError && (err.status === 404 || err.status === 405)) return { items: [], count: 0 }
+      throw err
+    }
+  }
+
   listWorks = (query: CenterCursorQuery = {}): Promise<CT.CursorPage<CT.CenterWorkRecord>> => this.request("GET", `/works${this.cursorQs(query)}`)
   listTasks = (query: CenterCursorQuery = {}): Promise<CT.CursorPage<CT.CenterTaskRecord>> => this.request("GET", `/tasks${this.cursorQs(query)}`)
   listExecutions = (query: CenterCursorQuery = {}): Promise<CT.CursorPage<CT.CenterExecutionRecord>> => this.request("GET", `/executions${this.cursorQs(query)}`)
@@ -316,6 +331,7 @@ export class HarnessCenterClient {
         setTimeoutFn: this.setTimeoutFn,
         clearTimeoutFn: this.clearTimeoutFn,
         getAccessToken: () => this.accessToken,
+        hasDaemonSession: this.hasDaemonSession,
         getTenantId: () => this.tenantId,
         buildStreamUrl: (opts) => this.buildStreamUrl(opts),
         requestSseTicket: async () => (await this.requestSseTicket({ projectId: options.projectId }))?.ticket?.trim() || null,

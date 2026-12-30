@@ -56,7 +56,7 @@ import java.util.Map;
  * {@link HarnessCenterEdgeHandler}) backed by {@link HarnessCenterSupport}.</p>
  */
 @RestController
-public class HarnessCenterController {
+public class HarnessCenterController extends HarnessCenterLedgerRoutes {
 
     private final HarnessCenterNodeAndAuthHandler nodeAndAuthHandler;
     private final HarnessCenterGovernanceHandler governanceHandler;
@@ -66,7 +66,6 @@ public class HarnessCenterController {
     private final HarnessCenterDownlinkHandler downlinkHandler;
     private final HarnessCenterControlAckHandler controlAckHandler;
     private final HarnessCenterEdgeTelemetryHandler telemetryHandler;
-    private final HarnessCenterLedgerHandler ledgerHandler;
     private final HarnessCenterTaskDocHandler taskDocHandler;
 
     public HarnessCenterController(HarnessCommandGateway gateway,
@@ -117,15 +116,14 @@ public class HarnessCenterController {
                                    HarnessColdArchiveService coldArchiveService,
                                    PeerInboxStore peerInboxStore,
                                    CrossTenantA2ABridgeService bridgeService) {
-        HarnessCenterSupport support = new HarnessCenterSupport(
+        super(new HarnessCenterSupport(
                 gateway, fleetCenter, properties, sseHub, nodeOnboardingStore,
-                authorizer, identityProviders, directoryResolvers, extensionRegistry, wakePublisher);
+                authorizer, identityProviders, directoryResolvers, extensionRegistry, wakePublisher));
         this.nodeAndAuthHandler = new HarnessCenterNodeAndAuthHandler(support);
         this.governanceHandler = new HarnessCenterGovernanceHandler(support);
         this.downlinkHandler = new HarnessCenterDownlinkHandler(support);
         this.controlAckHandler = new HarnessCenterControlAckHandler(support);
         this.telemetryHandler = new HarnessCenterEdgeTelemetryHandler(support);
-        this.ledgerHandler = new HarnessCenterLedgerHandler(support);
         this.taskDocHandler = new HarnessCenterTaskDocHandler(support);
         this.edgeHandler = new HarnessCenterEdgeHandler(support, downlinkHandler, telemetryHandler);
         this.archiveHandler = new HarnessCenterArchiveHandler(
@@ -606,88 +604,6 @@ public class HarnessCenterController {
     @GetMapping("${ai4j.harness.web.base-path:/api/harness}/nodes/{nodeId}/liveness")
     public Map<String, Object> nodeLiveness(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("nodeId") String nodeId) {
         return telemetryHandler.nodeLiveness(HarnessCenterProtocolSupport.authorization(headers), HarnessCenterProtocolSupport.tenantHeader(headers), HarnessCenterProtocolSupport.query(query, "tenantId"), nodeId);
-    }
-
-    // ---- Shared Knowledge Ledger: Escalations, Facts, Decisions, ReadSet & Task Docs ----
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/escalations")
-    public ResponseEntity<Map<String, Object>> createEscalation(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.createEscalation(headers, body);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/escalations")
-    public Map<String, Object> listEscalations(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query) {
-        return ledgerHandler.listEscalations(headers, query);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/escalations/{escalationId}")
-    public Map<String, Object> getEscalation(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("escalationId") String escalationId) {
-        return ledgerHandler.getEscalation(headers, query, escalationId);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/facts")
-    public ResponseEntity<Map<String, Object>> createFact(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.createFact(headers, body);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/facts")
-    public Map<String, Object> listFacts(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query) {
-        return ledgerHandler.listFacts(headers, query);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/facts/{factId}")
-    public Map<String, Object> getFact(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("factId") String factId) {
-        return ledgerHandler.getFact(headers, query, factId);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/facts/{factId}/invalidate")
-    public ResponseEntity<Map<String, Object>> invalidateFact(@RequestHeader HttpHeaders headers, @PathVariable("factId") String factId, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.invalidateFact(headers, factId, body);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/decisions")
-    public ResponseEntity<Map<String, Object>> createDecision(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.createDecision(headers, body);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/decisions")
-    public Map<String, Object> listDecisions(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query) {
-        return ledgerHandler.listDecisions(headers, query);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/decisions/{decisionId}")
-    public Map<String, Object> getDecision(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("decisionId") String decisionId) {
-        return ledgerHandler.getDecision(headers, query, decisionId);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/decisions/{decisionId}/resolve")
-    public ResponseEntity<Map<String, Object>> resolveDecision(@RequestHeader HttpHeaders headers, @PathVariable("decisionId") String decisionId, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.resolveDecision(headers, decisionId, body);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/read-set")
-    public ResponseEntity<Map<String, Object>> recordExecutionReadSet(@RequestHeader HttpHeaders headers, @PathVariable("executionId") String executionId, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.recordReadSet(headers, executionId, body);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/read-set")
-    public ResponseEntity<Map<String, Object>> recordReadSet(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.recordReadSet(headers, null, body);
-    }
-
-    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/read-set")
-    public Map<String, Object> listReadSet(@RequestHeader HttpHeaders headers, @RequestParam Map<String, String> query, @PathVariable("executionId") String executionId) {
-        return ledgerHandler.listReadSet(headers, query, executionId);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/executions/{executionId}/read-set/reconfirm")
-    public ResponseEntity<Map<String, Object>> reconfirmExecutionReadSet(@RequestHeader HttpHeaders headers, @PathVariable("executionId") String executionId, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.reconfirmReadSet(headers, executionId, body);
-    }
-
-    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/read-set/reconfirm")
-    public ResponseEntity<Map<String, Object>> reconfirmReadSet(@RequestHeader HttpHeaders headers, @RequestBody(required = false) Map<String, Object> body) {
-        return ledgerHandler.reconfirmReadSet(headers, null, body);
     }
 
     @PutMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/docs/{docName:.+}")

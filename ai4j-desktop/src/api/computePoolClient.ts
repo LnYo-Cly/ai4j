@@ -17,7 +17,7 @@ export interface PoolRuntimeUpsertInput {
   profileName?: string; workerWhitelist?: boolean; providerId?: string; protocol?: string
   baseUrl?: string; model?: string; models?: string[]; command?: string; args?: string[]; clientKind?: string
   poolGroup?: string; maxConcurrent?: number; weight?: number; tier?: number; enabled?: boolean
-  tags?: string[]; authMode?: string; isolationMode?: "isolated" | "shared" | string
+  clearRelayCredentials?: boolean; tags?: string[]; authMode?: string; isolationMode?: "isolated" | "shared" | string
   permissionMode?: "safe" | "auto" | "read-only" | string; mcpPolicy?: "inherit" | "none" | string
   apiKey?: string; token?: string; env?: Record<string, string>; secretEnv?: Record<string, string>; description?: string
 }
@@ -66,7 +66,7 @@ export interface RuntimeProbeResponse {
 }
 
 export const getRuntimePoolStatus = (client: ComputePoolTransport): Promise<RuntimePoolSummary> => client.request("GET", "/harness/runtime/pool")
-export const createPoolRuntime = (client: ComputePoolTransport, input: CreatePoolRuntimeInput): Promise<{ runtime: RuntimeInstanceItem }> => client.request("POST", "/harness/runtime/create", input)
+export const createPoolRuntime = (client: ComputePoolTransport, input: CreatePoolRuntimeInput): Promise<{ runtime: RuntimeInstanceItem; existed?: boolean }> => client.request("POST", "/harness/runtime/create", input)
 export const updatePoolRuntime = (client: ComputePoolTransport, input: UpdatePoolRuntimeInput): Promise<{ runtime: RuntimeInstanceItem }> => client.request("POST", "/harness/runtime/update", input)
 export const removePoolRuntime = (client: ComputePoolTransport, id: string): Promise<{ id: string; removed: boolean }> => client.request("POST", "/harness/runtime/remove", { id })
 export const probePoolRuntime = (client: ComputePoolTransport, id: string, opts?: { mode?: "discover" | "test"; model?: string | null }): Promise<RuntimeProbeResponse> => client.request("POST", "/harness/runtime/probe", { id, ...(opts?.mode ? { mode: opts.mode } : {}), ...(opts?.model ? { model: opts.model } : {}) })

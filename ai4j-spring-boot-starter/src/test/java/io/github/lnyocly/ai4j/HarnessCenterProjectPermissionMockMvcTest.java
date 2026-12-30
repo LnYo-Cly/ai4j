@@ -389,6 +389,57 @@ public class HarnessCenterProjectPermissionMockMvcTest {
         Assert.assertEquals(1, bobDelivered.size());
     }
 
+    @Test
+    public void evidenceIsIdempotentAndFilteredByMembershipAndLinkedTask() throws Exception {
+        String path = "/api/harness/evidence";
+        String data = "{\"scopeKey\":\"proj-alpha\",\"kind\":\"test\",\"summary\":\"passed\",\"taskId\":\"" + alphaTaskId + "\"}";
+        Object id = null;
+        for (int i = 0; i < 2; i++) {
+            MvcResult result = mockMvc.perform(MockMvcRequestBuilders.post(path)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                            .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "record-evidence")
+                            .contentType(MediaType.APPLICATION_JSON).content(data))
+                    .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+            Map<String, Object> receipt = readJsonMap(result);
+            Assert.assertEquals(i == 1, receipt.get("idempotentReplay"));
+            if (i == 0) id = receipt.get("evidenceId");
+            Assert.assertNotNull(id);
+            Assert.assertEquals(id, receipt.get("evidenceId"));
+        }
+        mockMvc.perform(MockMvcRequestBuilders.post(path)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(data))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest());
+        for (String denied : new String[]{data.replace(alphaTaskId, betaTaskId),
+                data.replace(alphaTaskId, betaTaskId).replace(PROJ_ALPHA, PROJ_BETA),
+                "{\"scopeKey\":\"proj-alpha\",\"executionId\":\"" + betaExecId + "\"}"}) {
+            mockMvc.perform(MockMvcRequestBuilders.post(path)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                            .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "record-evidence")
+                            .contentType(MediaType.APPLICATION_JSON).content(denied))
+                    .andExpect(MockMvcResultMatchers.status().isForbidden());
+        }
+        mockMvc.perform(MockMvcRequestBuilders.post(path)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "record-evidence")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(data.replace(alphaTaskId, betaTaskId).replace(PROJ_ALPHA, PROJ_BETA)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        for (String route : new String[]{path, path + "?scope=proj-alpha", "/api/harness/tasks/" + alphaTaskId + "/evidence"}) {
+            MvcResult result = mockMvc.perform(MockMvcRequestBuilders.get(route)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken))
+                    .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+            Map<String, Object> response = readJsonMap(result);
+            Assert.assertEquals(1, response.get("count"));
+            Assert.assertEquals(id, ((Map<?, ?>) ((List<?>) response.get("items")).get(0)).get("evidenceId"));
+        }
+        for (String route : new String[]{path + "?scope=proj-beta", "/api/harness/tasks/" + betaTaskId + "/evidence"}) {
+            mockMvc.perform(MockMvcRequestBuilders.get(route)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken))
+                    .andExpect(MockMvcResultMatchers.status().isForbidden());
+        }
+    }
+
     private static Map<String, Object> readJsonMap(MvcResult result) throws Exception {
         return HarnessJson.parseMap(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
     }

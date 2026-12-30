@@ -9,7 +9,7 @@ import { ModelConfigPopover } from "../src/components/ModelConfigPopover"
 import { SettingsView } from "../src/components/SettingsView"
 import { SETTINGS_AGENTS_ID } from "../src/components/settings/settingsIds"
 import { TooltipProvider } from "../src/components/ui/tooltip"
-import { buildAgentCatalog, getInstanceModels } from "../src/lib/acpCatalogModel"
+import { buildAgentCatalog, getInstanceModels, resolveInstanceIsolationMode, suggestInstanceName } from "../src/lib/acpCatalogModel"
 import type { AcpPresetItem, RuntimeInstanceItem } from "../src/runtimeTypes"
 
 const SAMPLE_PRESETS: AcpPresetItem[] = [
@@ -173,5 +173,95 @@ describe("ACP Agent Catalog model and UI", () => {
     expect(html).toContain('data-configured="false"')
     expect(html).not.toContain('data-testid="model-config-acp-group"')
     expect(html).not.toContain('data-model-selector-runtime-model="true"')
+  })
+})
+
+const selectedTab = (html: string): string => {
+  const match = html.match(/<button[^>]*aria-selected="true"[^>]*>([\s\S]*?)<\/button>/)
+  return match ? match[1] : ""
+}
+
+const saveButton = (html: string): string => {
+  const match = html.match(/<button[^>]*data-testid="acp-instance-save-btn"[^>]*>/)
+  return match ? match[0] : ""
+}
+
+const renderEditor = (props: React.ComponentProps<typeof AcpInstanceEditorForm>) => {
+  void i18n.changeLanguage("zh-CN")
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <AcpInstanceEditorForm {...props} onCancel={() => {}} onSubmit={async () => {}} />
+    </I18nextProvider>,
+  )
+}
+
+describe("ACP onboarding wizard (host-login reuse vs relay, idempotent naming)", () => {
+  const catalog = buildAgentCatalog({ presets: SAMPLE_PRESETS, runtimes: SAMPLE_RUNTIMES, activeRuntimeId: "sdk-default" })
+  const codexWithAccounts = catalog.available.find((p) => p.id === "codex-acp")!
+  const dshWithoutAccounts = catalog.detected.find((p) => p.id === "dsh-acp")!
+
+  test("new preset instance defaults to host-login reuse with zero command entry and no relay inputs", () => {
+    const html = renderEditor({ platform: codexWithAccounts })
+
+    expect(selectedTab(html)).toContain("复用本机登录")
+    expect(html).toContain("中转站 BaseURL + API Key")
+    // Launch command stays behind the collapsed Advanced disclosure; nothing has to be typed.
+    expect(html).not.toContain('data-testid="acp-instance-command-input"')
+    expect(html).not.toContain('data-testid="acp-instance-args-input"')
+    expect(html).not.toContain('data-testid="acp-instance-apikey-input"')
+    expect(html).not.toContain('data-testid="acp-instance-baseurl-input"')
+    expect(html).toContain('value="Codex CLI #3"')
+    expect(saveButton(html)).not.toContain('disabled=""')
+  })
+
+  test("relay mode asks only for Base URL and API key and blocks an empty relay", () => {
+    const html = renderEditor({ platform: dshWithoutAccounts, initialIsolationMode: "isolated" })
+
+    expect(selectedTab(html)).toContain("中转站 BaseURL + API Key")
+    expect(html).toContain('data-testid="acp-instance-apikey-input"')
+    expect(html).toContain('data-testid="acp-instance-baseurl-input"')
+    expect(html).not.toContain('data-testid="acp-instance-command-input"')
+    expect(html).toContain("中转站模式需填写 Base URL 或 API Key")
+    expect(saveButton(html)).toContain('disabled=""')
+  })
+
+  test("editing a legacy instance without stored mode keeps host-login reuse unless it carries a relay", () => {
+    const legacyLocal = renderEditor({
+      platform: codexWithAccounts,
+      editing: { id: "rt-legacy-local", name: "Legacy Local", runtimeType: "acp", command: "kimi", args: ["acp"], health: "ready" },
+    })
+    expect(selectedTab(legacyLocal)).toContain("复用本机登录")
+    expect(legacyLocal).not.toContain('data-testid="acp-instance-apikey-input"')
+
+    const legacyRelay = renderEditor({
+      platform: codexWithAccounts,
+      editing: { id: "rt-legacy-relay", name: "Legacy Relay", runtimeType: "acp", command: "kimi", args: ["acp"], baseUrl: "https://relay.example.test/v1", health: "ready" },
+    })
+    expect(selectedTab(legacyRelay)).toContain("中转站 BaseURL + API Key")
+    expect(legacyRelay).toContain('data-testid="acp-instance-apikey-input"')
+    // An existing relay keeps its stored key, so an empty key field must not block saving.
+    expect(saveButton(legacyRelay)).not.toContain('disabled=""')
+  })
+
+  test("suggested profile names never collide with existing instances", () => {
+    expect(suggestInstanceName({ name: "Kimi CLI", instances: [] })).toBe("Kimi CLI")
+    expect(suggestInstanceName({ name: "Kimi CLI", instances: [{ name: "Kimi CLI" } as never] })).toBe("Kimi CLI #2")
+    expect(suggestInstanceName({
+      name: "Kimi CLI",
+      instances: [{ name: "Kimi CLI" }, { name: "Kimi CLI #3" }] as never,
+    })).toBe("Kimi CLI #4")
+    expect(suggestInstanceName({
+      name: "Kimi CLI",
+      instances: [{ name: "kimi cli" }, { name: "Kimi CLI #2" }] as never,
+    })).toBe("Kimi CLI #3")
+  })
+
+  test("effective isolation mode mirrors the daemon default for entries without a stored mode", () => {
+    expect(resolveInstanceIsolationMode({ isolationMode: "isolated" })).toBe("isolated")
+    expect(resolveInstanceIsolationMode({ isolationMode: "shared" })).toBe("shared")
+    expect(resolveInstanceIsolationMode({})).toBe("shared")
+    expect(resolveInstanceIsolationMode({ baseUrl: "https://relay.example.test/v1" })).toBe("isolated")
+    expect(resolveInstanceIsolationMode({ apiKeyConfigured: true })).toBe("isolated")
+    expect(resolveInstanceIsolationMode({ secretEnvKeys: ["ANTHROPIC_API_KEY"] })).toBe("isolated")
   })
 })

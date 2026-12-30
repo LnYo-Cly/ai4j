@@ -1,3 +1,4 @@
+import { hasCenterAuth } from "./centerProfiles"
 import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
 import type { HttpTransport } from "@/api/http"
 import { isDiscoveryOnlyHub } from "@/api/centerTransport"
@@ -65,7 +66,7 @@ export function ensureLocalEdgeConnected(input: {
   }
   const baseUrl = (profile.baseUrl || "").trim()
   const token = (profile.accessToken || "").trim()
-  if (!token || !/^https?:\/\//i.test(baseUrl) || (isDiscoveryOnlyHub(baseUrl) && !profile.httpTrusted)) {
+  if (!hasCenterAuth(profile) || !/^https?:\/\//i.test(baseUrl) || (isDiscoveryOnlyHub(baseUrl) && !profile.httpTrusted)) {
     return Promise.resolve({ status: "skipped" })
   }
   if (isLocalEdgeAutoConnectDisabled(profile.id)) {

@@ -19,6 +19,16 @@ RemoteCenterWaitAndReviewTest covers a slow Hub, long review verdicts, remote ex
 
 mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest -Dsurefire.failIfNoSpecifiedTests=false test
 
+### Bound Hub knowledge ledger
+
+Run `HarnessHubCollaborationProtocolBoundaryTest` in `ai4j-harness-hub` alongside the starter MockMvc tests. Check the controller's public mappings, including inherited ledger routes and both `/evidence` and `/tasks/{taskId}/evidence`.
+
+Run `HarnessCenterSharedLedgerMockMvcTest`, `HarnessCenterProjectPermissionMockMvcTest` and `HarnessCenterControllerMockMvcTest` for the shared ledger. Verify that Evidence creation requires an idempotency key, replays within its project, and denies inaccessible tasks and executions before replay. Verify both list routes and unscoped visibility.
+
+Run `RemoteKnowledgeClosureTest`, `RemoteCenterChatTaskTest` and `RemoteCenterWaitAndReviewTest` in the CLI. Check that the bound tenant and project own all requests, decisions remain owner-controlled, and all eleven guarded local mutation methods reject writes without changing the personal ledger. In Desktop, run `bun test tests/transparent-hub-ledger.test.tsx tests/bound-hub-task.test.ts`. Counts and items must come from the remote project. Only a missing Evidence route (404 or 405) may produce an empty list. Authentication and permission errors must propagate.
+
+For Evidence writes, register a fresh session through `POST /harness/center/session` before each error response. Check the daemon's redacted session list after each attempt. HTTP 401 must remove the session. HTTP 403, 404, 405 and 500 must preserve it.
+
 ## Local Required Baseline
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |
@@ -81,7 +91,7 @@ mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCen
 
 ### Desktop remote Hub transport and project binding
 
-RG-033 covers task authority as well as connectivity. For a bound workspace, require a matching profile, tenant and project on creation, a stable idempotency key on retry and a Hub task ID in the expected scope. Verify that Desktop syncs signed-in Hub sessions to the daemon in-memory only (`/harness/center/session`, never persisted or echoed) and clears them on sign-out/trust revocation, that signed-in chat management/dispatch tools route directly to the bound remote Hub project without touching the local personal ledger, and that unsigned/offline chat tools fail closed without falling back to local task creation. Keep local task creation available for personal workspaces.
+RG-033 covers task authority as well as connectivity. For a bound workspace, require a matching profile, tenant and project on creation, a stable idempotency key on retry and a Hub task ID in the expected scope. Verify that Desktop restores redacted status through `/harness/center/session`, only the daemon vault persists encrypted credentials, and sign-out, expiry, HTTP trust revocation, profile deletion and HTTP 401 purge the session, that signed-in chat management/dispatch tools route directly to the bound remote Hub project without touching the local personal ledger, and that unsigned/offline chat tools fail closed without falling back to local task creation. Keep local task creation available for personal workspaces.
 
 These checks extend the existing RG-033 control plane gate. Include gateway prefixes for discovery and the public board. Verify the native transport rejects mismatched origins and paths outside the configured gateway.
 
@@ -90,6 +100,12 @@ These checks extend the existing RG-033 control plane gate. Include gateway pref
 - By default remote HTTP permits only credential-free authentication discovery and its 404 fallback. In Desktop, test explicit opt-in for a saved profile on a trusted network. Check that both layers scope permission to the profile, origin, gateway and API path, including for dispatch and SSE. Revoking access, removing the profile or replacing its address must invalidate the session. Neither the grant nor HTTP credentials may be restored from disk. Verify Web has no override. Keep CSP unchanged.
 - Exercise both account surfaces. Discovery alone cannot enable binding. Verify list failure and retry, 403 and stale responses, active membership in the selected tenant and project, and daemon confirmation before success. Inspect the isolated binding registry after DA replay.
 - For opt-in live discovery set `AI4J_TEST_HUB_ORIGIN` to a public origin and run `cargo test --lib center_transport::tests::live_discovery -- --ignored`. This checks only the public manifest. Record authenticated live acceptance separately.
+
+### Hub restart and interrupted Edge execution
+
+Run `RemoteCenterSessionPersistenceTest`, `RemoteCenterChatTaskTest`, `FleetEdgeCheckpointResumeTest`, `FleetEdgeRuntimeWiringTest` and `FleetEdgeControlChannelTest` on Java 8. A restarted daemon must read remote tasks using the vault. Mismatched tenants, endpoints and expired sessions must fail closed. Revoke trust from Settings without mounting Center and confirm access remains denied after restart.
+
+For a live Edge execution, retry a transport interruption once after a completed tool step. A second interruption must propagate without running delivery again. Cover both Hub recovery through `HarnessRecoveryCoordinator` after reopening the store and a slice returning `READY` directly. Reclaim with a higher fencing token. Verify `HarnessLeaseCoordinator` adds the matching summary only to the Edge claim copy and leaves the stored input unchanged. Reload the existing worktree binding from disk. The first invocation must receive the original instructions, the latest bound checkpoint summary exactly once, `git status --short` and `git diff --stat HEAD`. Never forward checkpoint state. Missing or mismatched recovery data, a lost lease, a changed branch, cancellation or reassignment must prevent the resumed invocation. Do not recreate or rebase the checkout during recovery.
 
 ## Edge Git delivery
 
@@ -304,3 +320,12 @@ For RG-003 and RG-007, verify the inclusive history budget before each model ste
 - **Verification**: `RuntimeInstanceAndProjectionTest` 6/6 (SQLite and File store), `EvidenceCoverageProjectionHttpTest` 1/1 over a real daemon, `VerificationMapDaCaseConsistencyTest` 3/3; full module run `ai4j-harness` 356/0/0/14 and `ai4j-cli` 886/0/1/0 (the single CLI error is the pre-existing Windows file-lock failure in `PluginSupplyChainGuardTest`, reproduced in isolation and unrelated to this gate); desktop guard/typecheck/a2ui/build green, `bun test tests/` 620/620 without a local `dist` and 619/620 with one (pre-existing `App-*.js` 682,678 B budget failure, byte-identical on unmodified sources); `da 0.3.18` desktop-enabled build: projection self-check 2/2 steps, PARTIAL case 13/13 steps, web-hosted acceptance 17/17 steps, native Tauri shell acceptance 60/60 steps.
 - **Positive control**: in a copy outside the repository, making the evidenceId binding a no-op turned both new harness tests red (`expected:<PARTIAL> but was:<null>`), and making the `da` mapping return `null` turned the real-HTTP test red.
 - **Residuals**: the native case needs an interactive desktop session, a `da` build with the `desktop` feature, and the shell's appearance toggle (restored to light at the end); the shell writes window state, workspace registry and appearance settings under the operator's `~/.ai4j`.
+
+### ACP onboarding and registration
+
+Run this gate when changing ACP preset detection, account isolation, registration, or the Desktop catalog. A detected CLI must start with its own command and arguments and reuse the host login by default. Selecting a relay isolates its home. Switching back removes the relay URL and key. Registration through HTTP or chat returns the existing instance on a retry, even with a different key. Only an explicit edit may replace a key. Chat refuses plaintext secrets.
+
+- Run `AcpOnboardingIdempotencyTest`, `AcpSessionModeAndPermissionTest`, `AcpClientDetectorTest` and `MultiAccountRuntimePoolTest` in the CLI Java 8 reactor. Check unchanged HOME, duplicate counts, isolation, and redaction of list responses and runtime JSON.
+- Repeat `AcpOnboardingIdempotencyTest` on JDK 17 and 21. With eight concurrent creates of one registration, exactly one creates the instance. Every response must carry the same ID and completed probe status. The absent executable fixture must return `blocked` to all eight callers.
+- Retry a relay registration through chat and HTTP with a different host capitalization and a trailing slash. Verify the original instance and key remain in use. Changing only the path from `/v1` to `/V1` must create a separate instance and leave the original URL and key intact.
+- Run the Desktop suite including `tests/acp-agent-catalog.test.tsx`. After packaging the CLI and building Desktop, run `node ai4j-desktop/tests/da/run-acp-onboarding.mjs` from the worktree root. The real daemon hosts Desktop with a disposable home and a simulated Kimi executable. Check readiness and the final inventory after retry, edit and mode reversal. This does not exercise a provider account.

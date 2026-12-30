@@ -21,7 +21,8 @@ public class HarnessHubCollaborationProtocolBoundaryTest {
     @Test
     public void hubControllerExposesCollaborationProtocolRoutes() {
         Set<String> routes = new LinkedHashSet<String>();
-        for (Method method : HarnessCenterController.class.getDeclaredMethods()) {
+        // The controller also serves public mappings inherited from HarnessCenterLedgerRoutes.
+        for (Method method : HarnessCenterController.class.getMethods()) {
             RequestMapping mapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
             if (mapping == null) {
                 continue;
@@ -43,6 +44,8 @@ public class HarnessHubCollaborationProtocolBoundaryTest {
                 "/escalations",
                 "/facts",
                 "/decisions",
+                "/evidence",
+                "/tasks/{taskId}/evidence",
                 "/executions/{executionId}/read-set",
                 "/tasks/{taskId}/docs/{docName:.+}",
                 "/tasks/{taskId}/docs/{docName}/sync"

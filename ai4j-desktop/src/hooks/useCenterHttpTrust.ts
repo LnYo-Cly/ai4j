@@ -1,3 +1,5 @@
+import { clearCenterSession, sessionRevision, subscribeSessions } from "@/api/centerSessions"
+import type { HttpTransport } from "@/api/http"
 import { useSyncExternalStore } from "react"
 import { profileEndpoint } from "@/api/centerClient"
 import { changeHttpTrust, httpGrant, subscribeHttpTrust, trustRevision, updateHttpSession } from "@/api/centerHttpTrust"
@@ -26,28 +28,32 @@ export async function rehydrateSavedHttpTrusts(): Promise<void> {
   }
 }
 
-export function useCenterHttpTrust() {
+export function useCenterHttpTrust(daemon?: HttpTransport | null) {
+  useSyncExternalStore(subscribeSessions, sessionRevision, sessionRevision)
   useSyncExternalStore(subscribeHttpTrust, trustRevision, trustRevision)
   return (profile: CenterProfile) => {
     const endpoint = profileEndpoint(profile)
     const available = isTauriRuntime() && validHubAddress(profile.baseUrl) && isDiscoveryOnlyHub(profile.baseUrl)
-    if (available && profile.httpTrusted && !httpGrant(endpoint)) {
-      void rehydrateSavedHttpTrusts()
-    }
     return {
       httpTrusted: available && !!httpGrant(endpoint),
-      onHttpTrustChange: available ? async (trusted: boolean) => {
-        await changeHttpTrust(endpoint, trusted)
-        const stored = loadCenterProfiles()
-        const nextProfiles = stored.profiles.map((p) => {
-          if (p.id !== profile.id) return p
-          return trusted
-            ? { ...p, httpTrusted: true }
-            : { ...p, httpTrusted: undefined, accessToken: undefined, principal: null }
-        })
-        saveCenterProfiles(nextProfiles, stored.activeProfileId)
-        emitCenterBindingsUpdated()
-      } : undefined,
+      onHttpTrustChange: available ? (trusted: boolean) => setCenterHttpTrust(daemon, profile, trusted) : undefined,
     }
   }
+}
+
+export async function setCenterHttpTrust(daemon: HttpTransport | null | undefined,
+  profile: CenterProfile, trusted: boolean): Promise<void> {
+  const endpoint = profileEndpoint(profile)
+  let failure: unknown
+  if (!trusted) {
+    try { await clearCenterSession(daemon, profile.id) } catch (err) { failure = err }
+  }
+  try { await changeHttpTrust(endpoint, trusted) } catch (err) { if (!failure) failure = err }
+  const stored = loadCenterProfiles()
+  const nextProfiles = stored.profiles.map((p) => p.id !== profile.id ? p : trusted
+    ? { ...p, httpTrusted: true }
+    : { ...p, httpTrusted: undefined, accessToken: undefined, principal: null })
+  saveCenterProfiles(nextProfiles, stored.activeProfileId)
+  emitCenterBindingsUpdated()
+  if (failure) throw failure
 }

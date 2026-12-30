@@ -115,7 +115,14 @@ describe("Transparent Hub ledger routing and fail-closed mode badge", () => {
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
-      const body = url.includes("/works")
+      const records: Record<string, unknown[]> = {
+        facts: [{ factId: "f1", taskId: "ht-1", statement: "verified", valid: true, evidenceIds: ["ev1"] },
+          { factId: "f2", statement: "old", valid: false }],
+        decisions: [{ decisionId: "d1", question: "Ship?", chosenOption: "wait", status: "PROPOSED" }],
+        evidence: [{ evidenceId: "ev1", taskId: "ht-1", summary: "build passed", kind: "test" }],
+      }
+      const rows = records[new URL(url).pathname.split("/").pop()!]
+      const body = rows ? { items: rows, count: rows.length } : url.includes("/works")
         ? { items: [{ workId: "w1", title: "Hub Work", status: "ACTIVE", scopeKey: "proj-1" }], nextCursor: null, hasMore: false }
         : url.includes("/tasks")
           ? { items: [{ taskId: "ht-1", workId: "w1", title: "Hub Task", status: "ACTIVE", scopeKey: "proj-1" }], nextCursor: null, hasMore: false }
@@ -127,11 +134,44 @@ describe("Transparent Hub ledger routing and fail-closed mode badge", () => {
     try {
       const overview = await fetchHubLedgerOverview(binding, [{ id: "hub-a", name: "Hub A", baseUrl: "https://hub-a.test", basePath: "/api/harness", tenantId: "t1", accessToken: "tok-test" }])
       expect(overview.tasks[0]).toMatchObject({ taskId: "ht-1", title: "Hub Task" })
-      expect(requested.length).toBe(4)
+      expect(overview.stats).toMatchObject({ facts: 2, decisions: 1, evidence: 1 })
+      expect(overview.facts.map(f => f.status)).toEqual(["VALID", "INVALIDATED"])
+      expect(overview.facts[0].evidenceIds).toEqual(["ev1"])
+      expect(overview.decisions[0]).toMatchObject({ question: "Ship?", status: "PROPOSED" })
+      expect(overview.evidence[0]).toMatchObject({ taskId: "ht-1", summary: "build passed" })
+      expect(requested.length).toBe(7)
       expect(requested.every((u) => u.startsWith("https://hub-a.test/api/harness/"))).toBe(true)
       expect(requested.every((u) => u.includes("scope=proj-1"))).toBe(true)
     } finally {
       globalThis.fetch = originalFetch
+    }
+  })
+
+  test("only a missing legacy evidence endpoint can be omitted from a bound overview", async () => {
+    const binding = createProjectBindingEntry({
+      centerId: "hub-a", centerUrl: "https://hub-a.test", tenantId: "t1", projectId: "proj-1", workspacePath: "/repo",
+    })
+    const original = globalThis.fetch
+    const load = () => fetchHubLedgerOverview(binding, [{ id: "hub-a", name: "Hub A", baseUrl: "https://hub-a.test", basePath: "/api/harness", tenantId: "t1", accessToken: "tok-test" }])
+    try {
+      for (const [route, status] of [["evidence", 404], ["evidence", 405], ["evidence", 401], ["evidence", 403],
+        ["evidence", 500], ["facts", 404], ["decisions", 405]] as const) {
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const path = new URL(String(input)).pathname
+          const failed = path.endsWith("/" + route)
+          return new Response(JSON.stringify(failed ? { message: "Hub denied" }
+            : { items: [], awaitingRuling: [], answeredPendingFollowUp: [] }), {
+            status: failed ? status : 200, headers: { "Content-Type": "application/json" },
+          })
+        }) as typeof fetch
+        if (route === "evidence" && (status === 404 || status === 405)) {
+          expect((await load()).evidence).toEqual([])
+        } else {
+          await expect(load()).rejects.toMatchObject({ status })
+        }
+      }
+    } finally {
+      globalThis.fetch = original
     }
   })
 

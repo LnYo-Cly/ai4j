@@ -1,4 +1,5 @@
 import { Channel, invokeTauri, isTauriRuntime } from "@/lib/tauriBridge"
+import { centerSession, requestThroughCenterSession } from "./centerSessions"
 import { httpGrant } from "./centerHttpTrust"
 import type { ResolvedCenterEndpoint } from "./centerClient"
 
@@ -78,6 +79,12 @@ export function centerFetch(getEndpoint: () => ResolvedCenterEndpoint): typeof f
         throw new Error("Use HTTPS, a loopback tunnel, or explicitly trust this HTTP Hub in Desktop")
       }
       if (discovery) headers.delete("x-ai4j-tenant-id")
+    }
+    const session = centerSession(endpoint, headers.get("x-ai4j-tenant-id") ?? undefined)
+    const route = url.startsWith(endpoint.apiBaseUrl + "/") ? url.slice(endpoint.apiBaseUrl.length) : ""
+    if (session && route && !headers.has("authorization") && headers.get("accept") !== "text/event-stream"
+      && !/^\/auth\/(login|methods|sso\/)/.test(route)) {
+      return requestThroughCenterSession(session, endpoint, route, method, headers, init)
     }
     if (!native) return globalThis.fetch(input, { ...init, headers, redirect: "error" })
     init.signal?.throwIfAborted()

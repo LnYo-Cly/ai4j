@@ -7,9 +7,9 @@ import {
   type CenterConnectivityStatus,
   type ProjectBindingEntry,
 } from "@/lib/centerIsolation"
-import { loadCenterProfiles } from "@/lib/centerProfiles"
+import { hasCenterAuth, loadCenterProfiles } from "@/lib/centerProfiles"
 import { ensureLocalEdgeConnected } from "@/lib/autoConnectLocalEdge"
-import { syncHubSessionToDaemon } from "@/lib/transparentHubLedger"
+import { restoreCenterSessions } from "@/api/centerSessions"
 
 export const CENTER_BINDINGS_UPDATED_EVENT = "ai4j:center-bindings-updated"
 
@@ -95,6 +95,8 @@ export function useCenterBindings(options: {
 
   const refresh = useCallback(async () => {
     if (!daemonClient || !shouldFetch) return
+    await rehydrateSavedHttpTrusts()
+    await restoreCenterSessions(daemonClient).catch(() => undefined)
     let boundCenterIds = new Set<string>()
     try {
       const resp = await daemonClient.request<DaemonBindingPayload>("GET", "/harness/center/bindings")
@@ -104,20 +106,11 @@ export function useCenterBindings(options: {
     } catch {
       // daemon may be offline or mock without binding endpoint
     }
-    void rehydrateSavedHttpTrusts().finally(() => {
-      try {
-        for (const profile of loadCenterProfiles().profiles) {
-          if (!profile.accessToken?.trim()) continue
-          if (isDiscoveryOnlyHub(profile.baseUrl) && !profile.httpTrusted) continue
-          syncHubSessionToDaemon(daemonClient, profile)
-          if (boundCenterIds.has(profile.id)) {
-            void ensureLocalEdgeConnected({ daemonClient, profile })
-          }
-        }
-      } catch {
-        // ignore storage errors in non-browser tests
-      }
-    })
+    for (const profile of loadCenterProfiles().profiles) {
+      if (!hasCenterAuth(profile) || !boundCenterIds.has(profile.id)) continue
+      if (isDiscoveryOnlyHub(profile.baseUrl) && !profile.httpTrusted) continue
+      void ensureLocalEdgeConnected({ daemonClient, profile })
+    }
   }, [daemonClient, shouldFetch])
 
   useEffect(() => {

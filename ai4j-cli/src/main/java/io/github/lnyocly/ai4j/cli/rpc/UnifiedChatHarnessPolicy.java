@@ -160,6 +160,7 @@ final class UnifiedChatHarnessPolicy {
                     HarnessToolNames.TASK_MANAGE,
                     HarnessToolNames.FACT_RECORD,
                     HarnessToolNames.DECISION_PROPOSE,
+                    RemoteKnowledgeTools.DECISION_MANAGE,
                     HarnessRuntimeOrchestrator.TOOL_GOAL_MANAGE
             )
     ));
@@ -172,7 +173,7 @@ final class UnifiedChatHarnessPolicy {
     }
 
     static boolean isHarnessTool(String name) {
-        return HarnessToolNames.isManagementTool(name) || HarnessRuntimeOrchestrator.isOrchestratorTool(name);
+        return RemoteKnowledgeTools.isManagementTool(name) || HarnessRuntimeOrchestrator.isOrchestratorTool(name);
     }
 
     static boolean isHeavyHarnessTool(String name) {

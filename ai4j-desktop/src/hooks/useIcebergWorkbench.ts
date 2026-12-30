@@ -1,3 +1,5 @@
+import { subscribeSessions } from "@/api/centerSessions"
+import { hasCenterAuth } from "@/lib/centerProfiles"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { HarnessCenterClient, type CenterSseSubscriptionHandle } from "@/api/centerClient"
 import { DesktopDaemonClient } from "@/api/client"
@@ -59,7 +61,7 @@ export function buildIcebergInboxSyncKey(harnessOverview: HarnessOverview | null
     Math.max(reportedAgentsRunning, activeActivityCount),
   ].join(":")
 }
-const getAuthCenterProfiles = () => { try { return loadCenterProfiles().profiles.filter((p) => Boolean(p.accessToken?.trim())) } catch { return [] } }
+const getAuthCenterProfiles = () => { try { return loadCenterProfiles().profiles.filter(hasCenterAuth) } catch { return [] } }
 const makeCenterClient = (p: ReturnType<typeof getAuthCenterProfiles>[number]) =>
   new HarnessCenterClient({ profileId: p.id, baseUrl: p.baseUrl, basePath: p.basePath, accessToken: p.accessToken, tenantId: p.tenantId })
 
@@ -162,13 +164,17 @@ export function useIcebergWorkbench({
     if (typeof window === "undefined") return
     const onBindingsUpdated = () => setCenterAuthEpoch((n) => n + 1)
     window.addEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
-    return () => window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
+    const unsubscribe = subscribeSessions(onBindingsUpdated)
+    return () => {
+      unsubscribe()
+      window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
+    }
   }, [])
   const authProfilesKey = `${centerAuthEpoch}|${getAuthCenterProfiles().map((p) => `${p.id}:${p.baseUrl}:${p.tenantId ?? ""}`).join("|")}`
   useEffect(() => {
     void refreshGlobalInbox()
     return () => { inboxAbortRef.current?.abort() }
-  }, [activeWorkspacePath, syncKey, refreshGlobalInbox])
+  }, [activeWorkspacePath, syncKey, refreshGlobalInbox, authProfilesKey])
 
   // Hub SSE catch-up: durable per-center seq cursor + live needs-you / EPOCH_FENCED / control receipts.
   useEffect(() => {

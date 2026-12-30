@@ -1707,6 +1707,7 @@ final class HarnessRuntimeOrchestrator {
 
         final long[] lastEmitAt = new long[]{0L};
         final StringBuilder liveBuf = new StringBuilder();
+        final FleetEdgeRuntimeHooks.RuntimeState edge = FleetEdgeRuntimeHooks.currentState();
         CodingAgentResult result = workerAgent.runStream(
                 CodingAgentRequest.builder().input(userPrompt).build(),
                 new AgentListener() {
@@ -1725,6 +1726,7 @@ final class HarnessRuntimeOrchestrator {
                         } else if (et == AgentEventType.TOOL_RESULT) {
                             String toolName = extractEventToolName(event);
                             completeLastToolStep(activity, toolName);
+                            FleetEdgeCheckpointResume.saveCompletedSteps(edge, activity);
                             notifyUpdated();
                         } else if (et == AgentEventType.MODEL_RESPONSE) {
                             String msg = event.getMessage();
@@ -2107,15 +2109,16 @@ final class HarnessRuntimeOrchestrator {
     }
 
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
-        Map<String, Object> entry = HarnessRuntimePoolRoutes.buildCreatedRuntimeEntry(params, secretVault);
-        String id = String.valueOf(entry.get("id"));
-        sdkClientFactory.invalidate(id);
-        removeRuntimeById(id);
-        runtimeInstances.add(entry);
-        probeRuntimeEntry(entry);
-        saveRuntimeInstances();
-        notifyUpdated();
-        return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(entry));
+        RuntimeInstanceRegistration.Result reg = RuntimeInstanceRegistration.findOrBuild(
+                params, runtimeInstances, secretVault, listAcpPresets(), entry -> {
+                    sdkClientFactory.invalidate(String.valueOf(entry.get("id")));
+                    probeRuntimeEntry(entry);
+                });
+        if (!reg.existed) {
+            saveRuntimeInstances();
+            notifyUpdated();
+        }
+        return RuntimeInstanceRegistration.result(sanitizeRuntimeEntryForClient(reg.entry), reg.existed);
     }
 
     Map<String, Object> updateRuntimeInstance(ObjectNode params) {

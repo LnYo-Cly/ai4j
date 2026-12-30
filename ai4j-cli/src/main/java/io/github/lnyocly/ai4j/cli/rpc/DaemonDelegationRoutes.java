@@ -34,6 +34,7 @@ final class DaemonDelegationRoutes {
      * Actions that require a verified local OWNER principal (never Agent/Worker or paired mobile device).
      */
     private static final Set<String> OWNER_ONLY_ACTIONS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
+            "harness.center.session",
             "remote.config",
             "remote.pair.create",
             "remote.devices.revoke",
@@ -437,7 +438,7 @@ final class DaemonDelegationRoutes {
             rawAction = "harness.host.offline";
         } else if ("POST".equals(m) && "/harness/center/connectivity".equals(path)) {
             rawAction = "harness.center.connectivity";
-        } else if (("POST".equals(m) || "DELETE".equals(m)) && "/harness/center/session".equals(path)) {
+        } else if ("/harness/center/session".equals(path) || "/harness/center/session/request".equals(path)) {
             rawAction = "harness.center.session";
         } else if ("POST".equals(m) && ("/harness/center/edge/attach".equals(path) || "/harness/center/edge/detach".equals(path))) {
             rawAction = "harness.center.edge";
