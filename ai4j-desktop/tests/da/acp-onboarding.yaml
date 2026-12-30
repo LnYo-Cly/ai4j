@@ -165,7 +165,7 @@ steps:
         runtimeType: "acp"
         command: "kimi"
         args: ["acp"]
-        baseUrl: "https://relay.example.test/v1/"
+        baseUrl: "https://RELAY.example.test/v1/"
         apiKey: ${env:AI4J_DA_RELAY_KEY_ROTATED}
     expect:
       - path: $.status
@@ -297,3 +297,32 @@ steps:
           name: "Kimi CLI"
           isolationMode: "shared"
           health: "ready"
+
+  # 9. A different path on the same relay must register separately.
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/runtime/create
+      json:
+        name: "E2E Relay"
+        runtimeType: "acp"
+        command: "kimi"
+        args: ["acp"]
+        baseUrl: "https://relay.example.test/V1"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.existed
+        equals: false
+      - path: $.body.runtime.baseUrl
+        equals: "https://relay.example.test/V1"
+  - http.request:
+      method: GET
+      url: ${base}/api/harness/runtimes
+    expect:
+      - path: $.body.runtimes
+        length: 6
+      - path: $.body.runtimes
+        any_matches:
+          id: "rt-e2e-relay"
+          baseUrl: "https://relay.example.test/v1"
+          apiKeyConfigured: true

@@ -3,6 +3,8 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -69,18 +71,18 @@ final class RuntimeInstanceRegistration {
         if (!HarnessRuntimeOrchestrator.RUNTIME_ACP.equals(draft.get("runtimeType"))) {
             return null;
         }
-        String key = naturalKey(draft);
+        String key = presetKey(draft);
         for (Map<String, Object> entry : stored) {
-            if (key.equals(naturalKey(entry))) {
+            if (key.equals(presetKey(entry)) && sameBaseUrl(draft.get("baseUrl"), entry.get("baseUrl"))) {
                 return entry;
             }
         }
         return null;
     }
 
-    private static String naturalKey(Map<String, Object> entry) {
+    private static String presetKey(Map<String, Object> entry) {
         return lower(entry.get("runtimeType")) + '|' + resolveKind(entry) + '|' + resolveIsolation(entry) + '|'
-                + lower(entry.get("name")) + '|' + normalizeBaseUrl(entry.get("baseUrl"));
+                + lower(entry.get("name"));
     }
 
     private static String resolveKind(Map<String, Object> entry) {
@@ -196,8 +198,22 @@ final class RuntimeInstanceRegistration {
         return text == null ? "" : text.toLowerCase(Locale.ROOT);
     }
 
-    private static String normalizeBaseUrl(Object value) {
-        String url = lower(value);
+    private static boolean sameBaseUrl(Object first, Object second) {
+        String left = trimBaseUrl(first);
+        String right = trimBaseUrl(second);
+        if (left.equals(right)) return true;
+        try {
+            // URI equality ignores scheme and host case but preserves case-sensitive relay paths.
+            return new URI(left).equals(new URI(right));
+        } catch (URISyntaxException invalid) {
+            return false;
+        }
+    }
+
+    private static String trimBaseUrl(Object value) {
+        String url = AcpClientCatalog.str(value);
+        if (url == null) return "";
+        if (url.indexOf('?') >= 0 || url.indexOf('#') >= 0) return url;
         while (url.endsWith("/")) {
             url = url.substring(0, url.length() - 1);
         }

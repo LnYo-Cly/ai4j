@@ -448,4 +448,4 @@ Run the RG-033 transport and binding tests on changes to Desktop Hub clients, Ta
 
 | Trigger | Required checks | Last local verification |
 | --- | --- | --- |
-| Presets, runtime creation or edits, ACP process environment, Desktop instance editor | CLI Java 8 onboarding, isolation and runtime pool tests, animal-sniffer, Desktop guard, typecheck, Bun suite, A2UI, build and `tests/da/acp-onboarding.yaml` via the runner in Regression-SSoT | 2026-12-29 on base `311ce172`. Java 46/46, Desktop 674/674, A2UI 6/6, da 0.3.21 lint clean and 50/50 steps. The CLI executable was simulated. |
+| Presets, runtime registration and edits, relay URL matching, ACP process environment, Desktop instance editor | CLI Java 8 onboarding, isolation and runtime pool tests, animal-sniffer, Desktop guard, typecheck, Bun suite, A2UI, build and `tests/da/acp-onboarding.yaml` via the runner in Regression-SSoT | 2026-12-30 UTC on base `311ce172`. Java 47/47, Desktop 674/674, A2UI 6/6, da 0.3.21 lint clean and 52/52 steps. The daemon reused the original instance for a host case change and registered a separate relay for a path case change. The Kimi CLI was simulated. |
