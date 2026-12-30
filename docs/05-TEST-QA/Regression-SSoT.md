@@ -25,6 +25,8 @@ Run `HarnessCenterSharedLedgerMockMvcTest`, `HarnessCenterProjectPermissionMockM
 
 Run `RemoteKnowledgeClosureTest`, `RemoteCenterChatTaskTest` and `RemoteCenterWaitAndReviewTest` in the CLI. Check that the bound tenant and project own all requests, decisions remain owner-controlled, and all eleven guarded local mutation methods reject writes without changing the personal ledger. In Desktop, run `bun test tests/transparent-hub-ledger.test.tsx tests/bound-hub-task.test.ts`. Counts and items must come from the remote project. Only a missing Evidence route (404 or 405) may produce an empty list. Authentication and permission errors must propagate.
 
+For Evidence writes, register a fresh session through `POST /harness/center/session` before each error response. Check the daemon's redacted session list after each attempt. HTTP 401 must remove the session. HTTP 403, 404, 405 and 500 must preserve it.
+
 ## Local Required Baseline
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |
