@@ -330,6 +330,29 @@ public class AcpOnboardingIdempotencyTest {
     }
 
     @Test
+    public void relayRetriesIgnoreHostCaseButPreserveDifferentPaths() throws Exception {
+        Path ws = tempFolder.newFolder("ws-relay-paths").toPath();
+        Path cfg = tempFolder.newFolder("cfg-relay-paths").toPath();
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "s-relay", () -> "agent", null);
+        HarnessRuntimeOrchestrator orch = new HarnessRuntimeOrchestrator(ws, cp, () -> null, () -> "m", null, null, cfg);
+        try {
+            ObjectNode first = relayParams("Relay", "https://relay.example.test/Team/v1", null);
+            Assert.assertEquals(Boolean.FALSE, orch.createRuntimeInstance(first).get("existed"));
+
+            ObjectNode chat = first.deepCopy();
+            chat.put("operation", "create");
+            chat.put("baseUrl", "https://RELAY.example.test/Team/v1/");
+            Assert.assertEquals(Boolean.TRUE, HarnessRuntimePoolRoutes.handleRuntimeManageTool(chat, orch).get("existed"));
+            chat.put("baseUrl", "https://relay.example.test/team/v1");
+            Assert.assertEquals(Boolean.FALSE, HarnessRuntimePoolRoutes.handleRuntimeManageTool(chat, orch).get("existed"));
+            Assert.assertEquals(2, countAcpInstances(orch));
+        } finally {
+            orch.shutdown();
+            cp.close();
+        }
+    }
+
+    @Test
     public void explicitIdCreateReturnsExistingRecordUntilUpdated() throws Exception {
         Path ws = tempFolder.newFolder("ws-id").toPath();
         Path cfg = tempFolder.newFolder("cfg-id").toPath();
