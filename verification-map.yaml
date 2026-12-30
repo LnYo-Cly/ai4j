@@ -122,8 +122,13 @@ modules:
     fastChecks:
       - "mvn -pl ai4j-cli -DskipTests=false test"
     selectors:
-      # The only case that drives the real CLI daemon is the Studio DA live-session
-      # acceptance, plus the routing contract case that covers DoAnything* sources.
+      # Filter by covers within each suite. Workbench cases use distinct launchers.
+      - project: ai4j-desktop
+        suite: desktop-workbench-e2e
+        layer: e2e
+      - project: ai4j-cli
+        suite: daemon-session
+        layer: api
       - project: ai4j-desktop
         suite: da-release-acceptance
         layer: e2e
@@ -169,7 +174,7 @@ modules:
     fastChecks:
       - "cd ai4j-desktop && npm run guard && npm run typecheck && bun test tests/ && npm run test:a2ui && npm run build"
     selectors:
-      # Every UI-driven case runs the compiled `ai4j-desktop` bundle.
+      # Some cases use controlled component builds. Choose the launcher per case.
       - project: ai4j-studio
         suite: center-e2e
         layer: e2e
