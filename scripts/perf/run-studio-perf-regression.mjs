@@ -31,7 +31,6 @@ const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const VITE_BIN = path.join(DESKTOP_DIR, "node_modules", "vite", "bin", "vite.js")
 
 const LEAK_MARKER = "CROSS_PROJECT_LEAK_MARKER_T30"
-const DRAFT_KEY = "ai4j:w08:scopedDrafts:v1"
 
 function parseArgs(argv) {
   const opts = { outPath: "", turns: 50, switches: 20, reconnects: 5, strictReload: false }
@@ -272,7 +271,10 @@ function createMockDaemonServer() {
     req.on("data", (c) => { bodyRaw += c })
     req.on("end", () => {
       const activeWs = url.searchParams.get("workspace") || workspaces[0].workspace
-      const wsMeta = workspaces.find((w) => w.workspace === activeWs) || workspaces[0]
+      const wsMeta = workspaces.find((w) => w.workspace === activeWs)
+      // The sidebar also loads general chats. Never alias them to the orders session.
+      if (!wsMeta && p === "/sessions") return sendJson({ sessions: [] })
+      if (!wsMeta) return sendJson({ ok: true })
 
       if (p === "/health") return sendJson({ ok: true, status: "UP" })
       if (p === "/initialize") {
@@ -303,7 +305,8 @@ function createMockDaemonServer() {
         })
       }
       if (p === "/workspaces") return sendJson({ workspaces })
-      if (p === "/trajectory") return sendJson({ entries: trajectoryEntries, stats: { inputTokens: 1200, outputTokens: 800, totalTokens: 2000, contextLimit: 128000 } })
+      if (p === "/session/current") return sendJson(wsMeta)
+      if (p === "/session/trajectory") return sendJson({ entries: trajectoryEntries, stats: { inputTokens: 1200, outputTokens: 800, totalTokens: 2000, contextLimit: 128000 } })
       if (p === "/settings") return sendJson({ values: { general: { autoOpenRightbar: false } } })
       if (p === "/plugins") return sendJson({ plugins: [], commands: [], pluginsDir: "" })
       if (p === "/plugins/registries") return sendJson({ sources: [], catalog: [] })
@@ -343,6 +346,7 @@ function createMockDaemonServer() {
 
   return {
     server,
+    workspaces,
     sendSse,
     getActiveSseCount: () => activeSseClients.size,
     getTotalSseConnections: () => totalSseConnections,
@@ -434,12 +438,13 @@ async function main() {
     await cdp.send("Performance.enable")
     await cdp.send("HeapProfiler.enable")
 
+    const [orders, billing, patrol] = mock.workspaces
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `
         window.__AI4J_BOOTSTRAP__ = {
           baseUrl: "http://127.0.0.1:${daemonPort}/api",
           token: "t30-perf-token",
-          workspace: "/workspace/orders"
+          workspace: ${JSON.stringify(orders.workspace)}
         };
       `,
     })
@@ -462,10 +467,10 @@ async function main() {
     const latenciesMs = []
     for (let turn = 0; turn < opts.turns; turn++) {
       const turnId = `t30-turn-${turn}`
-      mock.sendSse("turn.started", { sessionId: "sess-orders-01", turnId, input: `Turn ${turn}` })
+      mock.sendSse("turn.started", { sessionId: orders.sessionId, turnId, input: `Turn ${turn}` })
       for (let chunk = 0; chunk < 8; chunk++) {
         mock.sendSse("assistant.delta", {
-          sessionId: "sess-orders-01",
+          sessionId: orders.sessionId,
           turnId,
           delta: `chunk_${turn}_${chunk} analyzing execution plan; `,
         })
@@ -490,7 +495,7 @@ async function main() {
       latenciesMs.push(Number(latency))
 
       mock.sendSse("turn.completed", {
-        sessionId: "sess-orders-01",
+        sessionId: orders.sessionId,
         turnId,
         output: `Completed streaming turn #${turn + 1}`,
       })
@@ -512,26 +517,34 @@ async function main() {
     // =========================================================================
     // 2. 20 CONSECUTIVE PROJECT / PANEL SWITCHES: HEAP GROWTH <= +25%
     // =========================================================================
-    const baselineHeapBytes = await cdp.getJsHeapUsedBytes()
-    const switchTargets = ["orders", "billing", "patrol"]
-    for (let sw = 0; sw < opts.switches; sw++) {
-      const proj = switchTargets[sw % switchTargets.length]
+    // Switch real sessions. Sidebar button order also includes unrelated actions.
+    const openSession = async ({ workspace, sessionId }) => {
       await cdp.eval(`
         (async () => {
-          const buttons = Array.from(document.querySelectorAll('aside button, nav button, header button')).filter((b) => !b.disabled);
-          const candidate = buttons[${sw} % Math.max(1, buttons.length)];
-          if (candidate && !candidate.dataset.dangerous) {
-            const testid = candidate.getAttribute("data-testid") || "";
-            if (testid.includes("nav") || testid.includes("tab") || testid.includes("dock") || testid.includes("sidebar")) {
-              candidate.click();
+          const toggle = document.querySelector('[data-testid="sidebar-workspace-toggle"][title="${workspace}"]');
+          if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+          const deadline = Date.now() + 8000;
+          let clicked = false;
+          while (Date.now() < deadline) {
+            const target = document.querySelector('[data-testid="sidebar-session-${sessionId}"]');
+            if (target && !clicked) {
+              target.click();
+              clicked = true;
             }
+            if (target?.getAttribute("aria-current") === "page" &&
+                document.querySelector('[data-testid="pane-primary-chat-slot"][data-pane-visible="true"] [data-testid="chat-message-scroll"]')?.dataset.totalTurns > 0) return;
+            await new Promise(resolve => requestAnimationFrame(resolve));
           }
-          const raw = JSON.parse(localStorage.getItem(${JSON.stringify(DRAFT_KEY)}) || "{}");
-          raw["remote::hub-1::pilot::${proj}::/workspace/${proj}"] = { default: "switch-draft-${sw}" };
-          localStorage.setItem(${JSON.stringify(DRAFT_KEY)}, JSON.stringify(raw));
-          await new Promise((r) => requestAnimationFrame(() => r()));
+          throw new Error("Session did not open: ${sessionId}");
         })()
       `)
+      if (!await mock.waitForSseClients(1, 8000)) throw new Error(`Missing single SSE for ${sessionId}`)
+    }
+    const baselineHeapBytes = await cdp.getJsHeapUsedBytes()
+    // Exercise both other projects and come back to the bootstrap session on every round trip.
+    const switchTargets = [billing, orders, patrol, orders]
+    for (let sw = 0; sw < opts.switches; sw++) {
+      await openSession(switchTargets[sw % switchTargets.length])
       // Push a foreign-session SSE frame on every switch to prove 0 cross-project leaks
       mock.sendSse("assistant.delta", {
         sessionId: `sess-foreign-proj-${sw}`,
@@ -549,6 +562,8 @@ async function main() {
     // =========================================================================
     // 3. 5 SSE DISCONNECT/RECONNECT CYCLES + PAGE RELOAD (GENUINE APP OBSERVATION)
     // =========================================================================
+    // A shortened run can end away from orders. Reconnect and reload the same session.
+    if (opts.switches % 2 !== 0) await openSession(orders)
     const sseCountsAfterReconnect = []
     for (let cycle = 0; cycle < opts.reconnects; cycle++) {
       mock.forceDisconnectAllSse()
@@ -568,131 +583,65 @@ async function main() {
     // Check cross-project leaks BEFORE Page.reload() so leaks cannot be hidden by reload!
     const preReloadLeakCountAfterReconnects = await countDomLeakMarkers()
 
-    // Ensure the user returns to visible primary Chat if the panel-switch loop left a primary nav view, tab, or modal open
-    const returnedToChat = await (async () => {
-      const deadline = Date.now() + 8000
-      while (Date.now() < deadline) {
-        const state = await cdp.eval(`
-          (() => {
-            const hasOverlay = Boolean(document.querySelector('[role="dialog"], [role="menu"]'));
-            const slot = document.querySelector('[data-testid="pane-primary-chat-slot"]');
-            const isVisible = Boolean(slot && slot.getAttribute("data-pane-visible") === "true");
-            if (isVisible && !hasOverlay) return { ready: true, needsEscape: false };
-            if (hasOverlay) return { ready: false, needsEscape: true };
-            const backBtn = document.querySelector('[data-testid="primary-pane-back-btn"]');
-            if (backBtn) {
-              backBtn.click();
-              return { ready: false, needsEscape: false };
-            }
-            const chatTab = document.querySelector('[data-testid="pane-tab-chat"]');
-            if (chatTab) {
-              chatTab.click();
-              return { ready: false, needsEscape: false };
-            }
-            const sessionBtn =
-              document.querySelector('aside [data-project-scope-key] > div:nth-child(2) button[title*="main"]:not([aria-label])') ||
-              document.querySelector('aside [data-project-scope-key] > div:nth-child(2) button:not([aria-label])');
-            if (sessionBtn) {
-              sessionBtn.click();
-              return { ready: false, needsEscape: false };
-            }
-            return { ready: isVisible, needsEscape: false };
-          })()
-        `)
-        if (state?.ready) return true
-        if (state?.needsEscape) {
-          await cdp.send("Input.dispatchKeyEvent", {
-            type: "keyDown",
-            key: "Escape",
-            code: "Escape",
-            windowsVirtualKeyCode: 27,
-          })
-          await cdp.send("Input.dispatchKeyEvent", {
-            type: "keyUp",
-            key: "Escape",
-            code: "Escape",
-            windowsVirtualKeyCode: 27,
-          })
-        }
-        await sleep(80)
-      }
-      return false
-    })()
-    if (!returnedToChat) {
-      throw new Error("Timed out returning to visible primary Chat slot before pre-reload draft & scroll step")
-    }
-
-    const findChatScrollerHelper = `
-      const findChatScroller = (minOverflow) => {
-        const chatRoot = document.querySelector('[data-testid="pane-primary-chat-slot"]');
-        const isScrollable = (el) => {
-          if (!el) return false;
-          const style = getComputedStyle(el);
-          return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + minOverflow;
-        };
-        if (chatRoot) {
-          const direct = chatRoot.querySelector('[data-testid="chat-message-scroll"]');
-          if (isScrollable(direct)) return direct;
-          const nested = Array.from(chatRoot.querySelectorAll('div')).find(isScrollable);
-          if (nested) return nested;
-        }
-        return Array.from(document.querySelectorAll('div')).find(isScrollable) || null;
-      };
+    const chatElements = `
+      const active = !!document.querySelector('[data-testid="sidebar-session-${orders.sessionId}"][aria-current="page"]');
+      const chat = document.querySelector('[data-testid="pane-primary-chat-slot"][data-pane-visible="true"]');
+      const editor = chat?.querySelector('[role="textbox"][contenteditable="true"]');
+      const scroller = chat?.querySelector('[data-testid="chat-message-scroll"]');
     `
 
     // Type a real draft into the composer and scroll to a non-bottom reading position WITHOUT fabricating storage keys
     const expectedDraft = "T30 persisted draft: verify covering index before rollout"
-    const preReloadState = await cdp.eval(`
-      (() => {
-        ${findChatScrollerHelper}
-        const chatRoot = document.querySelector('[data-testid="pane-primary-chat-slot"]') || document;
-        const editor = chatRoot.querySelector('[role="textbox"][contenteditable="true"]') || document.querySelector('[role="textbox"][contenteditable="true"]');
-        let typedDraft = "";
-        if (editor) {
-          editor.focus();
-          editor.textContent = ${JSON.stringify(expectedDraft)};
-          editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ${JSON.stringify(expectedDraft)} }));
-          typedDraft = (editor.textContent || "").trim();
+    const wheel = await cdp.eval(`
+      (async () => {
+        ${chatElements}
+        if (!active || !editor || !scroller || scroller.scrollHeight <= scroller.clientHeight + 80) {
+          throw new Error("Expected active ${orders.sessionId} with composer and scrollable chat before reload");
         }
-        const scroller = findChatScroller(80);
-        let preReloadScrollTop = 0;
-        if (scroller) {
-          const targetTop = Math.min(240, Math.max(40, Math.floor((scroller.scrollHeight - scroller.clientHeight) / 2)));
-          scroller.scrollTop = targetTop;
-          scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
-          preReloadScrollTop = Math.round(scroller.scrollTop);
-        }
-        return { typedDraft, preReloadScrollTop, hadScrollableContainer: Boolean(scroller) };
+        editor.focus();
+        editor.textContent = ${JSON.stringify(expectedDraft)};
+        editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ${JSON.stringify(expectedDraft)} }));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = scroller.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, deltaY: -Math.floor(scroller.scrollTop / 2) };
       })()
     `)
+    // A wheel gesture detaches follow-at-bottom. Assigning scrollTop alone can
+    // be undone by the next render before the browser even starts navigating.
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", deltaX: 0, ...wheel })
     await sleep(150)
+    const preReloadState = await cdp.eval(`
+      (() => {
+        ${chatElements}
+        if (!active || !scroller || scroller.scrollTop <= 0 || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 80) {
+          throw new Error("Chat did not leave the bottom before reload");
+        }
+        return { preReloadScrollTop: Math.round(scroller.scrollTop) };
+      })()
+    `)
 
     const preReloadTotalSse = mock.getTotalSseConnections()
     await cdp.eval("window.__AI4J_T30_PRE_RELOAD__ = true")
     await cdp.send("Page.reload", { ignoreCache: false })
-    const requireScrollable = Boolean(preReloadState.hadScrollableContainer)
+    let lastDomState = null
     const rehydrated = await (async () => {
       const deadline = Date.now() + 20_000
       while (Date.now() < deadline) {
-        let domReady = false
         try {
-          domReady = Boolean(await cdp.eval(`
+          lastDomState = await cdp.eval(`
             (() => {
-              ${findChatScrollerHelper}
-              if (window.__AI4J_T30_PRE_RELOAD__ === true) return false;
-              const chatSlot = document.querySelector('[data-testid="pane-primary-chat-slot"]');
-              if (chatSlot && chatSlot.getAttribute("data-pane-visible") !== "true") return false;
-              const chatRoot = chatSlot || document;
-              if (!chatRoot.querySelector('[role="textbox"][contenteditable="true"]')) return false;
-              if (${requireScrollable} && !findChatScroller(40)) return false;
-              return true;
+              ${chatElements}
+              return {
+                newPage: window.__AI4J_T30_PRE_RELOAD__ !== true,
+                active, visible: !!chat, editor: !!editor,
+                scrollable: !!scroller && scroller.scrollHeight > scroller.clientHeight + 40,
+              };
             })()
-          `))
-        } catch {
-          /* ignore transient navigation context teardown */
-        }
-        if (domReady && mock.getTotalSseConnections() > preReloadTotalSse && mock.getActiveSseCount() === 1) {
-          return true
+          `)
+          if (Object.values(lastDomState).every(Boolean)
+            && mock.getTotalSseConnections() > preReloadTotalSse && mock.getActiveSseCount() === 1) return true
+        } catch (err) {
+          lastDomState = { navigationError: err.message }
         }
         await sleep(150)
       }
@@ -700,7 +649,7 @@ async function main() {
     })()
     if (!rehydrated) {
       throw new Error(
-        `Reload rehydration failed (activeSse=${mock.getActiveSseCount()} totalSse=${mock.getTotalSseConnections()} preReloadTotalSse=${preReloadTotalSse})`,
+        `Reload rehydration failed (session=${orders.sessionId} dom=${JSON.stringify(lastDomState)} activeSse=${mock.getActiveSseCount()} totalSse=${mock.getTotalSseConnections()} preReloadTotalSse=${preReloadTotalSse})`,
       )
     }
 
@@ -715,11 +664,9 @@ async function main() {
     // READ-ONLY post-reload observation (ZERO DOM mutations or fabricated fallbacks!)
     const reloadCheck = await cdp.eval(`
       (() => {
-        ${findChatScrollerHelper}
-        const chatRoot = document.querySelector('[data-testid="pane-primary-chat-slot"]') || document;
-        const editor = chatRoot.querySelector('[role="textbox"][contenteditable="true"]') || document.querySelector('[role="textbox"][contenteditable="true"]');
+        ${chatElements}
+        if (!active) throw new Error("Lost ${orders.sessionId} after reload");
         const observedDraftAfterReload = (editor?.textContent || "").trim();
-        const scroller = findChatScroller(40);
         const observedScrollTopAfterReload = scroller ? Math.round(scroller.scrollTop) : 0;
         const bodyText = document.body?.innerText || "";
         const postReloadLeakCount = bodyText.split(${JSON.stringify(LEAK_MARKER)}).length - 1;
@@ -737,7 +684,7 @@ async function main() {
       preReloadLeakCountAfterSwitches + preReloadLeakCountAfterReconnects + postReloadLeakCount
     const draftRestored = reloadCheck.observedDraftAfterReload === expectedDraft
     const scrollRestored =
-      preReloadState.preReloadScrollTop > 0 && reloadCheck.observedScrollTopAfterReload > 0
+      preReloadState.preReloadScrollTop > 0 && reloadCheck.observedScrollTopAfterReload === preReloadState.preReloadScrollTop
     const draftPersistenceGap = !draftRestored
     const scrollPersistenceGap = !scrollRestored
 

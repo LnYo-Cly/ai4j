@@ -1,0 +1,93 @@
+name: Studio daemon session and draft recovery
+project: ai4j-desktop
+suite: desktop-workbench-e2e
+layer: e2e
+covers:
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/Ai4jHttpDaemonServer.java"
+  - "ai4j-desktop/src/hooks/useDaemonConnection.ts"
+  - "ai4j-desktop/src/hooks/useWorkbenchPersistence.ts"
+vars:
+  base: http://127.0.0.1:5173
+steps:
+  # A clean CLI daemon must serve the compiled Studio and the session API on one origin.
+  - http.request:
+      method: GET
+      url: ${base}/api/health
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.service
+        equals: ai4j-cli-daemon
+      - path: $.body.ok
+        equals: true
+  - http.request:
+      method: GET
+      url: ${base}/api/initialize
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.session.workspace
+        exists: true
+  - http.request:
+      method: GET
+      url: ${base}/api/session/current
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.busy
+        equals: false
+  - http.request:
+      method: GET
+      url: ${base}/api/sessions
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.sessions
+        equals: []
+  - http.request:
+      method: GET
+      url: ${base}/api/session/trajectory
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.entries
+        equals: []
+
+  # Reopen in the same browser context. No prompt should reach a provider.
+  - browser.open:
+      url: ${base}/?mode=workbench
+      width: 1440
+      height: 900
+      headless: true
+  - browser.wait:
+      testid: pane-primary-chat-slot
+      timeout_ms: 20000
+  - browser.type:
+      role: textbox
+      value: Studio-readback
+  - browser.read:
+      role: textbox
+    expect:
+      - path: $.text
+        equals: Studio-readback
+  - browser.open:
+      url: ${base}/?mode=workbench
+      width: 1440
+      height: 900
+      headless: true
+  - browser.wait:
+      text: Studio-readback
+      timeout_ms: 20000
+  - browser.read:
+      role: textbox
+    expect:
+      - path: $.text
+        equals: Studio-readback
+  - http.request:
+      method: GET
+      url: ${base}/api/session/trajectory
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.entries
+        equals: []
