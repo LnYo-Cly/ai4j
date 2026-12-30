@@ -420,6 +420,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> updateCloseoutSettings(ObjectNode params) {
+        requireLocalTasks();
         DaemonAuthContext.assertHumanOrOwnerIfAuthenticated("harness.settings.update");
         String prof = optionalString(params, "profile");
         if (prof != null) {
@@ -455,6 +456,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> handleGoalTool(ObjectNode params) {
+        requireLocalTasks();
         String op = optionalString(params, "operation");
         if (op == null) op = optionalString(params, "action");
         if (op == null) op = optionalString(params, "title") != null ? "set" : "get";
@@ -677,6 +679,7 @@ final class HarnessControlPlaneService implements Closeable {
                         + (remoteBinding.tenantId == null ? "default" : remoteBinding.tenantId)
                         + "`）。你作为远端协作中心的**统筹主控**，面对开发、修复、测试、提 PR 或评审需求时："
                         + "（1）先调用 `harness_context_get` 核对远端已有任务、近期执行（`executions`）、在线边缘节点（`nodes`）与已安装身份包（`agentPackages`），禁止写入本地个人账本；"
+                        + "使用 harness_fact_record、harness_decision_manage 和 harness_evidence_record 维护项目知识，决策仅可提议和查询。"
                         + "（2）**不要**绕过远端 Hub 在主对话里手工新建本地 worktree 并直接下场修改业务代码或跑依赖安装——应复用/拆分远端任务（`harness_task_manage`），通过 `harness_dispatch_worker` 派发给远端在线节点上已安装的 Worker 身份包（边缘节点会自动创建隔离 worktree、提交分支与 Draft PR），用 `harness_worker_wait` 跟踪完成，提交后通过 `harness_dispatch_reviewer` 派发独立审阅者完成评审与返工闭环；"
                         + "（3）若某个远端执行卡在离线旧节点上（如 409 CONFLICT 或长时间 READY），直接调用 `harness_task_manage(operation=\"recover_execution\", executionId=..., mode=\"REQUEUE\", targetNodeId=<在线节点>)` 或 `operation=\"recover_stale\"`，严禁写临时脚本或调用外部 CLI；"
                         + "（4）仅当 Hub 尚未安装任何 Agent 身份包时，再参考 `localAcpRuntimes` 用一次简短的 `ask_user` 选择题向用户确认引擎与认证方式（严禁让用户手填启动命令/参数/ID/模型或索取明文 API Key），确认后用 `harness_agent_package_manage` 安装。";
@@ -820,14 +823,14 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     AgentToolRegistry getToolRegistry() {
-        return toolRegistry;
+        return () -> requiresRemoteCenter() ? RemoteKnowledgeTools.forHub(toolRegistry.getTools()) : toolRegistry.getTools();
     }
 
     ToolExecutor getToolExecutor() {
         return new ToolExecutor() {
             @Override
             public String execute(AgentToolCall call) throws Exception {
-                if (call == null || !HarnessToolNames.isManagementTool(call.getName())) {
+                if (call == null || !RemoteKnowledgeTools.isManagementTool(call.getName())) {
                     return null;
                 }
                 RemoteCenterToolRouter.BindingContext remoteBinding = resolveRemoteBindingContext();
@@ -835,6 +838,9 @@ final class HarnessControlPlaneService implements Closeable {
                     RemoteCenterSessionStore.Session session = resolveRemoteSessionOrThrow(remoteBinding);
                     List<Map<String, Object>> localAcps = localAcpRuntimesSupplier == null ? null : localAcpRuntimesSupplier.get();
                     return remoteToolRouter.executeManagementTool(call, remoteBinding, session, localAcps);
+                }
+                if (RemoteKnowledgeTools.DECISION_MANAGE.equals(call.getName())) {
+                    throw new IllegalStateException("REMOTE_CENTER_REQUIRED: decision management requires a bound Hub");
                 }
                 progressiveHarnessEngaged = true;
                 HarnessExecutionContext ctx = ensureActiveExecutionContext();
@@ -1449,6 +1455,7 @@ final class HarnessControlPlaneService implements Closeable {
     // ---- Works, Todos, Facts, Decisions, Blueprints, Squads, Audit ----
 
     Map<String, Object> createWork(ObjectNode params) {
+        requireLocalTasks();
         String title = requiredString(params, "title");
         String goal = optionalString(params, "goal");
         String verticalKind = optionalString(params, "verticalKind");
@@ -1468,6 +1475,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> createTodo(ObjectNode params) {
+        requireLocalTasks();
         String title = requiredString(params, "title");
         String notes = optionalString(params, "notes");
         String verticalKind = optionalString(params, "verticalKind");
@@ -1508,6 +1516,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> recordFact(ObjectNode params) {
+        requireLocalTasks();
         String statement = requiredString(params, "statement");
         String observedCommit = optionalString(params, "observedCommit");
         if (observedCommit == null) {
@@ -1530,6 +1539,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> proposeDecision(ObjectNode params) {
+        requireLocalTasks();
         String question = requiredString(params, "question");
         String chosenOption = requiredString(params, "chosenOption");
         DecisionRecord decision = gateway.proposeDecision(HarnessDecisionSpec.builder()
@@ -1546,6 +1556,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> resolveDecision(ObjectNode params) {
+        requireLocalTasks();
         String decisionId = requiredString(params, "decisionId");
         String statusRaw = requiredString(params, "status");
         DecisionStatus status = DecisionStatus.valueOf(statusRaw.trim().toUpperCase(Locale.ROOT));
@@ -1557,6 +1568,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> reckonDecision(ObjectNode params) {
+        requireLocalTasks();
         String decisionId = requiredString(params, "decisionId");
         String summary = optionalString(params, "summary");
         boolean autoRevokeRules = params == null || !params.has("autoRevokeRules")
@@ -1624,6 +1636,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> registerBlueprint(ObjectNode params) {
+        requireLocalTasks();
         String name = requiredString(params, "name");
         AgentBlueprintRecord rec = gateway.registerAgentBlueprint(AgentBlueprintSpec.builder()
                 .scopeKey(scopeKey)
@@ -1653,6 +1666,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> createSchedule(ObjectNode params) {
+        requireLocalTasks();
         String name = requiredString(params, "name");
         String modeRaw = optionalString(params, "mode");
         ScheduleMode mode = modeRaw == null
@@ -1685,6 +1699,7 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> toggleSchedule(ObjectNode params) {
+        requireLocalTasks();
         final String scheduleId = requiredString(params, "scheduleId");
         final boolean enabled = params != null && params.has("enabled") && params.get("enabled").asBoolean(true);
         final ScheduleRecord[] updated = new ScheduleRecord[1];

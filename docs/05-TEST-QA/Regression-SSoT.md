@@ -19,6 +19,12 @@ RemoteCenterWaitAndReviewTest covers a slow Hub, long review verdicts, remote ex
 
 mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest -Dsurefire.failIfNoSpecifiedTests=false test
 
+### Bound Hub knowledge ledger
+
+Run `HarnessCenterSharedLedgerMockMvcTest`, `HarnessCenterProjectPermissionMockMvcTest` and `HarnessCenterControllerMockMvcTest` for the shared ledger. Verify that Evidence creation requires an idempotency key, replays within its project, and denies inaccessible tasks and executions before replay. Verify both list routes and unscoped visibility.
+
+Run `RemoteKnowledgeClosureTest`, `RemoteCenterChatTaskTest` and `RemoteCenterWaitAndReviewTest` in the CLI. Check that the bound tenant and project own all requests, decisions remain owner-controlled, and all eleven guarded local mutation methods reject writes without changing the personal ledger. In Desktop, run `bun test tests/transparent-hub-ledger.test.tsx tests/bound-hub-task.test.ts`. Counts and items must come from the remote project. Only a missing Evidence route (404 or 405) may produce an empty list. Authentication and permission errors must propagate.
+
 ## Local Required Baseline
 
 | ID | Status | Surface | Primary Entrypoint | Cadence | Evidence Depth | Last Verified | Notes |
