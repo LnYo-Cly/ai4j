@@ -57,7 +57,7 @@ export function AcpAgentDetailDrawer({
   onOpenModels,
 }: AcpAgentDetailDrawerProps) {
   const { t } = useTranslation()
-  const [editorState, setEditorState] = useState<{ open: boolean; editing: RuntimeInstanceItem | null }>({ open: false, editing: null })
+  const [editorState, setEditorState] = useState<{ open: boolean; editing: RuntimeInstanceItem | null; isolation?: "shared" | "isolated" }>({ open: false, editing: null })
   const [confirmRemove, setConfirmRemove] = useState<RuntimeInstanceItem | null>(null)
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null)
 
@@ -134,6 +134,7 @@ export function AcpAgentDetailDrawer({
             <AcpInstanceEditorForm
               platform={customMode ? null : platform}
               editing={editorState.editing}
+              initialIsolationMode={editorState.isolation}
               busy={busyKey === "save-instance"}
               onCancel={() => {
                 if (customMode) onClose()
@@ -441,11 +442,11 @@ export function AcpAgentDetailDrawer({
                                         variant="outline"
                                         data-testid={`acp-add-isolated-from-auth-${inst.id}`}
                                         disabled={rowBusy}
-                                        onClick={() => setEditorState({ open: true, editing: null })}
+                                        onClick={() => setEditorState({ open: true, editing: null, isolation: "isolated" })}
                                         className="h-7 px-2.5 text-[11px]"
                                       >
                                         <Plus className="h-3 w-3" />
-                                        <span>{t("agentsView.addInstance")}</span>
+                                        <span>{t("agentsView.addRelayInstance")}</span>
                                       </Button>
                                     )
                                   )}

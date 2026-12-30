@@ -39,7 +39,11 @@ public final class AcpProcessIsolationSupport {
             "GOOGLE_API_KEY",
             "ANTHROPIC_BASE_URL",
             "ANTHROPIC_MODEL",
-            "OPENAI_BASE_URL"
+            "OPENAI_BASE_URL",
+            "KIMI_API_KEY",
+            "KIMI_BASE_URL",
+            "DEEPSEEK_API_KEY",
+            "DEEPSEEK_BASE_URL"
     ));
 
     private AcpProcessIsolationSupport() {
@@ -112,7 +116,6 @@ public final class AcpProcessIsolationSupport {
                 : hydratedRuntime;
 
         String runtimeId = firstNonBlank(safeTrim(rt.get("id")), "acp-runtime");
-        boolean builtin = Boolean.TRUE.equals(rt.get("builtin")) || "sdk-default".equals(runtimeId);
 
         String rawIsolation = safeTrim(rt.get("isolationMode"));
         String isolationMode;
@@ -121,7 +124,7 @@ public final class AcpProcessIsolationSupport {
         } else if (MODE_ISOLATED.equalsIgnoreCase(rawIsolation)) {
             isolationMode = MODE_ISOLATED;
         } else {
-            isolationMode = builtin ? MODE_SHARED : MODE_ISOLATED;
+            isolationMode = defaultIsolationMode(rt);
         }
 
         String secretKey = firstNonBlank(safeTrim(rt.get("apiKey")), safeTrim(rt.get("token")));
@@ -226,6 +229,22 @@ public final class AcpProcessIsolationSupport {
         return sanitized.length() > 80 ? sanitized.substring(0, 80) : sanitized;
     }
 
+    /**
+     * True when the instance carries its own provider endpoint or credentials instead of reusing
+     * the host CLI login. Such instances default to {@link #MODE_ISOLATED} so host {@code HOME}
+     * credentials are never handed to a custom endpoint.
+     */
+    static boolean hasRelayConfiguration(Map<String, Object> runtime) {
+        return hasText(runtime.get("apiKey")) || hasText(runtime.get("token"))
+                || hasText(runtime.get("apiKeyRef")) || hasText(runtime.get("tokenRef"))
+                || hasText(runtime.get("baseUrl"))
+                || isNonEmptyMap(runtime.get("secretEnv")) || isNonEmptyMap(runtime.get("secretEnvRefs"));
+    }
+
+    static String defaultIsolationMode(Map<String, Object> runtime) {
+        return hasRelayConfiguration(runtime) ? MODE_ISOLATED : MODE_SHARED;
+    }
+
     private static void mapProviderCredentials(Map<String, Object> rt,
                                                String secretKey,
                                                String baseUrl,
@@ -234,62 +253,61 @@ public final class AcpProcessIsolationSupport {
         if (secretKey == null && baseUrl == null && model == null) {
             return;
         }
-        String hint = buildKindHint(rt);
-        if (hint.contains("claude") || hint.contains("anthropic")) {
-            if (secretKey != null) {
-                injectedEnv.put("ANTHROPIC_API_KEY", secretKey);
-            }
-            if (baseUrl != null) {
-                injectedEnv.put("ANTHROPIC_BASE_URL", baseUrl);
-            }
-            if (model != null) {
-                injectedEnv.put("ANTHROPIC_MODEL", model);
-            }
+        String kind = resolveClientKind(rt);
+        if ("claude".equals(kind)) {
+            putIfPresent(injectedEnv, "ANTHROPIC_API_KEY", secretKey);
+            putIfPresent(injectedEnv, "ANTHROPIC_BASE_URL", baseUrl);
+            putIfPresent(injectedEnv, "ANTHROPIC_MODEL", model);
             return;
         }
-        if (hint.contains("codex") || hint.contains("openai")) {
-            if (secretKey != null) {
-                injectedEnv.put("OPENAI_API_KEY", secretKey);
-            }
-            if (baseUrl != null) {
-                injectedEnv.put("OPENAI_BASE_URL", baseUrl);
-            }
+        if ("codex".equals(kind) || "opencode".equals(kind)) {
+            putIfPresent(injectedEnv, "OPENAI_API_KEY", secretKey);
+            putIfPresent(injectedEnv, "OPENAI_BASE_URL", baseUrl);
             return;
         }
-        if (hint.contains("gemini") || hint.contains("google")) {
-            if (secretKey != null) {
-                injectedEnv.put("GEMINI_API_KEY", secretKey);
-            }
-            if (baseUrl != null) {
-                injectedEnv.put("AI4J_RUNTIME_BASE_URL", baseUrl);
-            }
+        if ("gemini".equals(kind)) {
+            putIfPresent(injectedEnv, "GEMINI_API_KEY", secretKey);
+            putIfPresent(injectedEnv, "AI4J_RUNTIME_BASE_URL", baseUrl);
             return;
         }
-        if (secretKey != null) {
-            injectedEnv.put("AI4J_RUNTIME_API_KEY", secretKey);
+        if ("kimi".equals(kind)) {
+            putIfPresent(injectedEnv, "KIMI_API_KEY", secretKey);
+            putIfPresent(injectedEnv, "KIMI_BASE_URL", baseUrl);
+            return;
         }
-        if (baseUrl != null) {
-            injectedEnv.put("AI4J_RUNTIME_BASE_URL", baseUrl);
+        if ("deepseek-harness".equals(kind)) {
+            putIfPresent(injectedEnv, "DEEPSEEK_API_KEY", secretKey);
+            putIfPresent(injectedEnv, "DEEPSEEK_BASE_URL", baseUrl);
+            return;
+        }
+        putIfPresent(injectedEnv, "AI4J_RUNTIME_API_KEY", secretKey);
+        putIfPresent(injectedEnv, "AI4J_RUNTIME_BASE_URL", baseUrl);
+    }
+
+    private static String resolveClientKind(Map<String, Object> rt) {
+        String explicit = AcpClientCatalog.normalizeKind(AcpClientCatalog.str(rt.get("clientKind")));
+        if (explicit != null) {
+            return explicit;
+        }
+        return AcpClientCatalog.inferClientKind(AcpClientCatalog.str(rt.get("command")),
+                AcpClientCatalog.str(rt.get("runtimeType")),
+                AcpClientCatalog.str(rt.get("providerId")),
+                AcpClientCatalog.str(rt.get("id")),
+                AcpClientCatalog.str(rt.get("name")));
+    }
+
+    private static void putIfPresent(Map<String, String> target, String key, String value) {
+        if (value != null) {
+            target.put(key, value);
         }
     }
 
-    private static String buildKindHint(Map<String, Object> rt) {
-        StringBuilder sb = new StringBuilder();
-        appendLower(sb, rt.get("clientKind"));
-        appendLower(sb, rt.get("command"));
-        appendLower(sb, rt.get("providerId"));
-        appendLower(sb, rt.get("name"));
-        return sb.toString();
+    private static boolean hasText(Object value) {
+        return safeTrim(value) != null;
     }
 
-    private static void appendLower(StringBuilder sb, Object value) {
-        String s = safeTrim(value);
-        if (s != null) {
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(s.toLowerCase(Locale.ROOT));
-        }
+    private static boolean isNonEmptyMap(Object value) {
+        return value instanceof Map && !((Map<?, ?>) value).isEmpty();
     }
 
     private static void mergeEnvMap(Object rawMap, Map<String, String> target) {

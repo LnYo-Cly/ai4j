@@ -445,3 +445,9 @@ Run the RG-033 transport and binding tests on changes to Desktop Hub clients, Ta
 
 - **Verified 2026-12-23 (`task_c6193f97bf0b28ef224c1a907f`, base `a40b7ed1`)**: targeted JUnit 6/6 + 1/1 + 3/3; full module run `ai4j-harness` 356/0/0/14 and `ai4j-cli` 886/0/1/0 (pre-existing Windows file-lock error in `PluginSupplyChainGuardTest`); desktop guard/typecheck/a2ui/build green, `bun test tests/` 620/620 without a local `dist` (619/620 with one, pre-existing `App-*.js` budget); `da 0.3.18` desktop-enabled: self-check 2/2, PARTIAL 13/13, web-hosted 17/17, native Tauri shell 60/60 steps. Binding-removal and mapping-removal mutations in a copy outside the repository turned the new tests red.
 - **Live gate**: `LV-006` replays the native Tauri shell case when the shell, the evidence projection, or the `da` desktop driver changes; a Web-hosted run never satisfies it.
+
+### ACP onboarding and registration
+
+| Trigger | Required checks | Last local verification |
+| --- | --- | --- |
+| Presets, runtime creation or edits, ACP process environment, Desktop instance editor | CLI Java 8 onboarding, isolation and runtime pool tests, animal-sniffer, Desktop guard, typecheck, Bun suite, A2UI, build and `tests/da/acp-onboarding.yaml` via the runner in Regression-SSoT | 2026-12-29 on base `311ce172`. Java 46/46, Desktop 674/674, A2UI 6/6, da 0.3.21 lint clean and 50/50 steps. The CLI executable was simulated. |

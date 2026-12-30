@@ -291,14 +291,14 @@ final class WorkerPromptContextBuilder {
 
     private static Tool buildRuntimeManageTool() {
         Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("operation", new Tool.Function.Property("string", "Operation: list, create, update, remove, probe, or reset_circuit", null, null));
+        props.put("operation", new Tool.Function.Property("string", "Operation: list, create, update, remove, probe, or reset_circuit. create is idempotent: repeating the same id, or the same ACP preset kind + isolation mode + name + Base URL, returns the existing instance with existed=true instead of a duplicate; use update to change an existing instance.", null, null));
         props.put("id", new Tool.Function.Property("string", "Runtime instance id (e.g. kimi-acp, claude-acp, codex-acp)", null, null));
         props.put("name", new Tool.Function.Property("string", "Display name for the runtime instance", null, null));
         props.put("runtimeType", new Tool.Function.Property("string", "Runtime type: acp, ai4j-sdk, or a2a", null, null));
-        props.put("command", new Tool.Function.Property("string", "ACP CLI command (e.g. kimi, claude-agent-acp, codex-acp, opencode, gemini)", null, null));
-        props.put("args", new Tool.Function.Property("array", "ACP CLI arguments array (e.g. [\"acp\"])", null, null));
+        props.put("command", new Tool.Function.Property("string", "Optional ACP CLI command (e.g. kimi, claude-agent-acp, codex-acp, opencode, gemini); omit it when name/clientKind identifies a detected preset and command + args are filled automatically", null, null));
+        props.put("args", new Tool.Function.Property("array", "Optional ACP CLI arguments array (e.g. [\"acp\"]); filled from the detected preset when omitted for a known command", null, null));
         props.put("model", new Tool.Function.Property("string", "Optional default model id", null, null));
-        props.put("isolationMode", new Tool.Function.Property("string", "shared (default for chat ACP, reuses host CLI login) or isolated", null, null));
+        props.put("isolationMode", new Tool.Function.Property("string", "shared (reuses host CLI login; default when no custom Base URL) or isolated (default when baseUrl is set)", null, null));
         props.put("permissionMode", new Tool.Function.Property("string", "bypass (default for coding ACP), read-only, auto, or safe", null, null));
         props.put("tags", new Tool.Function.Property("array", "Optional tags array (e.g. [\"acp\",\"coding\",\"review\"])", null, null));
         props.put("mode", new Tool.Function.Property("string", "For probe: discover, test, or omit for quick executable probe", null, null));
