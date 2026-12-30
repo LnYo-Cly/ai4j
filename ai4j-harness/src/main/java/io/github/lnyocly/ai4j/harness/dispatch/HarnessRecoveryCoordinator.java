@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness.dispatch;
 
+import io.github.lnyocly.ai4j.harness.CheckpointRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionExclusionMatcher;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
@@ -225,6 +226,11 @@ final class HarnessRecoveryCoordinator {
                 applyExecutionRecoveryMutation(execution, request, mode, shouldMarkUnknown, nodeUnavailable,
                         prevNodeId, finalReason, effectiveNow, nextExecVer);
 
+                if (!shouldMarkUnknown && !execution.reviewExecution() && prevNodeId != null
+                        && HarnessSupport.trimToNull(execution.getCheckpointId()) != null) {
+                    includeCheckpointSummary(ctx, execution);
+                }
+
                 HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
                         ctx.getTenantId(), ctx.getHarnessId(), execution);
                 updatedExec.setEntityVersion(nextExecVer);
@@ -335,6 +341,25 @@ final class HarnessRecoveryCoordinator {
         throw new HarnessConflictException(ERROR_EXECUTION_LEASE_STILL_ACTIVE,
                 "execution lease is still active and assigned node is healthy; pass force=true to override: "
                         + executionId);
+    }
+
+    // The authenticated claim already carries inputSummary. Keep checkpoint state on the Hub.
+    private static void includeCheckpointSummary(HarnessIncrementalStore.WriteContext ctx, ExecutionRecord execution) {
+        String id = execution.getCheckpointId();
+        HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_CHECKPOINT, id);
+        CheckpointRecord saved = row == null ? null : row.decode(CheckpointRecord.class);
+        if (saved == null || !id.equals(saved.getCheckpointId())
+                || !execution.getExecutionId().equals(saved.getExecutionId())
+                || !HarnessSupport.safeEquals(execution.getTaskId(), saved.getTaskId())
+                || HarnessSupport.trimToNull(saved.getSummary()) == null) {
+            throw new HarnessConflictException(ERROR_RECOVERY_PRECONDITION_FAILED,
+                    "Cannot recover Edge execution without its bound checkpoint summary");
+        }
+        String input = execution.getInputSummary() == null ? "" : execution.getInputSummary();
+        String marker = "\n\nHub checkpoint for " + execution.getExecutionId() + ": ";
+        int previous = input.indexOf(marker);
+        if (previous >= 0) input = input.substring(0, previous);
+        execution.setInputSummary(input + marker + id + "\n" + saved.getSummary());
     }
 
     private static void applyExecutionRecoveryMutation(ExecutionRecord execution,

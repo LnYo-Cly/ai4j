@@ -233,6 +233,20 @@ public class LocalLedgerMigrationAndReworkBranchTest {
             }
             assertTrue("expected a git worktree add invocation", sawWorktreeAdd);
 
+            // Recovery cannot take the rework path: that would silently replace the missing checkout.
+            commands.clear();
+            ExecutionRecord recovered = exec.toBuilder().parentExecutionId(null).checkpointId("saved").build();
+            try {
+                support.execute(recovered, true, new FleetEdgeWorkerRunner.ExecutionContext(recovered));
+                fail("expected recovery to stop before creating a replacement worktree");
+            } catch (IllegalStateException expected) {
+                assertTrue(expected.getMessage(), expected.getMessage().contains("Checkpoint worktree unavailable"));
+            }
+            for (List<String> cmd : commands) {
+                assertFalse(cmd.toString(), cmd.contains("add") || cmd.contains("rebase"));
+            }
+            assertEquals(binding, orchestrator.worktreeBindingStore.getBinding(taskId));
+
             // Rebase pre-step: create a real worktree behind origin/main and rebase it forward.
             String rebaseBranch = "harness/rebase-check";
             Path wtPath = work.resolve(".worktrees").resolve("rebase-check");

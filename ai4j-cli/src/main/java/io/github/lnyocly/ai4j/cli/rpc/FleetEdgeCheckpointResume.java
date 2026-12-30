@@ -2,7 +2,6 @@ package io.github.lnyocly.ai4j.cli.rpc;
 
 import io.github.lnyocly.ai4j.harness.CheckpointRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
-import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
@@ -24,29 +23,10 @@ final class FleetEdgeCheckpointResume {
 
     private final ExecutionRecord claim;
     private volatile CheckpointRecord latest;
-    private volatile HarnessCommandGateway gateway;
     private boolean resumed;
 
     FleetEdgeCheckpointResume(ExecutionRecord exec) {
         claim = exec == null ? null : exec.toBuilder().build();
-    }
-
-    void attachGateway(HarnessCommandGateway gateway) {
-        this.gateway = gateway;
-        loadDurableCheckpoint(claim);
-    }
-
-    void attachCheckpoint(CheckpointRecord checkpoint) {
-        if (checkpoint == null || claim == null || !Objects.equals(claim.getExecutionId(), checkpoint.getExecutionId())) return;
-        latest = checkpoint.copy();
-    }
-
-    private void loadDurableCheckpoint(ExecutionRecord exec) {
-        HarnessCommandGateway current = gateway;
-        String checkpointId = exec == null ? null : exec.getCheckpointId();
-        if (current == null || checkpointId == null || checkpointId.trim().isEmpty()) return;
-        CheckpointRecord checkpoint = current.getCheckpoint(checkpointId);
-        if (checkpoint != null) attachCheckpoint(checkpoint);
     }
 
     // Capture only completed tool steps. Exclude model thoughts, command arguments and output.
@@ -71,7 +51,7 @@ final class FleetEdgeCheckpointResume {
             if (summary.length() > 0) summary.append(", ");
             summary.append(name);
         }
-        if (summary.length() == 0 || owner.latest != null) return;
+        if (summary.length() == 0) return;
         owner.latest = CheckpointRecord.builder().executionId(exec.getExecutionId()).taskId(exec.getTaskId())
                 .checkpointId("edge:" + exec.getExecutionId() + ":" + exec.getFencingToken())
                 .createdAtEpochMs(System.currentTimeMillis()).summary("Completed tools: " + summary).build();
@@ -80,38 +60,64 @@ final class FleetEdgeCheckpointResume {
     String run(String prompt, ExecutionRecord exec, FleetEdgeWorkerRunner.ExecutionContext context,
                EdgeWorkspaceGitSupport.WorktreeResult tree, BooleanSupplier stopped,
                Supplier<Map<String, String>> binding, Attempt invoke) throws Exception {
+        if (claim != null && claim.getCheckpointId() != null && !claim.getCheckpointId().trim().isEmpty()) {
+            String marker = "\n\nHub checkpoint for " + claim.getExecutionId() + ": " + claim.getCheckpointId() + "\n";
+            String input = claim.getInputSummary();
+            int at = input == null ? -1 : input.indexOf(marker);
+            if (at < 0 || !claim.getCheckpointId().equals(exec.getCheckpointId())
+                    || input.substring(at + marker.length()).trim().isEmpty()) {
+                throw new IllegalStateException("Missing or mismatched Hub checkpoint summary");
+            }
+            // A reclaimed execution is already the continuation. Never call the model cold or retry it again.
+            return invoke.run(continuation(input, exec, context, tree, stopped, binding));
+        }
         try {
-            loadDurableCheckpoint(exec);
             return invoke.run(prompt);
         } catch (Exception failure) {
             CheckpointRecord checkpoint = latest;
-            if (resumed || checkpoint == null || !transportInterrupted(failure)
-                    || !eligible(exec, context, stopped) || !tree.ok || tree.path == null || tree.branch == null
-                    || !Files.isDirectory(tree.path) || !Files.exists(tree.path.resolve(".git"))
-                    || EdgeFencingConflictSupport.hasFencedWorktreeMarker(tree.path)) throw failure;
-            Map<String, String> saved = binding.get();
-            if (saved == null || !tree.path.toString().equals(saved.get("path")) || !tree.branch.equals(saved.get("branch"))
-                    || !tree.branch.equals(git(tree.path, "symbolic-ref", "--short", "HEAD"))) throw failure;
-            String status = git(tree.path, "status", "--short");
-            String diff = git(tree.path, "diff", "--stat", "HEAD");
-            if (status == null || diff == null) throw failure;
-            long expiry;
+            if (resumed || checkpoint == null || !transportInterrupted(failure)) throw failure;
+            String next;
             try {
-                // Always ask the Hub, even when a recent periodic heartbeat is still cached.
-                expiry = context.getLeaseVerifier().verifyLease(context);
-            } catch (Exception probe) {
-                if (FleetEdgeWorkerRunner.isFencedException(probe)) context.cancel(true, "EPOCH_FENCED on resume");
-                failure.addSuppressed(probe);
+                next = continuation(prompt + "\n\nCheckpoint " + checkpoint.getCheckpointId() + "\n"
+                        + checkpoint.getSummary(), exec, context, tree, stopped, binding);
+            } catch (Exception blocked) {
+                failure.addSuppressed(blocked);
                 throw failure;
             }
-            if (expiry <= System.currentTimeMillis() || !eligible(exec, context, stopped)) throw failure;
-            resumed = true;
-            String continuation = prompt + "\n\nResume the interrupted execution in the existing worktree on "
-                    + tree.branch + ". Preserve completed changes and verify the remaining work."
-                    + "\nCheckpoint " + checkpoint.getCheckpointId() + "\n" + checkpoint.getSummary()
-                    + "\ngit status --short\n" + status + "\ngit diff --stat HEAD\n" + diff;
-            return invoke.run(continuation);
+            return invoke.run(next);
         }
+    }
+
+    private String continuation(String prompt, ExecutionRecord exec, FleetEdgeWorkerRunner.ExecutionContext context,
+                                EdgeWorkspaceGitSupport.WorktreeResult tree, BooleanSupplier stopped,
+                                Supplier<Map<String, String>> binding) throws Exception {
+        if (resumed || !eligible(exec, context, stopped) || tree == null || !tree.ok || tree.path == null
+                || tree.branch == null || !Files.exists(tree.path.resolve(".git"))
+                || EdgeFencingConflictSupport.hasFencedWorktreeMarker(tree.path)) {
+            throw new IllegalStateException("Checkpoint worktree or execution is no longer active");
+        }
+        Map<String, String> saved = binding.get();
+        if (saved == null || !tree.path.toString().equals(saved.get("path")) || !tree.branch.equals(saved.get("branch"))
+                || !tree.branch.equals(git(tree.path, "symbolic-ref", "--short", "HEAD"))) {
+            throw new IllegalStateException("Checkpoint worktree binding changed");
+        }
+        String status = git(tree.path, "status", "--short");
+        String diff = git(tree.path, "diff", "--stat", "HEAD");
+        if (status == null || diff == null) throw new IllegalStateException("Cannot read checkpoint worktree");
+        long expiry;
+        try {
+            expiry = context.getLeaseVerifier().verifyLease(context);
+        } catch (Exception probe) {
+            if (FleetEdgeWorkerRunner.isFencedException(probe)) context.cancel(true, "EPOCH_FENCED on resume");
+            throw probe;
+        }
+        if (expiry <= System.currentTimeMillis() || !eligible(exec, context, stopped)) {
+            throw new IllegalStateException("Checkpoint lease no longer active");
+        }
+        resumed = true;
+        return prompt + "\n\nResume the interrupted execution in the existing worktree on "
+                + tree.branch + ". Preserve completed changes and verify the remaining work."
+                + "\ngit status --short\n" + status + "\ngit diff --stat HEAD\n" + diff;
     }
 
     private boolean eligible(ExecutionRecord exec, FleetEdgeWorkerRunner.ExecutionContext ctx, BooleanSupplier stopped) {
