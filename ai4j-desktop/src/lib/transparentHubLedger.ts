@@ -1,12 +1,11 @@
-import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
-import type { HttpTransport } from "@/api/http"
+import { HarnessCenterClient } from "@/api/centerClient"
 import type {
   CenterAgendaItem, CenterExecutionRecord, CenterProfile, CenterSupervisoryAgenda, CenterTaskRecord, CenterWorkRecord,
 } from "@/api/centerTypes"
 import {
   resolveWorkspaceBinding, type CenterConnectivityStatus, type ProjectBindingEntry,
 } from "@/lib/centerIsolation"
-import { loadCenterProfiles } from "@/lib/centerProfiles"
+import { hasCenterAuth, loadCenterProfiles } from "@/lib/centerProfiles"
 import type {
   HarnessEscalation, HarnessExecution, HarnessOverview, HarnessSubmission, HarnessTask, HarnessWork,
 } from "@/types"
@@ -213,10 +212,14 @@ export function createHubClientForBinding(binding: ProjectBindingEntry, profiles
   const profile = resolveHubProfileForBinding(binding, profiles)
   const baseUrl = (profile?.baseUrl || binding.centerUrl || "").trim()
   const accessToken = (profile?.accessToken || "").trim()
+  if (!accessToken && profile && !profile.isSameOrigin && binding.centerUrl
+    && binding.centerUrl.trim().replace(/\/+$/, "") !== baseUrl.replace(/\/+$/, "")) {
+    return { client: new HarnessCenterClient(), profile, error: "HUB_BINDING_MISMATCH" }
+  }
   if (!baseUrl && !profile?.isSameOrigin) {
     return { client: new HarnessCenterClient(), profile, error: "HUB_PROFILE_MISSING" }
   }
-  if (!accessToken && !profile?.isSameOrigin) {
+  if (!profile?.isSameOrigin && (!profile || !hasCenterAuth(profile) || (binding.tenantId && profile.tenantId && binding.tenantId !== profile.tenantId && !accessToken))) {
     return { client: new HarnessCenterClient({ baseUrl, basePath: profile?.basePath, tenantId: binding.tenantId || profile?.tenantId }), profile, error: "HUB_AUTH_REQUIRED" }
   }
   return {
@@ -250,28 +253,6 @@ export async function createBoundHubTask(
   const { task } = await client.createTask({ scopeKey, title: input.title.trim(), goal: input.goal.trim() }, input.idempotencyKey)
   if (!task?.taskId?.trim() || task.scopeKey !== scopeKey) throw new Error("HUB_TASK_UNCONFIRMED")
   return task
-}
-
-export function syncHubSessionToDaemon(
-  daemonClient: Pick<HttpTransport, "request"> | null | undefined,
-  profile: CenterProfile | null | undefined,
-  opts?: { discoveryOnly?: boolean; clear?: boolean },
-): void {
-  if (!daemonClient || typeof daemonClient.request !== "function" || !profile?.id) return
-  const token = opts?.clear || opts?.discoveryOnly ? undefined : profile.accessToken?.trim()
-  const baseUrl = (profile.baseUrl || "").trim()
-  if (!token || !/^https?:\/\//i.test(baseUrl)) {
-    void daemonClient.request("POST", "/harness/center/session", { centerId: profile.id }).catch(() => undefined)
-    return
-  }
-  void daemonClient.request("POST", "/harness/center/session", {
-    centerId: profile.id,
-    baseUrl,
-    basePath: profile.basePath || DEFAULT_CENTER_BASE_PATH,
-    tenantId: profile.tenantId || profile.principal?.tenantId || "default",
-    accessToken: token,
-    principalId: profile.principal?.principalId,
-  }).catch(() => undefined)
 }
 
 export async function fetchHubLedgerOverview(binding: ProjectBindingEntry, profiles?: CenterProfile[]): Promise<HarnessOverview> {

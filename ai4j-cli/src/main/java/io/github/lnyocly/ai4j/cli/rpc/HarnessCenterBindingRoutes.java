@@ -53,11 +53,11 @@ final class HarnessCenterBindingRoutes {
     private volatile EdgeRunnerController edgeController;
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store) {
-        this(store, new CenterSsoLoopbackService(), new RemoteCenterSessionStore());
+        this(store, new CenterSsoLoopbackService(), new RemoteCenterSessionStore(store.getRegistryFile().getParent()));
     }
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store, CenterSsoLoopbackService ssoLoopbackService) {
-        this(store, ssoLoopbackService, new RemoteCenterSessionStore());
+        this(store, ssoLoopbackService, new RemoteCenterSessionStore(store.getRegistryFile().getParent()));
     }
 
     HarnessCenterBindingRoutes(CenterBindingRegistryStore store,
@@ -68,7 +68,7 @@ final class HarnessCenterBindingRoutes {
         }
         this.store = store;
         this.ssoLoopbackService = ssoLoopbackService == null ? new CenterSsoLoopbackService() : ssoLoopbackService;
-        this.sessionStore = sessionStore == null ? new RemoteCenterSessionStore() : sessionStore;
+        this.sessionStore = sessionStore == null ? new RemoteCenterSessionStore(store.getRegistryFile().getParent()) : sessionStore;
     }
 
     static HarnessCenterBindingRoutes createDefault(Path daemonInfoFile, Path ai4jHome) {
@@ -208,6 +208,10 @@ final class HarnessCenterBindingRoutes {
                 out.put("fleetEdge", ctrl == null ? Collections.emptyMap() : ctrl.snapshot());
                 return new Response(200, "OK", out);
             }
+            if ("/harness/center/session/request".equals(path)) {
+                if (!"POST".equals(m)) return methodNotAllowed(m, path);
+                return RemoteCenterSessionProxy.forward(remoteSessionStore(), body);
+            }
             if ("/harness/center/session".equals(path)) {
                 if ("GET".equals(m)) {
                     Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -236,7 +240,7 @@ final class HarnessCenterBindingRoutes {
                             optStr(body, "basePath"),
                             optStr(body, "tenantId"),
                             accessToken,
-                            optStr(body, "principalId"));
+                            optStr(body, "principalId"), body.path("expiresAtEpochMs").asLong());
                     if (saved == null) {
                         return error(400, "Bad Request", "INVALID_SESSION", "Valid centerId, http(s) baseUrl, and accessToken are required");
                     }

@@ -8,6 +8,7 @@ import type * as CT from "./centerTypes"
 import { centerFetch } from "./centerTransport"
 import { buildQuery, enc, requestJson } from "./http"
 
+import { centerSession } from "./centerSessions"
 import { httpGrant } from "./centerHttpTrust"
 
 export { drainSseBuffer, type CenterSseSubscriptionHandle, type CenterSseSubscriptionOptions, type EventSourceLike, type ParsedSseMessage }
@@ -104,6 +105,7 @@ export class HarnessCenterClient {
   }
 
   getEndpoint = (): ResolvedCenterEndpoint => this.endpoint
+  hasDaemonSession = () => !!centerSession(this.endpoint, this.tenantId)
   getAccessToken = (): string => this.accessToken
   getTenantId = (): string => this.tenantId
 
@@ -316,6 +318,7 @@ export class HarnessCenterClient {
         setTimeoutFn: this.setTimeoutFn,
         clearTimeoutFn: this.clearTimeoutFn,
         getAccessToken: () => this.accessToken,
+        hasDaemonSession: this.hasDaemonSession,
         getTenantId: () => this.tenantId,
         buildStreamUrl: (opts) => this.buildStreamUrl(opts),
         requestSseTicket: async () => (await this.requestSseTicket({ projectId: options.projectId }))?.ticket?.trim() || null,

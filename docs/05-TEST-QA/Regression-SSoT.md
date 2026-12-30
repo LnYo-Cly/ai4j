@@ -81,7 +81,7 @@ mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCen
 
 ### Desktop remote Hub transport and project binding
 
-RG-033 covers task authority as well as connectivity. For a bound workspace, require a matching profile, tenant and project on creation, a stable idempotency key on retry and a Hub task ID in the expected scope. Verify that Desktop syncs signed-in Hub sessions to the daemon in-memory only (`/harness/center/session`, never persisted or echoed) and clears them on sign-out/trust revocation, that signed-in chat management/dispatch tools route directly to the bound remote Hub project without touching the local personal ledger, and that unsigned/offline chat tools fail closed without falling back to local task creation. Keep local task creation available for personal workspaces.
+RG-033 covers task authority as well as connectivity. For a bound workspace, require a matching profile, tenant and project on creation, a stable idempotency key on retry and a Hub task ID in the expected scope. Verify that Desktop restores redacted status through `/harness/center/session`, only the daemon vault persists encrypted credentials, and sign-out, expiry, HTTP trust revocation, profile deletion and HTTP 401 purge the session, that signed-in chat management/dispatch tools route directly to the bound remote Hub project without touching the local personal ledger, and that unsigned/offline chat tools fail closed without falling back to local task creation. Keep local task creation available for personal workspaces.
 
 These checks extend the existing RG-033 control plane gate. Include gateway prefixes for discovery and the public board. Verify the native transport rejects mismatched origins and paths outside the configured gateway.
 
@@ -90,6 +90,12 @@ These checks extend the existing RG-033 control plane gate. Include gateway pref
 - By default remote HTTP permits only credential-free authentication discovery and its 404 fallback. In Desktop, test explicit opt-in for a saved profile on a trusted network. Check that both layers scope permission to the profile, origin, gateway and API path, including for dispatch and SSE. Revoking access, removing the profile or replacing its address must invalidate the session. Neither the grant nor HTTP credentials may be restored from disk. Verify Web has no override. Keep CSP unchanged.
 - Exercise both account surfaces. Discovery alone cannot enable binding. Verify list failure and retry, 403 and stale responses, active membership in the selected tenant and project, and daemon confirmation before success. Inspect the isolated binding registry after DA replay.
 - For opt-in live discovery set `AI4J_TEST_HUB_ORIGIN` to a public origin and run `cargo test --lib center_transport::tests::live_discovery -- --ignored`. This checks only the public manifest. Record authenticated live acceptance separately.
+
+### Hub restart and interrupted Edge execution
+
+Run `RemoteCenterSessionPersistenceTest`, `RemoteCenterChatTaskTest`, `FleetEdgeCheckpointResumeTest`, `FleetEdgeRuntimeWiringTest` and `FleetEdgeControlChannelTest` on Java 8. A restarted daemon must read remote tasks using the vault. Mismatched tenants, endpoints and expired sessions must fail closed. Revoke trust from Settings without mounting Center and confirm access remains denied after restart.
+
+Only a transport interruption after a completed tool step permits one resume within the same execution. Require the original worktree and branch, a fresh Hub lease check and no cancellation or reassignment. The second invocation receives the checkpoint summary, short Git status and diff statistics. A second interruption must propagate without running delivery again.
 
 ## Edge Git delivery
 

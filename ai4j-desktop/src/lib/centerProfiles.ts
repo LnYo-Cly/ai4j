@@ -4,6 +4,7 @@ import {
 import type { CenterAuthPrincipal, CenterProfile } from "@/api/centerTypes"
 import { httpGrant, retainHttpTrust, updateHttpSession } from "@/api/centerHttpTrust"
 import { isDiscoveryOnlyHub } from "@/api/centerTransport"
+import { centerSession } from "@/api/centerSessions"
 import { isTauriRuntime } from "@/lib/tauriBridge"
 
 export const CENTER_PROFILES_STORAGE_KEY = "ai4j:center:profiles:v1"
@@ -52,7 +53,6 @@ export function sanitizeCenterProfileForStorage(raw: CenterProfile): CenterProfi
     isSameOrigin: Boolean(clean.isSameOrigin || !baseUrl),
     providerId: typeof clean.providerId === "string" ? clean.providerId : undefined,
     httpTrusted: httpTrusted || undefined,
-    accessToken: typeof clean.accessToken === "string" ? clean.accessToken : undefined,
     principal: (clean.principal as CenterAuthPrincipal | null | undefined) ?? null,
     lastConnectedAt: typeof clean.lastConnectedAt === "number" ? clean.lastConnectedAt : undefined,
   }
@@ -96,6 +96,14 @@ export function detectSameOriginCenterProfile(loc?: BrowserLocationLike | null):
   }
 }
 
+export function hasCenterAuth(profile: CenterProfile): boolean {
+  const endpoint = profileEndpoint(profile)
+  if (isDiscoveryOnlyHub(profile.baseUrl) && !httpGrant(endpoint)) return false
+  if (profile.accessToken?.trim()) return true
+  const status = centerSession(endpoint, profile.tenantId)
+  return !!status && (!profile.principal || status.principalId === profile.principal.principalId)
+}
+
 export function withHttpSession(profile: CenterProfile): CenterProfile {
   if (!isDiscoveryOnlyHub(profile.baseUrl)) return profile
   const grant = httpGrant(profileEndpoint(profile))
@@ -129,6 +137,9 @@ export function loadCenterProfiles(
           .filter((p): p is CenterProfile => Boolean(p && typeof p === "object"))
           .map(sanitizeCenterProfileForStorage).map(withHttpSession)
           .filter((p) => !isStaleDesktopFakeProfile(p))
+      }
+      if (Array.isArray(parsed) && parsed.some(p => p?.accessToken)) {
+        store.setItem(CENTER_PROFILES_STORAGE_KEY, JSON.stringify(profiles.map(sanitizeCenterProfileForStorage)))
       }
       activeProfileId = store.getItem(CENTER_ACTIVE_PROFILE_STORAGE_KEY) || ""
     } catch {
@@ -165,6 +176,7 @@ export function upsertCenterProfile(profiles: CenterProfile[], incoming: CenterP
   const sameEndpoint = !existing || (existing.baseUrl === incoming.baseUrl && existing.basePath === incoming.basePath)
   const trustedGrant = sameEndpoint && isDiscoveryOnlyHub(incoming.baseUrl) && Boolean(httpGrant(profileEndpoint(incoming)))
   const clean = sanitizeCenterProfileForStorage(trustedGrant ? { ...incoming, httpTrusted: true } : incoming)
+  if (!isDiscoveryOnlyHub(clean.baseUrl) || trustedGrant) clean.accessToken = incoming.accessToken
   const idx = profiles.findIndex((p) => p.id === clean.id)
   const previous = profiles[idx]
   if (previous && (previous.baseUrl !== clean.baseUrl || previous.basePath !== clean.basePath)) {

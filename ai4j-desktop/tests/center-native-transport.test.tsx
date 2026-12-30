@@ -89,7 +89,8 @@ test("Desktop grants are explicit, isolated, and remember trust+session only whe
     expect(calls.at(-1)?.args.request).toMatchObject({ profileId: p.id, headers: { authorization: "Bearer fixture-secret" } })
     const profiles = upsertCenterProfile([p], { ...p, accessToken: session.accessToken, principal: session.principal })
     saveCenterProfiles(profiles, p.id, storage)
-    // Explicitly trusted HTTP profile persists httpTrusted + session across restarts
+    expect([...store.values()].join("")).not.toContain(session.accessToken)
+    // The live grant may hold credentials during this process only.
     expect(loadCenterProfiles(storage).profiles[0].httpTrusted).toBe(true)
     expect(loadCenterProfiles(storage).profiles[0].accessToken).toBe(session.accessToken)
     // Revoking trust clears native grant and credentials when saved untrusted

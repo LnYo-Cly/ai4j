@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { createProjectBindingEntry } from '@/lib/centerIsolation'
-import { createBoundHubTask, syncHubSessionToDaemon } from '@/lib/transparentHubLedger'
+import { createBoundHubTask } from '@/lib/transparentHubLedger'
 
 const binding = createProjectBindingEntry({centerId:'hub-a', tenantId:'t1', projectId:'repo', centerUrl:'https://hub.test', workspacePath:'D:/project'})
 const profile = {id:'hub-a', name:'Hub', tenantId:'t1', baseUrl:'https://hub.test', basePath:'/api/harness', accessToken:'test-only'}
@@ -31,17 +31,4 @@ test('never submit through a stale profile, tenant, local binding or unsigned cl
   }
   await expect(createBoundHubTask({...binding,authority:'LOCAL_PERSONAL'},input,[profile])).rejects.toThrow('HUB_BINDING_MISMATCH')
   await expect(createBoundHubTask(binding,input,[])).rejects.toThrow('HUB_AUTH_REQUIRED')
-})
-
-test('syncHubSessionToDaemon pushes in-memory session on sign-in and clears on discovery-only or sign-out', () => {
-  const calls: Array<{ method: string; path: string; body: unknown }> = []
-  const daemon = { request: async (method: string, path: string, body?: unknown) => { calls.push({ method, path, body }); return {} } }
-  syncHubSessionToDaemon(daemon, { ...profile, principal: { tenantId: 't1', principalId: 'u1', displayName: 'U1', roles: [], scopes: [] } })
-  syncHubSessionToDaemon(daemon, profile, { discoveryOnly: true })
-  syncHubSessionToDaemon(daemon, { ...profile, accessToken: undefined })
-  expect(calls).toEqual([
-    { method: 'POST', path: '/harness/center/session', body: { centerId: 'hub-a', baseUrl: 'https://hub.test', basePath: '/api/harness', tenantId: 't1', accessToken: 'test-only', principalId: 'u1' } },
-    { method: 'POST', path: '/harness/center/session', body: { centerId: 'hub-a' } },
-    { method: 'POST', path: '/harness/center/session', body: { centerId: 'hub-a' } },
-  ])
 })

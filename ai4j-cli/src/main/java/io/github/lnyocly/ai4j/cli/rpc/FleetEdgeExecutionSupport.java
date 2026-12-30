@@ -167,14 +167,15 @@ final class FleetEdgeExecutionSupport {
         long started = System.currentTimeMillis();
         try {
             String sys = buildSystemPrompt(taskId, exec, plan, readOnly, worktree);
-            String output;
-            if (useAcp) {
-                output = owner.invokeAcpRuntime(runtime, sys + "\n\n" + prompt, activity, effectiveDir, handle);
-            } else {
-                output = owner.invokeRuntime(runtime, sys, prompt, activity, true, readOnly, effectiveDir,
-                        readOnly ? HarnessRuntimeOrchestrator.DEFAULT_REVIEW_MAX_STEPS
-                                : HarnessRuntimeOrchestrator.DEFAULT_CODING_MAX_STEPS, handle);
-            }
+            final Path workingDir = effectiveDir;
+            FleetEdgeCheckpointResume.Attempt invoke = input -> useAcp
+                    ? owner.invokeAcpRuntime(runtime, sys + "\n\n" + input, activity, workingDir, handle)
+                    : owner.invokeRuntime(runtime, sys, input, activity, true, readOnly, workingDir,
+                            readOnly ? HarnessRuntimeOrchestrator.DEFAULT_REVIEW_MAX_STEPS
+                                    : HarnessRuntimeOrchestrator.DEFAULT_CODING_MAX_STEPS, handle);
+            String output = context == null || worktree == null ? invoke.run(prompt)
+                    : context.checkpoints.run(prompt, exec, context, worktree, handle::isCancelled,
+                            () -> owner.worktreeBindingStore.getBinding(taskId), invoke);
             long elapsed = System.currentTimeMillis() - started;
 
             if ((context != null && context.isFenced()) || handle.isCancelled()) {

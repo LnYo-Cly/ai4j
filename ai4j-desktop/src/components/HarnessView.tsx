@@ -21,13 +21,14 @@ import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
-import { fetchHubLedgerOverview, resolveHubProfileForBinding, resolveTransparentHubRoute, syncHubSessionToDaemon } from "@/lib/transparentHubLedger"
+import { fetchHubLedgerOverview, resolveTransparentHubRoute } from "@/lib/transparentHubLedger"
 import type { CenterConnectivityStatus, ProjectBindingEntry } from "@/lib/centerIsolation"
-import { loadCenterProfiles } from "@/lib/centerProfiles"
+import { restoreCenterSessions, subscribeSessions } from "@/api/centerSessions"
+import { hasCenterAuth, loadCenterProfiles } from "@/lib/centerProfiles"
 
 const currentHubAuthKey = (): string => {
   try {
-    return loadCenterProfiles().profiles.filter((p) => Boolean(p.accessToken?.trim())).map((p) => `${p.id}:${p.accessToken}`).join("|")
+    return loadCenterProfiles().profiles.filter(hasCenterAuth).map((p) => `${p.id}:${p.lastConnectedAt}`).join("|")
   } catch { return "" }
 }
 import { cn } from "@/lib/utils"
@@ -100,8 +101,9 @@ export function HarnessView(props: HarnessViewProps) {
     setHubState((prev) => ({ ...prev, loading: true, error: null }))
     try {
       await rehydrateSavedHttpTrusts()
+      await restoreCenterSessions(client).catch(() => undefined)
+      hubAuthKeyRef.current = currentHubAuthKey()
       const mapped = await fetchHubLedgerOverview(hubBinding)
-      syncHubSessionToDaemon(client, resolveHubProfileForBinding(hubBinding))
       hubLoadingRef.current = false
       hubStateRef.current = { overview: mapped, loading: false, error: null }
       setHubState(hubStateRef.current)
@@ -127,13 +129,20 @@ export function HarnessView(props: HarnessViewProps) {
     if (hubRoute.mode === "local" || typeof window === "undefined") return
     const onBindingsUpdated = () => {
       if (hubLoadingRef.current) return
-      if (hubStateRef.current.overview && !hubStateRef.current.error) return
       const authKey = currentHubAuthKey()
-      if (!authKey || hubAuthKeyRef.current === authKey) return
+      if (hubAuthKeyRef.current === authKey) return
       void hubReload()
     }
+    const unsubscribe = subscribeSessions(() => {
+      if (hubBinding && !loadCenterProfiles().profiles.some(p => p.id === hubBinding.centerId && hasCenterAuth(p))) {
+        setHubState({ overview: null, loading: false, error: "HUB_AUTH_REQUIRED" })
+      }
+    })
     window.addEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
-    return () => window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
+    return () => {
+      unsubscribe()
+      window.removeEventListener(CENTER_BINDINGS_UPDATED_EVENT, onBindingsUpdated)
+    }
   }, [hubRoute.mode, hubReload])
   const effectiveLocalOverview = (localOverview as ({ authority?: string } & HarnessOverview) | null)?.authority === "REMOTE_CENTER_REQUIRED" ? null : localOverview
   const overview = hubRoute.mode === "local" ? effectiveLocalOverview : hubRoute.mode === "center" ? hubState.overview : null

@@ -1707,6 +1707,7 @@ final class HarnessRuntimeOrchestrator {
 
         final long[] lastEmitAt = new long[]{0L};
         final StringBuilder liveBuf = new StringBuilder();
+        final FleetEdgeRuntimeHooks.RuntimeState edge = FleetEdgeRuntimeHooks.currentState();
         CodingAgentResult result = workerAgent.runStream(
                 CodingAgentRequest.builder().input(userPrompt).build(),
                 new AgentListener() {
@@ -1725,6 +1726,7 @@ final class HarnessRuntimeOrchestrator {
                         } else if (et == AgentEventType.TOOL_RESULT) {
                             String toolName = extractEventToolName(event);
                             completeLastToolStep(activity, toolName);
+                            FleetEdgeCheckpointResume.saveCompletedSteps(edge, activity);
                             notifyUpdated();
                         } else if (et == AgentEventType.MODEL_RESPONSE) {
                             String msg = event.getMessage();

@@ -617,7 +617,7 @@ final class RemoteCenterToolRouter {
                 .header("Accept", "application/json")
                 .get()
                 .build();
-        return executeJson(request, budgetMs);
+        return executeJson(request, budgetMs, session);
     }
 
     private JsonNode postJson(RemoteCenterSessionStore.Session session,
@@ -634,16 +634,17 @@ final class RemoteCenterToolRouter {
         if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
             builder.header("Idempotency-Key", idempotencyKey.trim());
         }
-        return executeJson(builder.build(), 0);
+        return executeJson(builder.build(), 0, session);
     }
 
-    private JsonNode executeJson(Request request, long budgetMs) throws IOException {
+    private JsonNode executeJson(Request request, long budgetMs, RemoteCenterSessionStore.Session session) throws IOException {
         okhttp3.Call call = httpClient.newCall(request);
         if (budgetMs > 0) call.timeout().timeout(budgetMs, TimeUnit.MILLISECONDS);
         try (Response response = call.execute()) {
             ResponseBody body = response.body();
             String raw = body == null ? "" : body.string();
             int code = response.code();
+            if (code == 401) session.invalidate();
             if (code == 401 || code == 403) {
                 throw new IllegalStateException("HUB_AUTH_REQUIRED: 远端中心拒绝访问（HTTP " + code + "），请在 Studio 中重新登录远端中心后重试。");
             }

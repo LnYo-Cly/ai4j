@@ -12,10 +12,11 @@ import {
   Trash2,
 } from "lucide-react"
 import { useState } from "react"
-import { withHttpSession } from "@/lib/centerProfiles"
+import { clearCenterSession, persistCenterSession } from "@/api/centerSessions"
+import { hasCenterAuth, withHttpSession } from "@/lib/centerProfiles"
 import { useCenterHttpTrust } from "@/hooks/useCenterHttpTrust"
 import { useTranslation } from "react-i18next"
-import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient } from "@/api/centerClient"
+import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient, profileEndpoint } from "@/api/centerClient"
 import type { AuthCapabilityManifest, AuthMethodsDiscoveryResponse, CenterLoginPayload, CenterProfile } from "@/api/centerTypes"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
@@ -59,7 +60,7 @@ export function SettingsCenterSyncPanel({
   const { t } = useTranslation()
   const toast = (msg: string) => onToast?.(msg)
   const [stored, setProfState] = useState(() => loadCenterProfiles())
-  const httpTrust = useCenterHttpTrust()
+  const httpTrust = useCenterHttpTrust(client)
   const profState = { ...stored, profiles: stored.profiles.map(withHttpSession) }
   const [addOpen, setAddOpen] = useState(false)
   const [draftUrl, setDraftUrl] = useState("")
@@ -72,13 +73,14 @@ export function SettingsCenterSyncPanel({
   const [discoveringId, setDiscoveringId] = useState<string | null>(null)
   const [signingInId, setSigningInId] = useState<string | null>(null)
   const [bindProfileId, setBindProfileId] = useState<string | null>(null)
-  const bindProfile = profState.profiles.find((p) => p.id === bindProfileId && p.principal && p.accessToken?.trim())
+  const bindProfile = profState.profiles.find((p) => p.id === bindProfileId && p.principal && hasCenterAuth(p))
 
   const visibleProfiles = profState.profiles.filter((p) => !isPlaceholderLocalProfile(p))
 
   const persist = (profiles: CenterProfile[], activeProfileId: string) => {
     setProfState({ profiles, activeProfileId })
     saveCenterProfiles(profiles, activeProfileId)
+    emitCenterBindingsUpdated()
   }
 
   const makeClient = (p: CenterProfile) =>
@@ -144,7 +146,8 @@ export function SettingsCenterSyncPanel({
     }
   }
 
-  const handleRemoveCenter = (id: string) => {
+  const handleRemoveCenter = async (id: string) => {
+    try { await clearCenterSession(client, id) } catch (err) { toast(String(err)); return }
     const remaining = profState.profiles.filter((p) => p.id !== id)
     const fallback = remaining[0]?.id ?? ""
     persist(remaining, fallback)
@@ -172,7 +175,8 @@ export function SettingsCenterSyncPanel({
         principal: session.principal,
         lastConnectedAt: Date.now(),
       }
-      persist(upsertCenterProfile(profState.profiles, updated), updated.id)
+      const saved = await persistCenterSession(client, updated, profileEndpoint(updated), session.expiresAtEpochMs)
+      persist(upsertCenterProfile(profState.profiles, saved), saved.id)
       setLoginTargetId(null)
       toast(t("center.auth.signedInToast", { tenant: session.principal.tenantId, name: session.principal.displayName || session.principal.principalId }))
     } catch (err) {
@@ -201,7 +205,8 @@ export function SettingsCenterSyncPanel({
           principal: res.session.principal,
           lastConnectedAt: Date.now(),
         }
-        persist(upsertCenterProfile(profState.profiles, updated), updated.id)
+        const saved = await persistCenterSession(client, updated, profileEndpoint(updated), res.session.expiresAtEpochMs)
+        persist(upsertCenterProfile(profState.profiles, saved), saved.id)
         setLoginTargetId(null)
         toast(t("center.auth.signedInToast", { tenant: res.session.principal.tenantId, name: res.session.principal.displayName || res.session.principal.principalId }))
       } else if (res.awaitingManualCode) {
@@ -216,6 +221,7 @@ export function SettingsCenterSyncPanel({
 
   const handleLogout = async (profile: CenterProfile) => {
     await makeClient(profile).logout().catch(() => undefined)
+    try { await clearCenterSession(client, profile.id) } catch (err) { toast(String(err)); return }
     const updated: CenterProfile = { ...profile, accessToken: undefined, principal: null }
     persist(upsertCenterProfile(profState.profiles, updated), updated.id)
     toast(t("center.auth.signedOutToast"))
@@ -260,7 +266,7 @@ export function SettingsCenterSyncPanel({
         ) : (
           <div className="space-y-3">
             {visibleProfiles.map((profile) => {
-              const signedIn = Boolean(profile.accessToken?.trim() && profile.principal)
+              const signedIn = Boolean(hasCenterAuth(profile) && profile.principal)
               const primaryRole = profile.principal?.roles?.[0]
                 ? getTenantRoleMeta(profile.principal.roles[0], t).label
                 : null
@@ -310,7 +316,7 @@ export function SettingsCenterSyncPanel({
                               {t("center.auth.revokeHttpTrust")}
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => void handleLogout(profile)}>
+                          <Button size="sm" variant="ghost" data-testid={`settings-center-logout-${profile.id}`} onClick={() => void handleLogout(profile)}>
                             <LogOut className="h-3.5 w-3.5" />
                             <span>{t("center.auth.signOutAction")}</span>
                           </Button>
@@ -321,7 +327,7 @@ export function SettingsCenterSyncPanel({
                             <LogIn className="h-3.5 w-3.5" />
                             <span>{t("center.settingsSync.signInBtn")}</span>
                           </Button>
-                          <Button size="icon-sm" variant="ghost" aria-label={t("center.profile.removeProfile")} onClick={() => handleRemoveCenter(profile.id)}>
+                          <Button size="icon-sm" variant="ghost" data-testid={`settings-center-remove-${profile.id}`} aria-label={t("center.profile.removeProfile")} onClick={() => handleRemoveCenter(profile.id)}>
                             <Trash2 className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" />
                           </Button>
                         </>

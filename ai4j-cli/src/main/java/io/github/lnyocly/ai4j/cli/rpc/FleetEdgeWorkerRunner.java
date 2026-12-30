@@ -71,6 +71,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         private volatile FleetEdgeControlChannel controlChannel;
         private final EdgeReviewExecutionContext reviewContext;
         private final String executionId;
+        final FleetEdgeCheckpointResume checkpoints;
         private volatile String runtimeMode;
         private volatile boolean steerDeliverySupported = true;
         private volatile LeaseVerifier leaseVerifier;
@@ -81,6 +82,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         ExecutionContext() { this(null); }
         ExecutionContext(ExecutionRecord exec) {
             this.reviewContext = EdgeReviewExecutionContext.from(exec);
+            this.checkpoints = new FleetEdgeCheckpointResume(exec);
             this.executionId = exec == null ? null : exec.getExecutionId();
         }
 

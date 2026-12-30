@@ -1,0 +1,18 @@
+name: Restored Hub login and revocation
+vars:
+  base: http://127.0.0.1:5173
+steps:
+  - browser.open:
+      url: ${base}
+  - browser.wait:
+      testid: remote-task
+      timeout_ms: 20000
+  - browser.read:
+      testid: remote-task
+    expect:
+      - path: $.text
+        equals: Restored from Hub
+  - browser.click:
+      testid: settings-revoke-http-office
+  - browser.wait:
+      testid: settings-center-signin-office

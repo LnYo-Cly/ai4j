@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { resolveAgentCliKind } from "../src/components/control-plane/AgentCliIcon"
 import { nextAvailableDesktopNodeId } from "../src/components/control-plane/LocalEdgeConnectCard"
+import { changeHttpTrust } from "../src/api/centerHttpTrust"
+import { profileEndpoint } from "../src/api/centerClient"
+import { resetTauriBridgeForTests, setTauriBridgeForTests } from "../src/lib/tauriBridge"
 import { ensureLocalEdgeConnected } from "../src/lib/autoConnectLocalEdge"
 
 describe("LocalEdgeConnectCard and ACP icon helpers", () => {
@@ -33,7 +36,7 @@ describe("LocalEdgeConnectCard and ACP icon helpers", () => {
       enrollNode: async (payload: { nodeId?: string }) => ({ nodeId: payload.nodeId || "edge-desktop-03" }),
       approveNode: async (nodeId: string) => ({ credentialToken: "cred_1", node: { nodeId } }),
     }
-    const connectedRes = await ensureLocalEdgeConnected({
+    const connect = () => ensureLocalEdgeConnected({
       daemonClient: {
         request: async <T,>(method: string, path: string, body?: unknown) => {
           if (method === "GET" && path === "/harness/center/edge") {
@@ -52,7 +55,16 @@ describe("LocalEdgeConnectCard and ACP icon helpers", () => {
       },
       centerClient: fakeHub as never,
     })
-    expect(connectedRes).toEqual({ status: "connected", nodeId: "edge-desktop-03" })
+    const endpoint = profileEndpoint({ id: "c-2", baseUrl: "http://10.0.0.5:8080", basePath: "/api/harness" })
+    setTauriBridgeForTests({ isTauri: () => true, invoke: async <T,>() => undefined as T })
+    try {
+      expect(await connect()).toEqual({ status: "skipped" })
+      await changeHttpTrust(endpoint, true)
+      expect(await connect()).toEqual({ status: "connected", nodeId: "edge-desktop-03" })
+    } finally {
+      await changeHttpTrust(endpoint, false)
+      resetTauriBridgeForTests()
+    }
     expect(attached).toHaveLength(1)
     expect(attached[0].nodeId).toBe("edge-desktop-03")
     expect(attached[0].credentialToken).toBe("cred_1")

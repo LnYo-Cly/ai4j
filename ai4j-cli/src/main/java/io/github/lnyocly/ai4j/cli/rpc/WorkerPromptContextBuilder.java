@@ -486,6 +486,9 @@ final class WorkerPromptContextBuilder {
                 while (steps.size() > 60) steps.remove(0);
                 changed = true;
             }
+            if (changed && "completed".equals(normStatus)) {
+                FleetEdgeCheckpointResume.saveCompletedSteps(FleetEdgeRuntimeHooks.currentState(), activity);
+            }
         }
         return changed;
     }

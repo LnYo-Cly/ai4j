@@ -1,3 +1,5 @@
+import { clearCenterSession, sessionRevision, subscribeSessions } from "@/api/centerSessions"
+import type { HttpTransport } from "@/api/http"
 import { useSyncExternalStore } from "react"
 import { profileEndpoint } from "@/api/centerClient"
 import { changeHttpTrust, httpGrant, subscribeHttpTrust, trustRevision, updateHttpSession } from "@/api/centerHttpTrust"
@@ -26,17 +28,16 @@ export async function rehydrateSavedHttpTrusts(): Promise<void> {
   }
 }
 
-export function useCenterHttpTrust() {
+export function useCenterHttpTrust(daemon?: HttpTransport | null) {
+  useSyncExternalStore(subscribeSessions, sessionRevision, sessionRevision)
   useSyncExternalStore(subscribeHttpTrust, trustRevision, trustRevision)
   return (profile: CenterProfile) => {
     const endpoint = profileEndpoint(profile)
     const available = isTauriRuntime() && validHubAddress(profile.baseUrl) && isDiscoveryOnlyHub(profile.baseUrl)
-    if (available && profile.httpTrusted && !httpGrant(endpoint)) {
-      void rehydrateSavedHttpTrusts()
-    }
     return {
       httpTrusted: available && !!httpGrant(endpoint),
       onHttpTrustChange: available ? async (trusted: boolean) => {
+        if (!trusted) await clearCenterSession(daemon, profile.id)
         await changeHttpTrust(endpoint, trusted)
         const stored = loadCenterProfiles()
         const nextProfiles = stored.profiles.map((p) => {
