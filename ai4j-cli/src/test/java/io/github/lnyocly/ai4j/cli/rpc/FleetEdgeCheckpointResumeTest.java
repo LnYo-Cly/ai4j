@@ -1,7 +1,16 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.lnyocly.ai4j.harness.CheckpointRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessJson;
+import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
+import io.github.lnyocly.ai4j.harness.LeaseClaimRequest;
+import io.github.lnyocly.ai4j.harness.dispatch.HarnessDispatchService;
+import io.github.lnyocly.ai4j.harness.dispatch.RecoverExecutionRequest;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -30,7 +39,7 @@ public class FleetEdgeCheckpointResumeTest {
     private int probes;
 
     @Before public void prepare() throws Exception {
-        Path path = temp.newFolder().toPath();
+        Path path = temp.newFolder(".worktrees", "task").toPath();
         tree = new EdgeWorkspaceGitSupport.WorktreeResult(true, null, null, path, "edge-task", null, null, 0, null);
         binding.put("path", path.toString());
         binding.put("branch", tree.branch);
@@ -94,6 +103,109 @@ public class FleetEdgeCheckpointResumeTest {
         assertTrue(resumed.contains("?? untracked.txt"));
         assertTrue(resumed.contains("git diff --stat HEAD"));
         assertTrue(resumed.contains("tracked.txt |"));
+    }
+
+    @Test public void resumesFromDurableCheckpointSummaryAfterClaimRecreation() throws Exception {
+        Path hub = temp.newFolder("remote-hub").toPath();
+        Path edge = temp.getRoot().toPath();
+        LeaseClaimRequest request = LeaseClaimRequest.builder().workerId("edge-worker:edge").nodeId("edge").build();
+        String taskId;
+        String executionId;
+        long token;
+        try (HarnessControlPlaneService cp = new HarnessControlPlaneService(hub, () -> "hub", () -> "agent", null)) {
+            HarnessCommandGateway gw = cp.getGateway();
+            taskId = gw.createTask(HarnessTaskSpec.builder().scopeKey(cp.getScopeKey())
+                    .title("Resume").goal("Finish work").build()).getTaskId();
+            executionId = gw.createExecution(HarnessExecutionSpec.builder().scopeKey(cp.getScopeKey()).taskId(taskId)
+                    .targetNodeId("edge").inputSummary("finish").build()).getExecutionId();
+            request.setScopeKey(cp.getScopeKey());
+            ExecutionRecord initial = gw.claimNextExecution(request);
+            assertNotNull(initial);
+            token = initial.getFencingToken();
+            binding.put("executionId", executionId);
+            binding.put("nodeId", "edge");
+            new WorktreeBindingStore(edge).putBinding(taskId, binding);
+            gw.recordCheckpoint(executionId, "first summary", null);
+        }
+        try (HarnessControlPlaneService cp = new HarnessControlPlaneService(hub, () -> "hub", () -> "agent", null)) {
+            HarnessCommandGateway gw = cp.getGateway();
+            HarnessDispatchService dispatch = new HarnessDispatchService(gw);
+            RecoverExecutionRequest recover = RecoverExecutionRequest.builder().executionId(executionId).force(true).build();
+            dispatch.recoverExecution(recover, HarnessActor.system("test"));
+            ExecutionRecord middle = gw.claimNextExecution(request);
+            assertTrue(middle.getFencingToken() > token);
+            assertTrue(middle.getInputSummary().contains("first summary"));
+            Map<String, Object> state = new HashMap<>();
+            state.put("private", "never-forward-this");
+            CheckpointRecord saved = gw.recordCheckpoint(executionId, "saved model progress", state);
+            dispatch.recoverExecution(recover, HarnessActor.system("test"));
+            ExecutionRecord fresh = HarnessJson.fromJson(HarnessJson.toJson(gw.claimNextExecution(request)), ExecutionRecord.class);
+            assertEquals(saved.getCheckpointId(), fresh.getCheckpointId());
+            assertTrue(fresh.getFencingToken() > middle.getFencingToken());
+            WorktreeBindingStore reopened = new WorktreeBindingStore(edge);
+            EdgeWorkspaceGitSupport.WorktreeResult original = FleetEdgeExecutionSupport.resumeWorktree(
+                    edge, fresh, reopened.getBinding(taskId));
+            FleetEdgeWorkerRunner.ExecutionContext next = new FleetEdgeWorkerRunner.ExecutionContext(fresh);
+            next.recordLeaseHeartbeat(System.currentTimeMillis(), System.currentTimeMillis() + 60000);
+            next.attachLeaseVerifier(c -> gw.heartbeatLease(executionId, fresh.getLeaseId(), fresh.getFencingToken(),
+                    fresh.getWorkerId(), 60000L).getExpiresAtEpochMs());
+            String resumed = next.checkpoints.run(fresh.getInputSummary(), fresh, next, original,
+                    () -> false, () -> reopened.getBinding(taskId), input -> { calls++; return input; });
+            assertEquals(1, calls);
+            assertTrue(resumed.startsWith("finish"));
+            assertTrue(resumed.contains(saved.getCheckpointId()));
+            assertTrue(resumed.contains("saved model progress"));
+            assertFalse(resumed.contains("first summary"));
+            assertFalse(resumed.contains("never-forward-this"));
+            assertTrue(resumed.contains("?? untracked.txt"));
+            assertTrue(resumed.contains("tracked.txt |"));
+        }
+    }
+
+    @Test public void rejectedReclaimsNeverInvokeTheModel() throws Exception {
+        ExecutionRecord fresh = exec.toBuilder().checkpointId("saved").inputSummary("finish").build();
+        assertBlocked(fresh, c -> Long.MAX_VALUE);
+        fresh.setInputSummary("finish\n\nHub checkpoint for exec: wrong\nsaved progress");
+        assertBlocked(fresh, c -> Long.MAX_VALUE);
+        fresh.setInputSummary("finish\n\nHub checkpoint for exec: saved\nsaved progress");
+        assertBlocked(fresh, c -> { c.cancel(false, "cancelled"); return Long.MAX_VALUE; });
+        assertBlocked(fresh, c -> { throw new IOException("EPOCH_FENCED"); });
+        assertBlocked(fresh, c -> 0L);
+        Path root = temp.getRoot().toPath();
+        binding.put("nodeId", "reassigned");
+        assertThrows(IllegalStateException.class, () -> FleetEdgeExecutionSupport.resumeWorktree(root, fresh, binding));
+        binding.remove("nodeId");
+        binding.put("path", root.resolve(".worktrees/missing").toString());
+        assertThrows(IllegalStateException.class, () -> FleetEdgeExecutionSupport.resumeWorktree(root, fresh, binding));
+        assertFalse(Files.exists(root.resolve(".worktrees/missing")));
+    }
+
+    @Test public void interruptedReclaimDoesNotStartASecondAttempt() {
+        ExecutionRecord fresh = exec.toBuilder().checkpointId("saved")
+                .inputSummary("finish\n\nHub checkpoint for exec: saved\nsaved progress").build();
+        FleetEdgeWorkerRunner.ExecutionContext next = new FleetEdgeWorkerRunner.ExecutionContext(fresh);
+        next.recordLeaseHeartbeat(System.currentTimeMillis(), System.currentTimeMillis() + 60000);
+        next.attachLeaseVerifier(c -> { probes++; return Long.MAX_VALUE; });
+        assertSame(reset, assertThrows(IOException.class, () -> next.checkpoints.run(fresh.getInputSummary(), fresh,
+                next, tree, () -> false, () -> binding, input -> { calls++; throw reset; })));
+        assertEquals(1, probes);
+        assertEquals(1, calls);
+    }
+
+    private void assertBlocked(ExecutionRecord fresh, FleetEdgeWorkerRunner.ExecutionContext.LeaseVerifier verifier) {
+        FleetEdgeWorkerRunner.ExecutionContext next = new FleetEdgeWorkerRunner.ExecutionContext(fresh);
+        next.recordLeaseHeartbeat(System.currentTimeMillis(), System.currentTimeMillis() + 60000);
+        next.attachLeaseVerifier(verifier);
+        assertThrows(Exception.class, () -> next.checkpoints.run("finish", fresh, next, tree, () -> false,
+                () -> binding, input -> { calls++; return input; }));
+        assertEquals(0, calls);
+    }
+
+    @Test public void recognizesAcpStdoutClosureAsTransportInterruption() throws Exception {
+        tool("exec", "completed");
+        String resumed = attempt(new IOException("ACP process closed stdout before responding to request #7"), false);
+        assertEquals(2, calls);
+        assertTrue(resumed.contains("Checkpoint"));
     }
 
     @Test public void secondFailureEscapesWithoutAnotherHeartbeat() {

@@ -66,6 +66,10 @@ final class FleetEdgeExecutionSupport {
 
         Path effectiveDir = rootDir;
         EdgeWorkspaceGitSupport.WorktreeResult worktree = null;
+        boolean recover = !readOnly && firstText(exec.getCheckpointId()) != null;
+        if (recover && (!useWorktreeEffective || context == null)) {
+            throw new IllegalStateException("Checkpoint recovery requires the original worktree and a live claim");
+        }
         if (useWorktreeEffective) {
             if (!HarnessRuntimeOrchestrator.isGitRepository(rootDir)) {
                 throw new IllegalStateException(ERROR_GIT_PREFLIGHT_FAILED
@@ -81,25 +85,33 @@ final class FleetEdgeExecutionSupport {
             // so it never opens a duplicate branch or duplicate PR.
             Map<String, String> existingBinding = owner.worktreeBindingStore.getBinding(taskId);
             String existingBranch = existingBinding == null ? null : firstText(existingBinding.get("branch"));
-            boolean rework = existingBranch != null || exec.getParentExecutionId() != null;
-            worktree = gitSupport.createWorktreeFromOriginMain(rootDir, taskId, existingBranch);
-            if (!worktree.ok) {
-                throw new IllegalStateException((worktree.errorCode == null ? ERROR_GIT_WORKTREE_FAILED : worktree.errorCode)
-                        + ": " + worktree.errorMessage);
-            }
-            if (rework) {
-                EdgeWorkspaceGitSupport.CommandResult rebase = gitSupport.rebaseOntoOriginMain(worktree);
-                if (rebase.exitCode != 0) {
-                    throw new IllegalStateException(ERROR_GIT_REBASE_FAILED + ": " + clip(rebase.output, 240));
+            if (recover) {
+                // A recovered claim must not create a replacement tree or rebase unfinished changes.
+                worktree = resumeWorktree(rootDir, exec, existingBinding);
+                effectiveDir = worktree.path;
+            } else {
+                boolean rework = existingBranch != null || exec.getParentExecutionId() != null;
+                worktree = gitSupport.createWorktreeFromOriginMain(rootDir, taskId, existingBranch);
+                if (!worktree.ok) {
+                    throw new IllegalStateException((worktree.errorCode == null ? ERROR_GIT_WORKTREE_FAILED : worktree.errorCode)
+                            + ": " + worktree.errorMessage);
                 }
+                if (rework) {
+                    EdgeWorkspaceGitSupport.CommandResult rebase = gitSupport.rebaseOntoOriginMain(worktree);
+                    if (rebase.exitCode != 0) {
+                        throw new IllegalStateException(ERROR_GIT_REBASE_FAILED + ": " + clip(rebase.output, 240));
+                    }
+                }
+                effectiveDir = worktree.path;
+                Map<String, String> binding = new LinkedHashMap<String, String>();
+                binding.put("name", taskId);
+                binding.put("path", effectiveDir.toString());
+                binding.put("branch", worktree.branch);
+                binding.put("baseSha", worktree.baseSha);
+                binding.put("executionId", exec.getExecutionId());
+                if (exec.getAssignedNodeId() != null) binding.put("nodeId", exec.getAssignedNodeId());
+                owner.worktreeBindingStore.putBinding(taskId, binding);
             }
-            effectiveDir = worktree.path;
-            Map<String, String> binding = new LinkedHashMap<String, String>();
-            binding.put("name", taskId);
-            binding.put("path", effectiveDir.toString());
-            binding.put("branch", worktree.branch);
-            binding.put("baseSha", worktree.baseSha);
-            owner.worktreeBindingStore.putBinding(taskId, binding);
         } else if (readOnly) {
             Map<String, String> existing = owner.worktreeBindingStore.getBinding(taskId);
             if (existing != null && existing.get("path") != null) {
@@ -302,6 +314,25 @@ final class FleetEdgeExecutionSupport {
             FleetEdgeRuntimeHooks.end(previousHooks);
             owner.workerRuntimeSupport.unregisterActiveWorker(handle, owner.worktreeBindingStore);
         }
+    }
+
+    static EdgeWorkspaceGitSupport.WorktreeResult resumeWorktree(Path root, ExecutionRecord exec,
+                                                                  Map<String, String> binding) {
+        if (binding == null || firstText(binding.get("path")) == null || firstText(binding.get("branch")) == null
+                || (binding.containsKey("executionId") && !exec.getExecutionId().equals(binding.get("executionId")))
+                || (binding.containsKey("nodeId") && !binding.get("nodeId").equals(exec.getAssignedNodeId()))) {
+            throw new IllegalStateException("Missing or reassigned checkpoint worktree binding");
+        }
+        Path path = Paths.get(binding.get("path")).toAbsolutePath().normalize();
+        String branch = binding.get("branch");
+        if (!root.resolve(".worktrees").toAbsolutePath().normalize().equals(path.getParent())
+                || "main".equals(branch) || "master".equals(branch)
+                || !Files.exists(path.resolve(".git")) || EdgeFencingConflictSupport.hasFencedWorktreeMarker(path)) {
+            throw new IllegalStateException("Checkpoint worktree unavailable or fenced");
+        }
+        int portBase = EdgeWorkspaceGitSupport.resolvePortBase(null, path.getFileName().toString());
+        return new EdgeWorkspaceGitSupport.WorktreeResult(true, null, null, path, branch, "origin/main",
+                binding.get("baseSha"), portBase, EdgeWorkspaceGitSupport.withPortEnv(null, portBase));
     }
 
     private Map<String, Object> resolveRuntime(boolean useAcp,
