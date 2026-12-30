@@ -2109,10 +2109,12 @@ final class HarnessRuntimeOrchestrator {
     }
 
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
-        RuntimeInstanceRegistration.Result reg = RuntimeInstanceRegistration.findOrBuild(params, runtimeInstances, secretVault, listAcpPresets());
+        RuntimeInstanceRegistration.Result reg = RuntimeInstanceRegistration.findOrBuild(
+                params, runtimeInstances, secretVault, listAcpPresets(), entry -> {
+                    sdkClientFactory.invalidate(String.valueOf(entry.get("id")));
+                    probeRuntimeEntry(entry);
+                });
         if (!reg.existed) {
-            sdkClientFactory.invalidate(String.valueOf(reg.entry.get("id")));
-            probeRuntimeEntry(reg.entry);
             saveRuntimeInstances();
             notifyUpdated();
         }

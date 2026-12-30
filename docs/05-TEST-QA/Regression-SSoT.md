@@ -21,6 +21,8 @@ mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCen
 
 ### Bound Hub knowledge ledger
 
+Run `HarnessHubCollaborationProtocolBoundaryTest` in `ai4j-harness-hub` alongside the starter MockMvc tests. Check the controller's public mappings, including inherited ledger routes and both `/evidence` and `/tasks/{taskId}/evidence`.
+
 Run `HarnessCenterSharedLedgerMockMvcTest`, `HarnessCenterProjectPermissionMockMvcTest` and `HarnessCenterControllerMockMvcTest` for the shared ledger. Verify that Evidence creation requires an idempotency key, replays within its project, and denies inaccessible tasks and executions before replay. Verify both list routes and unscoped visibility.
 
 Run `RemoteKnowledgeClosureTest`, `RemoteCenterChatTaskTest` and `RemoteCenterWaitAndReviewTest` in the CLI. Check that the bound tenant and project own all requests, decisions remain owner-controlled, and all eleven guarded local mutation methods reject writes without changing the personal ledger. In Desktop, run `bun test tests/transparent-hub-ledger.test.tsx tests/bound-hub-task.test.ts`. Counts and items must come from the remote project. Only a missing Evidence route (404 or 405) may produce an empty list. Authentication and permission errors must propagate.
@@ -324,5 +326,6 @@ For RG-003 and RG-007, verify the inclusive history budget before each model ste
 Run this gate when changing ACP preset detection, account isolation, registration, or the Desktop catalog. A detected CLI must start with its own command and arguments and reuse the host login by default. Selecting a relay isolates its home. Switching back removes the relay URL and key. Registration through HTTP or chat returns the existing instance on a retry, even with a different key. Only an explicit edit may replace a key. Chat refuses plaintext secrets.
 
 - Run `AcpOnboardingIdempotencyTest`, `AcpSessionModeAndPermissionTest`, `AcpClientDetectorTest` and `MultiAccountRuntimePoolTest` in the CLI Java 8 reactor. Check unchanged HOME, duplicate counts, isolation, and redaction of list responses and runtime JSON.
+- Repeat `AcpOnboardingIdempotencyTest` on JDK 17 and 21. With eight concurrent creates of one registration, exactly one creates the instance. Every response must carry the same ID and completed probe status. The absent executable fixture must return `blocked` to all eight callers.
 - Retry a relay registration through chat and HTTP with a different host capitalization and a trailing slash. Verify the original instance and key remain in use. Changing only the path from `/v1` to `/V1` must create a separate instance and leave the original URL and key intact.
 - Run the Desktop suite including `tests/acp-agent-catalog.test.tsx`. After packaging the CLI and building Desktop, run `node ai4j-desktop/tests/da/run-acp-onboarding.mjs` from the worktree root. The real daemon hosts Desktop with a disposable home and a simulated Kimi executable. Check readiness and the final inventory after retry, edit and mode reversal. This does not exercise a provider account.

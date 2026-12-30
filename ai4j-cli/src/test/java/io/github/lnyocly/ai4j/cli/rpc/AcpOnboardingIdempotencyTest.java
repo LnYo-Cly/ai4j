@@ -90,16 +90,21 @@ public class AcpOnboardingIdempotencyTest {
         ObjectNode byName = MAPPER.createObjectNode();
         byName.put("name", "kimi-acp");
         byName.put("runtimeType", "acp");
-        RuntimeInstanceRegistration.Result first = RuntimeInstanceRegistration.findOrBuild(byName, stored, vault, presets);
+        List<Map<String, Object>> probes = new ArrayList<Map<String, Object>>();
+        RuntimeInstanceRegistration.Result first = RuntimeInstanceRegistration.findOrBuild(byName, stored, vault, presets, entry -> {
+            Assert.assertTrue("probe must precede publication", stored.isEmpty());
+            probes.add(entry);
+        });
         Assert.assertFalse(first.existed);
         Assert.assertEquals("kimi", first.entry.get("command"));
         Assert.assertEquals(Arrays.asList("acp"), first.entry.get("args"));
         Assert.assertEquals(AcpProcessIsolationSupport.MODE_SHARED, first.entry.get("isolationMode"));
 
         // A retry of the same registration resolves to the record already stored.
-        RuntimeInstanceRegistration.Result retry = RuntimeInstanceRegistration.findOrBuild(byName.deepCopy(), stored, vault, presets);
+        RuntimeInstanceRegistration.Result retry = RuntimeInstanceRegistration.findOrBuild(byName.deepCopy(), stored, vault, presets, probes::add);
         Assert.assertTrue(retry.existed);
         Assert.assertSame(first.entry, retry.entry);
+        Assert.assertEquals(Collections.singletonList(first.entry), probes);
         Assert.assertEquals(1, stored.size());
 
         // Command given, args omitted: the preset arguments are filled.
@@ -107,7 +112,7 @@ public class AcpOnboardingIdempotencyTest {
         commandOnly.put("name", "OpenCode");
         commandOnly.put("runtimeType", "acp");
         commandOnly.put("command", "opencode");
-        RuntimeInstanceRegistration.Result filled = RuntimeInstanceRegistration.findOrBuild(commandOnly, stored, vault, presets);
+        RuntimeInstanceRegistration.Result filled = RuntimeInstanceRegistration.findOrBuild(commandOnly, stored, vault, presets, probes::add);
         Assert.assertEquals(Arrays.asList("acp"), filled.entry.get("args"));
 
         // Explicit arguments are never overridden, and an unknown kind is left untouched.
@@ -117,18 +122,18 @@ public class AcpOnboardingIdempotencyTest {
         explicitArgs.put("command", "kimi");
         explicitArgs.putArray("args");
         Assert.assertEquals(Collections.emptyList(),
-                RuntimeInstanceRegistration.findOrBuild(explicitArgs, stored, vault, presets).entry.get("args"));
+                RuntimeInstanceRegistration.findOrBuild(explicitArgs, stored, vault, presets, probes::add).entry.get("args"));
 
         ObjectNode unknown = MAPPER.createObjectNode();
         unknown.put("name", "my-private-agent");
         unknown.put("runtimeType", "acp");
-        Assert.assertNull(RuntimeInstanceRegistration.findOrBuild(unknown, stored, vault, presets).entry.get("command"));
+        Assert.assertNull(RuntimeInstanceRegistration.findOrBuild(unknown, stored, vault, presets, probes::add).entry.get("command"));
 
         // Non-ACP registrations are never preset-filled.
         ObjectNode sdk = MAPPER.createObjectNode();
         sdk.put("name", "kimi-sdk");
         sdk.put("runtimeType", "ai4j-sdk");
-        Assert.assertNull(RuntimeInstanceRegistration.findOrBuild(sdk, stored, vault, presets).entry.get("command"));
+        Assert.assertNull(RuntimeInstanceRegistration.findOrBuild(sdk, stored, vault, presets, probes::add).entry.get("command"));
     }
 
     @Test
@@ -402,7 +407,8 @@ public class AcpOnboardingIdempotencyTest {
             final CountDownLatch start = new CountDownLatch(1);
             final CountDownLatch done = new CountDownLatch(threads);
             final AtomicInteger created = new AtomicInteger();
-            final List<String> failures = new CopyOnWriteArrayList<String>();
+            final List<Exception> failures = new CopyOnWriteArrayList<Exception>();
+            final List<Map<?, ?>> views = new CopyOnWriteArrayList<Map<?, ?>>();
             List<Thread> workers = new ArrayList<Thread>();
             for (int i = 0; i < threads; i++) {
                 Thread t = new Thread(new Runnable() {
@@ -416,11 +422,12 @@ public class AcpOnboardingIdempotencyTest {
                             params.put("command", "kimi-acp-absent-cli");
                             params.putArray("args").add("acp");
                             Map<String, Object> res = orch.createRuntimeInstance(params);
+                            views.add((Map<?, ?>) res.get("runtime"));
                             if (Boolean.FALSE.equals(res.get("existed"))) {
                                 created.incrementAndGet();
                             }
                         } catch (Exception ex) {
-                            failures.add(String.valueOf(ex));
+                            failures.add(ex);
                         } finally {
                             done.countDown();
                         }
@@ -434,9 +441,16 @@ public class AcpOnboardingIdempotencyTest {
             for (Thread t : workers) {
                 t.join(5_000L);
             }
-            Assert.assertEquals("unexpected failures: " + failures, Collections.emptyList(), failures);
+            if (!failures.isEmpty()) {
+                throw new AssertionError("Concurrent registration failed", failures.get(0));
+            }
             Assert.assertEquals(1, created.get());
             Assert.assertEquals(1, countAcpInstances(orch));
+            Assert.assertEquals(threads, views.size());
+            for (Map<?, ?> view : views) {
+                Assert.assertEquals(views.get(0).get("id"), view.get("id"));
+                Assert.assertEquals("blocked", view.get("health"));
+            }
         } finally {
             orch.shutdown();
             cp.close();

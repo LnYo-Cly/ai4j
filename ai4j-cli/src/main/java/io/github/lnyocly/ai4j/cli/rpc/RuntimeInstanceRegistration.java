@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Idempotent registration for runtime pool instances.
@@ -36,11 +37,13 @@ final class RuntimeInstanceRegistration {
     /**
      * Resolves an existing instance or atomically inserts a new one. The registry list doubles as
      * the monitor so two concurrent creates of the same registration cannot both insert.
+     * Finish the initial probe before publishing the mutable entry to retries and list readers.
      */
     static Result findOrBuild(ObjectNode params,
                               List<Map<String, Object>> stored,
                               RuntimeSecretVault secretVault,
-                              List<Map<String, Object>> acpPresets) {
+                              List<Map<String, Object>> acpPresets,
+                              Consumer<Map<String, Object>> initialize) {
         ObjectNode effective = withAcpPresetDefaults(params, acpPresets);
         synchronized (stored) {
             Map<String, Object> draft = HarnessRuntimePoolRoutes.buildRuntimeEntryDraft(effective);
@@ -49,6 +52,7 @@ final class RuntimeInstanceRegistration {
                 return new Result(existing, true);
             }
             HarnessRuntimePoolRoutes.storeCreatedRuntimeSecrets(draft, effective, secretVault);
+            initialize.accept(draft);
             stored.add(draft);
             return new Result(draft, false);
         }

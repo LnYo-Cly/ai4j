@@ -241,6 +241,8 @@ When changing the desktop startup snapshot or active model metadata, run `mvn -p
 
 ## Harness Center PG & Studio GUI/OpenTUI Control Plane verification (RG-033)
 
+When moving controller mappings, include `ai4j-harness-hub` and `HarnessHubCollaborationProtocolBoundaryTest` in the shared ledger run below. Verify the public routes and MockMvc requests under the default profile and both `-Psb3` and `-Psb4` on JDK 17.
+
 Run the bound Hub knowledge ledger regression whenever the shared ledger endpoints, project membership checks, chat tool schemas, local mutation guards or transparent Hub overview change. Use the six Java classes named in Regression-SSoT with `mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dsurefire.failIfNoSpecifiedTests=false -Dtest=RemoteKnowledgeClosureTest,RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterSharedLedgerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest test animal-sniffer:check` and run the Desktop suite. Include 401, 403, 404, 405 and 500 responses and confirm denied writes leave the personal ledger unchanged.
 
 When integrating the knowledge routes with vault-backed sessions, rerun `RemoteKnowledgeClosureTest` on the combined branch. Verify that only the 401 response clears the session across the five Evidence write failures.
@@ -451,6 +453,8 @@ Run the RG-033 transport and binding tests on changes to Desktop Hub clients, Ta
 - **Live gate**: `LV-006` replays the native Tauri shell case when the shell, the evidence projection, or the `da` desktop driver changes; a Web-hosted run never satisfies it.
 
 ### ACP onboarding and registration
+
+For registration concurrency changes, run `AcpOnboardingIdempotencyTest` on JDK 8, 17 and 21. Verify one initial probe before publication and the same completed status on every retry.
 
 | Trigger | Required checks | Last local verification |
 | --- | --- | --- |
