@@ -1,3 +1,5 @@
+import { HubDeliveryReview } from "./HubDeliveryReview"
+import { TaskDeliveryAction } from "./TaskDeliveryAction"
 import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronRight, GitBranch, Layers, Loader2, RefreshCw, Send, ShieldAlert, WifiOff, X, XCircle } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -73,6 +75,7 @@ export interface CenterLedgerPaneProps {
   onSelectTask: (taskId: string) => void, onLoadMoreTasks: () => void, onSendSteer: (instructions: string) => Promise<void>
   onApproveSubmission: (item: CenterAgendaItem) => Promise<void>, onRequestChanges: (item: CenterAgendaItem) => Promise<void>
   onAnswerEscalation: (item: CenterAgendaItem, answer: string, selectedOption?: string) => Promise<void>
+  delivery?: { client: import("@/api/centerClient").HarnessCenterClient; scope: string; scopeKey: string; refresh: () => Promise<unknown> }
   onAddDependsOn?: (fromTaskId: string, toTaskId: string) => Promise<void>
   controlReceipts?: ReadonlyArray<CenterControlReceipt>
 }
@@ -82,10 +85,38 @@ export function CenterLedgerPane({
   scopeFilter, statusFilter, hideScopeInput = false, activeScopeTuple = null, centerConnectivity, accessRevoked = null, onRetryConnect,
   selectedTask, selectedTaskExecs, agenda, busyAction,
   onScopeChange, onStatusChange, onApplyFilters, onSelectTask, onLoadMoreTasks,
-  onSendSteer, onApproveSubmission, onRequestChanges, onAnswerEscalation, onAddDependsOn,
+  delivery, onSendSteer, onApproveSubmission, onRequestChanges, onAnswerEscalation, onAddDependsOn,
   controlReceipts = [],
 }: CenterLedgerPaneProps) {
   const { t } = useTranslation()
+  const createAction = delivery && (
+    <TaskDeliveryAction key={delivery.scopeKey} disabled={!!busyAction} action={{
+      kind: "create", requireScope: !delivery.scope, onConfirm: async (title, goal, scope) => {
+        const { task } = await delivery.client.createTask({ title, goal, scopeKey: delivery.scope || scope })
+        onSelectTask(task.taskId)
+        await delivery.refresh()
+      },
+    }} />
+  )
+  const deliveryAction = delivery && (selectedTask?.status === "IN_REVIEW" && selectedTask.submissionId ? (
+    <HubDeliveryReview key={`${delivery.scopeKey}:${selectedTask.submissionId}`} client={delivery.client}
+      submissionId={selectedTask.submissionId} taskId={selectedTask.taskId} refresh={delivery.refresh} />
+  ) : selectedTask?.status === "PLANNED" && !selectedTask.lastExecutionId ? (
+    <TaskDeliveryAction key={selectedTask.taskId} disabled={!!busyAction} action={{
+      kind: "start", onConfirm: async () => {
+        await delivery.client.startTask(selectedTask.taskId)
+        await delivery.refresh()
+      },
+    }} />
+  ) : selectedTask?.status === "ACTIVE" && selectedTask.lastExecutionId &&
+    selectedTaskExecs.some(ex => ex.executionId === selectedTask.lastExecutionId && ex.status === "SUCCEEDED") ? (
+    <TaskDeliveryAction key={selectedTask.lastExecutionId} disabled={!!busyAction} action={{
+      kind: "submit", onConfirm: async (location, claim) => {
+        await delivery.client.submitVerifiedTask(selectedTask.taskId, selectedTask.lastExecutionId!, location, claim)
+        await delivery.refresh()
+      },
+    }} />
+  ) : null)
   const leftPane = useResizablePane("ai4j:pane:center-ops-left", 420, 280, 680)
   const [steerInput, setSteerInput] = useState("")
   const [escAnswers, setEscAnswers] = useState<Record<string, string>>({})
@@ -186,11 +217,17 @@ export function CenterLedgerPane({
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <div style={{ width: leftPane.size }} className="flex min-h-0 shrink-0 flex-col border-r border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] p-3">
           {!hideScopeInput && (
             <Input value={scopeFilter} onChange={(e) => onScopeChange(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onApplyFilters()} placeholder={boundScope || t("center.ledger.scopePlaceholder")} className="h-8 text-xs" />
           )}
           {boundScope && <Badge variant="blue" data-testid="center-bound-project-badge" className="shrink-0 font-mono">{boundScope}</Badge>}
+          {delivery?.scope && <TaskDeliveryAction key={`bind:${delivery.scopeKey}`} disabled={!!busyAction} action={{
+            kind: "bind", onConfirm: async (nodeId, owner) => {
+              await delivery.client.bindProjectDevice(delivery.scope, nodeId, owner)
+            },
+          }} />}
+          {createAction}
           <SelectBox value={statusFilter} onChange={onStatusChange} options={STATUS_OPTS.map(([value, key]) => ({ value, label: t(key) }))} className="h-8 min-w-[132px] px-2.5 text-xs" />
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
@@ -250,6 +287,7 @@ export function CenterLedgerPane({
           <div data-testid="center-selected-task-card" className={`${CP_CARD_CLASS} p-4`}>
             <div className="flex items-center gap-2"><h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">{selectedTask.title}</h3><Badge data-testid="center-selected-task-status" variant={statusMeta(selectedTask.status).variant}>{selectedTask.status}</Badge></div>
             <div className="mt-1 font-mono text-[12px] text-zinc-500">{selectedTask.taskId}{selectedTask.scopeKey ? ` ${selectedTask.scopeKey}` : ""}{selectedTask.budgetUsage ? ` ${t("center.ledger.budgetTokens", { tokens: selectedTask.budgetUsage.totalTokens })}` : ""}</div>
+            {deliveryAction}
             {selectedTask.blockedReason && <AlertBanner tone="rose" className="mt-2.5" icon={<ShieldAlert className="h-4 w-4 shrink-0" />}>{selectedTask.blockedReason}</AlertBanner>}
             {selectedTaskExecs.length > 0 && (
               <div className="mt-3 space-y-1.5">

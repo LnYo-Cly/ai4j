@@ -433,17 +433,17 @@ export class DesktopDaemonClient {
   addHarnessRelation(input: { type?: string; fromId: string; toId: string; scopeKey?: string }): Promise<{ relation: Record<string, unknown>; surfaceOverlaps?: SurfaceOverlapAdvisory[]; surfaceOverlapsTruncated?: boolean }> {
     return this.post("/harness/relation/add", input)
   }
-  createHarnessTask(input: {
-    title: string; goal?: string; plan?: string; verticalKind?: string; workId?: string
-    targetNodeId?: string; assignedAgentId?: string; requiredTags?: string[]; tags?: string[]; autoStart?: boolean; primarySessionId?: string
-  }): Promise<{ task: unknown; execution?: unknown }> { return this.post("/harness/task/create", input) }
+  createHarnessTask(input: T.CreateHarnessTaskInput): Promise<{ task: T.HarnessTask; execution?: unknown }> { return this.post("/harness/task/create", input) }
   startHarnessTask(taskId: string, targetNodeId?: string, primarySessionId?: string): Promise<{ task: unknown; execution: unknown }> {
     return this.post("/harness/task/start", { taskId, targetNodeId, ...(primarySessionId ? { primarySessionId } : {}) })
   }
   transitionHarnessTask(taskId: string, status: string, reason?: string, primarySessionId?: string): Promise<{ task: unknown }> {
     return this.post("/harness/task/transition", { taskId, status, reason, ...(primarySessionId ? { primarySessionId } : {}) })
   }
-  submitHarnessTask(input: { taskId: string; completionClaim: string; verificationNotes?: string }): Promise<{ submission: unknown; task: unknown }> { return this.post("/harness/task/submit", input) }
+  recordTaskEvidence(taskId: string, executionId: string, location: string, summary: string): Promise<{ evidence: { evidenceId: string } }> {
+    return this.post("/harness/evidence/record", { taskId, executionId, kind: "verification", location, summary })
+  }
+  submitHarnessTask(input: { taskId: string; executionId?: string; evidenceIds?: string[]; completionClaim: string; verificationNotes?: string }): Promise<{ submission: unknown; task: unknown }> { return this.post("/harness/task/submit", input) }
   submitExecutionReview(input: { submissionId: string; verdict: "APPROVED" | "CHANGES_REQUESTED" | "REJECTED"; rationale?: string; findingsSummary?: string; actor?: string }): Promise<{ review: unknown }> {
     const { actor: _ignored, ...payload } = input
     return this.post("/harness/review/submit", payload)

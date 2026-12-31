@@ -17,6 +17,7 @@ import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
 import type { ProjectBindingEntry } from "@/lib/centerIsolation"
+import { TaskDeliveryAction } from "./TaskDeliveryAction"
 import { HubTaskDialog } from "./HubTaskDialog"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { DeliveryCertificate, HarnessBlockerExplanation, HarnessTask, HarnessTaskDocItem } from "@/types"
@@ -221,6 +222,13 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
             </button>
           )}
           {(subMode === "board" || subMode === "list" || subMode === "progress") && <SearchField value={search} onChange={setSearch} placeholder={t("harness.work.filterPlaceholder")} clearLabel={t("common.clearSearch")} className="w-56" inputClassName="border-transparent bg-[var(--ai4j-surface-1)] focus:border-[var(--ai4j-accent)] focus:bg-[var(--ai4j-surface-elevated)]" />}
+          {!hubBinding && (subMode === "board" || subMode === "list" || subMode === "progress") && (
+            <TaskDeliveryAction disabled={!!busyAction} action={{ kind: "create", onConfirm: async (title, goal) => {
+              const { task } = await client.createHarnessTask({ title, goal })
+              openTaskIn("list", task.taskId)
+              await ctx.onRefreshOverview?.()
+            } }} />
+          )}
           {hubBinding && newTaskOpen && (
             <HubTaskDialog binding={hubBinding} onClose={() => setNewTaskOpen(false)} onCreated={(id) => {
               setNewTaskOpen(false)
@@ -234,7 +242,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
             else if (hubBinding) setNewTaskOpen(true)
             else onSwitchToHarnessChat(t("harness.prompts.newTask"))
           }}>
-            <Plus className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t(subMode === "works" ? "harness.work.newWork" : subMode === "todos" ? "harness.work.organizeTodos" : "harness.work.newTask")}</span>
+            <Plus className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t(subMode === "works" ? "harness.work.newWork" : subMode === "todos" ? "harness.work.organizeTodos" : hubBinding ? "harness.work.newTask" : "harness.work.planInChat")}</span>
           </Button>
         </div>
       </div>
@@ -313,6 +321,21 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                 </div>
                 <h3 className="line-clamp-2 text-[14px] font-semibold leading-snug text-[var(--ai4j-text-primary)]" title={packageDir || undefined}>{selectedTask.title}</h3>
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {!hubBinding && selectedTask.status === "PLANNED" && !selectedTask.lastExecutionId && (
+                    <TaskDeliveryAction key={selectedTask.taskId} disabled={!!busyAction} action={{ kind: "start", onConfirm: async () => {
+                      await client.startHarnessTask(selectedTask.taskId)
+                      await ctx.onRefreshOverview?.()
+                    } }} />
+                  )}
+                  {!hubBinding && selectedTask.status === "ACTIVE" && selectedTask.lastExecutionId && (
+                    <TaskDeliveryAction key={selectedTask.lastExecutionId} disabled={!!busyAction} action={{ kind: "submit", onConfirm: async (location, completionClaim) => {
+                      const { taskId, lastExecutionId } = selectedTask
+                      if (!lastExecutionId) return
+                      const { evidence } = await client.recordTaskEvidence(taskId, lastExecutionId, location, completionClaim)
+                      await client.submitHarnessTask({ taskId, executionId: lastExecutionId, completionClaim, evidenceIds: [evidence.evidenceId] })
+                      await ctx.onRefreshOverview?.()
+                    } }} />
+                  )}
                   {docs.length > 0 && <Button size="sm" variant="outline" onClick={() => setDocReaderOpen(true)}><Maximize2 className="h-3.5 w-3.5 text-blue-500" /><span>{t("harness.work.openReader")}</span></Button>}
                   <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.prompts.followUpTask", { id: selectedTask.taskId, title: selectedTask.title }))}><MessageSquare className="h-3.5 w-3.5" /><span>{t("harness.work.followUpInChat")}</span></Button>
                   {selectedTask.status !== "DONE" && selectedTask.status !== "CANCELLED" && (hubBinding ? (
@@ -330,7 +353,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
 
               <div className="flex shrink-0 items-center gap-1 border-b border-[var(--ai4j-border-subtle)] px-5 text-[13px]">
                 {([["overview", t("harness.work.tabOverview"), 0], ["docs", t("harness.work.tabDocs"), visibleDocs.length], ["executions", t("harness.work.tabExecutions"), taskExecutions.length], ["closeout", t("harness.work.tabCloseout"), taskSubmission ? 1 : 0]] as const).map(([id, label, count]) => (
-                  <button key={id} type="button" onClick={() => setDetailTab(id)} className={cn("relative inline-flex cursor-pointer items-center gap-1 px-2.5 py-2.5 transition-colors", detailTab === id ? "font-semibold text-[var(--ai4j-text-primary)] after:absolute after:right-1 after:bottom-0 after:left-1 after:h-0.5 after:rounded-full after:bg-blue-600" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
+                  <button key={id} type="button" data-testid={`delivery-tab-${id}`} onClick={() => setDetailTab(id)} className={cn("relative inline-flex cursor-pointer items-center gap-1 px-2.5 py-2.5 transition-colors", detailTab === id ? "font-semibold text-[var(--ai4j-text-primary)] after:absolute after:right-1 after:bottom-0 after:left-1 after:h-0.5 after:rounded-full after:bg-blue-600" : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]")}>
                     <span>{label}</span>{count > 0 && <span className="font-mono tabular-nums text-[var(--ai4j-text-dim)]">{count}</span>}
                   </button>
                 ))}
@@ -460,7 +483,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                           {hubBinding ? (
                             <Button size="sm" variant="primary" data-testid="hub-open-closeout-center" onClick={() => onNavigate("center", { taskId: selectedTask.taskId })}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("centerDispatch.tabLabel")}</span></Button>
                           ) : (
-                            !isStrict && <Button size="sm" variant="primary" onClick={() => handleCloseout(false)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("harness.work.approveCloseout")}</span></Button>
+                            !isStrict && <Button size="sm" variant="primary" data-testid="delivery-local-complete" onClick={() => handleCloseout(false)}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("harness.work.approveCloseout")}</span></Button>
                           )}
                         </div>
                         {!hubBinding && isStrict && (

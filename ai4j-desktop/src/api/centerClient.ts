@@ -226,6 +226,16 @@ export class HarnessCenterClient {
     },
     idempotencyKey?: string,
   ): Promise<{ task: CT.CenterTaskRecord; idempotentReplay?: boolean }> => this.mutate("POST", "/tasks", body, "task", idempotencyKey)
+  startTask = async (taskId: string) => {
+    await this.transitionTask(taskId, { targetStatus: "ACTIVE" })
+    return this.mutate<{ execution: CT.CenterExecutionRecord }>("POST", "/executions", { taskId }, "start")
+  }
+  submitVerifiedTask = async (taskId: string, executionId: string, location: string, completionClaim: string) => {
+    const { evidence } = await this.mutate<{ evidence: CT.CenterEvidenceRecord }>("POST", "/evidence",
+      { taskId, executionId, kind: "verification", location, summary: completionClaim }, "proof")
+    return this.mutate("POST", `/tasks/${enc(taskId)}/submit`,
+      { executionId, evidenceIds: [evidence.evidenceId], completionClaim }, "submit")
+  }
   transitionTask = (taskId: string, body: { targetStatus: string; reason?: string }, idempotencyKey?: string): Promise<{ task: CT.CenterTaskRecord }> =>
     this.mutate("POST", `/tasks/${enc(taskId)}/transition`, body, "transition", idempotencyKey)
   updateTaskBudget = (taskId: string, policy: CT.CenterBudgetPolicy, idempotencyKey?: string): Promise<{ task: CT.CenterTaskRecord }> =>
@@ -258,9 +268,14 @@ export class HarnessCenterClient {
     body: { answer: string; selectedOption?: string; rationale?: string },
     idempotencyKey?: string,
   ): Promise<{ escalation: Record<string, unknown> }> => this.mutate("POST", `/escalations/${enc(escalationId)}/answer`, body, "esc", idempotencyKey)
+  deliveryDetail = (submissionId: string) =>
+    this.request<import("./artifactReviewClient").SubmissionDetailResponse>("GET", `/submissions/${enc(submissionId)}`)
+  recordAcceptance = (submissionId: string, submissionDigest: string, checkId: string, summary: string) =>
+    this.mutate("POST", `/submissions/${enc(submissionId)}/acceptances`,
+      { submissionDigest, checkId, summary, status: "PASS" }, "accept")
   reviewSubmission = (
     submissionId: string,
-    body: { verdict: "APPROVED" | "CHANGES_REQUESTED" | "REJECTED"; findingsSummary?: string; rationale?: string },
+    body: { verdict: "APPROVED" | "CHANGES_REQUESTED" | "REJECTED"; findingsSummary?: string; submissionDigest?: string; rationale?: string },
     idempotencyKey?: string,
   ): Promise<{ review: Record<string, unknown> }> => this.mutate("POST", `/submissions/${enc(submissionId)}/reviews`, body, "review", idempotencyKey)
   grantReviewConsent = (
@@ -277,6 +292,8 @@ export class HarnessCenterClient {
       skipAuth: true,
       extraHeaders: { "X-Ai4j-Protocol-Version": String(opts?.protocolVersion ?? 1) },
     })
+  bindProjectDevice = (project: string, nodeId: string, ownerPrincipalId: string) =>
+    this.request("POST", `/projects/${enc(project)}/devices/${enc(nodeId)}/bind`, { ownerPrincipalId })
   approveNode = (nodeId: string, idempotencyKey?: string): Promise<CT.CenterNodeApproveResponse> =>
     this.mutate("POST", `/nodes/${enc(nodeId)}/approve`, {}, "approve", idempotencyKey)
   drainNode = (nodeId: string, reason?: string, idempotencyKey?: string): Promise<{ node: CT.CenterFleetNodeRecord }> =>
