@@ -28,6 +28,7 @@ import { Sidebar, formatContextTokensCompact } from "./components/Sidebar.js"
 import { TodoDockBar } from "./components/TodoDockBar.js"
 import { ToastOverlay, type ToastLevel, type ToastMessage } from "./components/ToastOverlay.js"
 import { TopBar } from "./components/TopBar.js"
+import { dispatchTaskCommand } from "./commands/taskCommand.js"
 import { HarnessModal } from "./components/HarnessModal.js"
 import { HarnessCenterDualPane } from "./components/HarnessCenterDualPane.js"
 import type { A2uiApiClient } from "./client/a2uiClient.js"
@@ -125,16 +126,10 @@ export function App(props: AppProps = {}) {
   const [harnessOverview, setHarnessOverview] = createSignal<HarnessOverviewPayload | null>(null)
   const [liveAgents, setLiveAgents] = createSignal<HarnessOverviewPayload["agents"] | null>(null)
   const activeCenterClient = createMemo(() => {
-    if (props.centerClient) return props.centerClient
-    const prof = centerProfile()
-    return prof?.url
-      ? new TuiCenterClient({
-          baseUrl: prof.url,
-          basePath: prof.basePath,
-          accessToken: prof.accessToken,
-          tenantId: prof.tenantId,
-        })
-      : null
+    const p = centerProfile()
+    return props.centerClient ?? (p?.url ? new TuiCenterClient({
+      baseUrl: p.url, basePath: p.basePath, accessToken: p.accessToken, tenantId: p.tenantId,
+    }) : null)
   })
   const [providerModalOpen, setProviderModalOpen] = createSignal(false)
   const [rewindModalOpen, setRewindModalOpen] = createSignal(false)
@@ -1323,6 +1318,7 @@ export function App(props: AppProps = {}) {
     }, 550)
   }
 
+  const refreshHarnessOverview = () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) }
   const handleSubmit = (raw: string) => {
     const cmd = raw.trim().toLowerCase()
     if (kbCtrl.handleKbCommand(raw)) {
@@ -1387,6 +1383,10 @@ export function App(props: AppProps = {}) {
       setAgentMode("minimal")
       return
     }
+    if (dispatchTaskCommand(raw, props.client, activeCenterClient(), (message, level) => {
+      setLastNotice(message)
+      showToast(message, level, 5000)
+    }, refreshHarnessOverview)) return
     if (cmd === "/harness") {
       setAgentMode("harness")
       return
@@ -1396,8 +1396,8 @@ export function App(props: AppProps = {}) {
       return
     }
     if (a2uiCtrl.tryDispatchSlashCommand(raw)) return
-    if (tryDispatchDecisionsSlashCommand(raw, { client: activeDecisionsClient(), setLastNotice, showToast, onMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) } })) return
-    if (tryDispatchMultiAgentSlashCommand(raw, { transport: createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })), overview: harnessOverview(), liveAgents: liveAgents(), onAgentsUpdated: setLiveAgents, onTeamBoardUpdated: setTeamBoard, onHarnessMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) }, showToast, setLastNotice })) return
+    if (tryDispatchDecisionsSlashCommand(raw, { client: activeDecisionsClient(), setLastNotice, showToast, onMutated: refreshHarnessOverview })) return
+    if (tryDispatchMultiAgentSlashCommand(raw, { transport: createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })), overview: harnessOverview(), liveAgents: liveAgents(), onAgentsUpdated: setLiveAgents, onTeamBoardUpdated: setTeamBoard, onHarnessMutated: refreshHarnessOverview, showToast, setLastNotice })) return
     const centerCmd = parseCenterSlashCommand(raw)
     if (centerCmd) {
       const live = centerSnapshot()

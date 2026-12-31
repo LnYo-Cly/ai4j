@@ -1,3 +1,4 @@
+import { LocalTaskClient } from "./localTaskClient.js"
 import { findJavaExecutable, locateAi4jCliJar } from "./jarLocator.js"
 import type {
   Ai4jBackendClient,
@@ -280,6 +281,8 @@ export class StdioBackendClient implements Ai4jBackendClient {
   getTrajectory(): Promise<import("./types.js").TrajectoryPayload> {
     return this.call("session.trajectory", {})
   }
+
+  readonly tasks = new LocalTaskClient((path, body) => this.call("harness." + path.replaceAll("/", "."), body))
 
   getHarnessOverview(): Promise<import("./types.js").HarnessOverviewPayload> {
     return this.call("harness.overview", {})

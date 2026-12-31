@@ -643,6 +643,7 @@ export interface Ai4jBackendClient extends Partial<import("./dutyAndGovernanceCl
   toggleMcpServer?(server: string, enabled: boolean): Promise<McpGatewaySnapshot>
   getSkills?(): Promise<SkillsPayload>
   getTrajectory?(): Promise<TrajectoryPayload>
+  tasks?: import("./localTaskClient.js").LocalTaskClient
   getHarnessOverview?(): Promise<HarnessOverviewPayload>
   setCloseoutProfile?(profile: "standard" | "strict"): Promise<void>
   probeRuntimeInstance?(id: string): Promise<void>

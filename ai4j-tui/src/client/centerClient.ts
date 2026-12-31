@@ -257,6 +257,53 @@ export class TuiCenterClient {
 
   // ---- Governance & Fleet Mutations ----
 
+  createHarnessTask(title: string, scopeKey: string) {
+    return this.mutate<{ task: TuiCenterTask }>("POST", "/tasks", { title, goal: title, scopeKey }, "task")
+  }
+
+  async startHarnessTask(taskId: string) {
+    await this.mutate("POST", `/tasks/${encodeURIComponent(taskId)}/transition`, { targetStatus: "ACTIVE" }, "activate")
+    return this.mutate<{ execution: TuiCenterExecution }>("POST", "/executions", { taskId }, "start")
+  }
+
+  async submitHarnessTask(taskId: string, executionId: string, location: string, completionClaim: string) {
+    let cursor: string | null = null
+    for (;;) {
+      const page = await this.listExecutions({ cursor, limit: 100 })
+      const execution = page.items.find(item => item.executionId === executionId && item.taskId === taskId)
+      if (execution) {
+        if (execution.status !== "SUCCEEDED") throw new Error(`Execution ${executionId} is ${execution.status}. Wait for the Edge result before submitting.`)
+        break
+      }
+      if (!page.nextCursor) throw new Error("Execution not found for this task")
+      cursor = page.nextCursor
+    }
+    const record = { taskId, executionId, kind: "verification", location, summary: completionClaim }
+    const { evidence } = await this.mutate<{ evidence: { evidenceId: string } }>("POST", "/evidence", record, "evidence")
+    return this.mutate<{ submission: { submissionId: string; submissionDigest: string } }>(
+      "POST", `/tasks/${encodeURIComponent(taskId)}/submit`, { executionId, completionClaim, evidenceIds: [evidence.evidenceId] }, "submit",
+    )
+  }
+
+  reviewHarnessTask(submissionId: string, rationale: string) {
+    return this.mutate("POST", `/submissions/${encodeURIComponent(submissionId)}/reviews`,
+      { verdict: "APPROVED", findingsSummary: rationale }, "rev")
+  }
+
+  acceptHarnessTask(submissionId: string, submissionDigest: string, checkId: string, status: "PASS" | "FAIL", summary: string) {
+    return this.mutate("POST", `/submissions/${encodeURIComponent(submissionId)}/acceptances`,
+      { submissionDigest, checkId, status, summary }, "accept")
+  }
+
+  consentHarnessTask(submissionId: string, submissionDigest: string) {
+    return this.mutate("POST", `/submissions/${encodeURIComponent(submissionId)}/consents`,
+      { approved: true, submissionDigest }, "consent")
+  }
+
+  completeHarnessTask(taskId: string, submissionId: string) {
+    return this.mutate<{ task: TuiCenterTask }>("POST", `/tasks/${encodeURIComponent(taskId)}/complete`, { submissionId }, "cmp")
+  }
+
   async approveAndCompleteSubmission(taskId: string, submissionId: string, submissionDigest?: string) {
     await this.mutate(
       "POST",
@@ -296,6 +343,11 @@ export class TuiCenterClient {
 
   answerEscalation(escalationId: string, body: { answer: string; selectedOption?: string; rationale?: string }) {
     return this.mutate("POST", `/escalations/${encodeURIComponent(escalationId)}/answer`, body, "esc")
+  }
+
+  bindProjectDevice(project: string, nodeId: string, ownerPrincipalId: string) {
+    return this.mutate("POST", `/projects/${encodeURIComponent(project)}/devices/${encodeURIComponent(nodeId)}/bind`,
+      { ownerPrincipalId }, "bind")
   }
 
   approveNode(nodeId: string) {

@@ -1,3 +1,4 @@
+import { LocalTaskClient } from "./localTaskClient.js"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import {
@@ -556,6 +557,8 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   getTrajectory(): Promise<import("./types.js").TrajectoryPayload> {
     return this.requestJson("GET", "/session/trajectory")
   }
+
+  readonly tasks = new LocalTaskClient((path, body) => this.requestJson("POST", "/harness/" + path, body))
 
   getHarnessOverview(): Promise<import("./types.js").HarnessOverviewPayload> {
     return this.requestJson("GET", "/harness/overview")

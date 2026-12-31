@@ -33,6 +33,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   { command: "/a2ui copy", description: "Copy the latest A2UI surface as GitHub-Flavored Markdown", badge: "[a2ui]" },
   { command: "/mcp", description: "Inspect and toggle MCP Gateway servers" },
   { command: "/plan", description: "Toggle KV-cache-stable Plan overlay (/plan | /plan off)" },
+  { command: "/task", description: "local|hub create / start / submit / review / accept / consent / complete (run /task for usage)", insertVerbatim: true },
   { command: "/harness", description: "Switch to HARNESS preset (STANDARD + HA governance)" },
   { command: "/jobs", description: "Show running & recent background shell jobs" },
   { command: "/settings", description: "Show active Web Search / Pruner / Harness settings" },
