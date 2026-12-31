@@ -1,17 +1,37 @@
 # Regression SSoT - ai4j-sdk
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-31
 > Control tower for fixed regression surfaces in the `ai4j-sdk` monorepo.
 
 ## Regression Layers
 
 | Layer | Purpose | Default Use | Credential / Network Policy | Evidence |
 |-------|---------|-------------|-----------------------------|----------|
-| local-required | deterministic local and CI baseline | required for touched surfaces and merge batches | no secrets, no real provider dependency, no developer-local credential assumptions | L1 tests or L2 local_smoke |
+| local-required | deterministic local and CI baseline | required for touched surfaces and merge batches | no secrets, no real provider dependency, no developer-local credential assumptions | L1 tests or L2 local_smoke, plus applicable local DA gates |
 | live-provider-opt-in | real provider behavior and rate-limit-sensitive flows | only when provider/protocol/runtime behavior is the subject of the task or release | explicit human/operator approval; env vars or external secret store only; sanitized logs | L3 live |
 | credential-release-opt-in | signing, publishing, deployment, or hosted-demo behavior | release candidate or deployment validation only | explicit operator approval; no local absolute paths or committed secrets | L3 live to L5 hard_gate |
 
-Default task closeout should cite `local-required` evidence. If a task needs a live or credential gate, the task must record the reason, required env var names, command, sanitized evidence, and any skipped condition in its `progress.md` and walkthrough.
+Default task closeout should cite `local-required` evidence. If a task needs a live or credential gate, the task must record the reason, required env var names, command, sanitized evidence, and any skipped condition in its `progress.md` and `closeout.md`.
+
+## Four-Surface Layered Test Matrix
+
+Use the [testing standard](../11-REFERENCE/testing-standard.md#layered-test-matrix) to choose tests and the [Cadence Ledger](Cadence-Ledger.md#trigger-rules) to identify required gates. Each row lists examples by trigger. Evidence depth describes what a run proves, independently of whether it needs external credentials.
+
+| Surface | Unit and interface checks | Integration or UI checks | DA and real E2E triggers |
+| --- | --- | --- | --- |
+| Desktop | Bun state, REST/SSE and component tests. Use RG-032 for A2UI | RG-050 separates controlled component interaction from the production workbench | RG-051 for unsent draft recovery, RG-039 for populated reload, RG-049 and LV-006 for evidence projection and native shell acceptance |
+| TUI | Bun state and daemon client contracts | Typecheck and `@opentui/solid` `testRender` for terminal frames | Exercise real attach or reconnect when changed. RG-033 and RG-038 cover shared Center and dispatch behavior. Browser results cannot establish terminal output |
+| CLI | RG-004 command, ACP and daemon tests. RG-007 for packaging | RG-047 HTTP-only session checks for reads and rejected resume. RG-046 for the DA bridge | RG-051 when Studio recovery is affected. LV-005 covers real DA session takeover |
+| SDK | RG-001 core tests, RG-019 kernel and RG-020 native protocol contracts | Local HTTP fixtures, storage and affected consumer tests. RG-005 for starter wiring | Add DA for affected client journeys. LV-001 requires approval for real provider calls |
+
+For a shared change, include the affected consumers. For example, a rejected resume with an unchanged empty session proves the API failure path. [Studio recovery](Cadence-Ledger.md#studio-session-recovery-rg-039-rg-043) separately verifies the visible draft after reopening. For Center use RG-034 (SQLite), for Hub use RG-035 and RG-036 (PostgreSQL), for cross-replica SSE use RG-038, and for Knowledge use RG-037.
+
+## DA Acceptance Contract
+
+- **Select.** Follow [RG-047](#verification-impact-routing--layered-da-runner-regression-rg-047) for impact routing. Declare case coverage and inspect `da list` with the relevant selectors and `--changed-file`. A routed `PARTIAL` run needs executed passing evidence for each required module. Empty selections, missing results and skipped checks cannot prove coverage. Global triggers, unmapped paths, unclaimed hotspot manifests and empty change sets force the resolver to select `FULL`. Run that target unfiltered and respect any contract requiring full coverage.
+- **Execute.** Follow the [DA protocol](../11-REFERENCE/testing-standard.md#da-verification-protocol). Run `da update --check`, update if needed, verify `da --version` and `da schema`, and manage service readiness and cleanup. For new UI use Explore → Export → Lint → Replay. Use unique locators, `http.request` and read-only `db.query` for affected layers. Run `da lint <case>` before `da run <case> --output json --record <empty-evidence-dir> --trace-steps`. Inspect screenshots with `da report <evidence-dir>` as needed.
+- **Evaluate.** Check recorded results even on exit 0. Exit 1 indicates a step or assertion failure. Treat usage (2), invalid case (3), environment or connection (4), and timeout (5) as errors. Stop at a failed service preflight. Report fixture, browser and native results separately.
+- **Record.** Use `${env:NAME}` for secrets and keep values out of `--var`. Keep bundles, recordings and reports outside Git. Record the version, preflight, sanitized commands, target, case and step totals by outcome, exits, evidence location and gaps in HA `progress.md` and `closeout.md`.
 
 ## Remote Hub task updates and execution waits
 
