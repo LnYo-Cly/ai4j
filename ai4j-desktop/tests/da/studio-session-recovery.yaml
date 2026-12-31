@@ -2,7 +2,12 @@ name: Studio daemon session and draft recovery
 project: ai4j-desktop
 suite: desktop-workbench-e2e
 layer: e2e
+tags: [session, daemon, draft]
 covers:
+  - "ai4j-desktop/tests/da/studio-session-recovery.yaml"
+  - "ai4j-desktop/src/api/client.ts"
+  - "ai4j-desktop/src/lib/workbenchPersistence.ts"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/TuiBridgeService.java"
   - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/Ai4jHttpDaemonServer.java"
   - "ai4j-desktop/src/hooks/useDaemonConnection.ts"
   - "ai4j-desktop/src/hooks/useWorkbenchPersistence.ts"
