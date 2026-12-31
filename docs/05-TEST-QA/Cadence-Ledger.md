@@ -1,6 +1,6 @@
 # Cadence Ledger - ai4j-sdk
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-31
 > Defines which regression gates should be revisited when each repository surface changes.
 > Historical rows may retain the exact pre-HA command used as evidence; new work must use HA.
 
@@ -18,6 +18,14 @@
 Run the CLI and starter tests below when changing remote wait deadlines, result previews, task update routes or project membership checks.
 
 mvn -pl ai4j-cli,ai4j-spring-boot-starter -am -DskipTests=false -Dtest=RemoteCenterChatTaskTest,RemoteCenterWaitAndReviewTest,HarnessCenterControllerMockMvcTest,HarnessCenterProjectPermissionMockMvcTest -Dsurefire.failIfNoSpecifiedTests=false test
+
+## Four-Surface Selection Rule
+
+Use the [layered matrix](Regression-SSoT.md#four-surface-layered-test-matrix) for fast feedback. Start with the affected SDK or CLI test, TUI frame or Desktop component. Add interface checks and affected consumers when a contract changes. For changed Desktop or FlowGram interactions and cross-layer UI flows, replay the affected case using the [DA protocol](../11-REFERENCE/testing-standard.md#da-verification-protocol).
+
+For example, use RG-047 `--mode cli-session` for HTTP session reads and invalid resume without opening a browser. Add RG-051 for the Studio draft journey. Check service identity before UI replay and record any blocked step. Follow the [DA acceptance contract](Regression-SSoT.md#da-acceptance-contract) for evidence and coverage.
+
+Focused runs leave the required gates below in force. Run the full target when required by the impact resolver or task contract. Keep PR, merge-batch and opt-in checks on their own schedules.
 
 ## Trigger Rules
 
