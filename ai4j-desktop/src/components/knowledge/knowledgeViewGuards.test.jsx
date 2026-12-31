@@ -109,7 +109,8 @@ test("shouldFetchDocumentDetail blocks stale (B, doc-a) 404 fetches while preser
   expect(viewSrc).toContain("resolveDocumentIdForDatasetSwitch")
   expect(viewSrc).toContain("shouldFetchDocumentDetail")
   expect(viewSrc).toContain("onSelectDataset={handleSelectDataset}")
-  expect(viewSrc).toContain("handleSelectDataset(created.id)")
+  expect(viewSrc).toContain("applySelectDataset(created.id)")
+  expect(viewSrc).toContain("guardUnsaved(canvasDirty || evalDirty, () => applySelectDataset(nextDatasetId))")
   expect(viewSrc).toContain("activeDatasetIdRef.current === datasetId")
 })
 

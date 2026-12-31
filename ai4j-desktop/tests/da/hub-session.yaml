@@ -1,4 +1,19 @@
 name: Restored Hub login and revocation
+project: ai4j-desktop
+suite: desktop-workbench-e2e
+layer: e2e
+tags: [hub, session, daemon]
+covers:
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessCenterBindingRoutes.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/RemoteCenterSessionProxy.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/RemoteCenterSessionStore.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/RuntimeSecretVault.java"
+  - "ai4j-desktop/src/api/centerSessions.ts"
+  - "ai4j-desktop/src/components/settings/SettingsCenterSyncPanel.tsx"
+  - "ai4j-desktop/src/hooks/useCenterHttpTrust.ts"
+  - "ai4j-desktop/src/lib/transparentHubLedger.ts"
+  - "ai4j-desktop/tests/da/hub-session.*"
+  - "ai4j-desktop/tests/da/run-hub-session.mjs"
 vars:
   base: http://127.0.0.1:5173
 steps:
