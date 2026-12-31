@@ -330,6 +330,32 @@ public class HarnessArtifactReviewControllerMockMvcTest {
                 selfRevRes.getResponse().getContentAsString()).get("error");
         Assert.assertEquals(VersionedGovernanceSupport.ERROR_SELF_REVIEW_FORBIDDEN, selfRevErr.get("code"));
 
+        Map<String, Object> acceptance = new LinkedHashMap<String, Object>();
+        acceptance.put("checkId", "delivery");
+        acceptance.put("status", "PASS");
+        acceptance.put("summary", "Verified submitted evidence");
+        acceptance.put("submissionDigest", v1Digest);
+        String acceptanceUrl = "/api/harness/submissions/" + v1Id + "/acceptances";
+        mockMvc.perform(MockMvcRequestBuilders.post(acceptanceUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + submitterToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "self-acceptance")
+                        .contentType(MediaType.APPLICATION_JSON).content(HarnessJson.toJson(acceptance)))
+                .andExpect(MockMvcResultMatchers.status().isForbidden());
+        String firstAcceptance = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String response = mockMvc.perform(MockMvcRequestBuilders.post(acceptanceUrl)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + reviewerToken)
+                            .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "acceptance-v1")
+                            .contentType(MediaType.APPLICATION_JSON).content(HarnessJson.toJson(acceptance)))
+                    .andExpect(MockMvcResultMatchers.status().isOk()).andReturn().getResponse().getContentAsString();
+            Map<?, ?> recorded = (Map<?, ?>) HarnessJson.parseMap(response).get("acceptance");
+            Assert.assertEquals(v1Id, recorded.get("submissionId"));
+            Assert.assertEquals("PASS", recorded.get("status"));
+            if (attempt == 0) firstAcceptance = (String) recorded.get("acceptanceId");
+            Assert.assertNotNull(firstAcceptance);
+            Assert.assertEquals(firstAcceptance, recorded.get("acceptanceId"));
+        }
+
         // Independent reviewer requests changes on v1
         Map<String, Object> reqChanges = new LinkedHashMap<String, Object>();
         reqChanges.put("verdict", "CHANGES_REQUESTED");
@@ -362,6 +388,11 @@ public class HarnessArtifactReviewControllerMockMvcTest {
         Map<String, Object> v2Map = HarnessJson.parseMap(subV2Res.getResponse().getContentAsString());
         String v2Id = String.valueOf(v2Map.get("submissionId"));
         String v2Digest = String.valueOf(v2Map.get("submissionDigest"));
+        mockMvc.perform(MockMvcRequestBuilders.post(acceptanceUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + reviewerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "acceptance-stale")
+                        .contentType(MediaType.APPLICATION_JSON).content(HarnessJson.toJson(acceptance)))
+                .andExpect(MockMvcResultMatchers.status().isConflict());
         Assert.assertEquals(2, ((Number) v2Map.get("submissionVersion")).intValue());
         Assert.assertEquals(v1Id, v2Map.get("previousSubmissionId"));
 

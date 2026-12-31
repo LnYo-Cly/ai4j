@@ -11,6 +11,8 @@ import io.github.lnyocly.ai4j.harness.FindingDisposition;
 import io.github.lnyocly.ai4j.harness.HarnessDigests;
 import io.github.lnyocly.ai4j.harness.HarnessStoreException;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
+import io.github.lnyocly.ai4j.harness.AcceptanceRecord;
+import io.github.lnyocly.ai4j.harness.HarnessAcceptanceStatus;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.ReviewFinding;
 import io.github.lnyocly.ai4j.harness.ReviewRecord;
@@ -138,6 +140,33 @@ public final class HarnessArtifactReviewService {
                         }
                         return new HarnessCenterSupport.MutationResult(submission.getSubmissionId(), out);
                     }
+                });
+    }
+
+    ResponseEntity<Map<String, Object>> recordAcceptance(String authorization, String idemHeader,
+            String tenantHeader, String submissionId, Map<String, Object> body) {
+        requirePayload(body, "acceptance payload is required");
+        String digest = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("submissionDigest")));
+        String check = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("checkId")));
+        String summary = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("summary")));
+        HarnessAcceptanceStatus status = HarnessCenterSupport.parseEnum(
+                HarnessAcceptanceStatus.class, HarnessCenterSupport.asString(body.get("status")), "acceptance status");
+        if (digest == null || check == null || summary == null
+                || (status != HarnessAcceptanceStatus.PASS && status != HarnessAcceptanceStatus.FAIL)) {
+            throw new HarnessValidationException("submissionDigest, checkId, summary and PASS or FAIL are required");
+        }
+        return runSubmissionGovernanceMutation(authorization, idemHeader, tenantHeader,
+                AuthAction.REVIEW_SUBMISSION, "submissions:acceptance:" + submissionId,
+                submissionId, body, optionalInt(body.get("expectedSubmissionVersion")), digest,
+                (principal, submission) -> {
+                    AcceptanceRecord record = support.gateway.recordAcceptance(AcceptanceRecord.builder()
+                            .acceptanceId("acceptance_" + java.util.UUID.randomUUID())
+                            .taskId(submission.getTaskId()).executionId(submission.getExecutionId())
+                            .submissionId(submission.getSubmissionId()).checkId(check)
+                            .status(status).summary(summary).evaluatedAtEpochMs(System.currentTimeMillis())
+                            .build(), principal.toHarnessActor());
+                    return new HarnessCenterSupport.MutationResult(record.getAcceptanceId(),
+                            Collections.<String, Object>singletonMap("acceptance", record));
                 });
     }
 
