@@ -284,14 +284,20 @@ final class DoAnythingScheduleExecution {
             probe.getOptions().appendListArguments(listCmd, target);
             DoAnythingRunner.CommandOutcome listResult = executor.execute(
                     listCmd, workspacePath, Collections.<String, String>emptyMap(), LIST_TIMEOUT_SECONDS);
-            if (listResult.timedOut || listResult.exitCode != 0) {
+            // A selector-level no_match is an empty result for this probe, not a broken da list:
+            // other module selectors may still cover the change. Any other failure stays fatal.
+            boolean selectorNoMatch = !listResult.timedOut && listResult.exitCode != 0
+                    && isSelectorNoMatch(listResult.output);
+            if (listResult.timedOut || (listResult.exitCode != 0 && !selectorNoMatch)) {
                 return new Selection(null, null, null, null,
                         "could not resolve the impact-routed selection for " + probe.describeSelection()
                                 + " (da list exit=" + listResult.exitCode + "): "
                                 + truncate(DoAnythingRunner.scrubSecrets(listResult.output, resolvedSecrets), 320),
                         listResult.exitCode);
             }
-            List<String> files = parseSelectedCaseFiles(listResult.output);
+            List<String> files = selectorNoMatch
+                    ? Collections.<String>emptyList()
+                    : parseSelectedCaseFiles(listResult.output);
             if (files == null) {
                 return new Selection(null, null, null, null,
                         "could not read the da list result for " + probe.describeSelection() + ": "
@@ -463,6 +469,12 @@ final class DoAnythingScheduleExecution {
             }
         }
         return files;
+    }
+
+    /** True when a non-zero {@code da list} result is a selector miss ({@code error.kind == "no_match"}). */
+    private static boolean isSelectorNoMatch(String rawOutput) {
+        JsonNode root = parseJsonObject(rawOutput);
+        return root != null && "no_match".equals(root.path("error").path("kind").asText(null));
     }
 
     /** Parses the single JSON object a {@code da} command prints, or {@code null} when it is unreadable. */

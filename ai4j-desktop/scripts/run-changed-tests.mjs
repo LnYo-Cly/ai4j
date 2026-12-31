@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Runs only ai4j-desktop Bun tests impacted by current git changes (plus modified test files).
+ * Runs only ai4j-desktop Bun and Node tests impacted by current git changes (plus modified test files).
  *
  * Usage:
  *   node scripts/run-changed-tests.mjs                 # Working tree changes vs HEAD
  *   node scripts/run-changed-tests.mjs --base main     # Diff against a git ref
  *   node scripts/run-changed-tests.mjs --list          # Print matched test files without running
+ *   node scripts/run-changed-tests.mjs --files src/api/workspaceTransport.ts --list
  *   node scripts/run-changed-tests.mjs --all           # Force full suite
  */
 import { execFileSync, spawnSync } from "node:child_process"
@@ -30,7 +31,7 @@ const EXPLICIT_FILES = filesIdx >= 0 && ARGS[filesIdx + 1] ? ARGS[filesIdx + 1].
 
 const CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs"]
 const IMPORT_RE = /(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
-const FULL_SUITE_TRIGGERS = new Set(["package.json", "tsconfig.json", "vite.config.ts"])
+const FULL_SUITE_TRIGGERS = new Set(["package.json", "bun.lock", "tsconfig.json", "vite.config.ts"])
 
 function norm(p) {
   return path.resolve(p).replace(/\\/g, "/").toLowerCase()
@@ -114,7 +115,7 @@ function main() {
   const allFiles = [...allSrcFiles, ...allTestFiles]
   const knownFiles = new Map(allFiles.map((f) => [norm(f), f]))
   const testFileKeys = new Set(
-    allTestFiles.filter((f) => /\.test\.(ts|tsx|js|jsx|mjs)$/.test(f)).map((f) => norm(f)),
+    allFiles.filter((f) => /\.test\.(ts|tsx|js|jsx|mjs)$/.test(f)).map((f) => norm(f)),
   )
 
   const changedRel = FORCE_ALL ? ["package.json"] : (EXPLICIT_FILES ?? getChangedDesktopFiles())
@@ -123,10 +124,13 @@ function main() {
     return
   }
 
-  const runFull = FORCE_ALL || changedRel.some((rel) => FULL_SUITE_TRIGGERS.has(rel))
+  // Deleted and renamed sources cannot be resolved from the current import graph.
+  const runFull = FORCE_ALL || changedRel.some((rel) => FULL_SUITE_TRIGGERS.has(rel) ||
+    (rel.startsWith("src/") && CODE_EXTS.includes(path.extname(rel)) && !knownFiles.has(norm(path.join(DESKTOP_ROOT, rel)))))
   let selectedTests
   if (runFull) {
-    selectedTests = ["tests/"]
+    selectedTests = ["tests/", ...allSrcFiles.filter(f => testFileKeys.has(norm(f)))
+      .map(f => path.relative(DESKTOP_ROOT, f).replaceAll(path.sep, "/")).sort()]
   } else {
     // Build reverse dependency graph: depKey -> Set<importerKey>
     const reverseDeps = new Map()
@@ -179,7 +183,8 @@ function main() {
   }
 
   if (selectedTests.length === 0) {
-    console.log(`[test:changed] ${changedRel.length} changed file(s) matched 0 desktop tests.`)
+    console.log(`[test:changed] ${changedRel.length} changed file(s) matched 0 desktop tests. Check DA covers and the cadence ledger.`)
+    if (changedRel.some(rel => rel.startsWith("src/"))) process.exitCode = 2
     return
   }
 
@@ -189,12 +194,18 @@ function main() {
   for (const t of selectedTests) console.log(`  - ${t}`)
   if (LIST_ONLY) return
 
-  const bunBin = resolveBunBinary()
-  const res = spawnSync(bunBin, ["test", ...selectedTests], {
-    cwd: DESKTOP_ROOT,
-    stdio: "inherit",
-  })
-  process.exit(res.status ?? 1)
+  const nodeTests = selectedTests.filter(file => file.endsWith(".test.mjs"))
+  const bunTests = selectedTests.filter(file => !nodeTests.includes(file))
+  for (const [runner, files] of [["node", nodeTests], ["bun", bunTests]]) {
+    if (!files.length) continue
+    const node = runner === "node"
+    const res = spawnSync(node ? process.execPath : resolveBunBinary(), [node ? "--test" : "test", ...files], {
+      cwd: DESKTOP_ROOT,
+      stdio: "inherit",
+    })
+    if (res.error) throw res.error
+    if (res.status !== 0) process.exit(res.status ?? 1)
+  }
 }
 
 main()
