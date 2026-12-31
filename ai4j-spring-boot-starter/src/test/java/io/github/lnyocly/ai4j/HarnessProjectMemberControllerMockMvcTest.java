@@ -306,9 +306,17 @@ public class HarnessProjectMemberControllerMockMvcTest {
         Assert.assertEquals("REVIEWER", ((Map<String, Object>) readJsonMap(roleRes).get("member")).get("role"));
 
         // Bind Bob's device to Bob (active human) and verify GET /members & GET /binding-spec
-        memberService.bindDeviceToMember(
-                AuthPrincipal.builder().principalId("user-bob").tenantId(TENANT).build(),
-                PROJECT, "edge-bob-1", "user-bob");
+        String bindingUrl = "/api/harness/projects/" + PROJECT + "/devices/edge-bob-1/bind";
+        String owner = "{\"ownerPrincipalId\":\"user-bob\"}";
+        mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(owner))
+                .andExpect(MockMvcResultMatchers.status().isForbidden());
+        MvcResult bindingResult = mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(owner))
+                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+        Assert.assertEquals("user-bob", ((Map<?, ?>) readJsonMap(bindingResult).get("binding")).get("ownerPrincipalId"));
 
         // 6. GET /projects/{projectId}/members
         MvcResult membersRes = mockMvc.perform(MockMvcRequestBuilders.get(
