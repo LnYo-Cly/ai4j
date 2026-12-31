@@ -38,6 +38,19 @@ da update
 4. For default fast SQLite mode: **Bun** (`bun:sqlite`) or **Node >= 22.5** (`node:sqlite`).
 5. For `--mode hub` real 4-layer PostgreSQL mode: **JDK 21** (`JAVA_HOME` / `AI4J_HARNESS_HUB_JAVA`), packaged `ai4j-harness-hub-*-exec.jar` (auto-built via Maven `-Psb3` if absent), and either local **PostgreSQL 15+** binaries (`AI4J_TEST_PG_BIN` or `PATH` containing `initdb`, `pg_ctl`, `psql`) or an external PostgreSQL server (`AI4J_TEST_PG_URL`, `AI4J_TEST_PG_USER`, `AI4J_TEST_PG_PASSWORD`).
 
+## CLI session API (`--mode cli-session`)
+
+Use this HTTP-only check for daemon session reads and invalid resume handling. From the repository root, with Java, Maven, Node and `da` available, run
+
+```bash
+mvn -pl ai4j-cli -am -DskipTests package
+node scripts/run-da-e2e.mjs --mode cli-session
+```
+
+The runner starts one loopback CLI daemon on an ephemeral port with a temporary home and workspace. It lints and runs only `ai4j-desktop/tests/da/daemon-session-api.yaml`. The seven steps check health, idle state and empty sessions, reject a missing session ID with HTTP 400, then check idle state, sessions and trajectory. Each `--repeat` iteration starts fresh and stops its daemon on exit. This mode requires no Desktop build, browser, model account or database service.
+
+The default SQLite suite still selects only cases 01 and 02. Use `node --test scripts/da-session-selection.test.mjs` to check mode selection without starting services. Use the Studio recovery suite separately for browser interactions and successful recovery.
+
 ## Mode 1: Fast Local & PR Gate (`--mode sqlite`, default)
 
 ```bash

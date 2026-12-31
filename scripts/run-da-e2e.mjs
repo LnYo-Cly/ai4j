@@ -25,11 +25,14 @@
  *      Starts `collab-bare-git-harness.mjs` (1 local bare Git origin + 2 isolated Edge clones +
  *      SQLite ledger + compiled `ai4j-desktop/dist`) and runs `07-hub-multi-edge-collab-e2e.yaml`
  *      across all 7 Wave 1-3 collaboration scenarios in one zero-network command.
- *   6. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
+ *   6. CLI session API (`--mode cli-session`):
+ *      Starts a fresh loopback CLI daemon for the HTTP-only invalid resume case.
+ *   7. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
  *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *
  * Usage:
  *   node scripts/run-da-e2e.mjs
+ *   node scripts/run-da-e2e.mjs --mode cli-session
  *   node scripts/run-da-e2e.mjs --skip-build
  *   node scripts/run-da-e2e.mjs --mode knowledge --skip-build
  *   node scripts/run-da-e2e.mjs --mode hub
@@ -42,6 +45,7 @@ import { spawn, spawnSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
+import { createInterface } from "node:readline"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
@@ -158,6 +162,7 @@ export function parseArgs(argv) {
     }
   }
   if (
+    opts.mode !== "cli-session" &&
     opts.mode !== "sqlite" &&
     opts.mode !== "hub" &&
     opts.mode !== "knowledge" &&
@@ -165,10 +170,13 @@ export function parseArgs(argv) {
     opts.mode !== "hub-collab"
   ) {
     throw new Error(
-      `Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'hub', 'hub-collab', 'knowledge', or 'hub-ha'.`,
+      `Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'cli-session', 'hub', 'hub-collab', 'knowledge', or 'hub-ha'.`,
     )
   }
-  if (opts.casesPaths.length === 0) {
+  if (opts.mode === "cli-session") {
+    if (opts.explicitCases) throw new Error("--mode cli-session runs only daemon-session-api.yaml. Omit --cases.")
+    opts.casesPaths = [path.join(DESKTOP_DIR, "tests", "da", "daemon-session-api.yaml")]
+  } else if (opts.casesPaths.length === 0) {
     if (opts.mode === "hub-collab") {
       opts.casesPaths = resolveDefaultHubCollabCases()
     } else if (opts.mode === "hub-ha") {
@@ -1294,6 +1302,78 @@ async function runKnowledgeMode({ opts, daBin, daVersion, tmpRoot }) {
   return exitCode
 }
 
+async function runCliSessionMode({ opts, daBin, daVersion, tmpRoot }) {
+  const target = path.join(REPO_ROOT, "ai4j-cli", "target")
+  const jars = fs.existsSync(target)
+    ? fs.readdirSync(target).filter((name) => name.endsWith("-jar-with-dependencies.jar"))
+    : []
+  if (jars.length !== 1) {
+    throw new Error("Expected one CLI fat JAR. Run mvn -pl ai4j-cli -am -DskipTests clean package first.")
+  }
+  const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", "java") : "java"
+  const iterationSummaries = []
+  for (let iter = 1; iter <= opts.repeat; iter++) {
+    const root = path.join(tmpRoot, `iter-${iter}`)
+    const home = path.join(root, "home")
+    const workspace = path.join(root, "workspace")
+    fs.mkdirSync(home, { recursive: true })
+    fs.mkdirSync(workspace)
+    const child = spawn(java, [
+      `-Duser.home=${home}`, "-jar", path.join(target, jars[0]),
+      "serve", "--host", "127.0.0.1", "--port", "0", "--no-auth", "--no-daemon-file",
+      "--workspace", workspace,
+    ], {
+      cwd: workspace,
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home,
+        TMP: root, TEMP: root, TMPDIR: root },
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    try {
+      const baseUrl = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("CLI daemon did not report readiness in 60s")), 60_000)
+        child.once("error", reject)
+        child.once("close", (code) => {
+          clearTimeout(timer)
+          reject(new Error(`CLI daemon exited before ready (exit ${code})`))
+        })
+        createInterface({ input: child.stdout }).on("line", (line) => {
+          if (!line.startsWith("{")) return
+          try {
+            const ready = JSON.parse(line)
+            if (ready.type === "ready" && ready.url) {
+              clearTimeout(timer)
+              resolve(ready.url)
+            }
+          } catch {
+            // Ignore non-JSON startup logs.
+          }
+        })
+      })
+      await waitForHttpReady(`${baseUrl}/api/health`)
+      const pass = await runDaSuitePass({
+        daBin, casesPaths: opts.casesPaths, baseUrl, daEnv: process.env,
+        recordDir: path.join(root, "evidence"), bundleDir: path.join(root, "bundles"),
+        failureArtifactDir: opts.failureArtifactDir, runLint: iter === 1, label: "cli-session",
+      })
+      if (pass.exitCode !== 0) {
+        console.error(JSON.stringify(pass.summary))
+        return pass.exitCode
+      }
+      if (pass.summary?.casesPassed !== 1 || pass.parsedReport.summary?.steps_skipped !== 0) {
+        throw new Error("Expected one passing CLI session case with no skipped steps.")
+      }
+      iterationSummaries.push({ iteration: iter, ...pass.summary })
+    } finally {
+      await stopChildProcess(child)
+    }
+  }
+  printSummary({
+    mode: opts.mode, daVersion, repeat: opts.repeat, exitCode: 0, iterationSummaries,
+    totalWallMs: iterationSummaries.reduce((sum, item) => sum + item.wallMs, 0),
+  })
+  return 0
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const daBin = resolveDaBinary()
@@ -1316,7 +1396,9 @@ async function main() {
   let exitCode = 1
 
   try {
-    if (opts.mode === "hub-collab") {
+    if (opts.mode === "cli-session") {
+      exitCode = await runCliSessionMode({ opts, daBin, daVersion, tmpRoot })
+    } else if (opts.mode === "hub-collab") {
       exitCode = await runHubCollabMode({ opts, daBin, daVersion, tmpRoot })
     } else if (opts.mode === "hub-ha") {
       exitCode = await runRealHubHaMode({ opts, daBin, daVersion, tmpRoot })
