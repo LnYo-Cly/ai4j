@@ -65,6 +65,20 @@ public class DoAnythingImpactRoutingTest {
             + "    paths: [\"isolated/src/**\"]\n"
             + "    fastChecks: [\"mvn -pl isolated test\"]\n";
 
+    /** One module with two real selectors; the first may return no_match for a given changed path. */
+    private static final String MULTI_SELECTOR_MAP = "globalTriggers:\n"
+            + "  - \"pom.xml\"\n"
+            + "modules:\n"
+            + "  - id: core\n"
+            + "    paths: [\"core/src/**\"]\n"
+            + "    selectors:\n"
+            + "      - project: real-core\n"
+            + "        suite: core-e2e\n"
+            + "        layer: e2e\n"
+            + "      - project: real-core\n"
+            + "        suite: core-fallback-e2e\n"
+            + "        layer: e2e\n";
+
     /** A contract change whose transitive consumer declares no {@code da} selector at all. */
     private static final String UNVERIFIABLE_CONSUMER_MAP = "globalTriggers:\n"
             + "  - \"pom.xml\"\n"
@@ -85,6 +99,7 @@ public class DoAnythingImpactRoutingTest {
 
         private final List<List<String>> commands = new ArrayList<List<String>>();
         private final List<String> projectsSelectingNothing = new ArrayList<String>();
+        private final List<String> noMatchSuites = new ArrayList<String>();
         private final List<String> runCasesWithoutResult = new ArrayList<String>();
         /** Null keeps the realistic per-case result the real {@code da run --output json} prints. */
         private String runOutput;
@@ -100,6 +115,11 @@ public class DoAnythingImpactRoutingTest {
                                                                int timeoutSeconds) {
             commands.add(new ArrayList<String>(command));
             if (command.contains("list")) {
+                String suite = firstValueAfter(command, "--suite");
+                if (suite != null && noMatchSuites.contains(suite)) {
+                    return new DoAnythingScheduleRunner.CommandOutcome(2,
+                            "{\"ok\":false,\"error\":{\"kind\":\"no_match\",\"message\":\"no case matched\"}}", false);
+                }
                 return new DoAnythingScheduleRunner.CommandOutcome(listExitCode, listJson(command), false);
             }
             if (command.contains("run")) {
@@ -435,6 +455,52 @@ public class DoAnythingImpactRoutingTest {
             String fact = factFor(fixture.controlPlane, "Broken selection");
             assertNotNull(fact);
             assertTrue(fact, fact.contains("could not resolve the impact-routed selection"));
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void multiSelectorNoMatchSkipsEmptyProbeAndRunsRemainingCoveringCase() throws Exception {
+        Fixture fixture = newFixture("ws-multi-selector-no-match", MULTI_SELECTOR_MAP);
+        try {
+            fixture.da.noMatchSuites.add("core-e2e");
+            String scheduleId = createRoutedSchedule(fixture.controlPlane, "Multi selector fallback",
+                    "core/src/main/Leaf.java");
+            trigger(fixture.daemon, scheduleId);
+
+            List<List<String>> lists = fixture.da.commandsOf("list");
+            assertEquals("both module selectors must be probed", 2, lists.size());
+            List<List<String>> runs = fixture.da.commandsOf("run");
+            assertEquals("a selector-level no_match must not abort the remaining selector", 1, runs.size());
+            assertTrue(runs.get(0).contains("cases/real-core.yaml"));
+            String fact = factFor(fixture.controlPlane, "Multi selector fallback");
+            assertNotNull(fact);
+            assertTrue(fact, fact.contains("RPA PASS"));
+            assertTrue(fact, fact.contains("coveredModules=[core]"));
+            assertEquals(ScheduleRunStatus.COMPLETED, runRecord(fixture.controlPlane, scheduleId).getStatus());
+        } finally {
+            fixture.close();
+        }
+    }
+
+    @Test
+    public void unknownPathNoMatchFromEverySelectorFailsClosedWithoutRunningDa() throws Exception {
+        Fixture fixture = newFixture("ws-all-no-match", MULTI_SELECTOR_MAP);
+        try {
+            fixture.da.noMatchSuites.add("core-e2e");
+            fixture.da.noMatchSuites.add("core-fallback-e2e");
+            String scheduleId = createRoutedSchedule(fixture.controlPlane, "Unknown path all no-match",
+                    "core/src/main/UncoveredByAnyCase.java");
+            trigger(fixture.daemon, scheduleId);
+
+            assertEquals(2, fixture.da.commandsOf("list").size());
+            assertTrue("no selector yielding a case must fail closed before da run",
+                    fixture.da.commandsOf("run").isEmpty());
+            assertEquals(ScheduleRunStatus.FAILED, runRecord(fixture.controlPlane, scheduleId).getStatus());
+            String fact = factFor(fixture.controlPlane, "Unknown path all no-match");
+            assertNotNull(fact);
+            assertTrue(fact, fact.contains("no da case covers"));
         } finally {
             fixture.close();
         }
