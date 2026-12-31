@@ -123,8 +123,9 @@ modules:
       - "mvn -pl ai4j-cli -DskipTests=false test"
     selectors:
       # Filter by covers within each suite. Workbench cases use distinct launchers.
-      # desktop-workbench-e2e is the real selector reaching studio-session-recovery.yaml
-      # (replaces the removed phantom ai4j-cli/daemon-session/api selector).
+      - project: ai4j-cli
+        suite: daemon-session
+        layer: api
       - project: ai4j-desktop
         suite: desktop-workbench-e2e
         layer: e2e
@@ -173,6 +174,10 @@ modules:
     fastChecks:
       - "cd ai4j-desktop && npm run guard && npm run typecheck && bun test tests/ && npm run test:a2ui && npm run build"
     selectors:
+      # The CLI API case covers its own YAML under ai4j-desktop/tests/da.
+      - project: ai4j-cli
+        suite: daemon-session
+        layer: api
       # Some cases use controlled component builds. Choose the launcher per case.
       - project: ai4j-studio
         suite: center-e2e

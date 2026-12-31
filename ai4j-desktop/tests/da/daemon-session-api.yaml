@@ -1,0 +1,69 @@
+name: CLI session reads stay consistent after an invalid resume
+project: ai4j-cli
+suite: daemon-session
+layer: api
+tags: [session, loopback]
+covers:
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/Ai4jHttpDaemonServer.java"
+  - "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/TuiBridgeService.java"
+  - "ai4j-desktop/tests/da/daemon-session-api.yaml"
+vars:
+  base: http://127.0.0.1:5173
+steps:
+  - http.request:
+      method: GET
+      url: ${base}/api/health
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.service
+        equals: ai4j-cli-daemon
+  - http.request:
+      method: GET
+      url: ${base}/api/session/current
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.busy
+        equals: false
+  - http.request:
+      method: GET
+      url: ${base}/api/sessions
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.sessions
+        equals: []
+  - http.request:
+      method: POST
+      url: ${base}/api/session/resume
+      json: {}
+    expect:
+      - path: $.status
+        equals: 400
+      - path: $.body.error
+        contains: sessionId
+  - http.request:
+      method: GET
+      url: ${base}/api/session/current
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.busy
+        equals: false
+  - http.request:
+      method: GET
+      url: ${base}/api/sessions
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.sessions
+        equals: []
+  - http.request:
+      method: GET
+      url: ${base}/api/session/trajectory
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.entries
+        equals: []
