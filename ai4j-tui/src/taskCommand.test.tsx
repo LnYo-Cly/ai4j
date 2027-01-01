@@ -72,3 +72,20 @@ test("a queued edge cannot be submitted and acceptance is a separate explicit ch
   await runTaskCommand("/task hub accept sub digest health PASS Readiness verified", undefined, hub)
   expect(calls).toEqual(["/api/harness/executions", "/api/harness/projects/delivery/devices/edge/bind", "/api/harness/submissions/sub/acceptances"])
 })
+
+test("Hub start queues one execution and leaves activation to the claim even on retry", async () => {
+  const paths: string[] = []
+  const hub = new TuiCenterClient({
+    baseUrl: "http://localhost", accessToken: "fixture", tenantId: "example",
+    fetchImpl: (async (url, init) => {
+      paths.push(new URL(String(url)).pathname)
+      expect(init?.method).toBe("POST")
+      expect(JSON.parse(String(init?.body))).toEqual({ taskId: "task" })
+      if (paths.length === 1) return Response.json({ error: "Blocked", errorCode: "DEPENDENCY_BLOCKED" }, { status: 409 })
+      return Response.json({ execution: { executionId: "ex", status: "READY" } })
+    }) as typeof fetch,
+  })
+  await expect(runTaskCommand("/task hub start task", undefined, hub)).rejects.toThrow()
+  expect(await runTaskCommand("/task hub start task", undefined, hub)).toBe("READY ex · task")
+  expect(paths).toEqual(["/api/harness/executions", "/api/harness/executions"])
+})

@@ -597,8 +597,8 @@ export interface CompactSessionResult {
   summary?: string | null
   session: SessionSnapshot
 }
-
 export interface Ai4jBackendClient extends Partial<import("./dutyAndGovernanceClient.js").DutyGovernanceApiClient> {
+  tasks?: import("./localTaskClient.js").LocalTaskClient
   readonly transportLabel: string
   readonly daemonUrl?: string; readonly daemonToken?: string
   readonly knowledgeClient?: import("./knowledgeClient.js").KnowledgeApiClient; readonly a2uiClient?: import("./a2uiClient.js").A2uiApiClient; readonly nativeHaClient?: import("./nativeHaClient.js").NativeHaApiClient

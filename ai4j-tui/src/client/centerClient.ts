@@ -261,8 +261,7 @@ export class TuiCenterClient {
     return this.mutate<{ task: TuiCenterTask }>("POST", "/tasks", { title, goal: title, scopeKey }, "task")
   }
 
-  async startHarnessTask(taskId: string) {
-    await this.mutate("POST", `/tasks/${encodeURIComponent(taskId)}/transition`, { targetStatus: "ACTIVE" }, "activate")
+  startHarnessTask(taskId: string) {
     return this.mutate<{ execution: TuiCenterExecution }>("POST", "/executions", { taskId }, "start")
   }
 
