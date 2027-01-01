@@ -267,10 +267,6 @@ public class HarnessProjectMemberController {
         AuthPrincipal caller = authenticateCaller(authorization, null, null, tenant);
         try (AuthContext.Scope ignored = AuthContext.open(caller)) {
             assertSameTenantIfExplicit(tenant, caller);
-            support.authorizer.check(AuthorizationRequest.builder().principal(caller)
-                    .targetTenantId(caller.getTenantId()).targetNodeId(nodeId)
-                    .action(AuthAction.APPROVE_NODE).resourceType("project_device")
-                    .resourceId(nodeId).attribute("projectId", projectId).build());
             FleetNodeRecord node = support.nodeOnboardingStore == null ? null
                     : support.nodeOnboardingStore.getNode(caller.getTenantId(), nodeId);
             if (node == null || !node.isAcceptingNewClaims()) {

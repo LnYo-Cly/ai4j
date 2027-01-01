@@ -305,18 +305,57 @@ public class HarnessProjectMemberControllerMockMvcTest {
                 .andReturn();
         Assert.assertEquals("REVIEWER", ((Map<String, Object>) readJsonMap(roleRes).get("member")).get("role"));
 
-        // Bind Bob's device to Bob (active human) and verify GET /members & GET /binding-spec
+        String bobTaskId;
+        try (TenantContext.Scope ignored = TenantContext.open(TENANT)) {
+            TaskRecord t = gateway.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(PROJECT).title("Refactor sync worker").targetNodeId("edge-bob-1").build(),
+                    HarnessActor.human("user-bob"));
+            bobTaskId = t.getTaskId();
+            gateway.transitionTask(bobTaskId, TaskStatus.ACTIVE, null, HarnessActor.human("user-bob"));
+            ExecutionRecord e = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .taskId(bobTaskId).scopeKey(PROJECT).targetNodeId("edge-bob-1").build(),
+                    HarnessActor.human("user-bob"));
+            Assert.assertNotNull(e);
+        }
+
         String bindingUrl = "/api/harness/projects/" + PROJECT + "/devices/edge-bob-1/bind";
         String owner = "{\"ownerPrincipalId\":\"user-bob\"}";
+        String alice = "{\"ownerPrincipalId\":\"user-alice\"}";
+        MvcResult unbound = mockMvc.perform(claimBobDevice(nodeToken))
+                .andExpect(MockMvcResultMatchers.status().isForbidden()).andReturn();
+        Assert.assertEquals(ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE, readJsonMap(unbound).get("errorCode"));
+
+        mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + charlieToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden());
+        mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(alice))
+                .andExpect(MockMvcResultMatchers.status().isForbidden());
+        MvcResult bindingResult = mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+        Assert.assertEquals("user-bob", ((Map<?, ?>) readJsonMap(bindingResult).get("binding")).get("ownerPrincipalId"));
+        MvcResult bound = mockMvc.perform(claimBobDevice(nodeToken))
+                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
+        Assert.assertEquals(Boolean.TRUE, readJsonMap(bound).get("claimed"));
+        Assert.assertEquals(bobTaskId, ((Map<?, ?>) readJsonMap(bound).get("execution")).get("taskId"));
+
+        // Only a manager may transfer an existing binding, even if the new owner is the caller.
+        mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(alice))
+                .andExpect(MockMvcResultMatchers.status().isOk());
         mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + bobToken)
                         .contentType(MediaType.APPLICATION_JSON).content(owner))
                 .andExpect(MockMvcResultMatchers.status().isForbidden());
-        MvcResult bindingResult = mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
+        mockMvc.perform(MockMvcRequestBuilders.post(bindingUrl)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON).content(owner))
-                .andExpect(MockMvcResultMatchers.status().isOk()).andReturn();
-        Assert.assertEquals("user-bob", ((Map<?, ?>) readJsonMap(bindingResult).get("binding")).get("ownerPrincipalId"));
+                .andExpect(MockMvcResultMatchers.status().isOk());
 
         // 6. GET /projects/{projectId}/members
         MvcResult membersRes = mockMvc.perform(MockMvcRequestBuilders.get(
@@ -344,20 +383,6 @@ public class HarnessProjectMemberControllerMockMvcTest {
         Assert.assertEquals(Boolean.TRUE, specBody.get("approvalRequired"));
         Assert.assertEquals(Boolean.TRUE, specBody.get("deviceBound"));
 
-        // Seed an active task for Bob and verify revokeMember exports handoff & blocks /edge/claim!
-        String bobTaskId;
-        try (TenantContext.Scope ignored = TenantContext.open(TENANT)) {
-            TaskRecord t = gateway.createTask(HarnessTaskSpec.builder()
-                    .scopeKey(PROJECT).title("Refactor sync worker").targetNodeId("edge-bob-1").build(),
-                    HarnessActor.human("user-bob"));
-            bobTaskId = t.getTaskId();
-            gateway.transitionTask(bobTaskId, TaskStatus.ACTIVE, null, HarnessActor.human("user-bob"));
-            ExecutionRecord e = gateway.createExecution(HarnessExecutionSpec.builder()
-                    .taskId(bobTaskId).scopeKey(PROJECT).targetNodeId("edge-bob-1").build(),
-                    HarnessActor.human("user-bob"));
-            Assert.assertNotNull(e);
-        }
-
         // POST /projects/{projectId}/members/{principalId}/revoke
         MvcResult revokeRes = mockMvc.perform(MockMvcRequestBuilders.post(
                         "/api/harness/projects/" + PROJECT + "/members/user-bob/revoke")
@@ -380,13 +405,7 @@ public class HarnessProjectMemberControllerMockMvcTest {
                 .andExpect(MockMvcResultMatchers.status().isUnauthorized());
 
         // Bob's owned device is IMMEDIATELY blocked on POST /api/harness/edge/claim (403 MEMBER_NOT_ACTIVE)!
-        MvcResult claimBlocked = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/claim")
-                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
-                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bob-1")
-                        .header(HarnessControlPlaneProtocol.HEADER_NODE_TOKEN, nodeToken)
-                        .header(HarnessControlPlaneProtocol.HEADER_TENANT_ID, TENANT)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+        MvcResult claimBlocked = mockMvc.perform(claimBobDevice(nodeToken))
                 .andExpect(MockMvcResultMatchers.status().isForbidden())
                 .andReturn();
         Assert.assertEquals(ProjectMemberService.ERROR_MEMBER_NOT_ACTIVE,
@@ -578,5 +597,16 @@ public class HarnessProjectMemberControllerMockMvcTest {
                 revoked.add(key);
             }
         }
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder claimBobDevice(String nodeToken) {
+        return MockMvcRequestBuilders.post("/api/harness/edge/claim")
+                .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bob-1")
+                .header(HarnessControlPlaneProtocol.HEADER_NODE_TOKEN, nodeToken)
+                .header(HarnessControlPlaneProtocol.HEADER_TENANT_ID, TENANT)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"nodeId\":\"edge-bob-1\",\"workerId\":\"edge-worker:edge-bob-1\",\"scopeKey\":\""
+                        + PROJECT + "\",\"leaseDurationMillis\":60000}");
     }
 }
