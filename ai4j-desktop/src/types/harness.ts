@@ -33,6 +33,11 @@ export interface HarnessTaskResumableContext {
   evidence?: HarnessEvidence[]; deliverables?: DeliverableItem[]; unfinishedItems?: string[]
 }
 
+export interface CreateHarnessTaskInput {
+  title: string; goal?: string; plan?: string; verticalKind?: string; workId?: string
+  targetNodeId?: string; assignedAgentId?: string; requiredTags?: string[]; tags?: string[]; autoStart?: boolean; primarySessionId?: string
+}
+
 export interface HarnessTask {
   taskId: string; scopeKey?: string; title: string; goal?: string; plan?: string
   status: "PLANNED" | "ACTIVE" | "WAITING" | "BLOCKED" | "IN_REVIEW" | "DONE" | "CANCELLED" | string

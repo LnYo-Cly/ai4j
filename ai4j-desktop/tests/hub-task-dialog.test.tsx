@@ -120,7 +120,7 @@ test("unbound work board keeps the chat prompt", async () => {
   expect(create).not.toHaveBeenCalled()
 })
 
-test("bound work board passes taskId on auto-review and hides broken local-only closeout/merge/steer/overlap controls", async () => {
+test("bound work board hides local auto-review and local-only closeout/merge/steer/overlap controls", async () => {
   const { container, root } = installTestDom(cleanups)
   const panel = spyOn(center, "CenterOpsPanel").mockImplementation(() => <div />)
   cleanups.push(() => { panel.mockRestore() })
@@ -176,8 +176,8 @@ test("bound work board passes taskId on auto-review and hides broken local-only 
   expect(container.querySelector('[data-testid="hub-open-closeout-center"]')).not.toBeNull()
   expect(container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.approveCloseout")))).toBeUndefined()
   const reviewBtn = container.querySelectorAll("button").find((b) => b.textContent.includes(i18n.t("harness.work.autoReview")))
-  await act(async () => { props(reviewBtn ?? null).onClick() })
-  expect(dispatchReviewer).toHaveBeenCalledWith({ taskId: created.taskId, submissionId: "sub_1", runtimeInstanceId: "sdk-default" })
+  expect(reviewBtn).toBeUndefined()
+  expect(dispatchReviewer).not.toHaveBeenCalled()
 })
 
 test("HarnessView overview renders cleanly when daemon returns REMOTE_CENTER_REQUIRED stub before bindings resolve", async () => {

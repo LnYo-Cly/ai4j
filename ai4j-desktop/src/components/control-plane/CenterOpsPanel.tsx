@@ -553,7 +553,7 @@ export function CenterOpsPanel({
         <CenterPeerInboxTab m2Client={m2Client} defaultActorId={state.principal.principalId} recentEvents={state.recentEvents} onError={handleCenterError} onToast={onToast} />
       ) : (
         <CenterLedgerPane
-          key={activeProfile.id}
+          key={activeProfile.id} delivery={{ client, scope: activeScope, scopeKey: activeScopeKey, refresh: loadInitialPages }}
           blockerTree={blockerTree} loadedTaskCount={scoped.tasks.length} loadedPages={state.tasks.loadedPages} hasMoreTasks={state.tasks.hasMore} loadingPage={ui.loadingPage}
           projectKey={boundScope || undefined} scopeFilter={currentScopeFilter} statusFilter={ui.statusFilter} hideScopeInput={webHostedMode}
           activeScopeTuple={activeScopeTuple} centerConnectivity={activeConnectivity} accessRevoked={activeAccessRevoked}
