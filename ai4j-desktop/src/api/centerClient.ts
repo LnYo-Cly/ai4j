@@ -226,8 +226,7 @@ export class HarnessCenterClient {
     },
     idempotencyKey?: string,
   ): Promise<{ task: CT.CenterTaskRecord; idempotentReplay?: boolean }> => this.mutate("POST", "/tasks", body, "task", idempotencyKey)
-  startTask = async (taskId: string) => {
-    await this.transitionTask(taskId, { targetStatus: "ACTIVE" })
+  startTask = (taskId: string) => {
     return this.mutate<{ execution: CT.CenterExecutionRecord }>("POST", "/executions", { taskId }, "start")
   }
   submitVerifiedTask = async (taskId: string, executionId: string, location: string, completionClaim: string) => {

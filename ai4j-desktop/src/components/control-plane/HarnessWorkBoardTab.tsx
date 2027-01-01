@@ -479,7 +479,7 @@ export function HarnessWorkBoardTab({ ctx, hubBinding, initialSubMode = "board",
                       <div className="space-y-3 rounded-2xl border border-amber-200/85 bg-amber-500/10 p-4 dark:border-amber-900/60">
                         <div className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{taskSubmission.completionClaim}</div>
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" disabled={busyAction === "auto-review"} onClick={() => act("auto-review", () => client.dispatchReviewer({ taskId: selectedTask.taskId, submissionId: taskSubmission.submissionId, runtimeInstanceId: defaultRuntimeId }), t("harness.work.autoReviewDone"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.work.autoReview")}</span></Button>
+                          {!hubBinding && <Button size="sm" variant="outline" disabled={busyAction === "auto-review"} onClick={() => act("auto-review", () => client.dispatchReviewer({ taskId: selectedTask.taskId, submissionId: taskSubmission.submissionId, runtimeInstanceId: defaultRuntimeId }), t("harness.work.autoReviewDone"))}><Play className="h-3.5 w-3.5 text-[var(--ai4j-text-muted)]" /><span>{t("harness.work.autoReview")}</span></Button>}
                           {hubBinding ? (
                             <Button size="sm" variant="primary" data-testid="hub-open-closeout-center" onClick={() => onNavigate("center", { taskId: selectedTask.taskId })}><CheckCircle2 className="h-3.5 w-3.5" /><span>{t("centerDispatch.tabLabel")}</span></Button>
                           ) : (
