@@ -68,15 +68,16 @@ public class HeadlessCodingSessionRuntime {
         HeadlessAgentListener listener = new HeadlessAgentListener(session, turnId, activeControl, effectiveObserver);
         try {
             activeControl.attach(Thread.currentThread());
+            // A turn.started observer can cancel before there is a worker to interrupt.
+            if (activeControl.isCancelled()) {
+                return finishCancelledTurn(session, turnId, listener.getFinalOutput(), effectiveObserver);
+            }
             CodingAgentResult result = session.getSession().runStream(CodingAgentRequest.builder()
                     .input(input)
                     .metadata(payloadOf(CodingAgentRequest.METADATA_KEY_TURN_ID, turnId))
                     .build(), listener);
             if (activeControl.isCancelled()) {
-                appendCancelledEvent(session, turnId);
-                persistSession(session);
-                effectiveObserver.onTurnCompleted(session, turnId, listener.getFinalOutput(), true);
-                return PromptResult.cancelled(turnId, listener.getFinalOutput());
+                return finishCancelledTurn(session, turnId, listener.getFinalOutput(), effectiveObserver);
             }
             String finalOutput = listener.flushFinalOutput();
             appendLoopDecisionEvents(session, turnId, result, effectiveObserver);
@@ -88,10 +89,7 @@ public class HeadlessCodingSessionRuntime {
             // A pre-request compaction can succeed even when the next model call fails.
             appendAutoCompactEvent(session, turnId, effectiveObserver);
             if (activeControl.isCancelled() || Thread.currentThread().isInterrupted()) {
-                appendCancelledEvent(session, turnId);
-                persistSession(session);
-                effectiveObserver.onTurnCompleted(session, turnId, listener.getFinalOutput(), true);
-                return PromptResult.cancelled(turnId, listener.getFinalOutput());
+                return finishCancelledTurn(session, turnId, listener.getFinalOutput(), effectiveObserver);
             }
             String message = safeMessage(ex);
             appendEvent(session, SessionEventType.ERROR, turnId, null, message, payloadOf("error", message));
@@ -102,6 +100,14 @@ public class HeadlessCodingSessionRuntime {
             listener.close();
             activeControl.detach();
         }
+    }
+
+    private PromptResult finishCancelledTurn(ManagedCodingSession session, String turnId,
+                                             String output, HeadlessTurnObserver observer) {
+        appendCancelledEvent(session, turnId);
+        persistSession(session);
+        observer.onTurnCompleted(session, turnId, output, true);
+        return PromptResult.cancelled(turnId, output);
     }
 
     private void appendCancelledEvent(ManagedCodingSession session, String turnId) {
