@@ -403,6 +403,16 @@ public class HarnessCenterController extends HarnessCenterLedgerRoutes {
         return governanceHandler.submitTask(authorization, idemHeader, tenantHeader, taskId, body);
     }
 
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/submissions/{submissionId}/acceptances")
+    public ResponseEntity<Map<String, Object>> recordAcceptance(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @PathVariable("submissionId") String submissionId,
+            @RequestBody Map<String, Object> body) {
+        return governanceHandler.recordAcceptance(authorization, idemHeader, tenantHeader, submissionId, body);
+    }
+
     @PostMapping("${ai4j.harness.web.base-path:/api/harness}/submissions/{submissionId}/reviews")
     public ResponseEntity<Map<String, Object>> reviewSubmission(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
