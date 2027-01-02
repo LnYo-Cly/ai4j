@@ -13,6 +13,10 @@
 | merge-batch | refresh the full local baseline for integration to `dev` or `main` | SRB row plus command/workflow evidence |
 | opt-in-live | run only when the task or release explicitly needs real provider, hosted demo, signing, or publishing behavior | sanitized L3-L5 evidence plus env var names, never secret values |
 
+## CLI turn cancellation (RG-004)
+
+For changes to prompt control, worker attachment or stream cancellation, run `TurnUsageAndAbortLifecycleTest` and `TuiBridgeTurnLifecycleTest`. Include the JLine interrupt case when the shared runtime changes. Keep the mock stream open longer than the completion deadline so natural completion cannot satisfy the cancellation check. For daemon integration, run the packaged CLI session DA case and check cancellation through the event stream when the abort path changes.
+
 ## Remote Hub task updates and execution waits
 
 Run the CLI and starter tests below when changing remote wait deadlines, result previews, task update routes or project membership checks.
