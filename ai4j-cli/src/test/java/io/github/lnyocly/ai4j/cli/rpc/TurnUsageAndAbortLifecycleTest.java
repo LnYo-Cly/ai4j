@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -33,6 +34,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -199,6 +201,9 @@ public class TurnUsageAndAbortLifecycleTest {
                     return;
                 }
                 if (path != null && path.endsWith("/chat/completions")) {
+                    if (respondToTitleRequest(exchange)) {
+                        return;
+                    }
                     String sse = ""
                             + "data: {\"id\":\"chatcmpl-proxy\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,"
                             + "\"model\":\"specai-hy/hy4\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Structured usage verified.\"},\"finish_reason\":null}]}\n\n"
@@ -300,9 +305,20 @@ public class TurnUsageAndAbortLifecycleTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testAbortMidStreamEmitsTerminalCompletedIdleStatusAndIdleSessionsUpdated() throws Exception {
-        final CountDownLatch streamStarted = new CountDownLatch(1);
+        assertAbortLifecycle(false);
+    }
+
+    @Test
+    public void testAbortAtTurnStartedSkipsModelStream() throws Exception {
+        assertAbortLifecycle(true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertAbortLifecycle(final boolean abortAtStart) throws Exception {
+        final CountDownLatch abortPoint = new CountDownLatch(1);
+        final CountDownLatch abortHandled = new CountDownLatch(1);
+        final AtomicBoolean streamRequested = new AtomicBoolean();
         final CountDownLatch releaseServer = new CountDownLatch(1);
         final ExecutorService pool = Executors.newCachedThreadPool();
 
@@ -320,6 +336,10 @@ public class TurnUsageAndAbortLifecycleTest {
                     return;
                 }
                 if (path != null && path.endsWith("/chat/completions")) {
+                    if (respondToTitleRequest(exchange)) {
+                        return;
+                    }
+                    streamRequested.set(true);
                     exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=UTF-8");
                     exchange.sendResponseHeaders(200, 0);
                     try (OutputStream os = exchange.getResponseBody()) {
@@ -327,7 +347,6 @@ public class TurnUsageAndAbortLifecycleTest {
                                 + "\"model\":\"mock-gpt\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Partial work...\"},\"finish_reason\":null}]}\n\n";
                         os.write(chunk1.getBytes(StandardCharsets.UTF_8));
                         os.flush();
-                        streamStarted.countDown();
                         try {
                             releaseServer.await(15, TimeUnit.SECONDS);
                         } catch (InterruptedException ignored) {
@@ -361,7 +380,17 @@ public class TurnUsageAndAbortLifecycleTest {
                 public void accept(TuiBridgeService.BridgeEvent ev) {
                     String name = ev.getEvent();
                     seenEvents.add(name);
-                    if ("turn.completed".equals(name)) {
+                    if (abortAtStart && "turn.started".equals(name)) {
+                        // Hold the synchronous observer until the caller cancels, before worker attachment.
+                        abortPoint.countDown();
+                        try {
+                            abortHandled.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                        }
+                    } else if (!abortAtStart && "assistant.delta".equals(name)) {
+                        abortPoint.countDown();
+                    } else if ("turn.completed".equals(name)) {
                         completedWasCancelled.set(Boolean.valueOf(Boolean.TRUE.equals(ev.getData().get("cancelled"))));
                         turnCompletedLatch.countDown();
                     } else if ("session.status".equals(name)
@@ -387,13 +416,17 @@ public class TurnUsageAndAbortLifecycleTest {
                 ObjectNode promptParams = CliJson.newObject();
                 promptParams.put("input", "Start a long streaming turn");
                 assertEquals(Boolean.TRUE, service.handleRequest("session.prompt", promptParams).get("accepted"));
-                assertTrue("Expected streaming to start", streamStarted.await(10, TimeUnit.SECONDS));
+                try {
+                    assertTrue("Expected " + (abortAtStart ? "turn.started" : "assistant.delta"),
+                            abortPoint.await(10, TimeUnit.SECONDS));
+                    assertEquals(Boolean.TRUE, service.handleRequest("session.abort", null).get("aborted"));
+                } finally {
+                    abortHandled.countDown();
+                }
 
-                Map<String, Object> abortRes = service.handleRequest("session.abort", null);
-                assertEquals(Boolean.TRUE, abortRes.get("aborted"));
-
-                assertTrue("Expected cancelled turn.completed after abort; events=" + seenEvents,
-                        turnCompletedLatch.await(10, TimeUnit.SECONDS));
+                boolean completed = turnCompletedLatch.await(10, TimeUnit.SECONDS);
+                assertEquals("Unexpected streaming request state", !abortAtStart, streamRequested.get());
+                assertTrue("Expected cancelled turn.completed after abort; events=" + seenEvents, completed);
                 assertEquals(Boolean.TRUE, completedWasCancelled.get());
                 assertTrue("Expected idle session.status after abort; events=" + seenEvents,
                         idleStatusLatch.await(5, TimeUnit.SECONDS));
@@ -406,6 +439,21 @@ public class TurnUsageAndAbortLifecycleTest {
             mockLlm.stop(0);
             pool.shutdownNow();
         }
+    }
+
+    // Auto-titling shares /chat/completions with the foreground turn, but never requests SSE.
+    private static boolean respondToTitleRequest(HttpExchange exchange) throws IOException {
+        if (new ObjectMapper().readTree(exchange.getRequestBody()).path("stream").asBoolean()) {
+            return false;
+        }
+        byte[] body = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"<title>Test</title>\"},\"finish_reason\":\"stop\"}]}"
+                .getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=UTF-8");
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(body);
+        }
+        return true;
     }
 
     private static Map<String, Object> findLastAssistantEntry(List<Map<String, Object>> entries) {

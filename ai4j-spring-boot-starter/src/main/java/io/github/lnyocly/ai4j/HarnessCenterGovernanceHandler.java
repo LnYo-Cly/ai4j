@@ -606,6 +606,11 @@ final class HarnessCenterGovernanceHandler {
         return artifactReviewService.submitTask(authorization, idemHeader, tenantHeader, taskId, body);
     }
 
+    ResponseEntity<Map<String, Object>> recordAcceptance(String authorization, String idemHeader,
+            String tenantHeader, String submissionId, Map<String, Object> body) {
+        return artifactReviewService.recordAcceptance(authorization, idemHeader, tenantHeader, submissionId, body);
+    }
+
     ResponseEntity<Map<String, Object>> reviewSubmission(String authorization,
                                                          String idemHeader,
                                                          String tenantHeader,

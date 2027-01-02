@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.harness.auth.ProjectDeviceBindingRecord;
+import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
@@ -252,6 +254,27 @@ public class HarnessProjectMemberController {
             out.put("members", members);
             out.put("privateSessionsIsolated", Boolean.TRUE);
             return out;
+        }
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/projects/{projectId}/devices/{nodeId}/bind")
+    public Map<String, Object> bindProjectDevice(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenant,
+            @PathVariable("projectId") String projectId, @PathVariable("nodeId") String nodeId,
+            @RequestBody Map<String, Object> body) {
+        ZeroCredentialGuard.validatePayload(body);
+        AuthPrincipal caller = authenticateCaller(authorization, null, null, tenant);
+        try (AuthContext.Scope ignored = AuthContext.open(caller)) {
+            assertSameTenantIfExplicit(tenant, caller);
+            FleetNodeRecord node = support.nodeOnboardingStore == null ? null
+                    : support.nodeOnboardingStore.getNode(caller.getTenantId(), nodeId);
+            if (node == null || !node.isAcceptingNewClaims()) {
+                throw new HarnessValidationException("an active enrolled node is required");
+            }
+            ProjectDeviceBindingRecord binding = memberService.bindDeviceToMember(caller, projectId, nodeId,
+                    HarnessCenterSupport.asString(body.get("ownerPrincipalId")));
+            return Collections.<String, Object>singletonMap("binding", binding);
         }
     }
 

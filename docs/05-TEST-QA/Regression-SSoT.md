@@ -33,6 +33,10 @@ For a shared change, include the affected consumers. For example, a rejected res
 - **Evaluate.** Check recorded results even on exit 0. Exit 1 indicates a step or assertion failure. Treat usage (2), invalid case (3), environment or connection (4), and timeout (5) as errors. Stop at a failed service preflight. Report fixture, browser and native results separately.
 - **Record.** Use `${env:NAME}` for secrets and keep values out of `--var`. Keep bundles, recordings and reports outside Git. Record the version, preflight, sanitized commands, target, case and step totals by outcome, exits, evidence location and gaps in HA `progress.md` and `closeout.md`.
 
+## CLI turn cancellation (RG-004)
+
+Run `mvn -pl ai4j-cli -DskipTests=false -Dtest=TurnUsageAndAbortLifecycleTest test`. Cancel at `turn.started` before the worker attaches and assert that no foreground streaming request starts. Cancel again in a separate turn after the bridge emits `assistant.delta`. Both paths must publish a cancelled `turn.completed`, followed by an idle session and an idle session list. The fixture answers background title requests separately.
+
 ## Remote Hub task updates and execution waits
 
 RemoteCenterWaitAndReviewTest covers a slow Hub, long review verdicts, remote execution follow-up and legacy Hub update guidance. HarnessCenterControllerMockMvcTest and HarnessCenterProjectPermissionMockMvcTest verify persisted task fields and denial outside project membership.
