@@ -343,7 +343,9 @@ public final class ProjectMemberService {
         String normOwner = HarnessSupport.trimToNull(ownerPrincipalId) == null
                 ? caller.getPrincipalId() : ownerPrincipalId.trim();
 
-        if (!caller.getPrincipalId().equals(normOwner)) {
+        ProjectDeviceBindingRecord existing = store.findDeviceBinding(tenantId, normProject, normNode);
+        if (!caller.getPrincipalId().equals(normOwner)
+                || (existing != null && (existing.isBlocked() || !normOwner.equals(existing.getOwnerPrincipalId())))) {
             requireProjectManager(caller, tenantId, normProject);
         }
         ProjectMemberRecord owner = store.findMember(tenantId, normProject, normOwner);
