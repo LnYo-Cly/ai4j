@@ -53,6 +53,9 @@ final class SystemOneRetrySupport {
                                     + "/chat/completions";
                             reqBuilder.url(url.newBuilder().encodedPath(rewritten).build());
                         }
+                        if ("api.perplexity.ai".equalsIgnoreCase(url.host()) && original.header("X-Pplx-Integration") == null) {
+                            reqBuilder.header("X-Pplx-Integration", "ai4j");
+                        }
                     }
                     if (extraHeaders != null) {
                         for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
